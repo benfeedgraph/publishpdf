@@ -4,6 +4,7 @@ import { api, formatDateTime, post, toDecide, useTenantRole, type Report, type V
 import { useMe } from "../../App";
 import RebuildCard from "../../components/RebuildCard";
 import { Button } from "../../components/Spinner";
+import ApprovalSummary from "./ApprovalSummary";
 import { STEP, stepLabel } from "../../steps";
 
 const DESKTOP_W = 1280;   // width the desktop preview is laid out at
@@ -148,8 +149,8 @@ function Comments({ base, sectionId, rows, readonly, onChange }: { base: string;
 
 export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, onGo }: {
   tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; siteOrigin?: string;
-  /** Opens another step (the wizard's links back to Review page and Design). */
-  onGo?: (step: "review" | "design") => void;
+  /** Opens another step (the wizard's links back to Review page and Design), on one of its tabs. */
+  onGo?: (step: "review" | "design", tab?: string) => void;
 }) {
   const qc = useQueryClient();
   const [confirmed, setConfirmed] = useState(false);
@@ -178,15 +179,18 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
   if (version.disclaimer_problem) reasons.push(version.disclaimer_problem);
   const ready = reasons.length === 0;
   // Why the button can't be used yet, said next to it.
+  const summary = <ApprovalSummary tenantId={tenantId} report={report} version={version} onGo={onGo}
+    previewUrl={`/api/tenants/${tenantId}/reports/${report.id}/versions/${version.id}/preview`} />;
   const why = !ready ? (reasons.length === 1 ? reasons[0] : "Sort the items listed above first.") : !confirmed ? "Tick the box above first." : null;
   return (
     <div className="card publish">
       <h2>Approve and publish</h2>
       {!isAdmin ? (
-        <p className="muted">Only a workspace admin can publish. You can leave comments and flag issues.</p>
+        <>{summary}<p className="muted">Only a workspace admin can publish. You can leave comments and flag issues.</p></>
       ) : (
         <>
           {!ready && <ul className="reasons">{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+          {summary}
           <label className="check">
             <input type="checkbox" checked={confirmed} disabled={!ready} onChange={(e) => setConfirmed(e.target.checked)} />
             I have reviewed the figures on this page against the PDF.
@@ -200,8 +204,6 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
           </div>
           {onGo && (
             <p className="small btn-row">
-              <button type="button" className="link" onClick={() => onGo("review")}>Preview the page</button>
-              <span className="muted" aria-hidden>·</span>
               <button type="button" className="link" onClick={() => onGo("design")}>Back to {STEP.design.title}</button>
             </p>
           )}

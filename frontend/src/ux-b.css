@@ -1,0 +1,13 @@
+/* Step 4's summary of what is being approved, and the collapsed sections in Steps 1 and 3. */
+.approve-summary { border: 1px solid var(--border); border-left: 3px solid var(--ok); border-radius: 6px; padding: 12px 14px; margin: 4px 0 14px; background: var(--surface); }
+.approve-summary.has-disagreement { border-left-color: var(--warn); }
+.approve-summary h3 { margin: 0 0 8px; font-size: 1rem; }
+.approve-disagree { background: #FDF9F2; border-radius: 6px; padding: 8px 12px; margin: 0 0 10px; }
+.approve-disagree ul { margin: 4px 0; padding-left: 20px; }
+.approve-disagree p { margin: 4px 0 0; }
+.approve-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0 0 8px; }
+.approve-facts dt { color: var(--muted); }
+.approve-facts dd { margin: 0; }
+details.how-checked > summary, details.tech-details > summary { cursor: pointer; font-weight: 600; }
+details.how-checked[open] > summary, details.tech-details[open] > summary { margin-bottom: 10px; }
+details.tech-details .btn-row { margin-bottom: 10px; }

@@ -141,6 +141,12 @@ export interface VersionDetail extends Version {
 
 export type DesignSource = "pdf" | "workspace" | "custom";
 
+export const DESIGN_SOURCE_LABEL: Record<DesignSource, string> = { pdf: "From your PDF", custom: "Custom design", workspace: "Workspace design" };
+
+/** Where this version's design came from (an older API: a report design of its own is custom). */
+export const designSourceOf = (v: Pick<VersionDetail, "design_source"> | undefined, r: Pick<Report, "design_source" | "theme_override">): DesignSource =>
+  v?.design_source ?? r.design_source ?? (r.theme_override ? "custom" : "workspace");
+
 export interface Report {
   id: string;
   company_name: string;
@@ -241,15 +247,17 @@ export interface Issue {
 export const toDecide = (v: Pick<VersionDetail, "headline" | "open_blocking">) => v.headline?.to_decide ?? v.open_blocking;
 
 export const CHECK_LABEL: Record<string, string> = {
-  traceability: "Source traceability",
-  re_extraction: "Independent re-reading",
-  arithmetic: "Arithmetic",
+  traceability: "Found in the PDF",
+  second_parser: "Second reading of the text",
+  re_extraction: "Second reading of the page image",
+  arithmetic: "Totals add up",
+  cross_table: "Same in every table",
   period_unit: "Period & unit",
   rendered_page: "Web page check",
-  completeness: "Completeness",
-  low_confidence: "Needs a person",
-  schema: "Schema",
-  reviewer_flag: "Reviewer flag",
+  completeness: "Nothing left out",
+  low_confidence: "Please check this value",
+  schema: "Data format",
+  reviewer_flag: "Flagged by a colleague",
 };
 
 export const VERSION_STATUS_LABEL: Record<Version["status"], string> = {

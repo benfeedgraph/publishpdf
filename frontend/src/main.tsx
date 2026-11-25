@@ -7,6 +7,7 @@ import App from "./App";
 import "./brand/brand-tokens.css";
 import "./styles.css";
 import "./theme-lavender.css";
+import "./ux-b.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

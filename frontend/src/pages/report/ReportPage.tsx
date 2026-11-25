@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, del, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
+import { api, del, DESIGN_SOURCE_LABEL, designSourceOf, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import DesignPicker, { type DesignDraft, type ThemeT } from "../../components/DesignPicker";
 import PreviewTab, { PublishPanel } from "./PreviewTab";
@@ -64,7 +64,7 @@ export default function ReportPage() {
   // An unknown ?step= (an old link, say) opens the step this version is at.
   const asked = params.get("step") as Step | null;
   const step: Step = asked && STEP_ORDER.includes(asked) ? asked : defaultStep;
-  const go = (s: Step) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); setParams(n); window.scrollTo(0, 0); };
+  const go = (s: Step, tab?: string) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); if (tab) n.set("tab", tab); setParams(n); window.scrollTo(0, 0); };
   // Once a step is on screen it stays there: a re-check finishing (a status change) never
   // moves you to another step. The step goes into the address; you move on with the buttons.
   const pinned = !!v && asked === step;
@@ -89,7 +89,7 @@ export default function ReportPage() {
   const at = STEP_ORDER.indexOf(step);
   // Design is optional: once you've moved past it, the workspace design is the choice. It is
   // never shown done while Step 1 still has items to resolve.
-  const source = v?.design_source ?? r.design_source ?? (r.theme_override ? "custom" : "workspace");
+  const source = designSourceOf(v, r);
   const steps: { key: Step; sub: string; state: "done" | "blocked" | "" }[] = [
     { key: "verify", sub: v?.status === "processing" ? "In progress" : blocked ? (v?.status === "failed" ? "Failed" : `${v ? toDecide(v) : ""} to resolve`) : "All figures checked", state: verifyDone ? "done" : blocked ? "blocked" : "" },
     { key: "design", sub: DESIGN_SOURCE_LABEL[source] ?? "Workspace design", state: verifyDone && (r.theme_override || at > 1) ? "done" : "" },
@@ -150,8 +150,6 @@ export default function ReportPage() {
     </>
   );
 }
-
-const DESIGN_SOURCE_LABEL: Record<string, string> = { pdf: "From your PDF", custom: "Custom design", workspace: "Workspace design" };
 
 // The furthest step opened for each version, in this browser only (a fresh open of a report
 // whose Step 1 is done goes to Design unless Review was reached before).
@@ -215,7 +213,12 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
 }
 
 function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId: string; report: Report; version: VersionDetail; back: Back; onContinue: () => void }) {
-  const [tab, setTab] = useState<"page" | "issues" | "data">("page");
+  // Opens on the web page, or on the tab a link asked for (?tab=issues from Step 4's summary).
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<"page" | "issues" | "data">(() => {
+    const t = params.get("tab");
+    return t === "issues" || t === "data" ? t : "page";
+  });
   const rebuilding = version.status === "processing";
   const open = toDecide(version);
   return (
@@ -242,7 +245,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
   );
 }
 
-function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back; onGo: (s: Step) => void }) {
+function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back; onGo: (s: Step, tab?: string) => void }) {
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ site_origin: string }>(`/api/tenants/${tenantId}/settings`) });
   const [copied, setCopied] = useState(false);
   const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.path}` : null;
