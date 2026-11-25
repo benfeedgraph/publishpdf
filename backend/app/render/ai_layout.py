@@ -310,19 +310,21 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
     def picture_text(e: Element, labels: list[Element]) -> tuple[str, str]:
         """The words set on a picture, as web text (they are the PDF's text layer, so crawlers
         and screen readers get them):
-          - "callout": a box drawn as a picture whose words fill it (at most a few lines tall,
-            the words across most of it) — the words are the content: a callout;
+          - "callout": a box drawn as a picture round one block of words, hugging it — the
+            words are the content: a callout;
           - "stats": highlight figures, each label over its value (schema_builder.kpi_tiles) —
             stat tiles;
           - otherwise a chart, map or photo with labels — the picture stays, its words listed
             under it, each number with the label set under it (its category) where there is one."""
         from app.extraction.schema_builder import kpi_tiles
         x0, y0, x1, y1 = e.bbox
-        lh = max(lb.bbox[3] - lb.bbox[1] for lb in labels) / max(1, max(lb.lines for lb in labels))
-        ux0, ux1 = min(lb.bbox[0] for lb in labels), max(lb.bbox[2] for lb in labels)
-        if y1 - y0 <= 4 * lh * max(1, sum(lb.lines for lb in labels)) and ux1 - ux0 >= 0.6 * (x1 - x0) \
-                and len(labels) <= 2:
-            return "callout", '<p class="ai-callout">' + " ".join(lb.html for lb in labels) + "</p>"
+        if len(labels) == 1:
+            # one block of words the box hugs: at most about three line heights of margin
+            # round it (a box drawn for its words), not a picture with a caption set on it
+            (lb,) = labels
+            lh = (lb.bbox[3] - lb.bbox[1]) / max(1, lb.lines)
+            if (y1 - y0) <= (lb.bbox[3] - lb.bbox[1]) + 3 * lh and (x1 - x0) <= (lb.bbox[2] - lb.bbox[0]) + 6 * lh:
+                return "callout", f'<p class="ai-callout">{lb.html}</p>'
         tiles = kpi_tiles([([lb], lb.text) for lb in labels], box=lambda lb: lb.bbox, digit=lambda lb: has_digit(lb.text),
                           height=lambda lb: lb.size)
         if tiles:

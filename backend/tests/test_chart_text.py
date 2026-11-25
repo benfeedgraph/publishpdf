@@ -151,3 +151,11 @@ def test_tiles_in_the_markdown_edition_pass_the_number_check():
     md = site.render_markdown(schema, "/r/")
     assert "**Segment Revenue:** 3016 cr. · 35.9%" in md
     assert validation.check_markdown(schema, md) == []
+
+
+def test_a_photo_with_its_caption_set_on_it_is_not_a_callout():
+    caption = _label("l1", (12, 345, 130, 375), "New Growth Vectors", 14)
+    caption.lines = 2
+    pic = Element("p1", "picture", (0, 340, 310, 450), meta={"labels": [caption]})
+    html = _render([pic], [{"type": "picture", "picture": "p1", "caption": []}])
+    assert "<img" in html and "ai-callout" not in html and "New Growth Vectors" in html
