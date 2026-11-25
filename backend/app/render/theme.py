@@ -23,6 +23,27 @@ GOOGLE_FONTS = {"Inter", "Roboto", "Open Sans", "Lato", "Montserrat", "Source Sa
                 "Merriweather", "Playfair Display", "Poppins", "IBM Plex Sans", "Work Sans", "Nunito Sans",
                 "PT Serif", "Libre Franklin", "DM Sans", "Manrope", "Mulish", "Raleway", "Lora"}
 
+# What each of the font choices above is like, so a PDF's own fonts can be matched to the
+# closest one by their properties: its kind (serif, sans or mono) and how wide it sets text,
+# as a ratio to Helvetica/Arial setting the same text (1.0 = as wide as Arial). The generic
+# "system" and "serif" stacks are kept for when nothing is known about a PDF's fonts.
+FONT_TRAITS: dict[str, tuple[str, float]] = {
+    "Inter": ("sans", 1.06), "Roboto": ("sans", 1.0), "Open Sans": ("sans", 1.05), "Lato": ("sans", 0.96),
+    "Montserrat": ("sans", 1.15), "Source Sans 3": ("sans", 0.91), "Noto Sans": ("sans", 1.04),
+    "Poppins": ("sans", 1.13), "IBM Plex Sans": ("sans", 1.02), "Work Sans": ("sans", 1.08),
+    "Nunito Sans": ("sans", 0.98), "Libre Franklin": ("sans", 1.03), "DM Sans": ("sans", 1.01),
+    "Manrope": ("sans", 1.07), "Mulish": ("sans", 1.02), "Raleway": ("sans", 1.07),
+    "Merriweather": ("serif", 1.12), "Playfair Display": ("serif", 1.0), "PT Serif": ("serif", 0.93),
+    "Lora": ("serif", 0.98), "mono": ("mono", 1.2),
+}
+
+
+def closest_font(kind: str, width: float) -> str:
+    """The font choice of this kind that sets text closest to this width (ratio to Arial)."""
+    same = [(abs(w - width), name) for name, (k, w) in FONT_TRAITS.items() if k == kind]
+    return min(same)[1] if same else "system"
+
+
 DEFAULT_THEME: dict[str, Any] = {
     "colors": {
         # PublishPDF brand palette: the starting point for a workspace that hasn't set its own
