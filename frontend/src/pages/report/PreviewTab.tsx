@@ -4,7 +4,7 @@ import { api, formatDateTime, post, toDecide, useTenantRole, type Report, type V
 import { useMe } from "../../App";
 import RebuildCard from "../../components/RebuildCard";
 import { Button } from "../../components/Spinner";
-import { stepLabel } from "../../steps";
+import { STEP, stepLabel } from "../../steps";
 
 const DESKTOP_W = 1280;   // width the desktop preview is laid out at
 
@@ -202,7 +202,7 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
             <p className="small btn-row">
               <button type="button" className="link" onClick={() => onGo("review")}>Preview the page</button>
               <span className="muted" aria-hidden>·</span>
-              <button type="button" className="link" onClick={() => onGo("design")}>Back to Design</button>
+              <button type="button" className="link" onClick={() => onGo("design")}>Back to {STEP.design.title}</button>
             </p>
           )}
           <p className="muted small">Publishing creates a permanent, unchangeable version. Later changes become a new draft; you can roll back at any time.</p>

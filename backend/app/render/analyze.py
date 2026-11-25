@@ -351,8 +351,14 @@ def _drawn_colours(page) -> tuple[Counter[str], str | None]:
     area = max(1.0, page.rect.width * page.rect.height)
     out: Counter[str] = Counter()
     ground, ground_area = None, 0.0
+    # one path at a time (never all paths at once: a page of vector art can hold tens of thousands of
+    # paths, see extraction.pdf.vector_paths); only what the colour count needs is kept
+    import pymupdf
+    drawings: list[dict] = []
     try:
-        drawings = page.get_drawings()
+        page.get_cdrawings(callback=lambda d: drawings.append(
+            {"rect": pymupdf.Rect(d["rect"]), "fill": d.get("fill"), "fill_opacity": d.get("fill_opacity"),
+             "color": d.get("color"), "width": d.get("width")}))
     except Exception:  # noqa: BLE001 - a page we can't trace adds nothing
         drawings = []
     for d in drawings:
