@@ -243,6 +243,72 @@ def vector_paths(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple | None]]:
     return out
 
 
+MARK_MAX_PT = 30.0     # a drawn direction mark is a small shape: no side longer than this
+
+
+def _triangle(d: dict) -> tuple[str, tuple] | None:
+    """(mark, bbox) for a small filled triangle — a path of three straight sides — pointing up,
+    down, right or left; None for any other shape."""
+    r = pymupdf.Rect(d["rect"])
+    if not d.get("fill") or not (2 <= r.width <= MARK_MAX_PT and 2 <= r.height <= MARK_MAX_PT):
+        return None
+    items = d.get("items") or []
+    if not items or any(it[0] != "l" for it in items) or len(items) > 4:
+        return None
+    pts: list[tuple[float, float]] = []
+    for it in items:
+        for q in it[1:3]:
+            q = (float(q[0]), float(q[1]))
+            if not any(abs(q[0] - o[0]) < 0.5 and abs(q[1] - o[1]) < 0.5 for o in pts):
+                pts.append(q)
+    if len(pts) != 3:
+        return None
+    w, h = r.width, r.height
+    by_y = sorted(pts, key=lambda q: q[1])
+    by_x = sorted(pts, key=lambda q: q[0])
+    if abs(by_y[1][1] - by_y[2][1]) < 0.2 * h and by_y[0][1] < by_y[1][1] - 0.5 * h:
+        mark = "▲"
+    elif abs(by_y[0][1] - by_y[1][1]) < 0.2 * h and by_y[2][1] > by_y[1][1] + 0.5 * h:
+        mark = "▼"
+    elif abs(by_x[0][0] - by_x[1][0]) < 0.2 * w and by_x[2][0] > by_x[1][0] + 0.5 * w:
+        mark = "►"
+    elif abs(by_x[1][0] - by_x[2][0]) < 0.2 * w and by_x[0][0] < by_x[1][0] - 0.5 * w:
+        mark = "◄"
+    else:
+        return None
+    return mark, (r.x0, r.y0, r.x1, r.y1)
+
+
+def drawn_marks(page: pymupdf.Page, values: list[tuple[float, float, float, float]]) -> list[tuple[str, tuple, int]]:
+    """Direction marks drawn as shapes, not typed: a small filled triangle set right before or
+    after a value (`values`: the boxes of digit-bearing words) on the same line ("▲12.0%" in a KPI
+    tile). Each as (▲ ▼ ► ◄ by the way it points, its box, its fill as 0xRRGGBB), so the page can
+    say it in text, in its colour. A triangle with no value beside it (a decoration, a play
+    button) is none. Paths are streamed one at a time (see vector_paths)."""
+    tris: list[tuple[str, tuple, int]] = []
+
+    def take(d: dict) -> None:
+        t = _triangle(d)
+        if t:
+            f = d["fill"]
+            tris.append((t[0], t[1], (round(f[0] * 255) << 16) | (round(f[1] * 255) << 8) | round(f[2] * 255)))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - no marks is a safe answer
+        return []
+    out = []
+    for mark, b, colour in tris:
+        th = b[3] - b[1]
+        for v in values:
+            vh = v[3] - v[1]
+            same_line = v[1] - 0.3 * vh <= (b[1] + b[3]) / 2 <= v[3] + 0.3 * vh and th <= 1.6 * vh
+            gap = v[0] - b[2] if b[2] <= v[0] + 1 else b[0] - v[2]
+            if same_line and -1 <= gap <= 0.8 * vh:
+                out.append((mark, b, colour))
+                break
+    return out
+
+
 def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart."""
     shapes = []
@@ -366,6 +432,10 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
             if method == "ocr":
                 pending[n] = (pool.submit(ocr.run_prepared, ocr.prepare_page(page)), reason)
             else:
+                # a direction mark drawn as a triangle beside a value is a word of the page: "▲" in its colour
+                values = [w.bbox for w in words if any(ch.isdigit() for ch in w.text)]
+                words = words + [Word(m, b, 1.0, b[3] - b[1], False, style=(False, False, c))
+                                 for m, b, c in drawn_marks(page, values)]
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
                                       logo_regions=_logo_regions(page))
