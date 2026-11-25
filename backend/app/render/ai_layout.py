@@ -21,7 +21,7 @@ from typing import Any
 
 from app.extraction.numbers import has_digit
 from app.extraction.pdf import lead_list_mark
-from app.render.elements import Element, is_bullet
+from app.render.elements import Element, is_bullet, kpi_line
 
 
 
@@ -268,6 +268,12 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
     def crop(e: Element, cls: str = "ai-pic") -> str:
         x0, y0, x1, y1 = e.bbox
         w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
+        # its own title, above it as printed: one unit with the picture wherever it is placed
+        # (also over a callout or tiles made from it)
+        head = ""
+        if e.kind == "picture" and e.meta.get("title") is not None:
+            t = e.meta["title"]
+            head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
         # (a word holding a number that isn't a verified figure stays in the picture only)
         every = [lb for lb in e.meta.get("labels") or [] if any(ch.isalnum() for ch in lb.text)]   # not a lone "(%)"
         labels = [lb for lb in every if lb.safe]
@@ -280,21 +286,29 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             # text instead of the picture; under words that fill only part of it, the rest stays
             # (a callout box is a few lines tall by its own rule)
             fill = max(lb.bbox[3] for lb in labels) - min(lb.bbox[1] for lb in labels)
+            if form[0] == "callout" and overlay is not None:
+                # a box drawn for its words: the box as printed, without its words, the words laid
+                # over it as text (site._web_pages); as a text callout where that can't be cut
+                ov = overlay(e)
+                if ov is not None:
+                    url, words, (bx0, by0, bx1, by1) = ov
+                    bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+                    return head + (f'<div class="{cls} rf-vis ai-callout-pic" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px">'
+                            f'<img src="{html_mod.escape(url)}" alt="" loading="lazy" decoding="async" '
+                            f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
             if form[0] == "callout" or (form[0] == "stats" and fill >= 0.5 * h):
-                return form[1]
+                return head + form[1]
         else:
             form = ("", "")
-        # what the picture shows, for screen readers: its own title (the line set over it)
+        # what the picture shows, for screen readers: its own title (the line set over it), else
+        # the words set on it — never a number (an attribute never carries one)
         alt = title_over(e) if e.kind == "picture" else ""
+        if e.kind == "picture" and not alt and every:
+            alt = " ".join(t for lb in every for t in lb.text.split() if not has_digit(t))[:240].strip()
         # a chart or map (a picture with its own title, or with words set on it) is never squeezed
         # into a narrow card: its labels must stay readable (see .ai-chart in site.WEB_CSS)
         if e.kind == "picture" and (alt or labels):
             cls += " ai-chart"
-        # its own title, above it as printed: one unit with the picture wherever it is placed
-        head = ""
-        if e.kind == "picture" and e.meta.get("title") is not None:
-            t = e.meta["title"]
-            head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
         ov = overlay(e) if overlay is not None and e.kind == "picture" and (labels or e.meta.get("backdrop")) else None
         if ov is not None:
             # the picture without its text, its words laid over it where printed (site._web_pages)
@@ -372,6 +386,13 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             out += '<dl class="ai-chart-vals">' + "".join(
                 f'<div><dt>{c.html if c is not None else ""}</dt><dd>{v.html}</dd></div>' for c, v in pairs) + "</dl>"
         return "words", out
+
+    def kpis(ids: list[str]) -> str | None:
+        """Two or more highlight lines (elements.kpi_line) as tiles: each label with its figure."""
+        es = [by_id[i] for i in ids if i in by_id]
+        if len(es) < 2 or not all(e.kind == "text" and e.safe and kpi_line(e.text) for e in es):
+            return None
+        return '<div class="ai-stats">' + "".join(f'<div class="ai-stat">{e.html}</div>' for e in es) + "</div>"
 
     def text(ids: list[str], sep: str = " ", alt: str | None = None, pictured: bool = False) -> str:
         out = []
@@ -472,7 +493,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 tag = {1: "h2", 2: "h3", 3: "h4"}[sec["level"]]
                 parts.append(f'<{tag}{attrs("ai-h ai-h-" + "abc"[sec["level"] - 1], sec["ids"], True)}>{text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))}</{tag}>')
             elif t == "paragraph":
-                parts.append(f'<p{attrs("ai-p", sec["ids"])}>{text(sec["ids"])}</p>')
+                k = kpis(sec["ids"])
+                parts.append(k if k else f'<p{attrs("ai-p", sec["ids"])}>{text(sec["ids"])}</p>')
             elif t == "list":
                 flat = [i for it in sec["items"] for i in it]
                 cols = f' data-cols="{sec["cols"]}"' if sec.get("cols", 1) > 1 else ""
@@ -511,7 +533,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     tiles.append(f'<figure class="ai-tile">{pic}{cap}</figure>')
                 parts.append(f'<div class="ai-gallery" style="--cols:{min(4, max(1, len(tiles)))}">' + "".join(tiles) + "</div>")
             elif t == "picture":
-                cap = f'<figcaption>{text(sec["caption"])}</figcaption>' if sec["caption"] else ""
+                k = kpis(sec["caption"]) if sec["caption"] else None
+                cap = k if k else (f'<figcaption>{text(sec["caption"])}</figcaption>' if sec["caption"] else "")
                 parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}{cap}</figure>')
             elif t == "media":
                 side = "left" if sec.get("side") == "left" else "right"

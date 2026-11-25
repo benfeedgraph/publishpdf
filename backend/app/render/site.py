@@ -475,6 +475,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     inside = [] if e.meta.get("backdrop") else [
                         q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1 and y0 - 1 <= q.baseline - q.size
                         and q.baseline <= y1 + 1]
+                    inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
                     html_ = pages_mod.pieces_html(inside, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0))
                     return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
 
