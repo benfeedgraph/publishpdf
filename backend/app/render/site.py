@@ -380,7 +380,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                art: dict, titles: dict[int, str] | None = None,
                titled: set[int] | None = None,
                title_only: set[int] | None = None,
-               subtitles: dict[int, str] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               subtitles: dict[int, str] | None = None,
+               checked: dict[int, dict] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
@@ -410,7 +411,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             if not els:
                 continue
             lay = layouts.get(n)
-            if lay and ai_layout.fingerprint(els) == lay.get("fingerprint"):
+            by_ai = bool(lay and ai_layout.fingerprint(els) == lay.get("fingerprint"))
+            if by_ai:
                 secs, drawn = ai_layout.validate({"sections": lay.get("sections") or []}, els), els
             else:
                 secs, drawn = web_layout.auto_layout(els, bands.get(n))
@@ -443,6 +445,23 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 return f"{ORIGIN_PLACEHOLDER}{base}{name}"
 
             out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H))
+            # the last check: every word of the PDF page once, nothing added (render/faithful.py);
+            # an AI arrangement that still loses words or parts a number from its label gives way
+            # to the built-in layout
+            from app.render import faithful
+
+            def built_in(_els=els, _n=n, _cu=crop_url, _W=W, _H=H):
+                s2, d2 = web_layout.auto_layout(_els, bands.get(_n))
+                s2 = title_first(web_layout.checked_headings(s2, d2), d2, (titles or {}).get(_n)) if s2 else s2
+                return (ai_layout.render(s2, d2, crop_url=_cu, W=_W, H=_H), d2,
+                        has_title_heading(s2, d2, (titles or {}).get(_n))) if s2 else None
+            page_html, note, fell = faithful.finish_rebuilt_page(str(out[n]), page, bands.get(n), drawn,
+                                                                 fallback=built_in if by_ai else None)
+            out[n] = Markup(page_html)
+            if fell is not None and titled is not None:
+                (titled.add if fell else titled.discard)(n)
+            if checked is not None and note:
+                checked[n] = note
     finally:
         doc.close()
     return out, crop_files
@@ -1448,14 +1467,16 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             ai_pages, ai_crops = dict(reuse["web_pages"]), dict(reuse["web_crops"])
             ai_titled: set[int] = set(reuse["ai_titled"])
             title_only: set[int] = set(reuse.get("title_only") or [])
+            checked: dict[int, dict] = {int(k): v for k, v in (reuse.get("checked") or {}).items()}
         else:
-            ai_titled, title_only = set(), set()
+            ai_titled, title_only, checked = set(), set(), {}
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
                                             titles=opening_title, titled=ai_titled, title_only=title_only,
-                                            subtitles=opening_sub)
+                                            subtitles=opening_sub, checked=checked)
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
-                                         "ai_titled": sorted(ai_titled), "title_only": sorted(title_only)})
+                                         "ai_titled": sorted(ai_titled), "title_only": sorted(title_only),
+                                         "checked": dict(checked)})
         files.update({base.lstrip("/") + k: v for k, v in ai_crops.items()})
         for n in ai_pages:
             # the page's pictures now ship as their own per-element crops, so the whole-page
@@ -1501,6 +1522,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             hidden_heading={x["id"] for x in sections if x["id"] in quiet and x.get("heading")
                             and (x.get("source") or {}).get("page") not in ai_titled})
         tmpl = _ENV.get_template("web.html")
+        # each text page's words against the PDF page's own, as its site page is finished
+        from app.render.faithful import SiteChecker
+        finish = SiteChecker(pdf_bytes, picture_pages | set(ai_pages), checked)
         sections_by_id = {s["id"]: s for s in sections}
         # The intro lead and, on a true cover, the page-1 title section stay on the home page
         # (the hero already shows the title) rather than starting a chapter of their own.
@@ -1564,19 +1588,25 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 sdesc = (f"{m['company']} {m['period_label']} {type_label}" + (f": {ex}" if ex else ""))[:300]
                 is_first = i == 0
                 path = "index.html" if is_first else c["slug"] + "/index.html"
-                files[base.lstrip("/") + path] = tmpl.render(
+                files[base.lstrip("/") + path] = finish(tmpl.render(
                     **ctx, mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
                     start_href="#start" if is_first else None,
                     prev=(nav[i - 1] if i > 0 else None), next=(nav[i + 1] if i + 1 < len(chapters) else None),
                     page_title=(title if is_first else f"{c['title']} · {title}"),
                     canonical_path=(base if is_first else base + c["slug"] + "/"),
                     description=(desc if is_first else sdesc),
-                    jsonld=(Markup(_jsonld(schema, base)) if is_first else None)).encode()
+                    jsonld=(Markup(_jsonld(schema, base)) if is_first else None))).encode()
         else:
-            files[base.lstrip("/") + "index.html"] = tmpl.render(
+            files[base.lstrip("/") + "index.html"] = finish(tmpl.render(
                 **web_ctx, mode="full", nav=None, current=None, sec_href=None, start_href=None,
                 prev=None, next=None, page_title=title, canonical_path=base, description=desc,
-                jsonld=Markup(_jsonld(schema, base))).encode()
+                jsonld=Markup(_jsonld(schema, base)))).encode()
+        finish.close()
+        # what the last check found and repaired, page by page, where the page map says where each page went
+        if page_map_sink is not None:
+            for entry in page_map_sink:
+                if checked.get(entry.get("page")):
+                    entry["faithful"] = checked[entry["page"]]
     else:
         qparts = {s["id"]: story.question_parts(schema, s) for s in sections}
         page_count = (m.get("source_pdf") or {}).get("page_count")
