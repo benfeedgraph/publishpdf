@@ -288,6 +288,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             titles[k - 1].id = f"p{k}t"
         out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]), meta=meta))
     _mark_tiles(out, fills)
+    _mark_bands(out, fills, W, H)
     # a coloured card/section behind a group of text: tag its text so the web page paints it
     panels = _panels(fills, text_blocks, W, H)
     if panels:
@@ -805,6 +806,42 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tu
             if changed:
                 break
     return [tuple(b) for b in rows]
+
+
+BAND_MIN_WIDTH = 0.9          # a band runs (nearly) the page's full width
+BAND_HEIGHT = (0.1, 0.5)      # and is a strip: between a tenth and half of the page high
+
+
+def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> None:
+    """Full-width strips stacked one under another, each holding its own row of pictures and
+    words ("Fortifying the Core" with its four launches, then "Addressing Adjacencies" with its
+    four, …): each element is tagged meta["band"] = (band number, from the top), so the web page
+    keeps every band's items together, band after band (web_layout.band_groups). Two strips or
+    more, each holding a picture; strips that overlap are one."""
+    cand = sorted((f for f, _c in fills if (f[2] - f[0]) >= BAND_MIN_WIDTH * W
+                   and BAND_HEIGHT[0] * H <= (f[3] - f[1]) <= BAND_HEIGHT[1] * H), key=lambda f: f[1])
+    bands: list[tuple] = []
+    for f in cand:
+        if bands and min(bands[-1][3], f[3]) - max(bands[-1][1], f[1]) > 0.5 * min(bands[-1][3] - bands[-1][1], f[3] - f[1]):
+            continue                                   # the same strip drawn twice
+        bands.append(f)
+
+    def band_of(e: Element) -> int | None:
+        cy = (e.bbox[1] + e.bbox[3]) / 2
+        return next((k for k, b in enumerate(bands) if b[1] - 1 <= cy <= b[3] + 1), None)
+    members: dict[int, list[Element]] = {}
+    for e in els:
+        k = band_of(e)
+        # (a page number or stray mark on the strip, or text on a bar of its own — the footer's —
+        # is no item of it)
+        if k is not None and (e.kind == "picture" or (len(e.text.strip()) > 3 and not e.meta.get("bg"))):
+            members.setdefault(k, []).append(e)
+    good = [k for k, ms in members.items() if any(m.kind == "picture" for m in ms)]
+    if len(good) < 2:
+        return
+    for k in good:
+        for e in members[k]:
+            e.meta["band"] = k
 
 
 TILE_MIN_DARK = 0.85     # a tile's fill is a colour (luminance under this), not a white or a pale tint

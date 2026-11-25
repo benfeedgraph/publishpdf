@@ -580,7 +580,7 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     the first box stood. Nothing is dropped."""
     by_box: dict[tuple, list[Element]] = {}
     for e in els:
-        if e.kind == "text" and e.meta.get("panel_box") and not e.meta.get("tile"):
+        if e.kind == "text" and e.meta.get("panel_box") and not e.meta.get("tile") and e.meta.get("band") is None:
             by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
     boxes = [b for b, ms in by_box.items() if len(ms) >= 2]
     done: set[tuple] = set()
@@ -658,10 +658,58 @@ def join_lists(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
+def band_groups(secs: list[dict], els: list[Element]) -> list[dict]:
+    """Full-width strips stacked down the page (elements._mark_bands) kept whole, in the PDF's
+    order: each strip one group — its pictures left to right, each with the words set right under
+    it as its caption (a strip of one picture: that picture), its other words after them. They
+    take the place where the first strip's content stood; whatever the layout made of them (a
+    product of one strip carried into the next strip's cards) gives way. Nothing is dropped."""
+    by_band: dict[int, list[Element]] = {}
+    for e in els:
+        if e.meta.get("band") is not None:
+            by_band.setdefault(e.meta["band"], []).append(e)
+    if len(by_band) < 2:
+        return secs
+    groups: list[dict] = []
+    for k in sorted(by_band):
+        ms = by_band[k]
+        pics = sorted((e for e in ms if e.kind == "picture"), key=lambda e: e.bbox[0])
+        texts = [e for e in ms if e.kind == "text"]
+        caps: dict[str, list[str]] = {p.id: [] for p in pics}
+        rest = []
+        for t in sorted(texts, key=lambda e: (e.bbox[1], e.bbox[0])):
+            cx = (t.bbox[0] + t.bbox[2]) / 2
+            th = t.bbox[3] - t.bbox[1]
+            under = [p for p in pics if p.bbox[0] - 2 <= cx <= p.bbox[2] + 2 and p.bbox[3] - th <= t.bbox[1] <= p.bbox[3] + 2.5 * max(th, t.size)]
+            if under:
+                caps[min(under, key=lambda p: t.bbox[1] - p.bbox[3]).id].append(t.id)
+            else:
+                rest.append(t.id)
+        if len(pics) == 1:
+            groups.append({"type": "picture", "picture": pics[0].id, "caption": caps[pics[0].id]})
+        else:
+            groups.append({"type": "gallery", "items": [{"picture": p.id, "caption": caps[p.id]} for p in pics]})
+        groups.extend({"type": "paragraph", "ids": [i]} for i in rest)
+    ids = {e.id for ms in by_band.values() for e in ms}
+    out: list[dict] = []
+    placed = False
+    for sec in secs:
+        hit = bool(ids & set(_section_ids(sec)))
+        rest_sec = _without(sec, ids) if hit else sec
+        if hit and not placed:
+            out.extend(groups)
+            placed = True
+        if rest_sec:
+            out.append(rest_sec)
+    if not placed:
+        out.extend(groups)
+    return out
+
+
 def structure(secs: list[dict], els: list[Element]) -> list[dict]:
-    """The page's own groups, whichever layout arranged it: tiles and side-by-side boxes as
-    cards, and a list cut into pieces joined again."""
-    return join_lists(panel_cards(tile_cards(secs, els), els), els)
+    """The page's own groups, whichever layout arranged it: tiles, stacked strips and
+    side-by-side boxes as groups, and a list cut into pieces joined again."""
+    return join_lists(panel_cards(band_groups(tile_cards(secs, els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
