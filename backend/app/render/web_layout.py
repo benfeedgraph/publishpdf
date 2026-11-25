@@ -409,6 +409,11 @@ class _Builder:
             if any(only_pic):
                 k = only_pic.index(True)
                 other = nodes[1 - k]
+                if sum(1 for p in pics[k] if _charted(p)) >= 2:
+                    # a column of charts beside the text: each chart its own figure, then the text
+                    side = [{"type": "picture", "picture": p.id, "caption": []}
+                            for p in sorted(pics[k], key=lambda p: (p.bbox[1], p.bbox[0]))]
+                    return side + self.node(other) if k == 0 else self.node(other) + side
                 return [{"type": "media", "picture": self.group(pics[k]), "side": "left" if k == 0 else "right",
                          "body": self.node(other)}]
         # text set in columns with no titles: one text, column after column
