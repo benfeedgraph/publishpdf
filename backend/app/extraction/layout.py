@@ -528,8 +528,12 @@ def _mark_lists(blocks: list[TextEl]) -> None:
             gap = nb.bbox[1] - prev.bbox[3]
             lh = max(prev.size, nb.size, 1.0)
             bullet = bool(_BULLET.match(_text(nb)))
+            # an item starts at most one indent step right of the deepest item so far: a line set
+            # far further right (a centred heading under the list) is not one of its points
+            deepest = max(_text_x(b.lines[0]) for b in run)
             if gap > 2.5 * lh or gap < -0.3 * lh or nb.bbox[0] < left - 3 \
-                    or (not bullet and _text_x(nb.lines[0]) <= indent + 0.3 * lh):
+                    or (not bullet and _text_x(nb.lines[0]) <= indent + 0.3 * lh) \
+                    or nb.bbox[0] > deepest + 3 * lh:
                 break
             # a bold line indented under the list's first item, set no larger than it, is one of
             # its points, not a heading ("Consolidated Revenue up 19% YoY" under "▪ FMCG Others")

@@ -230,9 +230,12 @@ def test_text_page_runs_keep_emphasis_and_the_same_text():
     assert shown == "".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in plain_runs)
     assert [(("f" in r), r.get("em"), r.get("b")) for r in runs] == [
         (False, None, None), (True, True, None), (False, None, None), (False, None, True)]
-    # a passage set all in bold carries no marks
+    # a passage set all in bold is bold on a plain page, and carries no marks where all text is bold
     allbold = _styled("All of this is bold", 65, 200, bold)
-    assert all(set(r) <= {"t", "f"} for r in b.emphasised_runs(allbold, 1, section_id="s1"))
+    assert all(r.get("b") for r in b.emphasised_runs(allbold, 1, section_id="s1"))
+    boldpage = _styled("A page set all in bold type from top to bottom", 65, 300, bold)
+    b2 = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(allbold + boldpage)])
+    assert all(set(r) <= {"t", "f"} for r in b2.emphasised_runs(allbold, 1, section_id="s1"))
 
 
 def test_emphasis_flags_are_valid_schema_and_render_as_strong_and_em():

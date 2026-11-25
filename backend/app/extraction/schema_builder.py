@@ -50,6 +50,12 @@ class Builder:
         self.figures: dict[str, dict] = {}
         self._counter: dict[int, int] = {}
         self.section_units: list[str] = []
+        # how the document's running text is set (most of its letters): a passage set bold or italic
+        # against it is marked so, whole; None when there is no text layer to tell
+        styled = [w for p in pages if p.method == "text_layer" for w in p.words]
+        n = sum(len(w.text) for w in styled)
+        self.body_style = (2 * sum(len(w.text) for w in styled if w.style[0]) > n,
+                           2 * sum(len(w.text) for w in styled if w.style[1]) > n) if n else None
 
     # ------------------------------------------------------------------ figures
 
@@ -141,11 +147,11 @@ class Builder:
     # ------------------------------------------------------------------ blocks
 
     def emphasised_runs(self, words: list[Word], page: int, **kw) -> list[dict]:
-        """Runs of a passage, each word group set apart from the passage's own type marked as the
-        PDF sets it: "b" for bold in plain text, "i" for italic in upright, "em" for a colour of
-        its own ("up 19%" in blue in black text). The passage's own type (most of its letters) is
-        never marked, so an all-bold passage carries no marks. The text is the same as unmarked
-        runs give: only cut where the type changes."""
+        """Runs of a passage, each word group set apart as the PDF sets it: "b" for bold and "i"
+        for italic against the passage or the document's running text (a bold phrase in a plain
+        sentence; a bold point on a page of plain points), "em" for a colour of its own against the
+        passage ("up 19%" in blue in black text). The text is the same as unmarked runs give: only
+        cut where the type changes."""
         def weight(attr) -> dict:
             out: dict = {}
             for w in words:
@@ -153,8 +159,11 @@ class Builder:
             return out
         if not words:
             return []
-        own_bold = max(weight(lambda w: w.style[0]).items(), key=lambda kv: kv[1])[0]
-        own_italic = max(weight(lambda w: w.style[1]).items(), key=lambda kv: kv[1])[0]
+        # set apart from the passage or from the document's running text, either way: a bold phrase
+        # in a plain sentence, and a bold point on a page of plain points
+        doc_bold, doc_italic = self.body_style or (True, True)
+        own_bold = doc_bold and max(weight(lambda w: w.style[0]).items(), key=lambda kv: kv[1])[0]
+        own_italic = doc_italic and max(weight(lambda w: w.style[1]).items(), key=lambda kv: kv[1])[0]
         own_color = max(weight(lambda w: w.style[2]).items(), key=lambda kv: kv[1])[0]
 
         def marks(w: Word) -> dict:
