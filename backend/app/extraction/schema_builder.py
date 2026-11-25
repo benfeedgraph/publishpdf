@@ -487,7 +487,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     ocr_heights = [w.h for p in pages if p.method == "ocr" for w in p.words]
     title_body = {p.number: body_size if (p.method == "text_layer" or not ocr_heights) and body_size
                   else body_size or statistics.median(ocr_heights) for p, _b, _e in page_els}
-    per_page = {p.number: (els, title_body[p.number], p.height) for p, _b, els in page_els}
+    per_page = {p.number: (_legible(p, els), title_body[p.number], p.height) for p, _b, els in page_els}
     titles = page_titles.page_titles(per_page)
     on_pictures = page_titles.picture_titles(per_page, titles)
 
@@ -549,9 +549,14 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 if src is titles.get(p.number):
                     page_info[-1]["title"] = current["heading_text"]
                 if src is bar and tags:
-                    tag_words = [w for t in tags for w in t.words]
-                    current["subheading"] = b.runs(tokenize(tag_words), p.number, section_id=sid, role="heading")
-                    current["subheading_text"] = " ".join(w.text for w in tag_words)
+                    # each phrase of the title bar on its own line, as the PDF sets them ("Cigarettes:
+                    # Navigating Tax Increase" over "Agri: Robust growth"): never run together
+                    sub: list[dict] = []
+                    for k, t in enumerate(tags):
+                        sub += ([{"t": "\n"}] if k else []) + b.runs(tokenize(t.words), p.number, section_id=sid,
+                                                                    role="heading")
+                    current["subheading"] = sub
+                    current["subheading_text"] = "\n".join(" ".join(w.text for w in t.words) for t in tags)
                 continue
             if _decoration(el):
                 # only separators or ornaments ("| |" round a slide's page number): no words, no
@@ -711,6 +716,13 @@ def _excluded(w: Word, reason: str | None) -> dict:
     if reason:
         e["reason"] = reason
     return e
+
+
+def _legible(p: PageData, els: list) -> list:
+    """The page's elements that can be its title: OCR read off a logo or a texture ("imX") is
+    never one (it is dropped as the page is read), so a scanned page is titled by its largest
+    legible line instead."""
+    return [e for e in els if not (p.method == "ocr" and isinstance(e, layout.TextEl) and _ocr_garbage_text(e))]
 
 
 def _ocr_garbage_text(el: layout.TextEl) -> bool:
