@@ -270,6 +270,12 @@ def _flat(node: dict) -> list[Element]:
 # ------------------------------------------------------------------ sections
 
 
+def _reading(p: Element) -> tuple:
+    """Where a picture reads on the page: from its own title when it has one, in rows."""
+    top = p.meta["title"].bbox[1] if p.meta.get("title") is not None else p.bbox[1]
+    return (round(top / 6), p.bbox[0])
+
+
 def _charted(p: Element) -> bool:
     """A chart, map or figure with its own title: never merged with other pictures."""
     return p.meta.get("title") is not None or bool(p.meta.get("labels"))
@@ -377,7 +383,7 @@ class _Builder:
         # pictures only, side by side: one picture (they were designed as a set) — unless two or
         # more are charts or titled figures, each its own (elements._titles_over)
         if not any(texts):
-            allp = sorted((p for ps in pics for p in ps), key=lambda p: (p.bbox[1], p.bbox[0]))
+            allp = sorted((p for ps in pics for p in ps), key=_reading)
             if sum(1 for p in allp if _charted(p)) >= 2:
                 return [{"type": "gallery", "items": [{"picture": p.id, "caption": []} for p in allp]}]
             return [{"type": "picture", "picture": self.group(allp), "caption": []}]
@@ -412,7 +418,7 @@ class _Builder:
                 if sum(1 for p in pics[k] if _charted(p)) >= 2:
                     # a column of charts beside the text: each chart its own figure, then the text
                     side = [{"type": "picture", "picture": p.id, "caption": []}
-                            for p in sorted(pics[k], key=lambda p: (p.bbox[1], p.bbox[0]))]
+                            for p in sorted(pics[k], key=_reading)]
                     return side + self.node(other) if k == 0 else self.node(other) + side
                 return [{"type": "media", "picture": self.group(pics[k]), "side": "left" if k == 0 else "right",
                          "body": self.node(other)}]
