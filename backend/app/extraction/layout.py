@@ -438,11 +438,12 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             size = statistics.median(w.size or w.h for w in seg.words)
             # a line that starts in lower case carries on the text above it: never a heading
             is_heading = _is_heading(seg, size, body_size, med_h) and not _starts_lower(seg.text)
-            # nor does a line that wraps on from an unfinished line of a paragraph right above it,
-            # set the same size at the same left edge ("… Notebooks (20%+ growth) | Dairy &
-            # Personal Wash" / "(high-teens growth)"): it is that paragraph's next line
+            # nor does a line that wraps on from an unfinished line of words right above it, wider
+            # than it, set the same size at the same left edge ("… Notebooks (20%+ growth) | Dairy
+            # & Personal Wash" / "(high-teens growth)"): it is that paragraph's next line
             if is_heading and leading is not None and any(
                     b.kind == "paragraph" and abs(size - b.size) <= 0.5 and abs(_text_x(b.lines[-1]) - seg.x0) < 3
+                    and _letters(" ".join(w.text for w in b.lines[-1])) and b.lines[-1][-1].bbox[2] > seg.x1
                     and not " ".join(w.text for w in b.lines[-1]).rstrip().endswith((".", "!", "?", ":", ";"))
                     and wraps_on(b, seg, size) for b in open_blocks):
                 is_heading = False
@@ -510,10 +511,10 @@ def _mark_lists(blocks: list[TextEl]) -> None:
     under it: more bullets at or right of its first mark, and lines indented under its first
     item's text (sub-points whose mark the PDF draws as a shape or a dash it doesn't give as
     text). Each item's level is the rank of where its text starts among the list's indents."""
-    paras = sorted((b for b in blocks if b.kind == "paragraph"), key=lambda b: (b.bbox[1], b.bbox[0]))
+    paras = sorted((b for b in blocks if b.kind == "paragraph" or not _QMARK.match(_text(b))), key=lambda b: (b.bbox[1], b.bbox[0]))
     done: set[int] = set()
     for k, first in enumerate(paras):
-        if id(first) in done or not _BULLET.match(_text(first)):
+        if id(first) in done or first.kind != "paragraph" or not _BULLET.match(_text(first)):
             continue
         run = [first]
         left, right = first.bbox[0], first.bbox[2]
@@ -530,6 +531,11 @@ def _mark_lists(blocks: list[TextEl]) -> None:
             if gap > 2.5 * lh or gap < -0.3 * lh or nb.bbox[0] < left - 3 \
                     or (not bullet and _text_x(nb.lines[0]) <= indent + 0.3 * lh):
                 break
+            # a bold line indented under the list's first item, set no larger than it, is one of
+            # its points, not a heading ("Consolidated Revenue up 19% YoY" under "▪ FMCG Others")
+            if nb.kind == "heading" and nb.size > first.size + 0.5:
+                break
+            nb.kind = "paragraph"
             run.append(nb)
             right = max(right, nb.bbox[2])
         xs: list[float] = []
