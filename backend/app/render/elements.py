@@ -284,7 +284,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 if pc:
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
-    out.sort(key=lambda e: (round(e.bbox[1] / 6), e.bbox[0]))
+    # (a picture with its own title reads from where its title starts)
+    out.sort(key=lambda e: (round((e.meta["title"].bbox[1] if e.meta.get("title") is not None else e.bbox[1]) / 6), e.bbox[0]))
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
 
