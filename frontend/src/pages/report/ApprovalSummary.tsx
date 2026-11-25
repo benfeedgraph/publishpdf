@@ -34,7 +34,9 @@ export default function ApprovalSummary({ tenantId, report, version, onGo, previ
     .filter((x): x is { g: typeof x.g; r: { read: string; other: string } } => !!x.r);
 
   const total = h?.figures ?? s?.figures_checked ?? null;
-  const verified = h ? h.figures - (h.not_confirmed ?? h.need_attention) : s?.passed ?? null;
+  // the same numbers Step 1's headline shows: passed every check, and still to decide
+  const verified = h ? h.passed : s?.passed ?? null;
+  const toDecide = h ? (h.to_decide ?? h.need_attention) : 0;
   const openWarnings = h ? h.notes + h.other_notes : warnings.data ? groupByFigure(warnings.data.issues).length : s?.warnings ?? 0;
   const seeIssues = onGo && <button type="button" className="link" onClick={() => onGo("review", "issues")}>See them</button>;
   const said = (x: string) => (x.startsWith("(") && x.endsWith(")") ? `: ${x.slice(1, -1)}` : ` “${x}”`);
@@ -56,7 +58,7 @@ export default function ApprovalSummary({ tenantId, report, version, onGo, previ
       )}
       <dl className="approve-facts">
         <dt>Version</dt><dd>Version {version.version_no}</dd>
-        {total !== null && verified !== null && <><dt>Figures</dt><dd>{verified.toLocaleString()} of {total.toLocaleString()} figures verified</dd></>}
+        {total !== null && verified !== null && <><dt>Figures</dt><dd>{verified.toLocaleString()} of {total.toLocaleString()} figures passed every check{toDecide ? ` · ${toDecide.toLocaleString()} still need your decision` : ""}</dd></>}
         <dt>Warnings</dt>
         <dd>{openWarnings ? <>{openWarnings} open warning{openWarnings === 1 ? "" : "s"}{seeIssues && <> · {seeIssues}</>}</> : "No open warnings"}</dd>
         <dt>Design</dt><dd>{DESIGN_SOURCE_LABEL[designSourceOf(version, report)]}</dd>
