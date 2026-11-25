@@ -413,6 +413,16 @@ def _legal_candidates(c: _Corpus, pages: list[str], page_lines: list[list[Line]]
             found[to] += found.pop(n)
             ident[to] += ident.pop(n, 0)
             first[to] = min(first[to], first.pop(n))
+    # "Company Information ITC Limited CIN ...": a heading read into the name on the next line.
+    # A legal name that ends with another the report writes more often is that one with words
+    # in front of it (what it says about itself counts for that one).
+    for n in sorted(found, key=len, reverse=True):
+        shorter = [m for m in found if m != n and n.endswith(" " + m) and found[m] > found[n]]
+        if shorter:
+            to = max(shorter, key=lambda m: found[m])
+            found[to] += found.pop(n)
+            ident[to] += ident.pop(n, 0)
+            first[to] = min(first[to], first.pop(n))
     by_head: dict[str, Counter[str]] = {}
     for n, k in found.items():                                        # "… Ltd" and "… Limited": one company
         head = re.sub(r"株式会社", "", n) if "株式会社" in n else _LEGAL_SUFFIX.sub("", n)

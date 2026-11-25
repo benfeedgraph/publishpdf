@@ -484,3 +484,11 @@ def test_a_web_address_in_lower_case_does_not_make_a_name_an_ordinary_word():
     assert c.proper("Acme")
     assert not _Corpus(["Acme's vision", "an acme of quality", "acme again"], []).proper("Acme")
 
+
+def test_a_heading_read_into_the_legal_name_on_the_next_line():
+    """'Company Information' heads the page; the next line is 'Acme Limited' with its registration
+    number. The report writes 'Acme Limited' on every page: that is the name it states."""
+    pages = [_body("Acme Limited", "Notes to the standalone financial statements") for _ in range(6)]
+    pages[3] = _body("Company Information", "Acme Limited", "CIN : L16005WB1910PLC001985")
+    meta = detect_metadata(_deck(*pages, landscape=False))
+    assert (meta["company_name"], meta["confidence"]["company_name"]) == ("Acme Limited", "high")
