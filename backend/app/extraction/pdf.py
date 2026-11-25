@@ -278,7 +278,7 @@ def upright(page: pymupdf.Page) -> pymupdf.Matrix | None:
     the page as it is shown, which is where page.rect and every rendering of the page are. None
     for a page shown as it is set. Everything read off a page goes through it, so a turned page
     reads like any other (its lines left to right) and its boxes match its pictures."""
-    return page.rotation_matrix if page.rotation % 360 else None
+    return page.rotation_matrix if getattr(page, "rotation", 0) % 360 else None
 
 
 def _shown(page: pymupdf.Page, r) -> pymupdf.Rect:

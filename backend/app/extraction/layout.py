@@ -217,6 +217,7 @@ class TableEl:
     unplaced: int = 0                        # numbers in the value columns that found no free cell
     stray_rows: list[int] = field(default_factory=list)   # rows whose name took a value (see _build_table)
     side_rows: list = field(default_factory=list)          # notes set beside the table (see _find_tables): text
+    group_starts: list[int] = field(default_factory=list)  # rows set apart from the row above: a new group (_group_starts)
 
 
 @dataclass
@@ -932,7 +933,10 @@ def table_problems(t: TableEl) -> list[str]:
     # halves' values overlap across the page.)
     span = [(min((w.bbox[0] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0),
              max((w.bbox[2] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0)) for k in range(ncols)]
-    if any(a and b and not a & b and (not statement or _overlap(span[k], span[k + 1]) > 0)
+    # (Each of a statement's columns still shares rows with a neighbour, the other columns of its
+    # year: values that alternate between every pair of columns are offset rows all the same.)
+    linked = all(any(holds[k] & holds[o] for o in (k - 1, k + 1) if 0 <= o < ncols) for k in range(ncols) if holds[k])
+    if any(a and b and not a & b and (not (statement and linked) or _overlap(span[k], span[k + 1]) > 0)
            for k, (a, b) in enumerate(zip(holds, holds[1:]))):
         out.append("values in offset rows")
     # A chart's or a donut's leftover numbers: most rows that hold values hold a single one and
@@ -1199,13 +1203,13 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         if stray:
             stray_rows.append(len(body))
         body.append((label, cells))
-    body, stray_rows = _join_wrapped_names(body, stray_rows)
+    body, stray_rows = _join_wrapped_names(body, stray_rows, med_h)
 
     # where each value column's values start (its left edge), for the column names over them
     col_left = [min((w.bbox[0] for _, cells in body if cells[c] for w in cells[c]), default=anchors[c] - colw)
                 for c in range(len(anchors))]
-    # Header rows: up to 5 lines directly above whose segments sit over the numeric columns
-    # (a results statement names a column over five: "Preceding" / "3 Months" / "ended" /
+    # Header rows: the lines directly above whose segments sit over the numeric columns (a
+    # results statement names a column over five: "Preceding" / "3 Months" / "ended" /
     # "31.03.2026" / "(Audited)").
     extra: list[int] = []
     header_rows: list[list[TableCell]] = []
@@ -1215,9 +1219,14 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     top = members[0]
     k = top - 1
     left_edge = anchors[0] - colw
-    while k >= 0 and len(header_rows) < 5:
+    # Header lines are found by their spacing, not counted: the column names' lines are set as
+    # close together as the lines of one block; a wider gap above a line than the header's own
+    # line gap so far (by half a line) ends the header (a title or a note set above it).
+    head_gap = None
+    while k >= 0:
         row = rows[k]
-        if rows[k + 1].y0 - row.y1 > 2.2 * med_h:
+        gap = rows[k + 1].y0 - row.y1
+        if gap > 2.2 * med_h or (head_gap is not None and gap > head_gap + 0.5 * med_h):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
         # label column's left edge is not a header.
@@ -1244,6 +1253,8 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         header_rows.insert(0, hr)
         header_spans.insert(0, spans)
         extra.append(k)
+        if k + 1 != top:                      # (the gap over the first values is the header band's, not a line gap)
+            head_gap = gap if head_gap is None else max(head_gap, gap)
         k -= 1
     header_rows = _place_header_cells(header_rows, header_spans, col_words, len(anchors))
     # Caption (unit line) just above the header, left-aligned.
@@ -1259,7 +1270,22 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     bbox = (min(r.segments[0].x0 for r in all_rows), min(r.y0 for r in all_rows),
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
-                   stray_rows=stray_rows), extra
+                   stray_rows=stray_rows, group_starts=_group_starts(body, med_h)), extra
+
+
+def _group_starts(body: list, med_h: float) -> list[int]:
+    """Rows the PDF sets apart from the row above (a double rule, an empty band between groups
+    of rows: "PAT (bei)" / "Exceptional Item" / "PBT"): the gap above them is wider than the
+    table's usual gap between rows by half a line or more."""
+    boxes = []
+    for lab, cells in body:
+        ws = list(lab) + [w for c in cells if c for w in c]
+        boxes.append((min(w.bbox[1] for w in ws), max(w.bbox[3] for w in ws)) if ws else None)
+    gaps = [(k, b[0] - a[1]) for k, (a, b) in enumerate(zip(boxes, boxes[1:]), start=1) if a and b]
+    if len(gaps) < 3:
+        return []
+    usual = statistics.median(g for _k, g in gaps)
+    return [k for k, g in gaps if g > usual + 0.5 * med_h]
 
 
 def _place_header_cells(header_rows: list[list[TableCell]], spans: list[list[list[int]]],
@@ -1330,25 +1356,41 @@ def _continues(text: str) -> bool:
     return bool(t) and unicodedata.category(t[0]) == "Ll"
 
 
-def _join_wrapped_names(body: list, stray_rows: list[int]) -> tuple[list, list[int]]:
+def _join_wrapped_names(body: list, stray_rows: list[int], med_h: float) -> tuple[list, list[int]]:
     """A row name wrapped over two or more lines is one row. A line with a name and no values is
-    the start of the next row's name when it is unfinished (ends on a comma, a connector, an open
-    bracket) or the next row's name carries on from it (starts in lower case) and is set at its
-    indent or deeper ("Changes in inventories of finished goods, Stock-in-Trade," / "work-in-progress
-    and intermediates  24  (2482.79)": values on the name's last line). Else it is the end of the
-    row above's name when it carries on from it, or the name above is unfinished, at that row's
-    indent or deeper (values on the name's first line). A name-only line that is neither is a
-    group's name ("Expenses") and stays a row of its own."""
+    the start of the next row's name when the next line carries on from it (starts in lower case)
+    or is set closer to it than the table's rows are to each other (a quarter of a line closer
+    than the usual gap between rows: the lines of one name), at its indent or deeper ("Changes in
+    inventories of finished goods, Stock-in-Trade," / "work-in-progress and intermediates  24
+    (2482.79)": values on the name's last line). Else it is the end of the row above's name, by
+    the same two tests (values on the name's first line). A name-only line that is neither — set
+    at the table's usual row gap and starting in capitals — is a group's name ("Expenses") and
+    stays a row of its own. Values with no name of their own take the name-only line right above
+    them (a name set round its values' line)."""
     def x0(lab: list[Word]) -> float:
         return lab[0].bbox[0]
 
     def txt(lab: list[Word]) -> str:
         return " ".join(w.text for w in lab)
 
-    rows = [(list(lab), cells, i in stray_rows) for i, (lab, cells) in enumerate(body)]
+    def box(lab, cells):
+        ws = list(lab) + [w for c in cells if c for w in c]
+        return (min(w.bbox[1] for w in ws), max(w.bbox[3] for w in ws)) if ws else None
+
+    rows = [(list(lab), cells, i in stray_rows, box(lab, cells)) for i, (lab, cells) in enumerate(body)]
+    gaps = [b[3][0] - a[3][1] for a, b in zip(rows, rows[1:]) if a[3] and b[3]]
+    close = (statistics.median(gaps) - 0.25 * med_h) if gaps else -1e9
+
+    def tight(a, b) -> bool:                  # `b` is set right under `a`, closer than rows are
+        return bool(a[3] and b[3]) and b[3][0] - a[3][1] < close
+
+    def joined(a, b, lab, cells, stray):
+        bx = [x for x in (a[3], b[3]) if x]
+        return (lab, cells, stray, (min(x[0] for x in bx), max(x[1] for x in bx)) if bx else None)
+
     k = 0
     while k < len(rows):
-        lab, cells, stray = rows[k]
+        lab, cells, stray, _bx = rows[k]
         if lab and not any(cells) and not stray and not any(ch.isalnum() for w in lab for ch in w.text) \
                 and len(rows) > 1:
             # a footnote mark set a little above or below the line it marks ("Gross Sales Value $"):
@@ -1359,27 +1401,26 @@ def _join_wrapped_names(body: list, stray_rows: list[int]) -> tuple[list, list[i
             near = [o for o in (k - 1, k + 1) if 0 <= o < len(rows)]
             o = min(near, key=lambda o: dist(rows[o]))
             if rows[o][0]:
-                rows[o] = (rows[o][0] + lab, rows[o][1], rows[o][2])
+                rows[o] = joined(rows[o], rows[k], rows[o][0] + lab, rows[o][1], rows[o][2])
                 del rows[k]
                 continue
         if lab and not any(cells) and not stray:
             nxt = rows[k + 1] if k + 1 < len(rows) else None
-            # (values with no name of their own, set on a name's middle line, take it too)
             if nxt and not nxt[0] and any(nxt[1]) and not nxt[2]:
-                rows[k + 1] = (lab, nxt[1], nxt[2])
+                rows[k + 1] = joined(rows[k], nxt, lab, nxt[1], nxt[2])
                 del rows[k]
                 continue
-            if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (unfinished(txt(lab)) or _continues(txt(nxt[0]))):
-                rows[k + 1] = (lab + nxt[0], nxt[1], nxt[2])
+            if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (_continues(txt(nxt[0])) or tight(rows[k], nxt)):
+                rows[k + 1] = joined(rows[k], nxt, lab + nxt[0], nxt[1], nxt[2])
                 del rows[k]
                 continue
             prev = rows[k - 1] if k else None
-            if prev and prev[0] and x0(lab) >= x0(prev[0]) - 2 and (_continues(txt(lab)) or unfinished(txt(prev[0]))):
-                rows[k - 1] = (prev[0] + lab, prev[1], prev[2])
+            if prev and prev[0] and x0(lab) >= x0(prev[0]) - 2 and (_continues(txt(lab)) or tight(prev, rows[k])):
+                rows[k - 1] = joined(prev, rows[k], prev[0] + lab, prev[1], prev[2])
                 del rows[k]
                 continue
         k += 1
-    return [(lab, cells) for lab, cells, _ in rows], [i for i, r in enumerate(rows) if r[2]]
+    return [(lab, cells) for lab, cells, _s, _b in rows], [i for i, r in enumerate(rows) if r[2]]
 
 
 def _split_at_columns(seg: Segment, anchors: list[float], col_left: list[float]) -> list[Segment]:

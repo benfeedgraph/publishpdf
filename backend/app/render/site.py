@@ -195,6 +195,9 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focu
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.94em}
 caption{text-align:left;padding:16px 18px;background:var(--c-surface);border-bottom:1px solid var(--c-border)}
 caption>span{display:block}.cap-title{font-weight:750;font-size:1.05em;font-family:var(--font-heading)}.cap-note,.cap-meta{color:var(--c-muted);font-size:.86em}
+caption.cap-sr{padding:0;border:0;height:0}
+th.corner{text-align:left;text-transform:none;letter-spacing:0}
+tr.grp th{font-weight:700;padding-top:.9em}tr.sep>*{border-top:2px solid var(--c-border)}
 th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-border);vertical-align:top}
 thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
 tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}

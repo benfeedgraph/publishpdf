@@ -151,6 +151,7 @@ def test_sparse_subtotal_columns_and_group_names_over_first_values():
             ("(i) Investments", "4", 0, "19409.05", "20692.67"),
             ("(ii) Loans", "5", 0, "3.69", "6.28"),
             ("(iii) Others", "6", 0, "324.21", "1575.07"),
+            ("(c) Other non-current assets", "7", 1, "1009.55", "912.12"),
             ("TOTAL ASSETS", None, 2, "88915.86", "84004.71")]
     y = 132
     for name, note, c, a, b in spec:
@@ -160,6 +161,8 @@ def test_sparse_subtotal_columns_and_group_names_over_first_values():
         ws += line(a, 0, y, right=cols26[c]) + line(b, 0, y, right=cols25[c])
         if name == "(iii) Others":
             ws += line("19736.95", 0, y, right=cols26[1]) + line("22274.02", 0, y, right=cols25[1])
+        if name == "(c) Other non-current assets":
+            ws += line("42772.47", 0, y, right=cols26[2]) + line("44246.59", 0, y, right=cols25[2])
         y += 10
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
     assert layout.table_problems(t) == []
@@ -186,7 +189,9 @@ def test_column_shading_is_not_a_chart():
 def test_turned_page_is_read_as_shown():
     doc = pymupdf.open()
     pg = doc.new_page(width=400, height=600)
-    pg.insert_text((50, 100), "Key Ratios 2021", fontsize=12)
+    # set on the sheet running up the page, as a landscape table on a portrait sheet is; the PDF
+    # tells viewers to turn the page a quarter turn, so it reads left to right as shown
+    pg.insert_text((100, 500), "Key Ratios 2021", fontsize=12, rotate=90)
     pg.set_rotation(90)
     words, total, _bad = text_layer_words(pg)
     assert [w.text for w in words] == ["Key", "Ratios", "2021"]
@@ -228,3 +233,17 @@ def test_column_read_as_two_is_one_column_and_nameless_values_take_the_name_abov
     cells = {" ".join(w.text for w in lab): [" ".join(w.text for w in c) if c else "" for c in cs] for lab, cs in t.rows}
     assert cells["TOTAL INCOME"] == ["30179.01", "23811.56"]
     assert cells["c) Changes in inventories of finished goods,"] == ["(957.34)", "97.99"]
+
+
+def test_rows_set_apart_start_a_group():
+    ws = line("Q2 FY27", 0, 100, right=420) + line("Q2 FY26", 0, 100, right=520)
+    y = 112
+    for name, a, b, extra in (("Gross Revenue", "30431", "21047", 0), ("Net revenue", "20454", "19455", 0),
+                              ("EBITDA", "5645", "6695", 0), ("PAT (bei)", "4249", "5121", 0),
+                              ("Exceptional Item", "-26", "88", 8), ("PBT", "5695", "6979", 8), ("PAT", "4229", "5187", 0)):
+        y += extra
+        ws += row(y, name, None, a, b)
+        y += 11
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    names = [" ".join(w.text for w in lab) for lab, _ in t.rows]
+    assert [names[k] for k in t.group_starts] == ["Exceptional Item", "PBT"]

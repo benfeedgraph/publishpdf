@@ -29,25 +29,29 @@
 {%- set long = b.rows|length > 12 %}
 {%- if long %}<input type="checkbox" class="rows-toggle" id="{{ b.id }}-all"><label class="rows-toggle-label" for="{{ b.id }}-all"><span class="show">Show all rows</span><span class="hide">Show fewer rows</span></label>{% endif %}
 <div class="table-wrap{% if long %} is-long{% endif %}" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
-<table id="{{ b.id }}">
-<caption id="{{ b.id }}-cap">
+{#- The table's unit, currency and periods are machine-readable (data attributes here, and the
+    schema / figures JSON), never a line of text the PDF doesn't print: the PDF's own unit text
+    ("Rs. Cr.", "(₹ in Crores)") stays where the PDF sets it. "Periods" names the columns only
+    when they are periods (FY2026, Q2, 2025); "Snacks, Spices" are not. -#}
+{%- set cols = b.columns or [] %}
+{%- set periods_ok = cols and (cols|selectattr('period')|list) and not (cols|rejectattr('period')|rejectattr('change')|list) %}
+<table id="{{ b.id }}" data-unit="{{ unit_label(b.unit) }}"{% if b.currency %} data-currency="{{ b.currency }}"{% endif %}{% if periods_ok %} data-periods="{% for c in cols %}{{ c.label }}{% if not loop.last %}|{% endif %}{% endfor %}"{% endif %}>
+<caption id="{{ b.id }}-cap"{% if not b.caption and section.heading %} class="cap-sr"{% endif %}>
   <span class="cap-title{% if section.heading %} sr-only{% endif %}">{{ runs(section.heading, figures) or section_type_label(section.type) }}</span>
   {%- if b.caption %}<span class="cap-note">{{ runs(b.caption, figures) }}</span>{% endif %}
-  {#- "Periods:" names the columns only when they are periods (FY2026, Q2, 2025); "Snacks,
-      Spices" are not, and nothing is said about them here. -#}
-  {%- set cols = b.columns or [] %}
-  {%- set periods_ok = cols and (cols|selectattr('period')|list) and not (cols|rejectattr('period')|rejectattr('change')|list) %}
-  <span class="cap-meta">Unit: {{ unit_label(b.unit) }}{% if b.currency %} · Currency: {{ b.currency }}{% endif %}{% if b.header_rows and periods_ok %} · Periods: {% for row in b.header_rows[-1:] %}{% for c in row %}{{ runs(c.runs, figures) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endfor %}{% endif %}</span>
 </caption>
 <thead>
 {%- for row in b.header_rows %}
-<tr>{% if loop.first %}<th scope="col" rowspan="{{ b.header_rows|length }}">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% endif %}{% for c in row %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
+<tr>{% if loop.first %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% endif %}{% for c in row %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
 {%- endfor %}
-{%- if not b.header_rows %}<tr><th scope="col">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% for col in b.columns %}<th scope="col"></th>{% endfor %}</tr>{% endif %}
+{%- if not b.header_rows %}<tr><th scope="col" class="corner">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% for col in b.columns %}<th scope="col"></th>{% endfor %}</tr>{% endif %}
 </thead>
 <tbody>
 {%- for row in b.rows %}
-<tr{% if loop.index > 10 and long %} class="extra"{% endif %}{% if row.label_text and ('total' in row.label_text|lower or 'profit' in row.label_text|lower) %} data-emph{% endif %}><th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
+{#- a row with a name and no values is a group's name ("Expenses"); a row set apart from the one
+    above it (a wider gap, a rule) starts a new group of rows -#}
+{%- set cls = (["extra"] if loop.index > 10 and long else []) + (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
+<tr{% if cls %} class="{{ cls|join(' ') }}"{% endif %}{% if row.label_text and ('total' in row.label_text|lower or 'profit' in row.label_text|lower) %} data-emph{% endif %}><th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>

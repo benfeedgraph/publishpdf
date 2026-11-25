@@ -256,7 +256,7 @@ class Builder:
         corner = self.runs(tokenize(el.corner_words, header=True), page, section_id=section_id, table_id=bid,
                            role="header") if el.corner_words else []
         rows = []
-        for label_words, cells in el.rows:
+        for i, (label_words, cells) in enumerate(el.rows):
             label_text = " ".join(w.text for w in label_words)
             row_unit, row_cur = _row_unit(label_text, unit, currency)
             label_runs = self.runs(tokenize(label_words), page, section_id=section_id, table_id=bid,
@@ -276,7 +276,8 @@ class Builder:
                     if "f" in r and change:
                         self.figures[r["f"]]["change"] = change
                 out_cells.append({"runs": runs})
-            rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells})
+            rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells,
+                         **({"group_start": True} if i in el.group_starts else {})})
         # With no unit line of its own, a table takes the report's unit and currency only when it
         # holds money amounts. Its values all percentages, basis points or multiples ("▲ 16%"):
         # its unit is theirs, and no currency.
