@@ -916,15 +916,37 @@ def check_completeness(schema: dict, doc: pymupdf.Document, artifact: dict,
                                 f"Page {n}: {gap} of {total} numbers in the PDF text weren't captured.",
                                 None, n, None, None, expected=str(total), actual=str(covered[n])))
         del in_images
+    # One warning per picture (each points at its own picture on the page). When a page has
+    # several, each says which one it is — its number in reading order and where it sits — so
+    # the rows aren't identical.
+    missing: dict[int, list[tuple[dict, str]]] = {}
     for sec in schema["sections"]:
         for blk in sec["blocks"]:
             # the web edition shows pictures as crops of the printed page: nothing is lost
             if blk["type"] == "chart" and not blk.get("extracted") and blk["source"]["page"] not in with_art:
-                issues.append(Issue("completeness", "warning",
-                                    "An image on this page (a chart, photo or logo) isn't reproduced on the web page; if it "
-                                    "contains figures, they aren't included. The page links to the PDF for it.", None, blk["source"]["page"], sec["id"],
-                                    blk["source"]["bbox"]))
+                missing.setdefault(blk["source"]["page"], []).append((blk, sec["id"]))
+    sizes = {p.get("page"): (p.get("width"), p.get("height")) for p in schema.get("pages", [])}
+    for n, found in missing.items():
+        found.sort(key=lambda bs: (round((bs[0]["source"]["bbox"] or [0, 0])[1]), (bs[0]["source"]["bbox"] or [0])[0]))
+        for k, (blk, sec_id) in enumerate(found, 1):
+            which = "An image on this page (a chart, photo or logo)"
+            if len(found) > 1:
+                where = _where_on_page(blk["source"]["bbox"], *sizes.get(n, (None, None)))
+                which = f"Image {k} of {len(found)} on this page{f' ({where})' if where else ''}, a chart, photo or logo,"
+            issues.append(Issue("completeness", "warning",
+                                f"{which} isn't reproduced on the web page; if it contains figures, they aren't "
+                                "included. The page links to the PDF for it.", None, n, sec_id, blk["source"]["bbox"]))
     return issues
+
+
+def _where_on_page(bbox, width, height) -> str | None:
+    """Where a box sits on its page, in words ("top left", "middle", "bottom right")."""
+    if not bbox or not width or not height:
+        return None
+    cx, cy = (bbox[0] + bbox[2]) / 2 / width, (bbox[1] + bbox[3]) / 2 / height
+    v = "top" if cy < 1 / 3 else "bottom" if cy > 2 / 3 else "middle"
+    h = "left" if cx < 1 / 3 else "right" if cx > 2 / 3 else ""
+    return f"{v} {h}".strip() if h or v != "middle" else "middle"
 
 
 # ------------------------------------------------------------------ 7. low confidence

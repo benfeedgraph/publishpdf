@@ -112,3 +112,19 @@ def test_a_workspace_with_its_own_design_keeps_it_for_new_reports(admin_client):
     drain()
     rep = client.get(f"/api/tenants/{t.id}/reports/{up['report_id']}").json()
     assert rep["theme_override"] is None and rep["design_source"] == "workspace"
+
+
+def test_several_pictures_on_one_page_each_say_which_one_they_are():
+    from app import validation
+
+    def chart(i, bbox):
+        return {"id": f"c{i}", "type": "chart", "extracted": False, "source": {"page": 3, "bbox": bbox}}
+    schema = {"figures": {}, "pages": [{"page": 3, "width": 600, "height": 800}, {"page": 4, "width": 600, "height": 800}],
+              "sections": [{"id": "s1", "blocks": [chart(1, [400, 600, 580, 780]), chart(2, [20, 20, 180, 180]),
+                                                     {"id": "c3", "type": "chart", "extracted": False,
+                                                      "source": {"page": 4, "bbox": [10, 10, 50, 50]}}]}]}
+    found = [i for i in validation.check_completeness(schema, pymupdf.open(), {"pages": []}) if i.page in (3, 4)]
+    on3 = [i.message for i in found if i.page == 3]
+    assert len(on3) == 2 and len(set(on3)) == 2
+    assert on3[0].startswith("Image 1 of 2 on this page (top left)") and on3[1].startswith("Image 2 of 2 on this page (bottom right)")
+    assert [i.message for i in found if i.page == 4][0].startswith("An image on this page (a chart, photo or logo) isn't")
