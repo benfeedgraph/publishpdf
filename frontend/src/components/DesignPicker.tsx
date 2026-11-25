@@ -214,7 +214,7 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
               <select value={theme.spacing} onChange={(e) => set((t) => { t.spacing = e.target.value; })}><option value="compact">Compact</option><option value="normal">Normal</option><option value="relaxed">Relaxed</option></select></label>
           </div>
           <label className="check"><input type="checkbox" checked={!!theme.footer?.show_powered_by} onChange={(e) => set((t) => { t.footer = { ...t.footer, show_powered_by: e.target.checked }; })} /> Show “Powered by PublishPDF” in the page footer</label>
-          <p className="hint">Text contrast is always kept readable: colours that are too light are darkened automatically on the page.</p>
+          <p className="hint">Text contrast is always kept readable: where your colours are too light or dark for text on the page, the text uses a readable shade of them automatically. Your colours stay as the accents.</p>
           {reportId && <label className="check"><input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} /> Also save as the design for future reports</label>}
           {reportId && makeDefault && <p className="hint" style={{ marginTop: 0 }}>Saved to Brand &amp; design when you apply it — new reports start with this look.</p>}
           {hideApply && dirty && (
