@@ -9,6 +9,8 @@ reaches the site is caught by the web page check."""
 
 from __future__ import annotations
 
+import re
+
 import pymupdf
 import pytest
 from sqlalchemy import select
@@ -267,7 +269,8 @@ def test_a_contents_entry_set_like_a_heading_never_starts_a_chapter():
     schema, _ = extract(pdf, {**META, "report_type": "annual_report"})
     files = site.render_report(schema, theme=theming.validate({}), disclaimer=None, pdf_bytes=pdf)
     pages = [d.decode() for n, d in files.items() if n.endswith("index.html")]
-    titled = [p for p in pages if '<h1 class="web-sec-title">Strategy</h1>' in p]
+    # (the h1 is for screen readers only when the page rebuilt under it shows the title itself)
+    titled = [p for p in pages if re.search(r'<h1 class="web-sec-title(?: sr-only)?">Strategy</h1>', p)]
     # the "Strategy" chapter page holds the chapter itself, not the contents entry
     assert len(titled) == 1 and "Strategy: The Company continued" in titled[0]
     assert validation.check_text_on_site(schema, pdf, files) == []
