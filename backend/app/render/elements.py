@@ -9,6 +9,7 @@ shown as a crop of the printed page instead, so nothing unverified becomes text.
 
 from __future__ import annotations
 
+import html
 import re
 from dataclasses import dataclass, field
 
@@ -242,6 +243,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
     marks, fills = _drawn(page)
     text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
+    across_up = [0, 0]                 # characters set across the page, and running up or down it
+    for b in text_blocks:
+        for ln in b.get("lines", ()):
+            k = 0 if abs(ln["dir"][1]) <= 0.1 else 1 if abs(ln["dir"][0]) < 0.1 else None
+            if k is not None:
+                across_up[k] += sum(len(sp["text"]) for sp in ln["spans"])
 
     # A chart read from a picture (with the name, values and axis gathered round it) and a table
     # shown as it looks in the PDF are each one picture, labels and all: their numbers are in the
@@ -361,6 +368,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # every number printed in the block must have reached the HTML as a figure
         shown_digits = sum(len(_DIGIT.findall(figures[p.fid]["raw"])) for p in mine if p.fid)
         safe = len(_DIGIT.findall(text)) <= shown_digits and bool(mine)
+        if not mine and _turned_label(blk, text, across_up):
+            # a label set running up or down beside its box: its words are the page's text, as the
+            # extractor reads them (pdf.text_layer_words), not a picture of them
+            html_, safe = html.escape(text), True
         (out if host is None else on_picture.setdefault(host, [])).append(
             Element(f"t{len(out) + 1}" if host is None else f"l{host + 1}.{len(on_picture.get(host, [])) + 1}",
                     "text", bx, text=text, html=html_, size=size, bold=bold,
@@ -1374,6 +1385,14 @@ def _tile_reach(f: tuple, fills: list[tuple]) -> float:
         return min(cards)
     nxt = [g[1] for g, _c in fills if g[1] >= f[3] - 1 and g[0] < f[2] and g[2] > f[0] and g != f]
     return min([f[3] + (f[3] - f[1]), *nxt])
+
+
+def _turned_label(blk: dict, text: str, across_up: list[int]) -> bool:
+    """A block of lines all set running up or down a page that reads across, holding words and
+    no number: the same text the extractor takes as a turned label (pdf.text_layer_words)."""
+    lines = blk.get("lines") or []
+    return bool(lines) and all(abs(ln["dir"][1]) > 0.1 and abs(ln["dir"][0]) < 0.1 for ln in lines) \
+        and across_up[1] < across_up[0] and not _DIGIT.search(text) and any(c.isalpha() for c in text)
 
 
 def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None = None, italic: bool = False) -> str:

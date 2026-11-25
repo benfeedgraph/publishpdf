@@ -65,3 +65,31 @@ def test_a_turned_label_is_its_own_text_block_and_never_the_page_title():
     across = " ".join(w.text for e in els if isinstance(e, TextEl) and e not in label for w in e.words)
     assert "Output" not in across and across.count("Stewardship") == 6
     assert label[0] not in _candidates(els, 10.0, 800)
+
+
+def _turned_pdf():
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=800)
+    for i in range(8):
+        page.insert_text((120, 100 + 20 * i), "Water Stewardship and Social Forestry programmes reach districts", fontsize=11)
+    page.insert_text((60, 400), "Short-term impact horizon", fontsize=14, rotate=90)
+    page.insert_text((80, 400), "Bar 37972", fontsize=10, rotate=90)
+    return pymupdf.open("pdf", doc.tobytes())
+
+
+def test_a_real_turned_line_is_read_along_it_and_its_number_is_left_in_the_artwork():
+    words, *_ = text_layer_words(_turned_pdf()[0])
+    assert [w.text for w in words if w.turned] == ["Short-term impact horizon"]
+    assert "37972" not in " ".join(w.text for w in words)
+
+
+def test_a_designed_page_shows_a_turned_label_as_text_not_a_picture():
+    from app.render.elements import page_elements
+
+    els = page_elements(_turned_pdf()[0], {"figures": {}}, 1)
+    label = [e for e in els if e.kind == "text" and "impact horizon" in e.text]
+    assert label and label[0].safe and label[0].html == "Short-term impact horizon"
+    # the turned line holding a number is still shown as printed (a crop), never as unverified text
+    assert all(not e.safe for e in els if e.kind == "text" and "37972" in e.text)
