@@ -92,6 +92,14 @@ def _bad_char(ch: str) -> bool:
     return ch == "�" or cp == 0 or 0xE000 <= cp <= 0xF8FF or unicodedata.category(ch) == "Cc"
 
 
+def lead_mark(ch: str) -> bool:
+    """A symbol that marks what follows rather than spelling it: a bullet ("▪"), a direction
+    triangle or arrow before a value ("▲16%", "↑10%"). Unicode symbols (category So) and the
+    arrow blocks. Set against the start of a word, it is a word of its own."""
+    cp = ord(ch)
+    return unicodedata.category(ch) == "So" or 0x2190 <= cp <= 0x21FF or 0x27F0 <= cp <= 0x27FF or 0x2900 <= cp <= 0x297F
+
+
 def private_use(ch: str) -> bool:
     """A private-use code point (Unicode category Co): an icon font's glyph (an envelope, a
     phone, a tick) that stands for no letter or digit and that no other font can show."""
@@ -160,7 +168,13 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
                     cur_unseen = cur_unseen and unseen
+                    # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,
+                    # so the value is a number and the bullet a bullet (a mark after a word, "®",
+                    # stays with it)
+                    lone = not cur and lead_mark(c)
                     cur.append((c, tuple(ch["bbox"])))
+                    if lone:
+                        flush()
             flush()
     return words, total, bad
 

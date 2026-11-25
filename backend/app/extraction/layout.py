@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from app.extraction.dates import parse_date, parse_period
 from app.extraction.numbers import try_parse_number
-from app.extraction.pdf import PageData, Word
+from app.extraction.pdf import PageData, Word, lead_mark
 
 BAND = 0.075                   # top/bottom fraction of the page treated as header/footer band
 _PAGE_NO = re.compile(r"^(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?$", re.I)
@@ -119,11 +119,22 @@ class Segment:
 _NUMERIC_LIKE = re.compile(r"^[(\-−–]?[₹$€£]?\d[\d,.\-–]*\)?\s?%?[*#^]?$")
 
 
+def _without_mark(text: str) -> str:
+    """A value without the direction mark printed before it ("▲ 16%", "▼17%", "↑10%"): the
+    mark says which way the value moved; the cell is still that value's."""
+    t = text.strip()
+    k = 0
+    while k < len(t) and (lead_mark(t[k]) or (k and t[k].isspace())):
+        k += 1
+    return t[k:] if k and k < len(t) else t
+
+
 def is_numeric_cell(text: str) -> bool:
     """Structural test: does this look like a table value? True also for OCR misreads
     such as '55-00' so a table isn't split; those still become figures that fail
-    parsing and are flagged for mandatory review."""
-    t = text.strip()
+    parsing and are flagged for mandatory review. A direction mark before the value
+    ("▲ 16%") doesn't stop it being one."""
+    t = _without_mark(text)
     if try_parse_number(t) is not None:
         return True
     t2 = t.rstrip("*#^")                    # footnote markers
@@ -195,6 +206,7 @@ class TextEl:
     kind: str                                # 'heading' | 'paragraph'
     lines: list[list[Word]]
     size: float
+    list_level: int | None = None            # a list item: 0 for the outer list, 1 for one nested in it, …
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -405,6 +417,19 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # Remaining rows -> headings and paragraphs, per column.
     blocks: list[TextEl] = []
     open_blocks: list[TextEl] = []
+    leading = _leading(rows, used) if p.method == "text_layer" else None
+
+    def wraps_on(b: TextEl, seg: Segment, size: float) -> bool:
+        """`seg` is the next line of paragraph `b` as the PDF spaces lines: under its text, set
+        alike, no further below it than the page's own line spacing allows. A wider gap is the
+        space the PDF puts between two paragraphs or two list items; a bullet starts an item."""
+        last = b.lines[-1]
+        gap = seg.y0 - max(w.bbox[3] for w in last)
+        if _BULLET.match(seg.text) or abs(_text_x(last) - seg.x0) >= 18 or gap >= 1.2 * med_h \
+                or abs(size - b.size) >= 1.5:
+            return False
+        return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
+
     for i, row in enumerate(rows):
         if used[i]:
             open_blocks = []
@@ -413,6 +438,14 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             size = statistics.median(w.size or w.h for w in seg.words)
             # a line that starts in lower case carries on the text above it: never a heading
             is_heading = _is_heading(seg, size, body_size, med_h) and not _starts_lower(seg.text)
+            # nor does a line that wraps on from an unfinished line of a paragraph right above it,
+            # set the same size at the same left edge ("… Notebooks (20%+ growth) | Dairy &
+            # Personal Wash" / "(high-teens growth)"): it is that paragraph's next line
+            if is_heading and leading is not None and any(
+                    b.kind == "paragraph" and abs(size - b.size) <= 0.5 and abs(_text_x(b.lines[-1]) - seg.x0) < 3
+                    and not " ".join(w.text for w in b.lines[-1]).rstrip().endswith((".", "!", "?", ":", ";"))
+                    and wraps_on(b, seg, size) for b in open_blocks):
+                is_heading = False
             target = None
             if all(w.bold for w in seg.words) and not _QMARK.match(seg.text):
                 # A question that wraps: bold continuation lines join the heading above.
@@ -428,29 +461,94 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 # Hygiene Products", "… build and re-" / "invent …") is one heading, never two.
                 target = next((b for b in open_blocks if b.kind == "heading" and _heading_continues(b, seg, size)), None)
             if target is None and not is_heading:
-                for b in open_blocks:
-                    if b.kind != "paragraph":
-                        continue
-                    last = b.lines[-1]
-                    if abs(last[0].bbox[0] - seg.x0) < 18 and seg.y0 - max(w.bbox[3] for w in last) < 1.2 * med_h \
-                            and abs(size - b.size) < 1.5:
-                        target = b
-                        break
+                target = next((b for b in open_blocks if b.kind == "paragraph" and wraps_on(b, seg, size)), None)
             if target:
                 target.lines.append(seg.words)
             else:
                 b = TextEl("heading" if is_heading else "paragraph", [seg.words], size)
                 blocks.append(b)
                 open_blocks = [x for x in open_blocks if abs(x.lines[-1][0].bbox[0] - seg.x0) >= 18] + [b]
+    _mark_lists(blocks)
     _demote_labels(blocks, elements)
     elements.extend(blocks)
     return _order(elements)
 
 
+WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
+
+
+def _text_x(line: list[Word]) -> float:
+    """Where a line's text starts: after its bullet mark, when it has one ("▪" | "Sharp …")."""
+    k = 0
+    while k + 1 < len(line) and all(lead_mark(ch) or ch in "•–―-·" for ch in line[k].text):
+        k += 1
+    return line[k].bbox[0]
+
+
+def _leading(rows: list[Row], used: list[bool]) -> float | None:
+    """The page's own line spacing, as a share of the type size: the tightest gap between two
+    lines set alike, one right under the other at the same left edge (a paragraph's wrapped
+    lines). None when no two lines are set that way."""
+    best = None
+    for i in range(len(rows) - 1):
+        if used[i] or used[i + 1]:
+            continue
+        for a in rows[i].segments:
+            sa = statistics.median(w.size or w.h for w in a.words)
+            for b in rows[i + 1].segments:
+                sb = statistics.median(w.size or w.h for w in b.words)
+                if abs(_text_x(a.words) - _text_x(b.words)) < 3 and abs(sa - sb) <= 0.5 and not _BULLET.match(b.text):
+                    gap = (b.y0 - a.y1) / max(sa, 1.0)
+                    if gap >= -0.3 and (best is None or gap < best):
+                        best = gap
+    return None if best is None else max(0.0, best)
+
+
+def _mark_lists(blocks: list[TextEl]) -> None:
+    """Bullet points and the points nested under them, as list items with their level. A list
+    starts at a paragraph that opens with a bullet mark. It goes on through the paragraphs right
+    under it: more bullets at or right of its first mark, and lines indented under its first
+    item's text (sub-points whose mark the PDF draws as a shape or a dash it doesn't give as
+    text). Each item's level is the rank of where its text starts among the list's indents."""
+    paras = sorted((b for b in blocks if b.kind == "paragraph"), key=lambda b: (b.bbox[1], b.bbox[0]))
+    done: set[int] = set()
+    for k, first in enumerate(paras):
+        if id(first) in done or not _BULLET.match(_text(first)):
+            continue
+        run = [first]
+        left, right = first.bbox[0], first.bbox[2]
+        indent = _text_x(first.lines[0])
+        for nb in paras[k + 1:]:
+            if id(nb) in done:
+                continue
+            if nb.bbox[0] >= right or nb.bbox[2] <= left:
+                continue                              # another column's text
+            prev = run[-1]
+            gap = nb.bbox[1] - prev.bbox[3]
+            lh = max(prev.size, nb.size, 1.0)
+            bullet = bool(_BULLET.match(_text(nb)))
+            if gap > 2.5 * lh or gap < -0.3 * lh or nb.bbox[0] < left - 3 \
+                    or (not bullet and _text_x(nb.lines[0]) <= indent + 0.3 * lh):
+                break
+            run.append(nb)
+            right = max(right, nb.bbox[2])
+        xs: list[float] = []
+        for b in run:
+            x = _text_x(b.lines[0])
+            if not any(abs(x - v) <= 0.4 * b.size for v in xs):
+                xs.append(x)
+        xs.sort()
+        for b in run:
+            x = _text_x(b.lines[0])
+            b.list_level = min(range(len(xs)), key=lambda i: abs(xs[i] - x))
+            done.add(id(b))
+
+
 # A list item, never a heading, and never the second line of one: a bullet mark ("❖Housing",
 # "• Revenue"), or a dash followed by a space ("– Operating leverage"; "-5%" is a number). Not an em
-# dash: some reports set it before their titles ("— Auf einen Blick").
-_BULLET = re.compile(r"^(?:[•▪◦●‣·■□❖➢►✓]|[–-]\s)")
+# dash: some reports set it before their titles ("— Auf einen Blick"). A horizontal bar ("― Robust GMV
+# growth …") is a list dash too.
+_BULLET = re.compile(r"^(?:[•▪◦●‣·■□❖➢►✓]|[–―-]\s)")
 
 
 def _reads_as_text(b: "TextEl") -> bool:
@@ -486,7 +584,7 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
 # The same words the web page's chapter list already uses to drop such titles (render/site.py).
 DANGLING = re.compile(r"(\b(on|of|and|the|to|for|in|with|by|at|from|a|an)|&)\s*$", re.I)
 _UNFINISHED = re.compile(r"[,、，/+\-–—]\s*$")
-_LIST_MARK = re.compile(r"^[•▪●◦·–\-]\s")   # "• CET1 ratio of 11.6%", "– Net charge-off ratio": list items
+_LIST_MARK = re.compile(r"^[•▪●◦·–―\-]\s")   # "• CET1 ratio of 11.6%", "– Net charge-off ratio": list items
 
 
 def unfinished(text: str) -> bool:
@@ -786,11 +884,34 @@ def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]
         numeric_rows = [k for k in members if rows[k].numeric]
         if len(numeric_rows) >= 2:
             anchors = _anchors([s for k in numeric_rows for s in rows[k].numeric])
+            if anchors and members and _group_over_first_row(rows, members[0], anchors, med_h):
+                members.insert(0, members[0] - 1)
             if len(anchors) >= 1:
                 tbl, extra = _build_table(rows, members, anchors, med_h)
                 out.append((tbl, members + extra))
         i = j + 1
     return out
+
+
+def _group_over_first_row(rows: list[Row], top: int, anchors: list[float], med_h: float) -> bool:
+    """A group's name set between the column names and the first values ("Net Revenue" under
+    "Standalone | Consolidated", over "Overall ▲3% ▲5%"): one line in the row-name column, no
+    number, and directly above it a line set over the value columns (the column names). It is the
+    table's first row, a label-only row like the group rows further down, so the column names
+    above it are still found. (A title over a table has no column names between it and the
+    values, or sits above them: it is not taken in.)"""
+    if top < 2:
+        return False
+    grp, head = rows[top - 1], rows[top - 2]
+    widths = [anchors[k] - anchors[k - 1] for k in range(1, len(anchors))]
+    colw = min(widths) if widths else 60.0
+    left_edge = anchors[0] - colw
+    if len(grp.segments) != 1 or grp.numeric or grp.segments[0].x1 >= anchors[0] - colw * 0.6:
+        return False
+    if rows[top].y0 - grp.y1 > 2.8 * med_h or grp.y0 - head.y1 > 2.2 * med_h:
+        return False
+    return bool(head.segments) and all(sg.x0 >= left_edge - 12 for sg in head.segments) \
+        and (not head.numeric or _looks_like_header(head))
 
 
 def _row_is_tabular(row: Row) -> bool:
