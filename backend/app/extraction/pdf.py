@@ -93,8 +93,11 @@ def open_pdf(data: bytes) -> pymupdf.Document:
 
 
 def _bad_char(ch: str) -> bool:
+    """A character the text layer can't name: the replacement character, a private-use code, or
+    a control code. Not a tab or other white space: those are spacing a layout program wrote
+    (a tab between "(a)" and "Property, Plant and Equipment"), not an unreadable letter."""
     cp = ord(ch)
-    return ch == "�" or cp == 0 or 0xE000 <= cp <= 0xF8FF or unicodedata.category(ch) == "Cc"
+    return ch == "�" or cp == 0 or 0xE000 <= cp <= 0xF8FF or (unicodedata.category(ch) == "Cc" and not ch.isspace())
 
 
 def lead_mark(ch: str) -> bool:
