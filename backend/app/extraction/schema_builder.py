@@ -777,7 +777,7 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
     """Photos with a passage of the page's text set on them: the extractor reads the passage
     as text (layout: a picture holding prose is a text box), so the photo itself would be lost.
     Each becomes a picture block that takes none of the words. A box drawn as an image to hold
-    the text (a plain or graded fill, not a photo: render.elements.PHOTO_DETAIL) is not one."""
+    the text (a plain or graded fill, not a photo: render.elements._photo_split) is not one."""
     if p.method == "ocr" or not p.image_regions:
         return []
     from app.render.elements import photo_boxes
