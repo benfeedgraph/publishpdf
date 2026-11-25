@@ -14,18 +14,21 @@ export interface ThemeT {
 }
 /** What the picker would apply right now; `dirty` when it differs from `current`. */
 export interface DesignDraft { theme: ThemeT; makeDefault: boolean; mode: string; dirty: boolean }
-interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string; same?: boolean }
+/** `from`: the choice it was made for (its result line shows only under that choice). */
+interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string; same?: boolean; from?: Source }
 export type Source = "pdf" | "website" | "palette" | "file" | "current";
 
 // In a report, "Match this report's PDF" comes first: its colours and fonts are read from the
 // PDF that was uploaded. "Keep the current design" reuses the saved look; the others change it.
-const SOURCES: [Source, string, string, ReactNode][] = [
-  ["pdf", "Match this report's PDF", "Colours and fonts from the PDF you uploaded.", <IconDocument size={20} />],
-  ["current", "Keep the current design", "Your workspace's saved colours, fonts and logo.", <IconCheckCircle size={20} />],
-  ["website", "Match a website", "Paste a link — we take its colours, fonts and logo.", <IconGlobe size={20} />],
-  ["palette", "Use a colour palette", "Enter brand colours; we build a theme around them.", <IconDesign size={20} />],
-  ["file", "From a PDF or images", "Upload a brand PDF or screenshots you like.", <IconDocument size={20} />],
+// [key, full name, what it does, icon, short name for the row of choices]
+const SOURCES: [Source, string, string, ReactNode, string][] = [
+  ["pdf", "Match this report's PDF", "Colours and fonts from the PDF you uploaded.", <IconDocument size={18} />, "This report's PDF"],
+  ["current", "Keep the current design", "Your workspace's saved colours, fonts and logo.", <IconCheckCircle size={18} />, "Current design"],
+  ["website", "Match a website", "Paste a link — we take its colours, fonts and logo.", <IconGlobe size={18} />, "A website"],
+  ["palette", "Use a colour palette", "Enter brand colours; we build a theme around them.", <IconDesign size={18} />, "Colour palette"],
+  ["file", "From a PDF or images", "Upload a brand PDF or screenshots you like.", <IconDocument size={18} />, "PDF or images"],
 ];
+const COLOUR_NAME = { primary: "Primary", secondary: "Accent", text: "Text", background: "Background" } as const;
 const FONTS = ["system", "serif", "Inter", "Roboto", "Open Sans", "Lato", "Montserrat", "Source Sans 3", "Noto Sans", "Nunito Sans", "Libre Franklin",
   "Mulish", "Raleway", "Merriweather", "Playfair Display", "Poppins", "IBM Plex Sans", "Work Sans", "DM Sans", "Manrope", "Lora", "PT Serif"];
 
@@ -55,6 +58,9 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   const [url, setUrl] = useState(restored?.url ?? "");
   const [palette, setPalette] = useState<string[]>(restored?.palette ?? ["#1F4FD1", "#0F766E", "#FFFFFF", "#111827"]);
   const [files, setFiles] = useState<FileList | null>(null);
+  // Palette colours edited since the last "Build theme" (they change nothing until it's clicked).
+  const [paletteChanged, setPaletteChanged] = useState(false);
+  const editPalette = (fn: (p: string[]) => string[]) => { setPalette(fn); setPaletteChanged(true); };
   const [proposal, setProposal] = useState<Proposal | null>(restored?.proposal ?? null);
   const [theme, setTheme] = useState<ThemeT>(restored?.theme ?? current);
   const [makeDefault, setMakeDefault] = useState(restored?.makeDefault ?? !reportId);
@@ -126,7 +132,8 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
       // "Powered by PublishPDF") stay as they were set here.
       const next = (t: ThemeT): ThemeT => ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer });
       const names = from === "file" ? Array.from(files ?? []).map((x) => x.name).join(", ") : "";
-      setProposal({ ...p, source: names || p.source, same: JSON.stringify(next(theme)) === JSON.stringify(theme) });
+      setProposal({ ...p, source: names || p.source, same: JSON.stringify(next(theme)) === JSON.stringify(theme), from });
+      if (from === "palette") setPaletteChanged(false);
       setTheme(next);
     } catch (e) {
       if (still()) setErr((e as Error).message);
@@ -136,88 +143,91 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   }
   const set = (fn: (t: ThemeT) => void) => setTheme((t) => { const c = structuredClone(t); fn(c); return c; });
 
+  const chosen = SOURCES.find(([k]) => k === source);
+  const result = proposal && (!proposal.from || proposal.from === source) ? proposal : null;
+  const paletteBuilt = result?.from === "palette" && !paletteChanged;
   return (
-    <div className="theme-layout">
-      <div className="stack">
-        <div className="design-sources" role="radiogroup" aria-label="Where should the design come from?">
-          {SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId)).map(([k, title, desc, icon]) => (
-            <button key={k} type="button" role="radio" aria-checked={source === k}
-              className={`source-card ${source === k ? "active" : ""} ${k === startSource ? "is-default" : ""}`} onClick={() => pick(k)}>
-              <span className="source-top">
+    <div className="design-flow">
+      <div className="design-steps">
+        <section className="design-part" aria-labelledby="design-part-1">
+          <h3 className="design-part-head" id="design-part-1"><span className="design-part-n" aria-hidden>1</span>Choose where the look comes from</h3>
+          <div className="source-options" role="radiogroup" aria-labelledby="design-part-1">
+            {SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId)).map(([k, title, , icon, short]) => (
+              <button key={k} type="button" role="radio" aria-checked={source === k} aria-label={title}
+                className={`source-card source-option ${source === k ? "active" : ""}`} onClick={() => pick(k)}>
                 <span className="source-icon" aria-hidden>{icon}</span>
+                <span className="source-name">{short}</span>
                 {k === startSource && <span className="badge info">Default</span>}
-                <span className="source-radio" aria-hidden />
-              </span>
-              <strong>{title}</strong>
-              <span className="muted small">{desc}</span>
-              {k === "current" && (
-                <span className="source-swatches" aria-hidden>
-                  {(["primary", "secondary", "text", "background"] as const).map((c) => <i key={c} style={{ background: current.colors[c] }} />)}
-                  <em>{current.typography.heading_font}</em>
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
+              </button>
+            ))}
+          </div>
 
-        <div className="card flat">
-          {source === "pdf" && (
-            <div className="inline-form">
-              <Button className="secondary" type="button" busy={loading === "pdf"} busyLabel="Reading your PDF" onClick={() => propose()}>Read the PDF again</Button>
-            </div>
-          )}
-          {source === "website" && (
-            <form className="inline-form" onSubmit={(e) => { e.preventDefault(); propose(); }}>
-              <input required placeholder="https://www.yourcompany.com" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Website address" />
-              <Button className="primary" type="submit" busy={loading === "website"} busyLabel="Reading the website">Get design</Button>
-            </form>
-          )}
-          {source === "palette" && (
-            <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
-              <p className="small muted">Put your main brand colour first. Add a light background and a dark text colour if you have them.</p>
-              <div className="palette-row">
-                {palette.map((c, i) => (
-                  <span key={i} className="palette-swatch">
-                    <input type="color" value={/^#[0-9a-f]{6}$/i.test(c) ? c : "#000000"} onChange={(e) => setPalette((p) => p.map((x, j) => (j === i ? e.target.value.toUpperCase() : x)))} aria-label={`Colour ${i + 1}`} />
-                    <input className="hex" value={c} onChange={(e) => setPalette((p) => p.map((x, j) => (j === i ? e.target.value : x)))} aria-label={`Colour ${i + 1} hex`} />
-                    {palette.length > 1 && <button type="button" className="link small" onClick={() => setPalette((p) => p.filter((_, j) => j !== i))} aria-label="Remove colour"><IconClose size={14} /></button>}
-                  </span>
-                ))}
-                {palette.length < 8 && <button type="button" className="secondary" onClick={() => setPalette((p) => [...p, "#888888"])}>+ Add</button>}
+          <div className="card source-panel">
+            {chosen && <p className="source-panel-title"><strong>{chosen[1]}</strong><span className="muted small">{chosen[2]}</span></p>}
+            {source === "pdf" && (
+              <div className="inline-form">
+                <Button className="secondary" type="button" busy={loading === "pdf"} busyLabel="Reading your PDF" onClick={() => propose()}>Read the PDF again</Button>
               </div>
-              <div style={{ marginTop: 12 }}><Button className="primary" busy={loading === "palette"} busyLabel="Building the theme">Build theme</Button></div>
-            </form>
-          )}
-          {source === "file" && (
-            <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
-              <label className="field"><span className="label">Brand PDF, or up to 5 images (PNG/JPEG)</span>
-                <input type="file" multiple accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFiles(e.target.files)} /></label>
-              <Button className="primary" disabled={!files?.length} busy={loading === "file"} busyLabel="Analysing your files">Get design</Button>
-            </form>
-          )}
-          {source === "current" && (
-            <div className="current-summary">
-              <div className="current-swatches">
-                {(["primary", "secondary", "text", "background"] as const).map((c) => (
-                  <span key={c}><i style={{ background: current.colors[c] }} /><span className="small">{{ primary: "Primary", secondary: "Accent", text: "Text", background: "Background" }[c]}</span><code>{current.colors[c]}</code></span>
-                ))}
+            )}
+            {source === "website" && (
+              <form className="inline-form" onSubmit={(e) => { e.preventDefault(); propose(); }}>
+                <input required placeholder="https://www.yourcompany.com" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Website address" />
+                <Button className="secondary" type="submit" busy={loading === "website"} busyLabel="Reading the website">Get design</Button>
+              </form>
+            )}
+            {source === "palette" && (
+              <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
+                <p className="small muted" style={{ marginTop: 0 }}>Put your main brand colour first. Add a light background and a dark text colour if you have them.</p>
+                <div className="palette-row">
+                  {palette.map((c, i) => (
+                    <span key={i} className="palette-swatch">
+                      <input type="color" value={/^#[0-9a-f]{6}$/i.test(c) ? c : "#000000"} onChange={(e) => editPalette((p) => p.map((x, j) => (j === i ? e.target.value.toUpperCase() : x)))} aria-label={`Colour ${i + 1}`} />
+                      <input className="hex" value={c} onChange={(e) => editPalette((p) => p.map((x, j) => (j === i ? e.target.value : x)))} aria-label={`Colour ${i + 1} hex`} />
+                      {palette.length > 1 && <button type="button" className="link small" onClick={() => editPalette((p) => p.filter((_, j) => j !== i))} aria-label="Remove colour"><IconClose size={14} /></button>}
+                    </span>
+                  ))}
+                  {palette.length < 8 && <button type="button" className="secondary" onClick={() => editPalette((p) => [...p, "#888888"])}>+ Add</button>}
+                </div>
+                <div className="source-action">
+                  <Button className="secondary" busy={loading === "palette"} busyLabel="Building the theme">Build theme</Button>
+                  {!paletteBuilt && loading !== "palette" && <span className="hint">Click Build theme to use these colours.</span>}
+                </div>
+              </form>
+            )}
+            {source === "file" && (
+              <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
+                <label className="field"><span className="label">Brand PDF, or up to 5 images (PNG/JPEG)</span>
+                  <input type="file" multiple accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFiles(e.target.files)} /></label>
+                <div className="source-action">
+                  <Button className="secondary" disabled={!files?.length} busy={loading === "file"} busyLabel="Analysing your files">Get design</Button>
+                  {!result && loading !== "file" && <span className="hint">{files?.length ? "Click Get design to use this file." : "Choose a file, then click Get design."}</span>}
+                </div>
+              </form>
+            )}
+            {source === "current" && (
+              <div className="current-summary">
+                <div className="current-swatches">
+                  {(["primary", "secondary", "text", "background"] as const).map((c) => (
+                    <span key={c}><i style={{ background: current.colors[c] }} /><span className="small">{COLOUR_NAME[c]}</span><code>{current.colors[c]}</code></span>
+                  ))}
+                </div>
+                <p className="small muted" style={{ margin: "8px 0 0" }}>
+                  Headings in <strong>{current.typography.heading_font}</strong>, body in <strong>{current.typography.body_font}</strong> · {current.header.style} header{current.logo ? " · logo included" : ""}.
+                </p>
               </div>
-              <p className="small muted" style={{ margin: "10px 0 0" }}>
-                Headings in <strong>{current.typography.heading_font}</strong>, body in <strong>{current.typography.body_font}</strong> · {current.header.style} header{current.logo ? " · logo included" : ""}. It's shown in the live preview — adjust anything below, or pick another source above to change it.
-              </p>
-            </div>
-          )}
-          {err && <p className="error" role="alert" style={{ marginTop: 10 }}>{err}</p>}
-          {proposal && <p className="small ok-text" role="status" style={{ marginTop: 10, marginBottom: 0 }}>Design taken from {proposal.source}{proposal.fonts_seen?.length ? ` · fonts seen: ${proposal.fonts_seen.slice(0, 3).join(", ")}` : ""}.{proposal.same ? " It has the same colours and fonts as the design shown now." : " It's in the preview."}</p>}
-        </div>
+            )}
+            {err && <p className="error" role="alert" style={{ margin: "8px 0 0" }}>{err}</p>}
+            {result && <p className="small ok-text" role="status" style={{ margin: "8px 0 0" }}>Design taken from {result.source}{result.fonts_seen?.length ? ` · fonts seen: ${result.fonts_seen.slice(0, 3).join(", ")}` : ""}.{result.same ? " It has the same colours and fonts as the design shown now." : " It's in the preview."}</p>}
+          </div>
+        </section>
 
-        <div className="card flat">
-          <h3 style={{ marginTop: 0 }}>Fine-tune</h3>
+        <details className="card design-part fine-tune">
+          <summary className="design-part-head"><span className="design-part-n" aria-hidden>2</span>Adjust colours and fonts <span className="muted small">(optional)</span></summary>
           <div className="swatches">
             {(["primary", "secondary", "text", "background"] as const).map((k) => (
               <label key={k} className="palette-swatch">
                 <input type="color" value={theme.colors[k]} onChange={(e) => set((t) => { t.colors[k] = e.target.value.toUpperCase(); })} aria-label={k} />
-                <span className="small">{{ primary: "Primary", secondary: "Accent", text: "Text", background: "Background" }[k]}</span>
+                <span className="small">{COLOUR_NAME[k]}</span>
               </label>
             ))}
           </div>
@@ -232,22 +242,30 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
               <select value={theme.spacing} onChange={(e) => set((t) => { t.spacing = e.target.value; })}><option value="compact">Compact</option><option value="normal">Normal</option><option value="relaxed">Relaxed</option></select></label>
           </div>
           <label className="check"><input type="checkbox" checked={!!theme.footer?.show_powered_by} onChange={(e) => set((t) => { t.footer = { ...t.footer, show_powered_by: e.target.checked }; })} /> Show “Powered by PublishPDF” in the page footer</label>
-          <p className="hint">Text contrast is always kept readable: where your colours are too light or dark for text on the page, the text uses a readable shade of them automatically. Your colours stay as the accents.</p>
-          {reportId && <label className="check"><input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} /> Also save as the design for future reports</label>}
-          {reportId && makeDefault && <p className="hint" style={{ marginTop: 0 }}>Saved to Brand &amp; design when you apply it — new reports start with this look.</p>}
-          {hideApply && dirty && (
-            <p className="callout info small" role="status" style={{ marginBottom: 0 }}>
-              Not applied yet. Use <strong>Apply design &amp; review</strong> at the bottom to use it. It's kept here if you step away.
-            </p>
-          )}
-          {!hideApply && (
-            <Button className="primary lg" busy={busy} busyLabel="Applying the design" onClick={() => onApply(theme, { makeDefault, mode })}>
-              {applyLabel}
-            </Button>
-          )}
-        </div>
+          <p className="hint" style={{ marginBottom: 0 }}>Text contrast is always kept readable: where your colours are too light or dark for text on the page, the text uses a readable shade of them automatically. Your colours stay as the accents.</p>
+        </details>
+
+        {(reportId || !hideApply) && (
+          <div className="design-save">
+            {reportId && <label className="check"><input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} /> Also save as the design for future reports</label>}
+            {reportId && makeDefault && <p className="hint" style={{ margin: 0 }}>Saved to Brand &amp; design when you apply it — new reports start with this look.</p>}
+            {hideApply && dirty && (
+              <p className="callout info small" role="status" style={{ margin: 0 }}>
+                Not applied yet. Use <strong>Apply design &amp; review</strong> at the bottom to use it. It's kept here if you step away.
+              </p>
+            )}
+            {!hideApply && (
+              <Button className="primary lg" busy={busy} busyLabel="Applying the design" onClick={() => onApply(theme, { makeDefault, mode })}>
+                {applyLabel}
+              </Button>
+            )}
+          </div>
+        )}
       </div>
-      <LivePreview tenantId={tenantId} reportId={reportId} theme={theme} />
+      <section className="design-part design-preview" aria-labelledby="design-part-3">
+        <h3 className="design-part-head" id="design-part-3"><span className="design-part-n" aria-hidden>3</span>Check the preview</h3>
+        <LivePreview tenantId={tenantId} reportId={reportId} theme={theme} />
+      </section>
     </div>
   );
 }
@@ -302,8 +320,8 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
     return () => window.clearTimeout(timer.current);
   }, [tenantId, reportId, theme]);
   return (
-    <div className="card live-preview" style={{ padding: 12 }}>
-      <div className="toolbar" style={{ marginBottom: 8 }}><strong>Live preview</strong><span className="muted small">Your report in this design</span>{pending && <Spinner label="Updating the preview" />}</div>
+    <div className="card live-preview">
+      <div className="toolbar live-preview-bar"><span className="muted small">Your report in this design. Nothing is saved until you apply it.</span>{pending && <Spinner label="Updating the preview" />}</div>
       {failed && <p className="error small" role="alert">{failed}</p>}
       <iframe ref={frame} title="Design preview" srcDoc={html} sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" onLoad={onFrameLoad} />
     </div>

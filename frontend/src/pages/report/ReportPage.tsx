@@ -198,7 +198,7 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
   const changed = !!draft?.dirty;
   return (
     <div className="stack">
-      <p className="muted" style={{ margin: 0 }}>Choose where the look of this page should come from. Only colours, fonts and spacing change — the figures, tables and structure stay exactly the same.</p>
+      <p className="muted small" style={{ margin: 0 }}>Only colours, fonts and spacing change. The figures, tables and structure stay the same.</p>
       {err && <p className="error">{err}</p>}
       <DesignPicker tenantId={tenantId} reportId={report.id} versionId={versionId}
         initialSource={!report.theme_override || report.design_source === "pdf" ? "pdf" : "current"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
