@@ -103,6 +103,33 @@ def lead_mark(ch: str) -> bool:
     return unicodedata.category(ch) == "So" or 0x2190 <= cp <= 0x21FF or 0x27F0 <= cp <= 0x27FF or 0x2900 <= cp <= 0x297F
 
 
+def list_mark(ch: str) -> bool:
+    """A character that can mark a list item, by its Unicode category, not from a list of glyphs:
+    a symbol (lead_mark: ▪ ● ► ✓ ➢, arrows), a dash (Pd: – ― ‒ -) or a point, i.e. punctuation
+    (Po) that stays itself under compatibility normalisation and is not ASCII (• ‣ ·, but not
+    "…", which is "...", nor "*" or "#", a footnote's marks)."""
+    cat = unicodedata.category(ch)
+    return lead_mark(ch) or cat == "Pd" or (cat == "Po" and not unicodedata.normalize("NFKC", ch).isascii())
+
+
+def lead_list_mark(text: str, *, space: bool = False) -> int:
+    """How many characters of `text` its list mark takes, with the whitespace round it (0: none).
+    A dash marks an item only with a space after it (else it is a hyphen or a minus: "-12%");
+    `space` asks that of every mark. A direction mark before a number says how it moved ("▲ 3%",
+    "► 12%"): no list item."""
+    i = len(text) - len(text.lstrip())
+    if i >= len(text) or not list_mark(text[i]):
+        return 0
+    j = i + 1
+    if (space or unicodedata.category(text[i]) == "Pd") and not (j < len(text) and text[j].isspace()):
+        return 0
+    while j < len(text) and text[j].isspace():
+        j += 1
+    if direction_mark(text[i]) and j < len(text) and text[j].isdigit():
+        return 0
+    return j
+
+
 def direction_mark(ch: str) -> bool:
     """A mark that says which way something moved: an arrow (→ ↑ ↓) or a triangle (▲ ▼ ► ◄)."""
     cp = ord(ch)

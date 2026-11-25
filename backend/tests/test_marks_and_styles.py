@@ -1,8 +1,21 @@
-"""Bold and italic from the font itself, not from its name."""
+"""List marks by Unicode category, bold/italic from the font (not its name)."""
 
 import pymupdf
 
-from app.extraction.pdf import text_layer_words
+from app.extraction.pdf import lead_list_mark, list_mark, text_layer_words
+
+
+def test_list_marks_are_read_by_unicode_category():
+    for ch in "•‣·▪●◦■□❖➢►✓✔▶➤–―‒-":
+        assert list_mark(ch), ch
+    for ch in "*#…&(%a1₹|~":                      # footnote marks, an ellipsis, letters, signs
+        assert not list_mark(ch), ch
+    assert lead_list_mark("• Revenue grew") == 2 and lead_list_mark("▪Sharp input") == 1
+    assert lead_list_mark("– Operating leverage") == 2
+    assert not lead_list_mark("-12% YoY") and not lead_list_mark("–")       # a minus, a lone dash
+    assert not lead_list_mark("▲ 3%") and not lead_list_mark("►12%")         # a direction mark before a value
+    assert lead_list_mark("► Leveraging the spread") == 2
+    assert not lead_list_mark("•Sharp", space=True) and lead_list_mark("• Sharp", space=True)
 
 
 def test_bold_and_italic_come_from_the_font_not_its_name():

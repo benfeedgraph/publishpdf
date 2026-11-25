@@ -835,7 +835,7 @@ def _footnotes(els: list, body: float, page_height: float) -> set[int]:
     for e in sorted(els, key=lambda e: -e.bbox[3]):
         small = isinstance(e, layout.TextEl) and e.kind == "paragraph" and e.words and \
             max(w.size for w in e.words) <= NOTE_SIZE * body and e.list_level is None and \
-            not layout._LIST_MARK.match(" ".join(w.text for w in e.lines[0]))
+            not layout.list_item(" ".join(w.text for w in e.lines[0]))
         if not small or e.bbox[3] < (1 - FOOT) * page_height:
             break
         out.add(id(e))

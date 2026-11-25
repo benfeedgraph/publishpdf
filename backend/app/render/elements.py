@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from app.extraction import layout
-from app.extraction.pdf import MIN_VISIBLE_PT, PAGE_SIZED, direction_mark, unseen_span, vector_paths
+from app.extraction.pdf import MIN_VISIBLE_PT, PAGE_SIZED, direction_mark, lead_list_mark, unseen_span, vector_paths
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -49,10 +49,9 @@ class Element:
 
 def is_bullet(e: "Element") -> bool:
     """A bullet point: typed ("• ...") or drawn as a small shape before the text."""
-    return e.kind == "text" and (bool(e.meta.get("bullet")) or bool(BULLET.match(e.text)))
+    return e.kind == "text" and (bool(e.meta.get("bullet")) or bool(lead_list_mark(e.text)))
 
 
-BULLET = re.compile(r"^\s*(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–―](?=\s))\s*")
 
 
 def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]:
@@ -733,7 +732,7 @@ def _split_bullets(b: dict) -> list[dict]:
         return [b]
     parts: list[list[dict]] = [[]]
     for ln in lines:
-        if parts[-1] and BULLET.match(_line_text(ln)):
+        if parts[-1] and lead_list_mark(_line_text(ln)):
             parts.append([])
         parts[-1].append(ln)
     if len(parts) == 1:

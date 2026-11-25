@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from app.extraction.dates import parse_date, parse_period
 from app.extraction.numbers import try_parse_number
-from app.extraction.pdf import PageData, Word, lead_mark
+from app.extraction.pdf import PageData, Word, lead_list_mark, lead_mark, list_mark
 
 BAND = 0.075                   # top/bottom fraction of the page treated as header/footer band
 _PAGE_NO = re.compile(r"^(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?$", re.I)
@@ -433,7 +433,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         space the PDF puts between two paragraphs or two list items; a bullet starts an item."""
         last = b.lines[-1]
         gap = seg.y0 - max(w.bbox[3] for w in last)
-        if _BULLET.match(seg.text) or abs(_text_x(last) - seg.x0) >= 18 or gap >= 1.2 * med_h \
+        if _bullet(seg.text) or abs(_text_x(last) - seg.x0) >= 18 or gap >= 1.2 * med_h \
                 or abs(size - b.size) >= 1.5:
             return False
         return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
@@ -489,7 +489,7 @@ WRAP_SLACK = 0.5   # a line further below the one above than the page's line spa
 def _text_x(line: list[Word]) -> float:
     """Where a line's text starts: after its bullet mark, when it has one ("▪" | "Sharp …")."""
     k = 0
-    while k + 1 < len(line) and all(lead_mark(ch) or ch in "•–―-·" for ch in line[k].text):
+    while k + 1 < len(line) and all(list_mark(ch) for ch in line[k].text):
         k += 1
     return line[k].bbox[0]
 
@@ -506,7 +506,7 @@ def _leading(rows: list[Row], used: list[bool]) -> float | None:
             sa = statistics.median(w.size or w.h for w in a.words)
             for b in rows[i + 1].segments:
                 sb = statistics.median(w.size or w.h for w in b.words)
-                if abs(_text_x(a.words) - _text_x(b.words)) < 3 and abs(sa - sb) <= 0.5 and not _BULLET.match(b.text):
+                if abs(_text_x(a.words) - _text_x(b.words)) < 3 and abs(sa - sb) <= 0.5 and not _bullet(b.text):
                     gap = (b.y0 - a.y1) / max(sa, 1.0)
                     if gap >= -0.3 and (best is None or gap < best):
                         best = gap
@@ -520,7 +520,7 @@ LIST_INDENT_OTHER = 0.4  # points with different marks (▪ and –) are at one 
 def _mark_of(line: list[Word]) -> str | None:
     """The bullet mark a list line opens with ("▪", "–"), or None."""
     t = line[0].text if line else ""
-    return t if len(line) > 1 and t and all(lead_mark(ch) or ch in "•–―-·" for ch in t) else None
+    return t if len(line) > 1 and t and all(list_mark(ch) for ch in t) else None
 
 
 def list_indents(items: list[tuple[float, str | None, float]]) -> list[int]:
@@ -568,7 +568,7 @@ def _mark_lists(blocks: list[TextEl]) -> None:
     paras = sorted((b for b in blocks if b.kind == "paragraph" or not _QMARK.match(_text(b))), key=lambda b: (b.bbox[1], b.bbox[0]))
     done: set[int] = set()
     for k, first in enumerate(paras):
-        if id(first) in done or first.kind != "paragraph" or not _BULLET.match(_text(first)):
+        if id(first) in done or first.kind != "paragraph" or not _bullet(_text(first)):
             continue
         run = [first]
         left, right = first.bbox[0], first.bbox[2]
@@ -581,7 +581,7 @@ def _mark_lists(blocks: list[TextEl]) -> None:
             prev = run[-1]
             gap = nb.bbox[1] - prev.bbox[3]
             lh = max(prev.size, nb.size, 1.0)
-            bullet = bool(_BULLET.match(_text(nb)))
+            bullet = bool(_bullet(_text(nb)))
             # an item starts at most one indent step right of the deepest item so far: a line set
             # far further right (a centred heading under the list) is not one of its points
             deepest = max(_text_x(b.lines[0]) for b in run)
@@ -606,7 +606,9 @@ def _mark_lists(blocks: list[TextEl]) -> None:
 # "• Revenue"), or a dash followed by a space ("– Operating leverage"; "-5%" is a number). Not an em
 # dash: some reports set it before their titles ("— Auf einen Blick"). A horizontal bar ("― Robust GMV
 # growth …") is a list dash too.
-_BULLET = re.compile(r"^(?:[•▪◦●‣·■□❖➢►✓]|[–―-]\s)")
+def _bullet(text: str) -> bool:
+    """A line opened by a list mark (pdf.list_mark): "• Revenue", "▪Sharp", "– Operating"."""
+    return bool(lead_list_mark(text))
 
 
 def _reads_as_text(b: "TextEl") -> bool:
@@ -626,7 +628,7 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
     # FAQ documents: a bold numbered question is a heading at body size, whatever its length.
     if bold and _QMARK.match(text) and len(text) <= 320:
         return True
-    if _BULLET.match(text):                    # "• Revenue grew 12%", "– Operating leverage of 5.6%"
+    if _bullet(text):                    # "• Revenue grew 12%", "– Operating leverage of 5.6%"
         return False
     if len(text) > 90 or len(seg.words) > 12 or text.endswith((".", ",", ";")):
         return False
@@ -642,7 +644,9 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
 # The same words the web page's chapter list already uses to drop such titles (render/site.py).
 DANGLING = re.compile(r"(\b(on|of|and|the|to|for|in|with|by|at|from|a|an)|&)\s*$", re.I)
 _UNFINISHED = re.compile(r"[,、，/+\-–—]\s*$")
-_LIST_MARK = re.compile(r"^[•▪●◦·–―\-]\s")   # "• CET1 ratio of 11.6%", "– Net charge-off ratio": list items
+def list_item(text: str) -> bool:
+    """"• CET1 ratio of 11.6%", "– Net charge-off ratio": a list mark and a space (pdf.list_mark)."""
+    return bool(lead_list_mark(text, space=True))
 
 
 def unfinished(text: str) -> bool:
@@ -663,7 +667,7 @@ def not_a_title(text: str, words: list[Word] | None = None) -> bool:
     number, a currency sign, a quote mark), or — given its words — text nobody can see on the
     page (an invisible text layer, such as an OCR layer over a scanned page or a stamp)."""
     t = text.strip()
-    return unfinished(t) or _starts_lower(t) or bool(_LIST_MARK.match(t)) or not _letters(t) \
+    return unfinished(t) or _starts_lower(t) or list_item(t) or not _letters(t) \
         or bool(words) and all(w.invisible for w in words)
 
 

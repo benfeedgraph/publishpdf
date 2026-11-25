@@ -20,14 +20,15 @@ import re
 from typing import Any
 
 from app.extraction.numbers import has_digit
+from app.extraction.pdf import lead_list_mark
 from app.render.elements import Element, is_bullet
 
-_LEAD_BULLET = re.compile(r"^(\s*)(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–―](?=\s))\s*")
 
 
 def _unbullet(h: str) -> str:
     """A list item without its printed bullet (the list draws one)."""
-    return _LEAD_BULLET.sub(r"\1", h, count=1)
+    n = lead_list_mark(h)
+    return h[:len(h) - len(h.lstrip())] + h[n:] if n else h
 
 
 # Bump when the prompt or the id→HTML mapping changes in a way that should re-ask cached pages.
@@ -551,8 +552,8 @@ def list_levels(els: list[Element]) -> list[int]:
         return []
 
     def mark(e: Element) -> str | None:
-        m = _LEAD_BULLET.match(e.text)
-        return m.group(0).strip() or None if m else None
+        n = lead_list_mark(e.text)
+        return e.text[:n].strip() or None if n else None
     # points set in columns (a box's brands three across): a point that starts higher than the one
     # before it begins the next column, a list of its own at the same depth — a column further
     # right is no deeper indent
