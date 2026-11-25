@@ -29,10 +29,11 @@ EM = 48                 # px per em for the comparison; plenty for shapes this d
 # Ink overlap (shared ink / all ink, 0..1) of two drawings in the same em frame. Measured on real
 # fonts against the site face: a font's own punctuation and letters overlap their counterpart by
 # 0.34 or more (Calibri, Times and Bodoni included); a sign put on another key overlaps that key's
-# character by under 0.1 ("`" in a rupee font: 0.09) and its own sign by about 0.6.
+# character by under 0.1 ("`" in a rupee font: 0.09) and its own sign by about 0.6 (next best,
+# "T", 0.5).
 NOT_THE_CHARACTER = 0.2     # the glyph overlaps the character the text layer names less than this
 IS_THE_SYMBOL = 0.5         # ... and overlaps one symbol at least this much
-CLEAR_LEAD = 0.08           # ... ahead of the next-best symbol by at least this
+CLEAR_LEAD = 0.08           # ... ahead of the next-best character of any kind by at least this
 
 
 def _ink(font: ImageFont.FreeTypeFont, ch: str) -> np.ndarray | None:
@@ -101,8 +102,11 @@ def drawn_as(font_program: bytes, chars: set[str]) -> dict[str, str]:
         if max(_overlap(ink, r) for r in every[ch]) >= NOT_THE_CHARACTER:
             out[ch] = ch            # it is the character the text layer names
             continue
-        scores = sorted(((max(_overlap(ink, r) for r in refs), s) for s, refs in symbols.items()), reverse=True)
-        if scores and scores[0][0] >= IS_THE_SYMBOL and (len(scores) < 2 or scores[0][0] - scores[1][0] >= CLEAR_LEAD):
+        # it must look most like one symbol, clearly more than like any other character (a long
+        # hyphen that looks like a dash is no symbol, and stays as it is)
+        scores = sorted(((max(_overlap(ink, r) for r in refs), c) for c, refs in every.items()), reverse=True)
+        if scores and scores[0][1] in symbols and scores[0][0] >= IS_THE_SYMBOL \
+                and (len(scores) < 2 or scores[0][0] - scores[1][0] >= CLEAR_LEAD):
             out[ch] = scores[0][1]
     return out
 
