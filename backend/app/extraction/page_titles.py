@@ -23,7 +23,7 @@ from collections import Counter
 
 import statistics
 
-from app.extraction.layout import ChartEl, TextEl, _reads_as_text, group_lines, not_a_title, split_segments
+from app.extraction.layout import ChartEl, TextEl, _reads_as_text, group_lines, not_a_title, split_segments, unfinished
 
 TITLE_SIZE = 1.25        # a title's type is at least this many times the body text (as for headings)
 TOP_SHARE = 0.4          # ...and it starts in the top part of the page
@@ -46,12 +46,18 @@ def is_wordy(text: str, boxes: list | None = None) -> bool:
     words = sum(1 for w in tokens if sum(c.isalpha() for c in w) >= 2)
     # a bare number with a word ("3 Million+") is a callout, as the page reader's heading rule has
     # it (a title in a script without spaces is one long token, digits and all: still a title)
-    if len(tokens) <= 2 and words < 2 and any(_NUMBER.fullmatch(t) for t in tokens):
+    if len(tokens) <= 2 and words < 2 and any(_NUMBER.fullmatch(t) or _figure(t) for t in tokens):
         return False
     # nor a line the page reader never takes for a heading: one that stops mid-phrase ("Hygiene
     # and", "… reduced the risk of"), starts in lower case, or is a list item ("• Gentle …")
     return letters >= 0.7 * len(chars) and words >= 1 and not text.rstrip().endswith((",", ":", ";")) \
         and not not_a_title(text, boxes)
+
+
+def _figure(token: str) -> bool:
+    """A token that is a figure whatever marks it carries: digits and no letters ("₹9.34", "~9",
+    "6+", "~99%")."""
+    return any(c.isdigit() for c in token) and not any(c.isalpha() for c in token)
 
 
 def key(text: str) -> str:
@@ -292,3 +298,28 @@ def bar_title(els: list, body: float, page_height: float) -> TextEl | None:
     whose taglines are set beside it."""
     t = title_element(els, body, page_height)
     return t if t is not None and t.kind == "heading" else None
+
+
+def title_continuation(els: list, title: TextEl) -> list[TextEl]:
+    """The lines that carry the page's title on, set right under it in the same type: the next
+    line starts in lower case or the title stops unfinished ("ITC: Building a Future-Forward
+    Enterprise" / "for a Viksit Bharat"). Top to bottom; up to MAX_LINES lines in all."""
+    out: list[TextEl] = []
+    last = title
+    size = max(w.size for w in title.words)
+    for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines), key=lambda e: e.bbox[1]):
+        if len(title.lines) + sum(len(o.lines) for o in out) + len(e.lines) > MAX_LINES:
+            break
+        x0, y0, x1, y1 = e.bbox
+        lx0, ly0, lx1, ly1 = last.bbox
+        if y0 <= ly0 or y0 > ly1 + size:
+            continue
+        text = " ".join(w.text for w in e.words)
+        last_text = " ".join(w.text for w in last.words)
+        if abs(max(w.size for w in e.words) - size) <= 0.5 and x0 < lx1 and x1 > lx0 and \
+                (text[:1].islower() or unfinished(last_text)):
+            out.append(e)
+            last = e
+        else:
+            break
+    return out

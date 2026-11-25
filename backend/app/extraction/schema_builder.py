@@ -558,6 +558,15 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         # The title bar's line opens the page's section, with the phrase set beside it in
         # smaller type (the slide's tagline) as its subheading: read in order, a tagline that
         # starts a little higher than the title would otherwise open the section and name it.
+        # a title set over two lines the page reader kept apart ("… Enterprise" / "for a Viksit
+        # Bharat"): one heading
+        if p.number in titles and p.method == "text_layer":
+            more = page_titles.title_continuation(els, titles[p.number])
+            if more:
+                whole = layout.TextEl(titles[p.number].kind, titles[p.number].lines + [ln for e in more for ln in e.lines],
+                                      titles[p.number].size)
+                els = [whole if e is titles[p.number] else e for e in els if not any(e is m for m in more)]
+                titles[p.number] = whole
         bar = titles.get(p.number) or page_titles.bar_title(els, title_body[p.number], p.height)
         tags = page_titles.taglines(els, bar) if bar is not None and p.method == "text_layer" else []
         if bar is not None:
@@ -582,7 +591,9 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             page_info[-1]["title"] = current["heading_text"]
             page_info[-1]["title_on_picture"] = True
             opened = True
-        notes = _footnotes(els, body_size, p.height) if p.method == "text_layer" else set()
+        chart_notes = _marked_notes_off_charts(els, body_size, p.height) if p.method == "text_layer" else []
+        els = els + chart_notes
+        notes = (_footnotes(els, body_size, p.height) | {id(e) for e in chart_notes}) if p.method == "text_layer" else set()
         for src in els:
             el = src
             if p.method == "ocr" and isinstance(el, layout.TextEl) and _read_off_a_photo(el, smallest):
@@ -597,6 +608,8 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                     page_info[-1]["excluded_header_footer"].extend(_excluded(w, "ocr_garbage_text") for w in el.words)
                     continue
                 el = layout.TextEl("paragraph", el.lines, el.size)
+            elif p.method == "text_layer" and isinstance(el, layout.TextEl) and el.kind == "paragraph" and _numbered_title(el):
+                el = layout.TextEl("heading", el.lines, el.size)
             elif el is titles.get(p.number) and el.kind != "heading":
                 # The page's own title (its top line in its largest type) opens the page's
                 # section, even when it reads like a sentence: otherwise the whole page would
@@ -609,6 +622,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 opened = True
                 if src is titles.get(p.number):
                     page_info[-1]["title"] = current["heading_text"]
+                    current["page_title"] = True
                 if src is bar and tags:
                     # each phrase of the title bar on its own line, as the PDF sets them ("Cigarettes:
                     # Navigating Tax Increase" over "Agri: Robust growth"): never run together
@@ -879,6 +893,32 @@ def _footnotes(els: list, body: float, page_height: float) -> set[int]:
     return out
 
 
+FOOTNOTE_MARKS = "*^†‡#§¶"   # the typographic footnote marks
+
+
+def _marked_notes_off_charts(els: list, body: float, page_height: float) -> list:
+    """Footnotes the page reader took into a chart or a slide drawn as one picture ("*Owned by
+    ITC", "^Annual RunRate basis Q2 FY27" at its foot): a line at the foot of the page, in type
+    clearly smaller than the body text, that starts with a footnote mark. Taken out of the
+    chart's words as text elements of their own, so they are kept as notes (_footnotes)."""
+    if not body:
+        return []
+    out = []
+    for e in els:
+        if not isinstance(e, layout.ChartEl) or not e.axis:
+            continue
+        taken: set[int] = set()
+        foot = [w for w in e.axis if w.bbox[1] >= (1 - FOOT) * page_height and w.size <= NOTE_SIZE * body]
+        for ln in layout.group_lines(foot):
+            for seg in layout.split_segments(ln, max(14.0, 2.2 * statistics.median(w.h for w in ln))):
+                if seg.words and seg.words[0].text[:1] in FOOTNOTE_MARKS and any(c.isalpha() for w in seg.words for c in w.text):
+                    out.append(layout.TextEl("paragraph", [list(seg.words)], max(w.size for w in seg.words)))
+                    taken |= {id(w) for w in seg.words}
+        if taken:
+            e.axis = [w for w in e.axis if id(w) not in taken]
+    return out
+
+
 def _read_off_a_photo(el: layout.TextEl, smallest: float) -> bool:
     """OCR text read off a photo or screenshot on a scanned slide (a phone screen, a pack), not
     the page's own words: set smaller than the smallest type of the document's own text layer
@@ -906,11 +946,23 @@ def _legible(p: PageData, els: list, smallest: float = 0.0) -> list:
                                    and (_ocr_garbage_text(e) or _read_off_a_photo(e, smallest)))]
 
 
+def _numbered_title(el: layout.TextEl) -> bool:
+    """A numbered section's title set as its own line: a section number ("5.", "1.2") then a
+    capitalised title of a few words, all in bold ("5. Loans", "1. Material Accounting Policies
+    (Contd.)"): a heading, though set at body size. A numbered sentence is longer, or not bold."""
+    if len(el.lines) != 1 or not 2 <= len(el.words) <= 8 or not all(w.bold for w in el.words):
+        return False
+    first, nxt = el.words[0].text, el.words[1].text
+    return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3})*\.?", first)) and nxt[:1].isupper()
+
+
 def _ocr_garbage_text(el: layout.TextEl) -> bool:
-    """An OCR heading that doesn't read as words, or a short paragraph (<= 4 words) that
-    doesn't read as words and was read with low confidence."""
+    """An OCR heading that doesn't read as words or was read with low confidence (a logo read
+    as "MENA"), or a short paragraph (<= 4 words) that doesn't read as words and was read with
+    low confidence."""
     if el.kind == "heading":
-        return not noise.plausible_ocr_heading(el.words)
+        return not noise.plausible_ocr_heading(el.words) or \
+            statistics.mean(w.conf for w in el.words) < noise.OCR_LOW_CONF
     ws = el.words
     return len(ws) <= 4 and statistics.mean(w.conf for w in ws) < 0.6 and not noise.plausible_ocr_heading(ws)
 
@@ -930,9 +982,18 @@ def _slug(text: str) -> str:
 
 
 def _dedupe_slugs(sections: list[dict]) -> None:
+    """Unique slugs. A heading repeated in the report (the cover's "Q2 FY27 Results" and a
+    divider's) takes in its subheading's words ("q2-fy27-results-headline-financials-…") before
+    falling back to a counter."""
+    taken = {s["slug"] for s in sections}
     seen: dict[str, int] = {}
     for s in sections:
         base = s["slug"] or "section"
+        longer = _slug(f"{s.get('heading_text') or ''} {s.get('subheading_text') or ''}")
+        if base in seen and s.get("subheading_text") and longer and longer != base and longer not in taken:
+            s["slug"] = longer
+            taken.add(longer)
+            continue
         if base in seen:
             seen[base] += 1
             s["slug"] = f"{base}-{seen[base] + 1}"
