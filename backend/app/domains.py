@@ -10,15 +10,19 @@ The DNS resolver and TLS probe are injectable so the whole flow is testable offl
 
 from __future__ import annotations
 
+import ipaddress
+import re
 import secrets
 import socket
 import ssl
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlsplit
 
 import dns.exception
 import dns.resolver
+import idna                      # IDNA 2008 + UTS 46; installed with tldextract
 import tldextract
 
 from app.config import get_settings
@@ -30,28 +34,76 @@ class DomainError(ValueError):
     pass
 
 
+_SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*://", re.I)
+_LDH = re.compile(r"^[a-z0-9-]+$")
+_EXAMPLE = "Enter a subdomain like investors.yourcompany.com."
+
+
+def _platform_hosts() -> list[str]:
+    """Names that belong to the platform itself, all read from configuration: its own domain,
+    the CNAME target, the fixed part of the preview address and the by-path sites base."""
+    cfg = get_settings()
+    hosts = [cfg.platform_domain, cfg.platform_target_hostname,
+             cfg.preview_url_pattern.split("{tenant_slug}")[-1].lstrip(".")]
+    if cfg.public_sites_base_url:
+        hosts.append(urlsplit(cfg.public_sites_base_url).hostname or "")
+    return [h.lower().split(":")[0].strip(".") for h in hosts if h and h.strip(".")]
+
+
+def _is_ip(text: str) -> bool:
+    try:
+        ipaddress.ip_address(text)
+        return True
+    except ValueError:
+        return False
+
+
 def normalize_hostname(raw: str) -> str:
-    h = raw.strip().lower().rstrip(".")
-    for prefix in ("https://", "http://"):
-        if h.startswith(prefix):
-            h = h[len(prefix):]
-    h = h.split("/")[0].split(":")[0]
-    if not h or len(h) > 253 or ".." in h:
-        raise DomainError("Enter a subdomain like investors.yourcompany.com.")
+    """The hostname as DNS and TLS see it (lower case, IDNA A-labels such as xn--...), from
+    what was typed or pasted: a full address (scheme, path, query, port) is cut down to its
+    host. Raises DomainError with a reason a person can act on."""
+    h = _SCHEME.sub("", raw.strip())
+    h = re.split(r"[/?#]", h, maxsplit=1)[0]
+    if re.search(r"\s", h):
+        raise DomainError("A domain name can't contain spaces. " + _EXAMPLE)
+    if "@" in h:
+        raise DomainError("Enter only the domain name, without a user name or email address. " + _EXAMPLE)
+    if _is_ip(h.strip("[]")) or _is_ip(re.sub(r":\d*$", "", h).strip("[]")):
+        raise DomainError("That's an IP address. Enter a domain name instead, for example investors.yourcompany.com: "
+                          "the DNS records point that name to us.")
+    h = re.sub(r":\d*$", "", h).rstrip(".")
+    if not h:
+        raise DomainError(_EXAMPLE)
+    if ".." in h or h.startswith("."):
+        raise DomainError("That domain name has an empty part (two dots in a row, or a dot at the start). " + _EXAMPLE)
+    try:
+        h = idna.encode(h, uts46=True).decode("ascii")
+    except idna.IDNAError as e:
+        if len(h) > 253:
+            raise DomainError("That domain name is too long: at most 253 characters.") from e
+        if any(len(label) > 63 for label in h.split(".")):
+            raise DomainError("Each part of a domain name between dots can be at most 63 characters.") from e
+        raise DomainError("That isn't a valid domain name: use only letters, digits and hyphens (-), "
+                          "with dots between the parts, and no hyphen at the start or end of a part.") from e
+    if len(h) > 253:
+        raise DomainError("That domain name is too long: at most 253 characters.")
     labels = h.split(".")
-    for label in labels:
-        if not label or len(label) > 63 or not all(c.isalnum() or c == "-" for c in label) or label.startswith("-") or label.endswith("-"):
-            raise DomainError("That isn't a valid domain name.")
+    if any(not _LDH.match(label) or label.startswith("-") or label.endswith("-") or len(label) > 63
+           for label in labels):
+        raise DomainError("That isn't a valid domain name: use only letters, digits and hyphens (-), "
+                          "with dots between the parts, and no hyphen at the start or end of a part.")
+    for own in _platform_hosts():
+        if h == own or h.endswith("." + own):
+            raise DomainError("That's the platform's own address. Use a subdomain of your own company's domain, "
+                              "for example investors.yourcompany.com.")
     ext = _EXTRACT(h)
     if not ext.suffix or not ext.domain:
-        raise DomainError("That isn't a domain you can register.")
+        raise DomainError(f"{h} doesn't end in a domain ending that can be registered (such as .com or .co.uk). "
+                          + _EXAMPLE)
     if not ext.subdomain:
         raise DomainError(
             f"{h} is a root (apex) domain. Use a subdomain such as investors.{h} — a root domain can't point to "
             "our platform with a CNAME record, and would take over your main website.")
-    cfg = get_settings()
-    if h == cfg.platform_domain or h.endswith("." + cfg.platform_domain):
-        raise DomainError("Use your own company's domain, not the platform's.")
     return h
 
 

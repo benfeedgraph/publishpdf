@@ -526,7 +526,9 @@ def get_domain(ctx: Context = Depends(require("report.view"))) -> dict:
 
 
 class DomainIn(BaseModel):
-    hostname: str = Field(min_length=3, max_length=253)
+    # A pasted address (with its path) is cut down to the host, which is then checked for length:
+    # a limit here would answer with a generic error instead of saying what is wrong.
+    hostname: str = Field(max_length=2000)
 
 
 @router.post("/domain", status_code=201)
@@ -545,7 +547,8 @@ def add_domain(body: DomainIn, ctx: Context = Depends(require("domain.manage")))
             audit.record(s, ctx, "domain.added", target_type="domain", target_id=d.id, after={"hostname": host})
             return _domain_json(d, s.get(Tenant, ctx.tenant_id).name)
     except IntegrityError as e:
-        raise HTTPException(409, "That domain is already connected to another account.") from e
+        raise HTTPException(409, f"{host} is already connected to another PublishPDF workspace. If it is yours, ask that "
+                                 "workspace to disconnect it, or contact support.") from e
 
 
 @router.post("/domain/check")
