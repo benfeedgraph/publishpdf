@@ -13,6 +13,8 @@ export interface NextAction {
   waiting?: boolean;
   busy?: boolean;
   busyLabel?: string;
+  /** A helper (e.g. scroll to the items), not the way to the next step: never the primary. */
+  secondary?: boolean;
 }
 
 /** The bar under every wizard step: back, what's needed, and the one next action. It is
@@ -40,7 +42,7 @@ export default function WizardFooter({ back, next, hint, extra }: {
         {next && (next.href && !next.disabled ? (
           <a className="button primary" href={next.href} target="_blank" rel="noreferrer">{next.label}</a>
         ) : (
-          <Button type="button" className={blocked ? "secondary" : "primary"} disabled={next.disabled} busy={next.busy}
+          <Button type="button" className={blocked || next.secondary ? "secondary" : "primary"} disabled={next.disabled} busy={next.busy}
             busyLabel={next.busyLabel} aria-describedby={blocked ? id : undefined} onClick={next.onClick}>
             {next.label}
           </Button>

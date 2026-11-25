@@ -1,12 +1,11 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { api, ApiError, CHECK_LABEL, post, useTenantRole, type Issue, type Report, type VersionDetail } from "../../api";
+import { api, ApiError, CHECK_LABEL, post, toDecide, useTenantRole, type Issue, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import PdfCrop from "../../components/PdfCrop";
 import PdfRegion from "../../components/PdfRegion";
 import { Button, Loading, SkeletonRows, Spinner } from "../../components/Spinner";
-import { stepAfter, stepLabel } from "../../steps";
 
 interface FilterOption { value: string; label: string; count: number }
 interface IssuesResp {
@@ -99,14 +98,23 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
   filtersByVersion.set(version.id, filters);
   const severity = effectiveSeverity(filters, version);
   // What the last decision did, kept here so it stays on screen after the item leaves the list.
-  const [notice, setNotice] = useState<string | null>(null);
+  // `last`: it was the last item to decide; that one says a re-check is running, so it goes
+  // when the re-check finishes.
+  const [notice, setNotice] = useState<{ text: string; last: boolean } | null>(null);
+  const wasProcessing = useRef(processing);
+  useEffect(() => {
+    if (wasProcessing.current && !processing) setNotice((n) => (n?.last ? null : n));
+    wasProcessing.current = processing;
+  }, [processing]);
+  // Items just decided: hidden at once, before the list comes back without them.
+  const [decided, setDecided] = useState<Set<string>>(new Set());
   // The API filters the list and works out each filter's options from the same rows.
   const q = useQuery({
     ...issuesQuery(tenantId, report.id, version, filters),
     refetchInterval: processing ? 2500 : false,
     placeholderData: keepPreviousData,
   });
-  const issues = useMemo(() => q.data?.issues ?? [], [q.data]);
+  const issues = useMemo(() => (q.data?.issues ?? []).filter((i) => !(i.status === "open" && decided.has(i.id))), [q.data, decided]);
   const groups = useMemo(() => groupByFigure(issues), [issues]);
   // A choice whose last item was just decided has nothing left: go back to "All" rather than
   // show an empty list (only on a fresh answer, not the previous one kept on screen meanwhile).
@@ -144,9 +152,25 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
   // After a decision, wait for the version's new state (the version query fetches the list
   // that goes with it first): the page then goes into its re-check state all at once, instead
   // of the list dropping the item while the numbers above still look final.
-  const refresh = async (message?: string) => {
-    if (message) setNotice(message);
+  // `done` says what was decided ("Confirmed."); the notice adds how many are left.
+  const refresh = async (done?: string, ids: string[] = []) => {
+    const before = toDecide(version);
+    if (ids.length) {
+      // One at a time: open the next item (the one after this, or before it at the end).
+      const at = selected ? groups.indexOf(selected) : -1;
+      const nextUp = at >= 0 && selected!.all.some((i) => ids.includes(i.id)) ? groups[at + 1] ?? groups[at - 1] : undefined;
+      if (nextUp) select(nextUp.lead.id);
+      setDecided((d) => new Set([...d, ...ids]));
+    }
     await qc.invalidateQueries({ queryKey: ["version", version.id] });
+    if (done) {
+      const now = qc.getQueryData<VersionDetail>(["version", version.id]);
+      const left = now && now !== version ? toDecide(now) : Math.max(0, before - 1);
+      const last = before > 0 && left === 0;
+      setNotice({ last, text: last
+        ? `That was the last one. We're re-checking the page — this takes about a minute.${embedded ? " Then choose the design." : ""}`
+        : left > 0 ? `${done} ${left} left.` : done });
+    }
     qc.invalidateQueries({ queryKey: ["issues", version.id] });
     qc.invalidateQueries({ queryKey: ["report", report.id] });
   };
@@ -172,10 +196,9 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
           <div className="stat"><span className={`stat-n ${s.blocking ? "error" : ""}`}>{processing ? "…" : s.blocking}</span><span className="stat-l">blocking{processing ? " · updating" : ""}</span></div>
         </div>
       )}
-      {processing && <p className="callout info small row" style={{ gap: 8 }}><Spinner label="Re-checking" /> Re-checking after your changes. You can keep deciding — the newest decisions are always included.</p>}
+      {processing && !(embedded && toDecide(version) === 0) && <p className="callout info small row" style={{ gap: 8 }}><Spinner label="Re-checking" /> Re-checking after your changes. You can keep deciding — the newest decisions are always included.</p>}
       {!embedded && s && s.blocking === 0 && version.status === "needs_review" && (
-        // Shown on the Review page step, so the way on is the step after it.
-        <p className="callout ok">No blocking issues. Next step: <strong>{stepLabel(stepAfter("review")!.key)}</strong>.</p>
+        <p className="callout ok">No blocking issues.{s.warnings > 0 ? ` The ${s.warnings} note${s.warnings === 1 ? " doesn't" : "s don't"} stop publishing — look through ${s.warnings === 1 ? "it" : "them"} if you like.` : ""}</p>
       )}
       {q.isError && <p className="muted small" role="status">Couldn't refresh the list just now — showing the last version; retrying.</p>}
       <div className="filters">
@@ -194,7 +217,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
           </span>
         )}
       </div>
-      {notice && <p className="ok-text small" role="status">{notice}</p>}
+      {notice && <p className={`callout ${notice.last ? "info" : "ok"}`} role="status"><strong>{notice.text}</strong></p>}
       {grid ? (
         <>
           <ReviewGrid key={`${page}|${check}|${section}|${severity}`} groups={bulkable} base={base} version={version}
@@ -240,7 +263,8 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
   );
 }
 
-type OnDone = (message?: string) => Promise<void>;
+/** After a decision: what was done ("Confirmed.") and the items decided. */
+type OnDone = (done?: string, ids?: string[]) => Promise<void>;
 
 function IssueDetail({ issue, also, base, version, isAdmin, onDone, onStart }: { issue: Issue; also: Issue[]; base: string; version: VersionDetail; isAdmin: boolean; onDone: OnDone; onStart: () => void }) {
   const [value, setValue] = useState(issue.figure?.raw ?? "");
@@ -256,7 +280,9 @@ function IssueDetail({ issue, also, base, version, isAdmin, onDone, onStart }: {
     onMutate: () => { setErr(null); onStart(); },
     onSuccess: (_r, body) => {
       setEditing(false);
-      return onDone(`${body.action === "edit" ? "Correction saved." : body.action === "confirm" ? "Confirmed." : "Marked as not a figure."} The page is rebuilt in the background — carry on with the next item.`);
+      return onDone(body.action === "edit" ? "Correction saved." : body.action === "confirm" ? "Confirmed." : "Marked as not a figure.",
+        // the server decides the figure's other checks' items with it (not a colleague's flag)
+        issue.fid && issue.check !== "reviewer_flag" ? [issue.id, ...also.map((x) => x.id)] : [issue.id]);
     },
     onError: (e: Error) => { setErr(e.message); if (isBusy(e)) onDone(); },
   });
@@ -345,26 +371,30 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
   const shown = groups.slice(0, GRID_BATCH);
   const [on, setOn] = useState<Set<string>>(new Set());
   const [asking, setAsking] = useState<BulkAction | null>(null);
+  // `one`: a single tile's own Confirm (no extra question); otherwise the ticked tiles.
   const [err, setErr] = useState<string | null>(null);
   const locked = decisionsLocked(version);
   useEffect(() => { setErr(null); }, [locked]);
   const picked = shown.filter((g) => on.has(g.key));
   const toggle = (k: string) => { setAsking(null); setOn((o) => { const n = new Set(o); if (n.has(k)) n.delete(k); else n.add(k); return n; }); };
+  const openIds = (gs: IssueGroup[]) => gs.flatMap((g) => g.all.filter((i) => i.status === "open").map((i) => i.id));
   const bulk = useMutation({
-    mutationFn: (action: BulkAction) => post(`${base}/issues/resolve-bulk`, {
-      issue_ids: picked.flatMap((g) => g.all.filter((i) => i.status === "open").map((i) => i.id)), action }),
+    mutationFn: ({ action, items }: { action: BulkAction; items: IssueGroup[]; one?: boolean }) =>
+      post(`${base}/issues/resolve-bulk`, { issue_ids: openIds(items), action }),
     onMutate: () => { setErr(null); onStart(); },
-    onSuccess: (_r, action) => {
-      const n = picked.length;
-      setOn(new Set()); setAsking(null);
+    onSuccess: (_r, { action, items, one }) => {
+      const n = items.length;
+      const keys = new Set(items.map((g) => g.key));
+      setOn((o) => new Set([...o].filter((k) => !keys.has(k)))); setAsking(null);
       // shown above the list, so it stays when these were the last tiles here
-      return onDone(`${n} value${n === 1 ? "" : "s"} ${action === "confirm" ? "confirmed" : "marked as not figures"}. The page is rebuilt in the background — you can keep going.`);
+      return onDone(one ? "Confirmed." : `${n} value${n === 1 ? "" : "s"} ${action === "confirm" ? "confirmed" : "marked as not figures"}.`, openIds(items));
     },
     onError: (e: Error) => { setErr(e.message); setAsking(null); if (isBusy(e)) onDone(); },
   });
   const pageOf = (n: number) => version.pages.find((p) => p.page === n);
   const ask = (action: BulkAction) => { setErr(null); onStart(); setAsking(action); };
   const disabled = !picked.length || bulk.isPending || locked;
+  const bulkBusy = (action: BulkAction) => bulk.isPending && !bulk.variables?.one && bulk.variables?.action === action;
 
   return (
     <div className="stack">
@@ -373,10 +403,10 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
         <span className="btn-row">
           <button className="link" onClick={() => { setAsking(null); setOn(new Set(shown.map((g) => g.key))); }}>Select all</button>
           <button className="link" onClick={() => { setAsking(null); setOn(new Set()); }}>Select none</button>
-          {canDecide && <Button className="secondary" disabled={disabled} busy={bulk.isPending && bulk.variables === "not_a_figure"} busyLabel="Saving" onClick={() => ask("not_a_figure")}>
+          {canDecide && <Button className="secondary" disabled={disabled} busy={bulkBusy("not_a_figure")} busyLabel="Saving" onClick={() => ask("not_a_figure")}>
             {picked.length ? `Not figures (${picked.length})` : "Not figures"}</Button>}
-          {canDecide && <Button className="primary" disabled={disabled} busy={bulk.isPending && bulk.variables === "confirm"} busyLabel="Saving" onClick={() => ask("confirm")}>
-            {picked.length ? `Confirm ${picked.length} correct` : "Confirm selected"}</Button>}
+          {canDecide && <Button className="primary" disabled={disabled} busy={bulkBusy("confirm")} busyLabel="Saving" onClick={() => ask("confirm")}>
+            Confirm selected ({picked.length})</Button>}
         </span>
       </div>
       {asking && picked.length > 0 && (
@@ -386,7 +416,7 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
             : <>Mark these <strong>{picked.length}</strong> item{picked.length === 1 ? "" : "s"} as not figures (logos, icons, page numbers, chart ticks)? They'll be left out of the checks. Each one is logged under your name.</>}</span>
           <span className="btn-row">
             <button type="button" className="secondary" onClick={() => setAsking(null)}>Cancel</button>
-            <Button className="primary" busy={bulk.isPending} busyLabel="Saving" disabled={bulk.isPending || locked} onClick={() => bulk.mutate(asking)}>
+            <Button className="primary" busy={bulk.isPending} busyLabel="Saving" disabled={bulk.isPending || locked} onClick={() => bulk.mutate({ action: asking, items: picked })}>
               {asking === "confirm" ? `Yes, confirm ${picked.length}` : `Yes, mark ${picked.length} as not figures`}
             </Button>
           </span>
@@ -394,7 +424,7 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
       )}
       {err && <p className="error" role="alert">{err}</p>}
       {canDecide && locked && <p className="muted small">Re-reading the PDF — the buttons unlock automatically when it finishes.</p>}
-      <p className="muted small">Tick each value whose highlighted spot matches what we read, then confirm them together. Tick logos, icons, page numbers or chart ticks and choose “Not figures”. Anything that's misread: open it to correct it.</p>
+      <p className="muted small">If a value matches the highlighted spot in the PDF, click Confirm. To do several at once, tick them and choose Confirm selected. Tick logos, icons, page numbers or chart ticks and choose “Not figures”. Anything that's misread: open it to correct it.</p>
       <ul className="review-grid" aria-label="Values to review">
         {shown.map((g) => {
           const i = g.lead;
@@ -413,7 +443,13 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
                 {i.actual && i.actual !== i.figure?.raw && <span className="small muted"> · re-read: <code>{i.actual}</code></span>}
                 {i.figure?.method === "ocr" && <span className="small muted"> · OCR {Math.round((i.figure.confidence ?? 1) * 100)}%</span>}
               </div>
-              {canDecide && <button type="button" className="link small" style={{ alignSelf: "flex-start" }} onClick={() => onOpen(i.id)}>Open to correct</button>}
+              {canDecide && (
+                <span className="btn-row" style={{ justifyContent: "space-between" }}>
+                  <Button className="primary" disabled={bulk.isPending || locked} busy={bulk.isPending && !!bulk.variables?.one && bulk.variables.items[0]?.key === g.key}
+                    busyLabel="Confirming" onClick={() => { setAsking(null); bulk.mutate({ action: "confirm", items: [g], one: true }); }}>Confirm</Button>
+                  <button type="button" className="link small" onClick={() => onOpen(i.id)}>Open to correct</button>
+                </span>
+              )}
             </li>
           );
         })}

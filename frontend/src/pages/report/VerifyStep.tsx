@@ -5,7 +5,7 @@ import { api, post, toDecide, useTenantRole, type Report, type VersionDetail } f
 import { useMe } from "../../App";
 import { IconAlert, IconCheck, IconSparkle } from "../../components/Icons";
 import { Button, Spinner } from "../../components/Spinner";
-import ValidationTab from "./ValidationTab";
+import ValidationTab, { decisionsLocked } from "./ValidationTab";
 import WizardFooter from "./WizardFooter";
 import { STEP } from "../../steps";
 
@@ -109,9 +109,14 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
   // failed and validation_issues.
   const toReview = () => document.getElementById("review-items")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const mustReview = !processing && version.status !== "failed" && open > 0;
+  // Step 1 is finished once nothing is left to decide and the checks are done; until the last
+  // decision's re-check finishes, say that it's running and what comes after it.
+  const rechecking = processing && !!s && open === 0 && !decisionsLocked(version);
+  const finished = !processing && open === 0 && version.status !== "validation_issues";
   // While figures wait for a decision, the one next action is to go and decide them.
+  // (A scroll helper, so not the primary: the bar's primary is the way to the next step.)
   const next = mustReview ? {
-    label: `Review ${open} item${open === 1 ? "" : "s"} ↓`, onClick: toReview,
+    label: `Review ${open} item${open === 1 ? "" : "s"} ↓`, onClick: toReview, secondary: true,
   } : {
     label: `Next: ${STEP.design.title} →`, onClick: onContinue,
     disabled: processing || version.status === "failed" || version.status === "validation_issues", waiting: processing,
@@ -239,11 +244,23 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
       )}
 
       {s && !processing && isAdmin && version.published_at === null && <AiCheckCard tenantId={tenantId} reportId={report.id} versionId={version.id} flagged={open} />}
-      {s && (s.blocking > 0 || s.warnings > 0) && (
+      {s && (s.blocking > 0 || s.warnings > 0 || rechecking || finished) && (
         <div id="review-items" style={{ scrollMarginTop: 16 }}>
-          <h2>{s.blocking > 0 ? "Items to review" : "Notes"}</h2>
-          {s.blocking === 0 && <p className="muted small">Nothing here stops publishing. Use the filters to look through them if you like.</p>}
-          <ValidationTab tenantId={tenantId} report={report} version={version} embedded />
+          {rechecking ? (
+            <div className="callout info next-step" role="status">
+              <div className="row" style={{ gap: 10 }}><Spinner label="Re-checking" /> <strong>Re-checking after your decisions… Design opens when it's done.</strong></div>
+            </div>
+          ) : finished ? (
+            <div className="callout ok next-step" role="status">
+              <div><strong>All figures are checked.</strong></div>
+              <Button className="primary" onClick={onContinue}>Continue to {STEP.design.title} →</Button>
+            </div>
+          ) : null}
+          {(s.blocking > 0 || s.warnings > 0) && <>
+            <h2>{s.blocking > 0 && !finished ? "Items to review" : "Notes"}</h2>
+            {(s.blocking === 0 || finished) && <p className="muted small">Nothing here stops publishing. Use the filters to look through them if you like.</p>}
+            <ValidationTab tenantId={tenantId} report={report} version={version} embedded />
+          </>}
         </div>
       )}
       {isAdmin && !processing && version.published_at === null && (
