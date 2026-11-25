@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { api, formatDateTime, post, useTenantRole, VERSION_STATUS_LABEL, type Report, type VersionDetail } from "../../api";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { api, formatDateTime, post, useTenantRole, VERSION_STATUS_LABEL, type Report, type Version, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import { Button } from "../../components/Spinner";
 import { STATUS_CLASS } from "./ReportPage";
@@ -11,6 +11,14 @@ export default function VersionsTab({ tenantId, report, current }: { tenantId: s
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  // Open a version where you are (Version history is on Publish); one whose checks aren't
+  // finished opens at Step 1. Without a step the page picked one itself (often Step 3).
+  const open = (v: Version) => {
+    const step = ["processing", "failed", "validation_issues"].includes(v.status) ? "verify" : params.get("step") ?? "publish";
+    navigate(`/t/${tenantId}/reports/${report.id}?v=${v.id}&step=${step}`);
+    window.scrollTo(0, 0);
+  };
   const [err, setErr] = useState<string | null>(null);
   const r = useQuery({ queryKey: ["report", report.id], queryFn: () => api<Report>(`/api/tenants/${tenantId}/reports/${report.id}`) });
   const done = () => { qc.invalidateQueries({ queryKey: ["report", report.id] }); qc.invalidateQueries({ queryKey: ["reports", tenantId] }); };
@@ -37,7 +45,7 @@ export default function VersionsTab({ tenantId, report, current }: { tenantId: s
         <tbody>
           {versions.map((v) => (
             <tr key={v.id}>
-              <td><button className="link" onClick={() => navigate(`/t/${tenantId}/reports/${report.id}?v=${v.id}`)}>v{v.version_no}</button>{v.created_from_version_id && <div className="muted small">copied from an earlier version</div>}</td>
+              <td><button className="link" onClick={() => open(v)}>v{v.version_no}</button>{v.created_from_version_id && <div className="muted small">copied from an earlier version</div>}</td>
               <td>{v.is_live
                 ? <span className="badge ok">Live</span>
                 : <span className={`badge ${STATUS_CLASS[v.status]}`}>{v.status === "published" ? "Published earlier" : VERSION_STATUS_LABEL[v.status]}</span>}</td>
