@@ -274,6 +274,7 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .powered-by{margin:1.2em 0 0;font-size:.85em}.powered-by a{display:inline-flex;align-items:center;gap:6px;color:var(--c-muted);text-decoration:none}.powered-by a:hover span{text-decoration:underline}.powered-by svg{flex:none}.disclaimer{color:var(--c-muted);font-size:.9em;max-width:60em}
 .card{font-size:1.1em}
 .kpi-photo{display:grid}.kpi-photo>*{grid-area:1/1}.kpi-photo .kpi-bg{opacity:.3}
+.web-vis.kpi-photo{--ww:min(var(--vw),560px,calc(100vw - 48px - 2 * var(--qm)))}
 .kpi-tiles{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:12px;padding:16px;position:relative}
 .kpi-tiles .stat-tile{margin:0}.stat-change{font-weight:700;font-variant-numeric:tabular-nums;color:var(--c-link)}
 details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointer;font-weight:650;color:var(--c-link);font-size:.9em}
