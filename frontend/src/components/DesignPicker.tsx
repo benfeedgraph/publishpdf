@@ -49,6 +49,8 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   const draftKey = `ppdf-design-draft:${tenantId}:${reportId ?? "workspace"}`;
   const baseline = JSON.stringify(current);
   const restored = useMemo(() => readDraft(draftKey, baseline), []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The choice the page starts on gets the "Default" badge: this report's PDF when it is offered first.
+  const startSource: Source = initialSource === "pdf" && reportId && versionId ? "pdf" : "current";
   const [source, setSource] = useState<Source>(restored?.source ?? (initialSource === "pdf" && !(reportId && versionId) ? "current" : initialSource ?? "current"));
   const [url, setUrl] = useState(restored?.url ?? "");
   const [palette, setPalette] = useState<string[]>(restored?.palette ?? ["#1F4FD1", "#0F766E", "#FFFFFF", "#111827"]);
@@ -122,10 +124,10 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
         <div className="design-sources" role="radiogroup" aria-label="Where should the design come from?">
           {SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId)).map(([k, title, desc, icon]) => (
             <button key={k} type="button" role="radio" aria-checked={source === k}
-              className={`source-card ${source === k ? "active" : ""} ${k === "current" ? "is-default" : ""}`} onClick={() => pick(k)}>
+              className={`source-card ${source === k ? "active" : ""} ${k === startSource ? "is-default" : ""}`} onClick={() => pick(k)}>
               <span className="source-top">
                 <span className="source-icon" aria-hidden>{icon}</span>
-                {k === "current" && <span className="badge info">Default</span>}
+                {k === startSource && <span className="badge info">Default</span>}
                 <span className="source-radio" aria-hidden />
               </span>
               <strong>{title}</strong>
