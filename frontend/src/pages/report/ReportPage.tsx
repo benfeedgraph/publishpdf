@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api, del, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
@@ -58,11 +58,22 @@ export default function ReportPage() {
   });
   const v = version.data;
   const blocked = !!v && (v.status === "validation_issues" || v.status === "failed");
-  const defaultStep: Step = !v || v.status === "processing" || blocked ? "verify" : v.published_at ? "publish" : "review";
+  // Opened fresh: Step 1 until it's done, then Design (Review only once you've been there).
+  const defaultStep: Step = !v || v.status === "processing" || blocked ? "verify" : v.published_at ? "publish"
+    : reachedStep(v.id) >= STEP_ORDER.indexOf("review") ? "review" : "design";
   // An unknown ?step= (an old link, say) opens the step this version is at.
   const asked = params.get("step") as Step | null;
   const step: Step = asked && STEP_ORDER.includes(asked) ? asked : defaultStep;
   const go = (s: Step) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); setParams(n); window.scrollTo(0, 0); };
+  // Once a step is on screen it stays there: a re-check finishing (a status change) never
+  // moves you to another step. The step goes into the address; you move on with the buttons.
+  const pinned = !!v && asked === step;
+  useEffect(() => {
+    if (!v || pinned) return;
+    const n = new URLSearchParams(params); n.set("step", step); if (versionId) n.set("v", versionId);
+    setParams(n, { replace: true });
+  }, [v, pinned, step, versionId, params, setParams]);
+  useEffect(() => { if (v) rememberStep(v.id, STEP_ORDER.indexOf(step)); }, [v, step]);
 
   if (report.isPending) return <><div className="sk sk-title" /><div className="sk sk-line" /><div className="sk sk-block" /></>;
   // A failed background refresh keeps the page as it was (the next poll retries); only a
@@ -76,10 +87,12 @@ export default function ReportPage() {
   const r = report.data;
   const verifyDone = !!v && !["processing", "failed", "validation_issues"].includes(v.status);
   const at = STEP_ORDER.indexOf(step);
-  // Design is optional: once you've moved past it, the workspace design is the choice.
+  // Design is optional: once you've moved past it, the workspace design is the choice. It is
+  // never shown done while Step 1 still has items to resolve.
+  const source = v?.design_source ?? r.design_source ?? (r.theme_override ? "custom" : "workspace");
   const steps: { key: Step; sub: string; state: "done" | "blocked" | "" }[] = [
     { key: "verify", sub: v?.status === "processing" ? "In progress" : blocked ? (v?.status === "failed" ? "Failed" : `${v ? toDecide(v) : ""} to resolve`) : "All figures checked", state: verifyDone ? "done" : blocked ? "blocked" : "" },
-    { key: "design", sub: r.theme_override ? "Custom design" : "Workspace design", state: r.theme_override || (verifyDone && at > 1) ? "done" : "" },
+    { key: "design", sub: DESIGN_SOURCE_LABEL[source] ?? "Workspace design", state: verifyDone && (r.theme_override || at > 1) ? "done" : "" },
     { key: "review", sub: "Check it against the PDF", state: v?.published_at || (verifyDone && at > 2) ? "done" : "" },
     { key: "publish", sub: v?.is_live ? "Live" : r.live_version_id ? "Older version live" : "Not published", state: v?.is_live ? "done" : "" },
   ];
@@ -136,6 +149,18 @@ export default function ReportPage() {
       {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} />}
     </>
   );
+}
+
+const DESIGN_SOURCE_LABEL: Record<string, string> = { pdf: "From your PDF", custom: "Custom design", workspace: "Workspace design" };
+
+// The furthest step opened for each version, in this browser only (a fresh open of a report
+// whose Step 1 is done goes to Design unless Review was reached before).
+const reachedKey = (vid: string) => `ppdf:reached:${vid}`;
+function reachedStep(vid: string): number {
+  try { return Number(localStorage.getItem(reachedKey(vid)) ?? -1); } catch { return -1; }
+}
+function rememberStep(vid: string, at: number) {
+  try { if (at > reachedStep(vid)) localStorage.setItem(reachedKey(vid), String(at)); } catch { /* storage off: fine */ }
 }
 
 type Back = { label: string; onClick: () => void } | undefined;

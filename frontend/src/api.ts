@@ -135,7 +135,11 @@ export interface VersionDetail extends Version {
   elapsed_seconds?: number | null;
   /** Why the page's footer disclaimer stops publishing (unfinished, or older than Settings); null when fine. */
   disclaimer_problem?: string | null;
+  /** Where the page's design came from (absent on an older API). */
+  design_source?: DesignSource | null;
 }
+
+export type DesignSource = "pdf" | "workspace" | "custom";
 
 export interface Report {
   id: string;
@@ -155,6 +159,8 @@ export interface Report {
   updated_at: string;
   versions?: Version[];
   theme_override: Record<string, unknown> | null;
+  /** Where the report's design came from (absent on an older API). */
+  design_source?: DesignSource | null;
 }
 
 export interface Figure {
