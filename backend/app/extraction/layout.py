@@ -359,7 +359,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     rows = [Row(split_segments(ln, gap)) for ln in lines]
 
     used = [False] * len(rows)
-    for tbl, idxs in _find_tables(rows, med_h):
+    for tbl, idxs in _find_tables(rows, med_h, p.rules):
         if table_problems(tbl):
             # Its numbers don't line up into rows and columns (a chart's data labels, a
             # diagram): kept as it looks in the PDF, its numbers still checked one by one.
@@ -981,7 +981,7 @@ def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":
 # ------------------------------------------------------------------ tables
 
 
-def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]]]:
+def _find_tables(rows: list[Row], med_h: float, rules: list | None = None) -> list[tuple[TableEl, list[int]]]:
     """Tables found among the rows. A note set beside a table's rows (side text right of their
     last values) doesn't end the table: those rows are cut to their values (rows[k] is replaced)
     and the note's pieces are handed back as rows of their own on the table (side_rows), to be
@@ -1032,7 +1032,7 @@ def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]
                     if core[k][1]:
                         rows[k] = core[k][0]
                         side.append(Row(core[k][1]))
-                tbl, extra = _build_table(rows, members, anchors, med_h)
+                tbl, extra = _build_table(rows, members, anchors, med_h, rules)
                 # One column read as two: its values set a little apart (bold totals, a value with
                 # a footnote mark), so two neighbouring columns overlap across the page and never
                 # hold values in the same row. They are one column, at the right edge of both.
@@ -1041,7 +1041,7 @@ def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]
                     if split is None:
                         break
                     anchors = anchors[:split] + [max(anchors[split], anchors[split + 1])] + anchors[split + 2:]
-                    tbl, extra = _build_table(rows, members, anchors, med_h)
+                    tbl, extra = _build_table(rows, members, anchors, med_h, rules)
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
@@ -1170,7 +1170,7 @@ def _col_of(seg: Segment, anchors: list[float], width: float) -> int | None:
     return best
 
 
-def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_h: float):
+def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_h: float, rules: list | None = None):
     widths = [anchors[k] - anchors[k - 1] for k in range(1, len(anchors))]
     colw = min(widths) if widths else 60.0
     body: list[tuple[list[Word], list[list[Word] | None]]] = []
@@ -1270,22 +1270,29 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     bbox = (min(r.segments[0].x0 for r in all_rows), min(r.y0 for r in all_rows),
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
-                   stray_rows=stray_rows, group_starts=_group_starts(body, med_h)), extra
+                   stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
 
 
-def _group_starts(body: list, med_h: float) -> list[int]:
-    """Rows the PDF sets apart from the row above (a double rule, an empty band between groups
-    of rows: "PAT (bei)" / "Exceptional Item" / "PBT"): the gap above them is wider than the
+def _group_starts(body: list, med_h: float, rules: list, bbox) -> list[int]:
+    """Rows the PDF sets apart from the row above, starting a new group of rows ("PAT (bei)" /
+    "Exceptional Item" / "PBT"): a rule drawn across the table between them — when not every
+    row is ruled off, so rules mark groups, not rows — or a gap above them wider than the
     table's usual gap between rows by half a line or more."""
     boxes = []
     for lab, cells in body:
         ws = list(lab) + [w for c in cells if c for w in c]
         boxes.append((min(w.bbox[1] for w in ws), max(w.bbox[3] for w in ws)) if ws else None)
-    gaps = [(k, b[0] - a[1]) for k, (a, b) in enumerate(zip(boxes, boxes[1:]), start=1) if a and b]
+    gaps = [(k, a, b) for k, (a, b) in enumerate(zip(boxes, boxes[1:]), start=1) if a and b]
     if len(gaps) < 3:
         return []
-    usual = statistics.median(g for _k, g in gaps)
-    return [k for k, g in gaps if g > usual + 0.5 * med_h]
+    usual = statistics.median(b[0] - a[1] for _k, a, b in gaps)
+    out = {k for k, a, b in gaps if b[0] - a[1] > usual + 0.5 * med_h}
+    width = bbox[2] - bbox[0]
+    ruled = {k for k, a, b in gaps
+             if any(a[1] - 1 <= y <= b[0] + 1 and min(x1, bbox[2]) - max(x0, bbox[0]) >= 0.5 * width for x0, y, x1 in rules)}
+    if ruled and len(ruled) < len(gaps):
+        out |= ruled
+    return sorted(out)
 
 
 def _place_header_cells(header_rows: list[list[TableCell]], spans: list[list[list[int]]],
@@ -1381,8 +1388,15 @@ def _join_wrapped_names(body: list, stray_rows: list[int], med_h: float) -> tupl
     gaps = [b[3][0] - a[3][1] for a, b in zip(rows, rows[1:]) if a[3] and b[3]]
     close = (statistics.median(gaps) - 0.25 * med_h) if gaps else -1e9
 
-    def tight(a, b) -> bool:                  # `b` is set right under `a`, closer than rows are
-        return bool(a[3] and b[3]) and b[3][0] - a[3][1] < close
+    def alike(a, b) -> bool:                  # two names' lines set in the same type, weight and colour
+        def look(lab):
+            return (statistics.median(w.size or w.h for w in lab),
+                    (2 * sum(w.bold for w in lab) > len(lab), Counter(w.style for w in lab).most_common(1)[0][0]))
+        (sa, ta), (sb, tb) = look(a[0]), look(b[0])
+        return abs(sa - sb) <= 0.5 and ta == tb
+
+    def tight(a, b) -> bool:                  # `b` is set right under `a`, closer than rows are, alike
+        return bool(a[3] and b[3] and a[0] and b[0]) and b[3][0] - a[3][1] < close and alike(a, b)
 
     def joined(a, b, lab, cells, stray):
         bx = [x for x in (a[3], b[3]) if x]

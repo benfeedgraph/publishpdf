@@ -58,6 +58,8 @@ class PageData:
     hidden_numbers: int = 0          # digit-bearing words too small to see (excluded)
     # small pictures (logos, icons): OCR read off them is never trusted as a figure
     logo_regions: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # horizontal rules drawn on the page, (x0, y, x1): thin, long strokes (table rules)
+    rules: list[tuple[float, float, float]] = field(default_factory=list)
 
 
 class PdfError(Exception):
@@ -395,6 +397,11 @@ def drawn_marks(page: pymupdf.Page, values: list[tuple[float, float, float, floa
     return out
 
 
+def _rules(page: pymupdf.Page) -> list[tuple[float, float, float]]:
+    """Horizontal rules: paths no thicker than a heavy rule (1.5 pt) and at least 20 pt long."""
+    return [(r.x0, (r.y0 + r.y1) / 2, r.x1) for r, _fill in vector_paths(page) if r.height <= 1.5 and r.width >= 20]
+
+
 def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart."""
     shapes = []
@@ -524,7 +531,7 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                                  for m, b, c in drawn_marks(page, values)]
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
-                                      logo_regions=_logo_regions(page))
+                                      logo_regions=_logo_regions(page), rules=_rules(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():
