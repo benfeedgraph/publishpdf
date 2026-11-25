@@ -177,6 +177,7 @@ class _Corpus:
 
     def __init__(self, page_texts: list[str], body_texts: list[str], more: list[str] | None = None):
         self.pages = [_norm(t) for t in page_texts]
+        self.lines = [ln for t in page_texts for ln in (_norm(x) for x in t.splitlines()) if ln]
         self.all = " ".join(self.pages)
         self.body_pages = [_norm(t) for t in body_texts]
         self.body = " ".join(self.body_pages)
@@ -221,6 +222,12 @@ class _Corpus:
             else:
                 out.append(w)
         return " ".join(out)
+
+    def inside_a_line(self, word: str) -> bool:
+        """The PDF writes it after another word on the same line somewhere, not only as the
+        first word of a line or title ('Creating Brand Love', 'Creating Structural Advantage')."""
+        rx = _word_re(word)
+        return self._cached("inside", word, lambda: any(m.start() > 0 for ln in self.lines for m in rx.finditer(ln)))
 
     def count(self, phrase: str) -> int:
         return self._cached("count", phrase, lambda: len(_word_re(phrase).findall(self.all)))
@@ -581,7 +588,12 @@ def _brand_candidates(c: _Corpus, running: Counter[str], cover_lines: list[list[
     for lines in cover_lines:              # the cover title's first word ("Infosys AI Day"), read as one title
         title = " ".join(t for _, _, t in sorted(_big(lines), key=lambda ln: (round(ln[1][1]), ln[1][0])))
         w = re.split(r"[\s,:|]", title.strip(), maxsplit=1)[0] if title.strip() else ""
-        if c.brand_word(w) and c.pages_with(w) >= min(3, c.text_pages) and c.body_count(w) >= 2:
+        # A title capitalises its first word whatever it is: one the PDF writes only at the start
+        # of a line or title ("Creating Enduring Value", "Creating Brand Love") isn't shown to be a
+        # name by its capital; a name is also used inside a line ("At Infosys"). An acronym is
+        # written in capitals anywhere, so this says nothing about it.
+        if (c.brand_word(w) and c.pages_with(w) >= min(3, c.text_pages) and c.body_count(w) >= 2
+                and (w.isupper() or c.inside_a_line(w))):
             out.append((w, "cover"))
     # a possessive the report uses on more than one page: "ITC's", "Apple's" (not "the Company's" twice on one)
     poss = Counter(m.group(1) for m in re.finditer(r"(?<![A-Za-z])([A-Z][A-Za-z&]+)[’']s\b", c.all))

@@ -494,6 +494,21 @@ def test_a_heading_read_into_the_legal_name_on_the_next_line():
     assert (meta["company_name"], meta["confidence"]["company_name"]) == ("Acme Limited", "high")
 
 
+def test_a_word_that_only_ever_starts_a_title_is_not_the_company():
+    """The cover title is 'Creating Enduring Value …' and slide titles start 'Creating …' too:
+    the capital is the title's, not a name's. The slides name the company inside their lines."""
+    cover = [(60, 250, "Creating Enduring Value Through Responsible Competitiveness", 28),
+             (60, 320, "Investor Conference, September 2021", 14)]
+    pages = [[(60, 60, title, 24)] + _body("Strategic directions - Acme FMCG", "Deliver advantage to Acme's businesses")
+             for title in ("Creating Brand Love", "Creating Impactful Communications", "Creating Structural Advantage",
+                           "Creating, Capturing & Retaining Value in India")]
+    meta = detect_metadata(_deck(cover, *pages), filename="deck.pdf")
+    assert meta["company_name"] == "Acme"
+    from app.extraction.detect import _Corpus
+    c = _Corpus(["Creating Brand Love\nAt Infosys, we build", "Infosys AI Day"], [])
+    assert not c.inside_a_line("Creating") and c.inside_a_line("Infosys")
+
+
 def test_a_title_in_capitals_is_not_part_of_the_legal_name():
     """'KEY RATIOS FOR HILLTOP LTD (STANDALONE)': the name starts after 'For', as in a signature."""
     deck = _deck([(60, 60, "KEY RATIOS FOR HILLTOP LTD (STANDALONE)", 14), (60, 100, "Key Ratios", 12),
