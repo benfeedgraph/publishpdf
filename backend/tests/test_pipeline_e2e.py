@@ -492,7 +492,9 @@ def test_rendered_html_is_identical_across_themes(admin_client):
         outs.append("\n".join(line for line in stripped.splitlines() if line.strip()))
     assert outs[0] == outs[1] == outs[2]
     used, changes = theming.enforce(themes[2])
-    assert changes and theming.contrast(used["colors"]["primary"], used["colors"]["background"]) >= 4.5
+    # the workspace's accent stays as chosen; the text the page draws in it gets a readable shade
+    link = theming.page_colors(used)["link"][0]
+    assert changes and theming.contrast(link, used["colors"]["background"]) >= 4.5
 
 
 def test_admin_can_delete_a_live_report_and_file_that_period_again(admin_client, client):
