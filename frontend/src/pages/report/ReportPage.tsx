@@ -257,7 +257,7 @@ function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenan
         siteOrigin={settings.data?.site_origin} onGo={onGo} />
       <div className="card">
         <h2>Version history</h2>
-        <VersionsTab tenantId={tenantId} report={report} />
+        <VersionsTab tenantId={tenantId} report={report} current={version} />
       </div>
       {version.is_live ? (
         <WizardFooter back={back}
