@@ -903,8 +903,33 @@ def table_problems(t: TableEl) -> list[str]:
 
 def _order(elements: list[Element]) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
-    Multi-column text is emitted column by column because each column is its own block."""
-    return sorted(elements, key=lambda e: (round(e.bbox[1] / 6), e.bbox[0]))
+    Multi-column text is emitted column by column because each column is its own block.
+    A chart's axis that runs on under its drawn area (a line of periods, "FY20 FY21 …", right
+    under it and within its width) is read with the chart, right after it — not after text that
+    starts beside the chart in another column."""
+    def key(e):
+        return (round(e.bbox[1] / 6), e.bbox[0])
+    keys = {id(e): (*key(e), 0) for e in elements}
+    charts = [e for e in elements if isinstance(e, ChartEl)]
+    for e in elements:
+        if isinstance(e, TextEl) and _axis_under(e, charts):
+            c = _axis_under(e, charts)
+            keys[id(e)] = (*key(c), 1)
+    return sorted(elements, key=lambda e: keys[id(e)])
+
+
+def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":
+    """The chart whose axis line `e` is: one line of two or more periods, its top within a line's
+    height under the chart's area, every word within the chart's width."""
+    if len(e.lines) != 1 or len(e.words) < 2 or not all(_period_word(w.text) for w in e.words):
+        return None
+    x0, y0, x1, _ = e.bbox
+    h = max(w.h for w in e.words)
+    for c in charts:
+        cx0, _, cx1, cy1 = c.bbox
+        if cx0 - 2 <= x0 and x1 <= cx1 + 2 and cy1 - h <= y0 <= cy1 + h:
+            return c
+    return None
 
 
 # ------------------------------------------------------------------ tables
