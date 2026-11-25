@@ -150,7 +150,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if page_sized and len(page_sized) < len(boxes):
         boxes = [b for b in boxes if b not in page_sized]
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
-    text_blocks = _split_columns([b for b in raw["blocks"] if b.get("type") == 0])
+    marks, fills = _drawn(page)
+    text_blocks = _split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes)
 
     # A chart read from a picture (with the name, values and axis gathered round it) and a table
     # shown as it looks in the PDF are each one picture, labels and all: their numbers are in the
@@ -159,7 +160,6 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
              if b["type"] == "chart" and (b.get("source") or {}).get("page") == n and b["source"].get("bbox")
              and (b.get("from_table") or (b.get("extracted") and b.get("from_image")))}
     pics = [tuple(b) for b in boxes]
-    marks, fills = _drawn(page)
     drawn_boxes: set[tuple] = set()
     shapes = None
     for bb in chart_boxes or []:
@@ -289,7 +289,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     out = texts
     n_text = len(out)
     for k, p in enumerate(pictures, start=1):
-        labels = sorted(on_picture.get(k - 1, []), key=lambda e: (round(e.bbox[1] / 4), e.bbox[0]))
+        # a caption set on two lines is one label; each caption is read whole, lines in order
+        labels = reading_order(_join_captions(on_picture.get(k - 1, [])))
         meta = {"labels": labels} if labels else {}
         if k - 1 in titles:
             meta["title"] = titles[k - 1]
@@ -307,7 +308,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
     # (a picture with its own title reads from where its title starts)
-    out.sort(key=lambda e: (round((e.meta["title"].bbox[1] if e.meta.get("title") is not None else e.bbox[1]) / 6), e.bbox[0]))
+    out = reading_order(out)
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
 
@@ -327,6 +328,86 @@ def _drawn_mark_pieces(page: pymupdf.Page, pieces: list) -> list:
     for mark, b, colour in drawn_marks(page, boxes):
         near = min(vals, key=lambda p: min(abs(p.x0 - b[2]), abs(b[0] - p.x1)) + abs((p.baseline - 0.3 * p.size) - (b[1] + b[3]) / 2))
         out.append(replace(near, x0=b[0], x1=b[2], color=colour, text=mark, fid=None, chars=[]))
+    return out
+
+
+STACK_GAP_EM = 1.5     # a piece this close under another (in the smaller type) is stacked on it: a value over its label
+
+
+def _order_box(e: Element) -> tuple:
+    """Where an element sits for reading order: a picture with its own title from its title."""
+    t = e.meta.get("title")
+    if t is None:
+        return e.bbox
+    return (min(e.bbox[0], t.bbox[0]), min(e.bbox[1], t.bbox[1]), max(e.bbox[2], t.bbox[2]), max(e.bbox[3], t.bbox[3]))
+
+
+def reading_order(els: list[Element]) -> list[Element]:
+    """Elements in reading order: top to bottom, pieces starting at one height left to right —
+    except that pieces stacked tight one under the other are read together, whatever starts
+    beside them: a value and the label right under it, a picture and the caption under it, a
+    caption's second line under its first. So "270 million" over "Person-days Employment …" in
+    one tile is never read with the "61 Units …" label of the tile beside it, which starts a
+    little lower.
+
+    b is stacked under a when it starts under a's bottom within STACK_GAP_EM of the smaller
+    type, overlaps half the narrower of the two across, and each is the only such piece for the
+    other. Not when a and b are set alike and so are their neighbours on the same rows, one
+    under the other (cells of a grid of rows: those are read across, row by row)."""
+    n = len(els)
+    if n < 2:
+        return list(els)
+    boxes = [_order_box(e) for e in els]
+
+    def size(i: int) -> float:
+        return els[i].size if els[i].kind == "text" and els[i].size else 0.0
+
+    def under(i: int, j: int) -> bool:
+        a, b = boxes[i], boxes[j]
+        s = min((x for x in (size(i), size(j)) if x), default=0.0) or 10.0
+        gap = b[1] - a[3]
+        across = min(a[2], b[2]) - max(a[0], b[0])
+        return b[1] > a[1] + 0.3 * s and -0.5 * s <= gap <= STACK_GAP_EM * s \
+            and across >= 0.5 * min(a[2] - a[0], b[2] - b[0])
+
+    def beside(i: int, side: int) -> int | None:
+        """The nearest piece on i's row (tops within half a line) to its right (side 1) or left (-1)."""
+        a = boxes[i]
+        s = size(i) or 10.0
+        cands = [k for k in range(n) if k != i and abs(boxes[k][1] - a[1]) <= 0.5 * s
+                 and (boxes[k][0] >= a[2] - 1 if side > 0 else boxes[k][2] <= a[0] + 1)]
+        return min(cands, key=lambda k: abs(boxes[k][0] - a[0]), default=None)
+
+    def alike(i: int, j: int) -> bool:
+        return els[i].kind == els[j].kind == "text" and abs(els[i].size - els[j].size) <= 1.0 and els[i].bold == els[j].bold
+
+    below = {i: [j for j in range(n) if j != i and under(i, j)] for i in range(n)}
+    above: dict[int, list[int]] = {j: [] for j in range(n)}
+    for i, js in below.items():
+        for j in js:
+            above[j].append(i)
+    nxt: dict[int, int] = {}
+    for i in range(n):
+        if len(below[i]) != 1:
+            continue
+        j = below[i][0]
+        if len(above[j]) != 1:
+            continue
+        if alike(i, j) and any((c := beside(i, side)) is not None and (d := beside(j, side)) is not None
+                               and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
+            continue                                   # a grid's rows: read across
+        nxt[i] = j
+    heads = [i for i in range(n) if i not in set(nxt.values())]
+    heads.sort(key=lambda i: (round(boxes[i][1] / 6), boxes[i][0]))
+    out: list[Element] = []
+    seen: set[int] = set()
+    for h in heads:
+        k: int | None = h
+        while k is not None and k not in seen:
+            seen.add(k)
+            out.append(els[k])
+            k = nxt.get(k)
+    out += [els[i] for i in range(n) if i not in seen]   # (never: a chain always has a head)
     return out
 
 
@@ -359,6 +440,13 @@ def _join_wrapped(texts: list[Element]) -> list[Element]:
                 changed = True
                 break
     return items
+
+
+def _join_captions(labels: list[Element]) -> list[Element]:
+    """The words set on a picture with each caption's wrapped lines joined ("River Sub-basin" /
+    "Rejuvenation"), as _join_wrapped joins a paragraph's; a chart's numbers stay one a label."""
+    words = [e for e in labels if layout._letters(e.text)]
+    return _join_wrapped(words) + [e for e in labels if not layout._letters(e.text)]
 
 
 def _wraps(a: Element, b: Element) -> bool:
@@ -511,12 +599,17 @@ def _lum(colour: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def _split_columns(blocks: list[dict]) -> list[dict]:
+def _split_columns(blocks: list[dict], *, fills: list[tuple] = (), pictures: list = ()) -> list[dict]:
     """A one-line block whose words sit far apart ("MISSION    VISION    VALUES") is really
     several headings set in columns: one block per word group. Works on character
-    positions (rawdict), since such a line is often a single span padded with spaces."""
+    positions (rawdict), since such a line is often a single span padded with spaces.
+    Lines of one block set in separate boxes or columns side by side are split first
+    (_side_by_side), judged with the page's fills and with what is set around the block (its
+    other text lines and `pictures`)."""
     out = []
-    blocks = [nb for b in blocks for sb in _side_by_side(b) for nb in _split_bullets(sb)]
+    around = [(tuple(ln["bbox"]), id(b)) for b in blocks for ln in b.get("lines", [])] + \
+        [(tuple(p), None) for p in pictures]
+    blocks = [nb for b in blocks for sb in _side_by_side(b, fills=fills, around=around) for nb in _split_bullets(sb)]
     for b in blocks:
         if len(b["lines"]) != 1:
             out.append(_with_text(b))
@@ -574,9 +667,11 @@ def _split_bullets(b: dict) -> list[dict]:
                                         max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for pl in parts]
 
 
-def _side_by_side(b: dict) -> list[dict]:
+def _side_by_side(b: dict, *, fills: list[tuple] = (), around: list = ()) -> list[dict]:
     """Lines of one block set side by side ("MISSION" | "VISION" | "VALUES") rather than
-    stacked: each column of lines becomes its own block."""
+    stacked: each column of lines becomes its own block. Lines far apart (COLUMN_GAP_EM of their
+    type) are columns; so are lines a narrower gutter apart when it is a column gutter
+    (_gutter_between): the text of two tiles or boxes side by side never runs into one."""
     lines = b["lines"]
     if len(lines) < 2:
         return [b]
@@ -590,6 +685,7 @@ def _side_by_side(b: dict) -> list[dict]:
                 break
         else:
             cols.append([ln])
+    cols = [g for col in cols for g in _gutter_split(col, b, fills, around)]
     if len(cols) == 1:
         return [b]
     out = []
@@ -599,6 +695,81 @@ def _side_by_side(b: dict) -> list[dict]:
                 max(l["bbox"][2] for l in col), max(l["bbox"][3] for l in col))
         out.append({**b, "bbox": bbox, "lines": col})
     return out
+
+
+GUTTER_MIN_EM = 1.0     # a gap between lines side by side this wide (in their smaller type) can be a gutter: no word space is
+GUTTER_REACH_EM = 2.5   # how far above / below the block (in its type) the gutter is looked for in the page's other content
+
+
+def _text_size(ln: dict) -> float:
+    """A line's text size: its smallest type ("No.1" set large before "In Branded Atta" is the
+    same line; the gutter beside it is judged in the type of its words)."""
+    return min((sp["size"] for sp in ln["spans"] if (sp.get("text") or "".join(c["c"] for c in sp.get("chars", []))).strip()),
+               default=max((sp["size"] for sp in ln["spans"]), default=10.0))
+
+
+def _gutter_split(col: list[dict], b: dict, fills, around) -> list[list[dict]]:
+    """A column of a block's lines, cut where its lines fall into groups side by side — no line
+    of one group reaches across to the other — with a gutter between them (_gutter_between)."""
+    if len(col) < 2:
+        return [col]
+    groups: list[list[dict]] = []
+    for ln in sorted(col, key=lambda ln: ln["bbox"][0]):
+        if groups and ln["bbox"][0] < max(l["bbox"][2] for l in groups[-1]) + \
+                GUTTER_MIN_EM * min(_text_size(l) for l in groups[-1] + [ln]):
+            groups[-1].append(ln)
+        else:
+            groups.append([ln])
+    out = [groups[0]]
+    for g in groups[1:]:
+        if _gutter_between(out[-1], g, b, fills, around):
+            out.append(g)
+        else:
+            out[-1] = out[-1] + g
+    return out
+
+
+def _gutter_between(left: list[dict], right: list[dict], b: dict, fills, around) -> bool:
+    """Two groups of a block's lines, side by side, are separate columns — the text of two boxes
+    or tiles PyMuPDF read as one block — when they sit on different fills (two tiles, two
+    coloured header bands), or the whitespace between them runs on as a gutter through the
+    content set right above or below the block (pictures or text on each side of it, nothing
+    across it). Not when their lines pair up row by row over two rows or more: that is a
+    label and its value on each row, read across."""
+    lb = (min(l["bbox"][0] for l in left), min(l["bbox"][1] for l in left),
+          max(l["bbox"][2] for l in left), max(l["bbox"][3] for l in left))
+    rb = (min(l["bbox"][0] for l in right), min(l["bbox"][1] for l in right),
+          max(l["bbox"][2] for l in right), max(l["bbox"][3] for l in right))
+    if min(lb[3], rb[3]) <= max(lb[1], rb[1]):
+        return False                                       # one above the other, not side by side
+    size = min(_text_size(l) for l in left + right)
+    few, many = sorted((left, right), key=len)
+
+    def cy(ln):
+        return (ln["bbox"][1] + ln["bbox"][3]) / 2
+    rows = sum(1 for a in few if any(abs(cy(a) - cy(c)) <= 0.25 * (a["bbox"][3] - a["bbox"][1]) for c in many))
+    if rows >= 2 and rows == len(few):
+        return False
+
+    def fill_of(box):
+        cx, cyy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+        hits = [f for f, _c in fills if f[0] - 1 <= cx <= f[2] + 1 and f[1] - 1 <= cyy <= f[3] + 1
+                and (f[2] - f[0]) * (f[3] - f[1]) >= (box[2] - box[0]) * (box[3] - box[1])]
+        return min(hits, key=lambda f: (f[2] - f[0]) * (f[3] - f[1]), default=None)
+    if fill_of(lb) != fill_of(rb):
+        return True
+    g0, g1 = lb[2], rb[0]
+    y0, y1 = min(lb[1], rb[1]), max(lb[3], rb[3])
+    reach = GUTTER_REACH_EM * size
+    others = [bx for bx, owner in around if owner != id(b)]
+    above = [bx for bx in others if y0 - reach <= bx[3] <= y0 + 0.3 * size]     # ending right above the block
+    below = [bx for bx in others if y1 - 0.3 * size <= bx[1] <= y1 + reach]     # starting right under it
+    for near in (above, below):
+        if any(bx[0] < g1 - 1 and bx[2] > g0 + 1 for bx in near):
+            continue                                      # something runs across the gap: no gutter there
+        if any(bx[2] <= g0 + 1 for bx in near) and any(bx[0] >= g1 - 1 for bx in near):
+            return True
+    return False
 
 
 def _with_text(b: dict) -> dict:
