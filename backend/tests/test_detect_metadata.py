@@ -492,3 +492,12 @@ def test_a_heading_read_into_the_legal_name_on_the_next_line():
     pages[3] = _body("Company Information", "Acme Limited", "CIN : L16005WB1910PLC001985")
     meta = detect_metadata(_deck(*pages, landscape=False))
     assert (meta["company_name"], meta["confidence"]["company_name"]) == ("Acme Limited", "high")
+
+
+def test_a_title_in_capitals_is_not_part_of_the_legal_name():
+    """'KEY RATIOS FOR HILLTOP LTD (STANDALONE)': the name starts after 'For', as in a signature."""
+    deck = _deck([(60, 60, "KEY RATIOS FOR HILLTOP LTD (STANDALONE)", 14), (60, 100, "Key Ratios", 12),
+                  (60, 130, "Hence, the metrics under Key Ratios are shown in ₹ crore", 10)], landscape=False)
+    assert detect_metadata(deck, filename="ratios.pdf")["company_name"] == "Hilltop Ltd"
+    from app.extraction.detect import _legal_matches
+    assert [n for n, _, _ in _legal_matches("Chartered Accountants For S R B C & CO LLP")] == ["S R B C & CO LLP"]

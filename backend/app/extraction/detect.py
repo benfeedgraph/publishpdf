@@ -357,15 +357,25 @@ def _identity(page: str, start: int, end: int) -> bool:
     return bool(_ID_AFTER.search(after) or _CIN.search(after) or _ID_BEFORE.search(page[max(0, start - 24):start]))
 
 
+def _after_for(raw: str) -> str:
+    """A name never has "For" in it: it starts after it, in a title ("KEY RATIOS FOR ITC LTD") as
+    in a signature ("For S R B C & CO LLP"). Whether the words before say the name is the
+    document's own is still read from where the match began (an auditor signs "For" too)."""
+    last = None
+    for last in re.finditer(r"(?<!\S)for\s+", raw, re.I):
+        pass
+    return raw[last.end():] if last else raw
+
+
 def _legal_matches(page: str):
     """(name as printed, start, end) for every legal name on a page."""
     spans = []
     for m in _COMPANY.finditer(page):
         spans.append((m.start(1), m.end(1)))
-        yield m.group(1), m.start(1), m.end(1)
+        yield _after_for(m.group(1)), m.start(1), m.end(1)
     for m in _COMPANY_CAPS.finditer(page):        # not a second time what the first pattern read ("BASF SE")
         if not any(a < m.end(1) and m.start(1) < b for a, b in spans):
-            yield m.group(1), m.start(1), m.end(1)
+            yield _after_for(m.group(1)), m.start(1), m.end(1)
     for m in _JP_COMPANY.finditer(page):
         yield m.group(0), m.start(0), m.end(0)
 
