@@ -127,12 +127,49 @@ def unseen_span(span: dict) -> bool:
 MIN_VISIBLE_PT = 2.5   # text smaller than this can't be read by a person (hidden layers behind images)
 
 
+_FD_ITALIC, _FD_FORCE_BOLD = 1 << 6, 1 << 18     # PDF font descriptor flags (PDF 32000 table 121)
+
+
+def declared_styles(page: pymupdf.Page) -> dict[str, tuple[bool, bool]]:
+    """(bold, italic) of each font on the page as its own font descriptor declares it: a
+    FontWeight of 600 or more or the ForceBold flag; a slanted ItalicAngle or the Italic flag.
+    Keyed by the font's name as spans carry it (with and without a subset tag "ABCDEF+"). Spans'
+    own flags come from the font program; this answers for a font whose program doesn't say."""
+    doc, out = page.parent, {}
+    for f in page.get_fonts(full=True):
+        xref, base = f[0], f[3]
+        try:
+            kind, val = doc.xref_get_key(xref, "FontDescriptor")
+            if kind != "xref":                                   # a composite font: its descendant's
+                kind, val = doc.xref_get_key(xref, "DescendantFonts")
+                head = val.strip("[] ").split()
+                if kind != "array" or len(head) < 3 or head[2] != "R":
+                    continue
+                kind, val = doc.xref_get_key(int(head[0]), "FontDescriptor")
+            if kind != "xref":
+                continue
+            fd = int(val.split()[0])
+            num = {}
+            for key in ("Flags", "FontWeight", "ItalicAngle"):
+                t, v = doc.xref_get_key(fd, key)
+                num[key] = float(v) if t in ("int", "real") else 0.0
+        except Exception:  # noqa: BLE001 - a font we can't read declares nothing
+            continue
+        flags = int(num["Flags"])
+        style = (num["FontWeight"] >= 600 or bool(flags & _FD_FORCE_BOLD), num["ItalicAngle"] != 0 or bool(flags & _FD_ITALIC))
+        tag = len(base) > 7 and base[6] == "+" and base[:6].isalpha() and base[:6].isupper()
+        for name in {base, base[7:] if tag else base}:
+            out[name] = tuple(a or b for a, b in zip(out.get(name, (False, False)), style))
+    return out
+
+
 def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple[list[Word], int, int]:
     """Words from the text layer, built from characters so every word has an exact bbox.
     Microscopic text (under MIN_VISIBLE_PT, e.g. chart labels hidden behind a chart
     image) is left out — nobody can see it on the page — and appended to `hidden`.
     Returns (words, total_chars, bad_chars)."""
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    styles = declared_styles(page)
     words: list[Word] = []
     total = bad = 0
     for block in raw["blocks"]:
@@ -170,7 +207,10 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                 cur_styles.clear()
 
             for span in line["spans"]:
-                bold = bool(span["flags"] & 16) or "bold" in span["font"].lower()
+                # weight and slant from the font itself (span flags, then its descriptor), never its name
+                declared = styles.get(span["font"], (False, False))
+                bold = bool(span["flags"] & 16) or declared[0]
+                italic = bool(span["flags"] & 2) or declared[1]
                 unseen = unseen_span(span)
                 for ch in span["chars"]:
                     c = ch["c"]
@@ -183,7 +223,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         flush()
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
-                    cur_styles.append((c.isalnum(), bold, bool(span["flags"] & 2) or any(k in span["font"].lower() for k in ("italic", "oblique")),
+                    cur_styles.append((c.isalnum(), bold, italic,
                                        int(span.get("color") or 0)))
                     cur_unseen = cur_unseen and unseen
                     # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,
