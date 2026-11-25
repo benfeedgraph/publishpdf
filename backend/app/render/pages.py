@@ -28,7 +28,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFont
 
-from app.extraction.pdf import vector_paths
+from app.extraction.pdf import vector_paths, direction_mark
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 BG_SCALE = 2.0            # background pixels per PDF point (sharp on high-density screens)
@@ -145,7 +145,11 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
             if abs(line["dir"][1]) > 0.02 or line["dir"][0] < 0:
                 continue                      # rotated text stays in the artwork
             for span in line["spans"]:
-                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or _SYMBOL_FONT.search(span["font"]):
+                # (a symbol font's direction marks — an arrow, a triangle — that read as themselves in
+                # Unicode are set as text: the same character, whatever the face)
+                marks_only = all(direction_mark(ch["c"]) or ch["c"].isspace() for ch in span["chars"]) \
+                    and any(direction_mark(ch["c"]) for ch in span["chars"])
+                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only):
                     continue
                 fam, weight, italic, stem = face_for(span["font"], span["flags"])
                 base = span["origin"][1]

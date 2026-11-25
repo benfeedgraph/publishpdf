@@ -19,7 +19,7 @@ import pymupdf
 from app.extraction import classify, layout, noise, page_titles
 from app.extraction.dates import ParsedDate, Period, parse_period
 from app.extraction.numbers import ParsedNumber, has_digit
-from app.extraction.pdf import PageData, Word
+from app.extraction.pdf import PageData, Word, direction_mark
 from app.extraction.tokens import (
     Token,
     Tokenized,
@@ -146,12 +146,17 @@ class Builder:
 
     # ------------------------------------------------------------------ blocks
 
-    def emphasised_runs(self, words: list[Word], page: int, **kw) -> list[dict]:
+    def emphasised_runs(self, words: list[Word], page: int, *, tok: dict | None = None, emphasis: bool = True,
+                        **kw) -> list[dict]:
         """Runs of a passage, each word group set apart as the PDF sets it: "b" for bold and "i"
         for italic against the passage or the document's running text (a bold phrase in a plain
         sentence; a bold point on a page of plain points), "em" for a colour of its own against the
         passage ("up 19%" in blue in black text). The text is the same as unmarked runs give: only
-        cut where the type changes."""
+        cut where the type changes. A direction mark (▲ ▼ →) printed in a colour of its own keeps
+        that colour ("c", as #rrggbb): green up, red down, as the PDF says it. `emphasis=False`
+        marks only those (table cells); `tok` is passed on to the tokeniser."""
+        tok = tok or {}
+
         def weight(attr) -> dict:
             out: dict = {}
             for w in words:
@@ -167,9 +172,11 @@ class Builder:
         own_color = max(weight(lambda w: w.style[2]).items(), key=lambda kv: kv[1])[0]
 
         def marks(w: Word) -> dict:
-            if not any(ch.isalnum() for ch in w.text):
-                return {}                                  # a mark or a bracket carries no emphasis
             bold, italic, color = w.style
+            if w.text and all(direction_mark(ch) for ch in w.text):
+                return {"c": f"#{color:06x}"} if color not in (0, 0xFFFFFF) else {}
+            if not any(ch.isalnum() for ch in w.text) or not emphasis:
+                return {}                                  # a mark or a bracket carries no emphasis
             m = {}
             if bold and not own_bold:
                 m["b"] = True
@@ -181,17 +188,17 @@ class Builder:
         groups: list[tuple[dict, list[Word]]] = []
         for w in words:
             m = marks(w)
-            if not any(ch.isalnum() for ch in w.text) and groups:
-                m = groups[-1][0]                          # punctuation stays with the word before it
+            if not any(ch.isalnum() for ch in w.text) and "c" not in m and groups:
+                m = {k: v for k, v in groups[-1][0].items() if k != "c"}   # punctuation stays with the word before it
             if groups and groups[-1][0] == m:
                 groups[-1][1].append(w)
             else:
                 groups.append((m, [w]))
         if len(groups) == 1 and not groups[0][0]:
-            return self.runs(tokenize(words), page, **kw)
+            return self.runs(tokenize(words, **tok), page, **kw)
         out: list[dict] = []
         for k, (m, ws) in enumerate(groups):
-            rs = self.runs(tokenize(ws), page, **kw)
+            rs = self.runs(tokenize(ws, **tok), page, **kw)
             if k and rs:
                 out.append({"t": " "})                 # the space between two groups carries no emphasis
             out.extend({**r, **m} for r in rs)
@@ -251,9 +258,10 @@ class Builder:
                     out_cells.append({"runs": []})
                     continue
                 change = _change_kind(col_labels[c])
-                runs = self.runs(tokenize(cw, table_cell=True), page, section_id=section_id, table_id=bid,
-                                 row_label=label_text, col_label=col_labels[c] or None,
-                                 period=col_periods[c], unit=row_unit, currency=row_cur, role="cell")
+                runs = self.emphasised_runs(cw, page, tok={"table_cell": True}, emphasis=False,
+                                            section_id=section_id, table_id=bid,
+                                            row_label=label_text, col_label=col_labels[c] or None,
+                                            period=col_periods[c], unit=row_unit, currency=row_cur, role="cell")
                 for r in runs:
                     if "f" in r and change:
                         self.figures[r["f"]]["change"] = change

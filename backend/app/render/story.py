@@ -301,7 +301,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     runs = [{**r, "t": _WRAP_HYPHEN.sub("-", r["t"])} if "t" in r else r for r in runs]
     toks: list[dict] = []
     for r in runs:
-        style = {k: r[k] for k in ("b", "i", "em") if r.get(k)}       # emphasis stays with its words
+        style = {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}  # emphasis stays with its words
         if "f" in r:
             toks.append({"f": r["f"], "s": figures[r["f"]]["raw"], "st": style})
         else:
@@ -347,7 +347,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     # Merge adjacent text runs back together.
     merged: list[dict] = []
     def style(r: dict) -> dict:
-        return {k: r[k] for k in ("b", "i", "em") if r.get(k)}
+        return {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}
     for r in out:
         if "t" in r and merged and "t" in merged[-1] and style(r) == style(merged[-1]):
             merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}

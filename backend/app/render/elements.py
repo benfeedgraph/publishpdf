@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from app.extraction import layout
-from app.extraction.pdf import MIN_VISIBLE_PT, PAGE_SIZED, unseen_span, vector_paths
+from app.extraction.pdf import MIN_VISIBLE_PT, PAGE_SIZED, direction_mark, unseen_span, vector_paths
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -685,6 +685,8 @@ def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None 
 
 
 def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool) -> str:
+    if p.text.strip() and all(direction_mark(ch) or ch.isspace() for ch in p.text) and p.color not in (0, 0xFFFFFF):
+        return f'<span class="dir" style="color:#{p.color:06x}">{html_}</span>'   # ▲ green, ▼ red: as printed
     if not any(ch.isalnum() for ch in p.text):
         return html_                                   # a mark or a bracket carries no emphasis
     strong = (p.weight >= 600 and not bold) or (color is not None and p.color != color and p.color not in (0, 0xFFFFFF))

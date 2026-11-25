@@ -103,6 +103,12 @@ def lead_mark(ch: str) -> bool:
     return unicodedata.category(ch) == "So" or 0x2190 <= cp <= 0x21FF or 0x27F0 <= cp <= 0x27FF or 0x2900 <= cp <= 0x297F
 
 
+def direction_mark(ch: str) -> bool:
+    """A mark that says which way something moved: an arrow (→ ↑ ↓) or a triangle (▲ ▼ ► ◄)."""
+    cp = ord(ch)
+    return 0x2190 <= cp <= 0x21FF or 0x27F0 <= cp <= 0x27FF or 0x2900 <= cp <= 0x297F or 0x25B2 <= cp <= 0x25C5
+
+
 def private_use(ch: str) -> bool:
     """A private-use code point (Unicode category Co): an icon font's glyph (an envelope, a
     phone, a tick) that stands for no letter or digit and that no other font can show."""
@@ -137,7 +143,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                 continue
             cur: list[tuple[str, tuple]] = []
             cur_size, cur_bold, cur_font = 0.0, False, ""
-            cur_styles: list[tuple[bool, bool, int]] = []
+            cur_styles: list[tuple[bool, bool, bool, int]] = []
             cur_unseen = True
 
             def flush() -> None:
@@ -148,7 +154,8 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     ys0 = min(b[1] for _, b in cur)
                     xs1 = max(b[2] for _, b in cur)
                     ys1 = max(b[3] for _, b in cur)
-                    styles = cur_styles or [(cur_bold, False, 0)]
+                    # how its letters and digits are set; a word of marks only ("▲") as its marks are
+                    styles = [st[1:] for st in cur_styles if st[0]] or [st[1:] for st in cur_styles] or [(cur_bold, False, 0)]
                     style = (2 * sum(st[0] for st in styles) > len(styles), 2 * sum(st[1] for st in styles) > len(styles),
                              max(set(st[2] for st in styles), key=lambda c: sum(1 for st in styles if st[2] == c)))
                     w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
@@ -176,9 +183,8 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         flush()
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
-                    if c.isalnum():
-                        cur_styles.append((bold, bool(span["flags"] & 2) or any(k in span["font"].lower() for k in ("italic", "oblique")),
-                                           int(span.get("color") or 0)))
+                    cur_styles.append((c.isalnum(), bold, bool(span["flags"] & 2) or any(k in span["font"].lower() for k in ("italic", "oblique")),
+                                       int(span.get("color") or 0)))
                     cur_unseen = cur_unseen and unseen
                     # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,
                     # so the value is a number and the bullet a bullet (a mark after a word, "®",

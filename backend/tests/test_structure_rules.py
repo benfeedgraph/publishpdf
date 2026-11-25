@@ -273,3 +273,119 @@ def test_a_table_of_percentages_takes_its_values_unit_not_the_reports():
     t2 = next(e for e in layout.analyse_page(page(ws), set(), BODY) if isinstance(e, layout.TableEl))
     blk2 = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(ws)]).table_block(t2, 1, "s1", "b2")
     assert (blk2["unit"], blk2["currency"]) == ("crore", "INR")
+
+
+# ------------------------------------------------------------------ round 3: depth, groups, whole tables, marks
+
+
+def test_list_depth_goes_back_to_each_points_own_level():
+    # "▪ Paperboards" / "– CPP" (indent 2) / "▪ LTL" (3) / "– Improving" (2) …: the dash points stay
+    # siblings of "– CPP", not children of "▪ LTL"
+    assert layout.list_depths([0, 2, 3, 2, 2, 2, 3, 0, 2, 2]) == [0, 1, 2, 1, 1, 1, 2, 0, 1, 1]
+    assert layout.list_depths([1, 1, 0]) == [0, 0, 0]
+
+    def para(i, lv):
+        return {"id": f"b{i}", "type": "paragraph", "runs": [{"t": "• x"}], "list": lv, "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+    out = story.nest_lists([para(1, 0), para(2, 2), para(3, 3), para(4, 2)])
+    html = "".join(b["list_open"] + "<li>x" + b["list_close"] for b in out)
+    assert html == '<ul class="doc-list"><li>x<ul><li>x<ul><li>x</li></ul></li><li>x</li></ul></li></ul>'
+
+
+def test_points_a_little_off_their_fellows_are_one_level():
+    ws = [word("▪", 22, 96, size=20, w=9)] + line("Paperboards and Packaging strong recovery", 44, 96, size=20)
+    ws += line("CPP acquisition completed", 80, 135, size=18)
+    ws += [word("▪", 31, 175, size=20, w=9)] + line("Fresh Food Business robust growth", 54, 175, size=20)
+    ws += line("Footprint expanded to cloud kitchens", 80, 214, size=18)
+    ts = sorted(texts(layout.analyse_page(page(ws), set(), BODY)), key=lambda e: e.bbox[1])
+    assert [e.list_level for e in ts] == [0, 1, 0, 1]
+
+
+def test_a_table_with_a_note_beside_it_stays_whole_and_its_column_names_apart():
+    ws = line("Rs. Cr.", 324, 97, bold=True) + line("Q2 FY27", 438, 97, bold=True, w=None)
+    ws += line("Q2 FY26", 514, 97, bold=True) + line("Goly(%)", 590, 97, bold=True)
+    rows = [("Gross Revenue", "30431", "21047", "44.6%", None), ("Net revenue", "20454", "19455", "5.1%", None),
+            ("EBITDA", "5645", "6695", "-15.7%", None), ("PBT (bei)", "5720", "6891", "-17.0%", "Strong performance by Group entities"),
+            ("PAT (bei)", "4249", "5121", "-17.0%", "ITC Infotech, SNPL, Sproutlife and ITCHL"),
+            ("Exceptional Item", "-26", "88", None, None), ("PBT", "5695", "6979", "-18.4%", None)]
+    y = 132
+    for name, a, b2, c, note in rows:
+        ws += line(name, 265, y) + [word(a, 445, y, w=40), word(b2, 521, y, w=40)]
+        if c:
+            ws.append(word(c, 594, y, w=44))
+        if note:
+            ws += line(note, 672, y, size=14)
+        y += 31
+    els = layout.analyse_page(page(ws), set(), BODY)
+    t = next(e for e in els if isinstance(e, layout.TableEl))
+    assert [" ".join(w.text for w in c.words) for c in t.header_rows[0]] == ["Q2 FY27", "Q2 FY26", "Goly(%)"]
+    assert [" ".join(w.text for w in lab) for lab, _ in t.rows] == [r[0] for r in rows]
+    assert [" ".join(w.text for w in c) if c else None for c in t.rows[4][1]] == ["4249", "5121", "-17.0%"]
+    notes = [" ".join(w.text for w in e.words) for e in texts(els)]
+    assert any("Strong performance by Group entities" in n for n in notes)
+    assert any("ITC Infotech, SNPL" in n for n in notes)
+
+
+def _box_page():
+    els = [Element("t1", "text", (105, 111, 177, 127), text="Innovation", html="Innovation", size=16, bold=True),
+           Element("t2", "text", (104, 148, 311, 164), text="▪ Classic World Series", html="Classic World Series", size=12),
+           Element("t3", "text", (104, 166, 277, 182), text="▪ Indie Paan Sleek", html="Indie Paan Sleek", size=12),
+           Element("t4", "text", (453, 111, 596, 127), text="Portfolio Fortification", html="Portfolio Fortification", size=16, bold=True),
+           Element("t5", "text", (454, 148, 529, 164), text="▪ Gold Flake", html="Gold Flake", size=12),
+           Element("t6", "text", (608, 148, 661, 164), text="▪ Bristol", html="Bristol", size=12),
+           Element("t7", "text", (454, 166, 507, 182), text="▪ Classic", html="Classic", size=12)]
+    for e in els[:3]:
+        e.meta.update(panel=(0, "#dae3f3"), panel_box=(36, 86, 367, 212))
+    for e in els[3:]:
+        e.meta.update(panel=(1, "#dae3f3"), panel_box=(385, 86, 924, 212))
+    return els
+
+
+def test_boxes_side_by_side_keep_their_own_points():
+    els = _box_page()
+    merged = [{"type": "chips", "items": [["t1"], ["t4"]]},
+              {"type": "list", "cols": 3, "items": [["t2"], ["t3"], ["t5"], ["t7"], ["t6"]]}]
+    out = web_layout.structure(merged, els)
+    assert out == [{"type": "cards", "cards": [{"title": ["t1"], "body": ["t2", "t3"], "picture": None},
+                                               {"title": ["t4"], "body": ["t5", "t7", "t6"], "picture": None}]}]
+
+
+def test_one_item_lists_one_under_another_are_one_list():
+    els = [Element("t1", "text", (33, 99, 467, 122), text="▪ EBITDA Margin expands", size=20),
+           Element("t2", "text", (61, 138, 372, 154), text="- Sharp input cost escalation", size=16),
+           Element("t3", "text", (82, 164, 645, 183), text="• Portfolio mix enrichment", size=17),
+           Element("t4", "text", (61, 198, 805, 214), text="- Trade & marketing investments", size=16)]
+    secs = [{"type": "list", "items": [[e.id]]} for e in els]
+    out = web_layout.join_lists(secs, els)
+    assert out == [{"type": "list", "items": [["t1"], ["t2"], ["t3"], ["t4"]]}]
+    assert ai_layout.list_levels(els) == [0, 1, 2, 1]
+
+
+def test_direction_marks_keep_their_colour():
+    from app.extraction.schema_builder import Builder
+    up = word("▲", 432, 196, w=14)
+    up.style = (True, False, 0x1E9E5A)
+    val = word("16%", 459, 196, w=20)
+    b = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page([up, val])])
+    runs = b.emphasised_runs([up, val], 1, tok={"table_cell": True}, emphasis=False, section_id="s1", role="cell")
+    assert runs[0] == {"t": "▲", "c": "#1e9e5a"} and "f" in runs[-1]
+    import json as _json
+
+    import jsonschema
+
+    from app.extraction.jsonschema_check import SCHEMA_PATH
+    from app.render import site
+    defs = _json.loads(SCHEMA_PATH.read_text())["$defs"]
+    jsonschema.validate(runs, {"$defs": defs, "$ref": "#/$defs/runs"})
+    tpl = site._ENV.from_string('{% import "_macros.html" as m %}{{ m.runs(rs, figs) }}')
+    figs = {runs[-1]["f"]: {**b.figures[runs[-1]["f"]]}}
+    assert '<span class="dir" style="color:#1e9e5a">▲</span>' in tpl.render(rs=runs, figs=figs)
+    # on a page rebuilt as web sections too
+    from app.render.pages import Piece
+    ps = [Piece(10, 20, 20, 12, 0xDC3545, "c", 700, False, "f", "▼"), Piece(24, 50, 20, 12, 0, "c", 700, False, "f", "Margin")]
+    assert elements._join(ps, {}, bold=True, color=0, italic=False).startswith('<span class="dir" style="color:#dc3545">▼</span>')
+
+
+def test_no_chart_is_drawn_from_a_table():
+    from app.render.site import TEMPLATES
+    src = (TEMPLATES / "_document.html").read_text()
+    assert "{{ chart_of(b, figures) }}{{ table(" not in src
