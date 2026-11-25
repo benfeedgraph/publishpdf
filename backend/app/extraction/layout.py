@@ -149,12 +149,12 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         prev = segs[-1][-1]
         g = w.bbox[0] - prev.bbox[2]
         # Numbers never share a segment with a neighbour across a column-sized gap,
-        # and two numeric tokens side by side are always separate cells. Nor does a value run on
-        # into words set more than a type size away from it ("-17.0%     ITC Infotech, …": a note
-        # beside a table), a gap no word space is.
+        # and two numeric tokens side by side are always separate cells. Nor does a value (with
+        # digits: a list dash "- Biscuits" is none) run on into words set more than a type size
+        # away from it ("-17.0%     ITC Infotech, …": a note beside a table), a gap no word space is.
         size = max(w.size or w.h, prev.size or prev.h, 1.0)
         if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)) \
-                or (g > size and (is_numeric_cell(prev.text) or is_numeric_cell(w.text))):
+                or (g > size and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
             segs.append([w])
         else:
             segs[-1].append(w)
@@ -513,7 +513,31 @@ def _leading(rows: list[Row], used: list[bool]) -> float | None:
     return None if best is None else max(0.0, best)
 
 
-LIST_INDENT = 0.9    # list items starting within this many type sizes of each other are at one level
+LIST_INDENT = 0.9        # points with the same mark starting within this many type sizes of each other are at one level
+LIST_INDENT_OTHER = 0.4  # points with different marks (▪ and –) are at one level only this close
+
+
+def _mark_of(line: list[Word]) -> str | None:
+    """The bullet mark a list line opens with ("▪", "–"), or None."""
+    t = line[0].text if line else ""
+    return t if len(line) > 1 and t and all(lead_mark(ch) or ch in "•–―-·" for ch in t) else None
+
+
+def list_indents(items: list[tuple[float, str | None, float]]) -> list[int]:
+    """Each list item's level, from (where its text starts, its mark, its type size): the rank of
+    its indent among the list's indents. Points with the same mark set a little apart ("▪ Fresh
+    Food" a few points right of "▪ Paperboards") are one indent; a point with another mark (a dash
+    under a square) is its own indent as soon as it starts clearly apart."""
+    cl: list[tuple[float, str | None]] = []
+    for x, mark, size in items:
+        if not any(abs(x - v) <= (LIST_INDENT if mark == m else LIST_INDENT_OTHER) * size for v, m in cl):
+            cl.append((x, mark))
+    xs = sorted(cl)
+
+    def level(x: float, mark: str | None, size: float) -> int:
+        near = [i for i, (v, m) in enumerate(xs) if abs(x - v) <= (LIST_INDENT if mark == m else LIST_INDENT_OTHER) * size]
+        return min(near or range(len(xs)), key=lambda i: (xs[i][1] != mark, abs(xs[i][0] - x)))
+    return [level(*it) for it in items]
 
 
 def list_depths(levels: list[int]) -> list[int]:
@@ -572,18 +596,9 @@ def _mark_lists(blocks: list[TextEl]) -> None:
             nb.kind = "paragraph"
             run.append(nb)
             right = max(right, nb.bbox[2])
-        xs: list[float] = []
-        for b in run:
-            x = _text_x(b.lines[0])
-            # one indent: starts closer than a type size (a point set a little off its fellows,
-            # "▪ Fresh Food" a few points right of "▪ Paperboards", is at their level); a nested
-            # list is indented by more than that
-            if not any(abs(x - v) <= LIST_INDENT * b.size for v in xs):
-                xs.append(x)
-        xs.sort()
-        for b in run:
-            x = _text_x(b.lines[0])
-            b.list_level = min(range(len(xs)), key=lambda i: abs(xs[i] - x))
+        indents = list_indents([(_text_x(b.lines[0]), _mark_of(b.lines[0]), b.size) for b in run])
+        for b, lv in zip(run, indents):
+            b.list_level = lv
             done.add(id(b))
 
 

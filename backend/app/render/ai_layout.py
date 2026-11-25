@@ -511,16 +511,17 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
 
 
 def list_levels(els: list[Element]) -> list[int]:
-    """Each list item's depth from where it starts on the page: the rank of its left edge among
-    the list's indents (edges closer than layout.LIST_INDENT type sizes are one indent), drawn
-    by layout.list_depths."""
-    from app.extraction.layout import LIST_INDENT, list_depths
-    xs: list[float] = []
-    for e in els:
-        if not any(abs(e.bbox[0] - x) <= LIST_INDENT * max(e.size, 1.0) for x in xs):
-            xs.append(e.bbox[0])
-    xs.sort()
-    return list_depths([min(range(len(xs)), key=lambda i: abs(xs[i] - e.bbox[0])) for e in els]) if xs else []
+    """Each list item's depth from where it starts on the page and the mark it opens with
+    (layout.list_indents: points with the same mark set a little apart are one indent), drawn by
+    layout.list_depths."""
+    from app.extraction.layout import list_depths, list_indents
+    if not els:
+        return []
+
+    def mark(e: Element) -> str | None:
+        m = _LEAD_BULLET.match(e.text)
+        return m.group(0).strip() or None if m else None
+    return list_depths(list_indents([(e.bbox[0], mark(e), max(e.size, 1.0)) for e in els]))
 
 
 def nested_list(open_tag: str, items: list[tuple[str, Element]], flat: bool = False) -> str:

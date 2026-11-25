@@ -389,3 +389,8 @@ def test_no_chart_is_drawn_from_a_table():
     from app.render.site import TEMPLATES
     src = (TEMPLATES / "_document.html").read_text()
     assert "{{ chart_of(b, figures) }}{{ table(" not in src
+
+
+def test_a_point_with_another_mark_is_its_own_level_even_close_by():
+    assert layout.list_indents([(308, "▪", 17), (321, "-", 15.5), (308, "▪", 17), (321, "-", 15.5)]) == [0, 1, 0, 1]
+    assert layout.list_indents([(44, "▪", 20), (54, "▪", 20), (80, None, 18)]) == [0, 0, 1]
