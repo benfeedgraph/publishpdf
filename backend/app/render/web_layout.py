@@ -281,7 +281,8 @@ class _Builder:
             return pics[0].id
         box = (min(p.bbox[0] for p in pics), min(p.bbox[1] for p in pics),
                max(p.bbox[2] for p in pics), max(p.bbox[3] for p in pics))
-        g = Element(f"g{len(self.extra) + 1}", "picture", box)
+        labels = [lb for p in pics for lb in p.meta.get("labels") or []]      # the words set on them
+        g = Element(f"g{len(self.extra) + 1}", "picture", box, meta={"labels": labels} if labels else {})
         self.extra.append(g)
         return g.id
 

@@ -183,19 +183,21 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 or not layout.reads_as_prose(_lines_inside(b, text_blocks))]
     # A row of product packs is drawn as many small images side by side; keep them as ONE
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
-    pictures = _merge_rows(pictures)
+    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures])
     pieces = pages_mod.page_pieces(page, schema, n)
     marks, fills = _drawn(page)
     out: list[Element] = []
+    on_picture: dict[int, list[Element]] = {}          # picture index -> the words set on it
     for blk in text_blocks:
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
         bullet = _mark_for(bx, (first[1], first[3]), marks)
         panel = _panel_for(bx, fills)
         label = panel[1] if panel else None
-        # a label bar or a bullet point is text, even where it overlaps a picture's box
-        if not bullet and not label and any(_inside(bx, p) for p in pictures):
-            continue                                   # a label on a picture stays in the picture
+        # a label bar or a bullet point is text, even where it overlaps a picture's box; a label
+        # on a picture stays in the picture, and is kept as the picture's own words (its
+        # labels), so the web page can carry them as text too
+        host = None if bullet or label else next((k for k, p in enumerate(pictures) if _on_picture(bx, p)), None)
         # text too small for anyone to read (a chart's values hidden behind its bars, as the
         # extractor leaves them out: pdf.MIN_VISIBLE_PT) is no text of the page
         spans = [s for ln in blk["lines"] for s in ln["spans"] if s["text"].strip() and s["size"] >= MIN_VISIBLE_PT]
@@ -222,12 +224,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # every number printed in the block must have reached the HTML as a figure
         shown_digits = sum(len(_DIGIT.findall(figures[p.fid]["raw"])) for p in mine if p.fid)
         safe = len(_DIGIT.findall(text)) <= shown_digits and bool(mine)
-        out.append(Element(f"t{len(out) + 1}", "text", bx, text=text, html=html_, size=size, bold=bold,
-                           color=_hex(color), safe=safe, lines=len(blk["lines"]),
-                           meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed),
-                                                   ("unseen", all(unseen_span(s) for s in spans)),
-                                                   ("bg_box", tuple(panel[0]) if panel else None),
-                                                   ("face", pages_mod.face_class(fam, fw, fit))) if v}))
+        (out if host is None else on_picture.setdefault(host, [])).append(
+            Element(f"t{len(out) + 1}" if host is None else f"l{host + 1}.{len(on_picture.get(host, [])) + 1}",
+                    "text", bx, text=text, html=html_, size=size, bold=bold,
+                    color=_hex(color), safe=safe, lines=len(blk["lines"]),
+                    meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed),
+                                            ("unseen", all(unseen_span(s) for s in spans)),
+                                            ("bg_box", tuple(panel[0]) if panel else None),
+                                            ("face", pages_mod.face_class(fam, fw, fit))) if v}))
     # Many design-tool PDFs store each wrapped line of a paragraph as its own text object, so a
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
     # into one paragraph element, so the web page reads as prose, not one line per row.
@@ -237,7 +241,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     out = texts
     n_text = len(out)
     for k, p in enumerate(pictures, start=1):
-        out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts])))
+        labels = sorted(on_picture.get(k - 1, []), key=lambda e: (round(e.bbox[1] / 4), e.bbox[0]))
+        out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]),
+                           meta={"labels": labels} if labels else {}))
     _mark_tiles(out, fills)
     # a coloured card/section behind a group of text: tag its text so the web page paints it
     panels = _panels(fills, text_blocks, W, H)
@@ -545,17 +551,46 @@ def _merge(boxes: list[list[float]]) -> list[tuple[float, float, float, float]]:
     return [tuple(b) for b in boxes]
 
 
-def _merge_rows(boxes: list[tuple]) -> list[tuple]:
+def _on_picture(bx, pic) -> bool:
+    """A text block set on a picture: inside it, or centred on it with nearly all of it on it
+    (a callout whose last letters run a little past the picture's edge)."""
+    if _inside(bx, pic):
+        return True
+    area = (bx[2] - bx[0]) * (bx[3] - bx[1])
+    return bool(area) and pic[0] <= (bx[0] + bx[2]) / 2 <= pic[2] and pic[1] <= (bx[1] + bx[3]) / 2 <= pic[3] \
+        and _overlap(bx, pic) >= 0.9 * area
+
+
+def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:
+    """A line of words set directly over this picture, within its width and on no picture —
+    the picture's own title ("INR at record lows" over its chart)."""
+    for t in text_blocks:
+        tb = t["bbox"]
+        if len(t.get("lines") or []) != 1 or any(_inside(tb, p) for p in pictures):
+            continue
+        h = tb[3] - tb[1]
+        if pic[1] - 1.6 * h <= tb[3] <= pic[1] + 0.5 * h and pic[0] - 2 <= tb[0] and tb[2] <= pic[2] + 0.2 * (pic[2] - pic[0]) \
+                and pic[0] <= (tb[0] + tb[2]) / 2 <= pic[2]:
+            return True
+    return False
+
+
+def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tuple]:
     """Join pictures that sit in one horizontal row — similar height, same vertical band, a
     small gap between them — into a single strip, the way a row of product packs reads as one
-    image in the PDF. Conservative: only near-equal-height neighbours that nearly touch."""
+    image in the PDF. Conservative: only near-equal-height neighbours that nearly touch. Two
+    pictures that each carry their own title (`titled`, _own_title) are separate figures — a
+    map and a chart side by side — and are never joined."""
     rows = [list(b) for b in boxes]
+    named = list(titled) if titled else [False] * len(rows)
     changed = True
     while changed:
         changed = False
         for i in range(len(rows)):
             for j in range(i + 1, len(rows)):
                 a, b = rows[i], rows[j]
+                if named[i] and named[j]:
+                    continue
                 ha, hb = a[3] - a[1], b[3] - b[1]
                 lo, hi = min(ha, hb), max(ha, hb)
                 if lo <= 0 or min(a[3], b[3]) - max(a[1], b[1]) < 0.6 * lo:   # not the same vertical band
@@ -566,6 +601,8 @@ def _merge_rows(boxes: list[tuple]) -> list[tuple]:
                 if (lo / hi >= 0.45 and gap <= 0.35 * lo) or gap <= 6:
                     rows[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
                     rows.pop(j)
+                    nj = named.pop(j)
+                    named[i] = named[i] or nj
                     changed = True
                     break
             if changed:
