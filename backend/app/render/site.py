@@ -245,6 +245,7 @@ data.neg{color:var(--c-negative)}
 h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .q-mark{flex:none;color:var(--c-link);font-weight:850}
 .doc-sub{font-weight:650;color:var(--c-text);white-space:pre-line}
+.pdf-note{font-size:.82em;line-height:1.45;color:var(--c-muted);white-space:pre-line;margin:.5em 0 0}
 .doc-body{font-size:1.04em;line-height:1.76;color:color-mix(in srgb,var(--c-text) 88%,var(--c-background))}
 .doc-body p{margin:0 0 .95em}
 .doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
@@ -374,7 +375,8 @@ def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
 
 def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict[int, dict], base: str,
                art: dict, titles: dict[int, str] | None = None,
-               titled: set[int] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               titled: set[int] | None = None,
+               title_only: set[int] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
@@ -414,6 +416,12 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             secs = title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n))
             if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n)):
                 titled.add(n)
+                # nothing but the title (a divider slide's name on a plain page)
+                from app.extraction.page_titles import key as _key
+                ids = [i for x in secs for i in x.get("ids", [])]
+                if title_only is not None and all(x["type"] == "heading" for x in secs) and \
+                        _key(" ".join(e.text for e in drawn if e.id in ids)) == _key((titles or {}).get(n) or ""):
+                    title_only.add(n)
             W, H = page.rect.width, page.rect.height
             sheet = Image.open(io.BytesIO(art[printed]))         # the page as printed, at render scale
             sx, sy = sheet.width / W, sheet.height / H
@@ -948,6 +956,37 @@ def _drop_empty_chapters(chapters: list[dict], sections_by_id: dict, pictures: d
     return kept
 
 
+def _shown_in(b: dict, page_html: str) -> bool:
+    """Block `b`'s words are all in this page HTML's text."""
+    from app.extraction.page_titles import key as _key
+    text = _key(html.unescape(re.sub(r"<[^>]+>", " ", str(page_html))))
+    words = _key(" ".join(r.get("t", "") for r in b.get("runs") or [])).split()
+    return all(w in text for w in words)
+
+
+def fold_dividers(chapters: list[dict], by_id: dict) -> list[dict]:
+    """A divider slide (a part's name on a page of its own, with a picture at most) is no web
+    page of its own: its chapter opens the chapter after it, when that one starts on the next
+    page. A chapter is a divider when all its sections are on one page and none of them holds
+    text, a table, a figure tile or a chart's values."""
+    def page(sid: str):
+        return (by_id[sid].get("source") or {}).get("page")
+
+    def divider(c: dict) -> bool:
+        pages = {page(sid) for sid in c["section_ids"]}
+        return len(pages) == 1 and not any(
+            b["type"] in ("paragraph", "table", "stat") or (b["type"] == "chart" and b.get("extracted"))
+            for sid in c["section_ids"] for b in by_id[sid].get("blocks") or [])
+    out: list[dict] = []
+    for c in chapters:
+        prev = out[-1] if out else None
+        if prev is not None and len(out) > 1 and divider(prev) and page(c["start_id"]) == page(prev["start_id"]) + 1:
+            prev["section_ids"] = prev["section_ids"] + c["section_ids"]
+            continue
+        out.append(dict(c))
+    return out
+
+
 def _verified_title(title: str, section: dict) -> str:
     """A chapter title may come from the PDF's bookmarks, which aren't verified report text — and a
     page's <title> may only carry verified numbers. Keep the bookmark's words but drop any
@@ -1367,13 +1406,14 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         if reuse:
             ai_pages, ai_crops = dict(reuse["web_pages"]), dict(reuse["web_crops"])
             ai_titled: set[int] = set(reuse["ai_titled"])
+            title_only: set[int] = set(reuse.get("title_only") or [])
         else:
-            ai_titled = set()
+            ai_titled, title_only = set(), set()
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
-                                            titles=opening_title, titled=ai_titled)
+                                            titles=opening_title, titled=ai_titled, title_only=title_only)
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
-                                         "ai_titled": sorted(ai_titled)})
+                                         "ai_titled": sorted(ai_titled), "title_only": sorted(title_only)})
         files.update({base.lstrip("/") + k: v for k, v in ai_crops.items()})
         for n in ai_pages:
             # the page's pictures now ship as their own per-element crops, so the whole-page
@@ -1403,6 +1443,11 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # a page shown as a picture carries its small charts' combined values under it
             page_series={pg: [b for b in bl if b.get("series_table")] for pg, bl in page_blocks.items()
                          if pg in picture_pages and any(b.get("series_table") for b in bl)},
+            # a page rebuilt as web sections keeps its source lines and footnotes: the ones its
+            # layout doesn't show (set in the footer band it leaves out) follow it as small notes
+            page_notes={pg: [b for b in bl if b.get("footnote") and not _shown_in(b, ai_pages[pg])]
+                        for pg, bl in page_blocks.items() if pg in ai_pages},
+            titled_starts=set(),
             # a section kept quiet because its page is shown as a picture still has its heading,
             # for screen readers, search and the page outline (the picture shows it to the eye);
             # a page rebuilt as web sections carries its title as its own heading instead, unless
@@ -1432,6 +1477,20 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         if chapters:
             chapters = _drop_empty_chapters(chapters, sections_by_id, pictures, quiet, in_graphic,
                                             set(region_at), crops, web_ctx["doc_order"])
+            chapters = fold_dividers(chapters, sections_by_id)
+            # The slide's title once on its web page: a chapter opening on a page rebuilt as web
+            # sections that carry its title keeps its <h1> for search and screen readers only;
+            # when that page is nothing but its title, the <h1> shows it and the page isn't drawn.
+            for c in chapters:
+                st = sections_by_id[c["start_id"]]
+                n = (st.get("source") or {}).get("page")
+                if n not in ai_pages or n not in ai_titled:
+                    continue
+                if n in title_only and first.get(n) == st["id"]:
+                    for sid in pictures:
+                        pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
+                else:
+                    web_ctx["titled_starts"].add(c["start_id"])
         if page_map_sink is not None:
             page_map_sink.extend(page_map(schema, sections, chapters, first=first, owner_of=owner_of, left_out=skip,
                                           cover=cover["n"] if cover else None, pictures=pictures, ai_pages=ai_pages,

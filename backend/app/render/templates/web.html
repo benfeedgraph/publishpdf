@@ -20,7 +20,7 @@
 {%- for n in anchors.get(s.id, []) %}<span class="pa" id="p{{ n }}"></span>{% endfor %}
 {%- if s.id not in quiet %}{{ doc_section(s, figures, hlevel, show_heading) }}
 {%- elif show_heading and s.id in hidden_heading %}<{{ hlevel }} id="{{ s.slug }}" class="sr-only" data-section="{{ s.id }}">{{ runs(s.heading, figures) }}</{{ hlevel }}>{% endif %}
-{%- for p in pictures.get(s.id, []) %}{% if p.n in picture_anchors %}<span class="pa" id="p{{ p.n }}"></span>{% endif %}{% if ai_pages.get(p.n) %}{{ ai_pages[p.n] }}{% else %}{{ designed_page(p, 'web-page') }}{% endif %}{% for b in page_series.get(p.n, []) %}{{ series_values(b, figures) }}{% endfor %}{% endfor %}
+{%- for p in pictures.get(s.id, []) %}{% if p.n in picture_anchors %}<span class="pa" id="p{{ p.n }}"></span>{% endif %}{% if ai_pages.get(p.n) %}{{ ai_pages[p.n] }}{% for b in page_notes.get(p.n, []) %}<p class="pdf-note">{{ runs(b.runs, figures) }}</p>{% endfor %}{% else %}{{ designed_page(p, 'web-page') }}{% endif %}{% for b in page_series.get(p.n, []) %}{{ series_values(b, figures) }}{% endfor %}{% endfor %}
 {%- endmacro -%}
 
 {#- The report's intro (the leading section with no heading) plus its pictures — shown at the
@@ -69,7 +69,7 @@
       {%- if is_home %}
       <h2 class="web-sec-title" id="start">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h2>
       {%- else %}
-      <h1 class="web-sec-title">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h1>
+      <h1 class="web-sec-title{% if current.start_id in titled_starts %} sr-only{% endif %}">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h1>
       {%- endif %}
       {%- for sid in current.section_ids %}
       {{ section_body(sections_by_id[sid], 'h2', sid != current.start_id) }}

@@ -31,7 +31,7 @@
 <div class="table-wrap{% if long %} is-long{% endif %}" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
 <table id="{{ b.id }}">
 <caption id="{{ b.id }}-cap">
-  <span class="cap-title">{{ runs(section.heading, figures) or section_type_label(section.type) }}</span>
+  <span class="cap-title{% if section.heading %} sr-only{% endif %}">{{ runs(section.heading, figures) or section_type_label(section.type) }}</span>
   {%- if b.caption %}<span class="cap-note">{{ runs(b.caption, figures) }}</span>{% endif %}
   {#- "Periods:" names the columns only when they are periods (FY2026, Q2, 2025); "Snacks,
       Spices" are not, and nothing is said about them here. -#}

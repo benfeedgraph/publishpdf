@@ -63,6 +63,7 @@
 {%- macro doc_block(b, figures, section) -%}
 {%- if graphic_start is defined and b.id in graphic_start and crops.get(b.id) -%}{{ vis_crop(crops[b.id]) }}
 {%- elif in_graphic is defined and b.id in in_graphic -%}
+{%- elif b.type == 'paragraph' and b.footnote -%}<p class="pdf-note">{{ runs(b.runs, figures) }}</p>
 {%- elif b.type == 'paragraph' -%}
   {%- set li = bullet_runs(b) -%}
   {%- set ll = lead_label(b.runs) -%}
