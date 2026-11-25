@@ -22,7 +22,7 @@ from typing import Any
 from app.extraction.numbers import has_digit
 from app.render.elements import Element, is_bullet
 
-_LEAD_BULLET = re.compile(r"^(\s*)(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–](?=\s))\s*")
+_LEAD_BULLET = re.compile(r"^(\s*)(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–―](?=\s))\s*")
 
 
 def _unbullet(h: str) -> str:
@@ -230,7 +230,9 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
                     break
             sections.insert(at, {"type": "paragraph", "ids": [e.id]})
             used.add(e.id)
-    return sections
+    # the PDF's coloured tiles are one card each, whatever the model made of them
+    from app.render.web_layout import tile_cards
+    return tile_cards(sections, elements)
 
 
 def _section_ids(sec: dict) -> list[str]:
@@ -344,7 +346,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             elif t == "list":
                 flat = [i for it in sec["items"] for i in it]
                 cols = f' data-cols="{sec["cols"]}"' if sec.get("cols", 1) > 1 else ""
-                parts.append(f"<ul{bullets_style(flat)}{cols}>" + "".join(f"<li>{_unbullet(text(it))}</li>" for it in sec["items"]) + "</ul>")
+                parts.append(nested_list(f"<ul{bullets_style(flat)}{cols}>",
+                                         [(_unbullet(text(it)), by_id[it[0]]) for it in sec["items"]],
+                                         flat=sec.get("cols", 1) > 1))
             elif t == "chips":
                 bgs = {by_id[it[0]].meta.get("bg") for it in sec["items"]}
                 if len(bgs) == 1 and None not in bgs:      # one coloured bar, as printed
@@ -361,8 +365,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     body = "".join(draw(c["flow"])) if "flow" in c else items(c["body"])
                     # the label above or below the photo, as printed
                     above = c["title"] and c["picture"] and by_id[c["title"][0]].bbox[1] < by_id[c["picture"]].bbox[1]
-                    cards.append(f'<div class="ai-card">{title}{pic}{body}</div>' if above
-                                 else f'<div class="ai-card">{pic}{title}{body}</div>')
+                    # a tile's own colour from the PDF, as the card's accent
+                    accent = c.get("accent")
+                    tag = (f'<div class="ai-card ai-tile-card" style="border-top:6px solid {html_mod.escape(accent)}">'
+                           if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else '<div class="ai-card">')
+                    cards.append(f'{tag}{title}{pic}{body}</div>' if above else f'{tag}{pic}{title}{body}</div>')
                 parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}">' + "".join(cards) + "</div>")
             elif t == "stats":
                 parts.append('<div class="ai-stats">' + "".join(f'<div class="ai-stat">{text(it)}</div>' for it in sec["items"]) + "</div>")
@@ -415,6 +422,41 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         grouped.append('<div class="ai-panel">' + "".join(parts[i:j]) + "</div>")
         i = j
     return '<section class="ai-page">' + "".join(grouped) + "</section>"
+
+
+def list_levels(els: list[Element]) -> list[int]:
+    """Each list item's level from where it starts on the page: the rank of its left edge among
+    the list's indents (edges within 0.4 of a type size are one indent), never more than one
+    deeper than the item before it."""
+    xs: list[float] = []
+    for e in els:
+        if not any(abs(e.bbox[0] - x) <= 0.4 * max(e.size, 1.0) for x in xs):
+            xs.append(e.bbox[0])
+    xs.sort()
+    out: list[int] = []
+    for e in els:
+        lv = min(range(len(xs)), key=lambda i: abs(xs[i] - e.bbox[0])) if xs else 0
+        out.append(min(lv, (out[-1] + 1) if out else 0))
+    return out
+
+
+def nested_list(open_tag: str, items: list[tuple[str, Element]], flat: bool = False) -> str:
+    """List items as one HTML list that keeps the PDF's nesting (a point indented under another
+    is a list inside that item)."""
+    levels = [0] * len(items) if flat else list_levels([e for _, e in items])
+    out, depth = [open_tag], 0
+    for k, ((h, _), lv) in enumerate(zip(items, levels)):
+        if k:
+            if lv > depth:
+                out.append("<ul>")
+            else:
+                out.append("</li>" + "</ul></li>" * (depth - lv))
+        depth = lv
+        out.append(f"<li>{h}")
+    if items:
+        out.append("</li>" + "</ul></li>" * depth)
+    out.append("</ul>")
+    return "".join(out)
 
 
 def credits_for(input_tokens: int, output_tokens: int) -> int:

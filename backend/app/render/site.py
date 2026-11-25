@@ -246,6 +246,8 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .doc-sub{font-weight:650;color:var(--c-text)}
 .doc-body{font-size:1.04em;line-height:1.76;color:color-mix(in srgb,var(--c-text) 88%,var(--c-background))}
 .doc-body p{margin:0 0 .95em}
+.doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
+.doc-body ul.doc-list li{margin-bottom:.5em}.doc-body ul.doc-list li::marker{color:var(--c-primary)}
 .doc-body p.li{position:relative;padding-left:1.5em;margin-bottom:.65em}
 .doc-body p.li::before{content:"";position:absolute;left:.3em;top:.74em;width:.42em;height:.42em;border-radius:1px;background:var(--c-primary);transform:rotate(45deg)}
 .lead-label{color:var(--c-text);font-weight:750}

@@ -431,6 +431,118 @@ class _Builder:
         return [{"type": "cards", "cards": cards}]
 
 
+def _section_ids(sec: dict) -> list[str]:
+    t = sec["type"]
+    if t in ("heading", "paragraph"):
+        return list(sec["ids"])
+    if t in ("list", "chips"):
+        return [i for it in sec["items"] for i in it]
+    if t == "stats":
+        return [i for it in sec["items"] for i in (it if isinstance(it, list) else it.get("ids", []))]
+    if t == "cards":
+        return [i for c in sec["cards"] for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])
+                + [j for f in c.get("flow") or [] for j in _section_ids(f)]]
+    if t == "gallery":
+        return [i for it in sec["items"] for i in ([it["picture"]] if it["picture"] else []) + it["caption"]]
+    if t == "picture":
+        return [sec["picture"], *sec["caption"]]
+    if t == "media":
+        return [sec["picture"]] + [i for b in sec["body"] for i in _section_ids(b)]
+    return []
+
+
+def _without(sec: dict, drop: set[str]) -> dict | None:
+    """A section with the given ids taken out; None when nothing of it is left."""
+    t = sec["type"]
+    s = dict(sec)
+    if t in ("heading", "paragraph"):
+        s["ids"] = [i for i in sec["ids"] if i not in drop]
+        return s if s["ids"] else None
+    if t in ("list", "chips"):
+        s["items"] = [x for x in ([i for i in it if i not in drop] for it in sec["items"]) if x]
+        return s if s["items"] else None
+    if t == "stats":
+        s["items"] = [x for x in ([i for i in (it if isinstance(it, list) else it.get("ids", [])) if i not in drop]
+                                  for it in sec["items"]) if x]
+        return s if s["items"] else None
+    if t == "cards":
+        cards = []
+        for c in sec["cards"]:
+            c = {**c, "title": [i for i in c["title"] if i not in drop], "body": [i for i in c["body"] if i not in drop],
+                 "picture": None if c["picture"] in drop else c["picture"]}
+            if "flow" in c:
+                c["flow"] = [x for x in (_without(f, drop) for f in c["flow"]) if x]
+            if c["title"] or c["body"] or c["picture"]:
+                cards.append(c)
+        s["cards"] = cards
+        return s if cards else None
+    if t == "gallery":
+        items = []
+        for it in sec["items"]:
+            it = {"picture": None if it["picture"] in drop else it["picture"], "caption": [i for i in it["caption"] if i not in drop]}
+            if it["picture"] or it["caption"]:
+                items.append(it)
+        s["items"] = items
+        return s if items else None
+    if t == "picture":
+        if sec["picture"] in drop:
+            return {"type": "paragraph", "ids": [i for i in sec["caption"] if i not in drop]} if any(i not in drop for i in sec["caption"]) else None
+        s["caption"] = [i for i in sec["caption"] if i not in drop]
+        return s
+    if t == "media":
+        body = [x for x in (_without(b, drop) for b in sec["body"]) if x]
+        if sec["picture"] in drop:
+            return {"type": "paragraph", "ids": [i for b in body for i in _section_ids(b)]} if body else None
+        s["body"] = body
+        return s if body else None
+    return s
+
+
+def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
+    """The PDF's coloured tiles (elements._mark_tiles: a title on a coloured fill, its
+    explanation under it, side by side) as one row of text cards, one card a tile: its title, its
+    text and its icon together, each card accented with its own tile's colour. Whatever the
+    layout (built-in or AI) made of them — a strip of labels, a picture row, cards that put one
+    tile's title with another's text — gives way to this, at the place the first tile stood.
+    Nothing is dropped: every id of a tile is placed in its card."""
+    tiles: dict[int, dict] = {}
+    for e in els:
+        t = e.meta.get("tile")
+        if not t:
+            continue
+        k, colour, role = t
+        card = tiles.setdefault(k, {"title": [], "body": [], "picture": None, "accent": colour, "_x": e.bbox[0]})
+        if role == "title":
+            card["title"].append(e.id)
+        elif role == "picture" and card["picture"] is None:
+            card["picture"] = e.id
+        elif role == "body":
+            card["body"].append(e.id)
+    if len(tiles) < 2:
+        return secs
+    by_id = {e.id: e for e in els}
+    cards = []
+    for k in sorted(tiles, key=lambda k: (round(by_id[tiles[k]["title"][0]].bbox[1] / 20) if tiles[k]["title"] else 0, tiles[k]["_x"])):
+        c = tiles[k]
+        c["body"].sort(key=lambda i: (by_id[i].bbox[1], by_id[i].bbox[0]))
+        c.pop("_x")
+        cards.append(c)
+    ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
+    out: list[dict] = []
+    placed = False
+    for sec in secs:
+        hit = bool(ids & set(_section_ids(sec)))
+        rest = _without(sec, ids) if hit else sec
+        if hit and not placed:
+            out.append({"type": "cards", "cards": cards})
+            placed = True
+        if rest:
+            out.append(rest)
+    if not placed:
+        out.append({"type": "cards", "cards": cards})
+    return out
+
+
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
     """(sections, elements to render with). Page numbers, stray characters and anything
     in the page's running header/footer band are left out; everything else is placed."""
@@ -443,4 +555,4 @@ def auto_layout(elements: list[Element], band: tuple[float, float] | None = None
         keep.append(e)
     b = _Builder(keep)
     sections = b.node(xy_cut(keep)) if keep else []
-    return sections, elements + b.extra
+    return tile_cards(sections, keep), elements + b.extra

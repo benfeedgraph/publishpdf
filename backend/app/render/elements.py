@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from app.extraction import layout
-from app.extraction.pdf import PAGE_SIZED, unseen_span, vector_paths
+from app.extraction.pdf import MIN_VISIBLE_PT, PAGE_SIZED, unseen_span, vector_paths
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -52,7 +52,7 @@ def is_bullet(e: "Element") -> bool:
     return e.kind == "text" and (bool(e.meta.get("bullet")) or bool(BULLET.match(e.text)))
 
 
-BULLET = re.compile(r"^\s*(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–](?=\s))\s*")
+BULLET = re.compile(r"^\s*(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–―](?=\s))\s*")
 
 
 def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]:
@@ -196,7 +196,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # a label bar or a bullet point is text, even where it overlaps a picture's box
         if not bullet and not label and any(_inside(bx, p) for p in pictures):
             continue                                   # a label on a picture stays in the picture
-        spans = [s for ln in blk["lines"] for s in ln["spans"] if s["text"].strip()]
+        # text too small for anyone to read (a chart's values hidden behind its bars, as the
+        # extractor leaves them out: pdf.MIN_VISIBLE_PT) is no text of the page
+        spans = [s for ln in blk["lines"] for s in ln["spans"] if s["text"].strip() and s["size"] >= MIN_VISIBLE_PT]
         if not spans:
             continue
         text = " ".join(" ".join(s["text"] for s in ln["spans"]).strip() for ln in blk["lines"]).strip()
@@ -216,7 +218,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         fname, fflags = max(fonts.items(), key=lambda kv: kv[1])[0]
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
         mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
-        html_ = _join(mine, figures)
+        html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit)
         # every number printed in the block must have reached the HTML as a figure
         shown_digits = sum(len(_DIGIT.findall(figures[p.fid]["raw"])) for p in mine if p.fid)
         safe = len(_DIGIT.findall(text)) <= shown_digits and bool(mine)
@@ -236,6 +238,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     n_text = len(out)
     for k, p in enumerate(pictures, start=1):
         out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts])))
+    _mark_tiles(out, fills)
     # a coloured card/section behind a group of text: tag its text so the web page paints it
     panels = _panels(fills, text_blocks, W, H)
     if panels:
@@ -431,7 +434,7 @@ def _split_columns(blocks: list[dict]) -> list[dict]:
     several headings set in columns: one block per word group. Works on character
     positions (rawdict), since such a line is often a single span padded with spaces."""
     out = []
-    blocks = [nb for b in blocks for nb in _side_by_side(b)]
+    blocks = [nb for b in blocks for sb in _side_by_side(b) for nb in _split_bullets(sb)]
     for b in blocks:
         if len(b["lines"]) != 1:
             out.append(_with_text(b))
@@ -465,6 +468,28 @@ def _split_columns(blocks: list[dict]) -> list[dict]:
             span = {**sp0, "text": text, "bbox": bbox}
             out.append({**b, "bbox": bbox, "lines": [{**line, "spans": [span], "bbox": bbox}]})
     return out
+
+
+def _line_text(ln: dict) -> str:
+    return "".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln["spans"])
+
+
+def _split_bullets(b: dict) -> list[dict]:
+    """A block whose lines each open with a bullet mark ("― Robust GMV growth …" / "― Network
+    extended to …") holds one list item a line: a line that opens with a mark starts a block of
+    its own, so each item stays its own element (its wrapped lines stay with it)."""
+    lines = b["lines"]
+    if len(lines) < 2:
+        return [b]
+    parts: list[list[dict]] = [[]]
+    for ln in lines:
+        if parts[-1] and BULLET.match(_line_text(ln)):
+            parts.append([])
+        parts[-1].append(ln)
+    if len(parts) == 1:
+        return [b]
+    return [{**b, "lines": pl, "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
+                                        max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for pl in parts]
 
 
 def _side_by_side(b: dict) -> list[dict]:
@@ -548,8 +573,58 @@ def _merge_rows(boxes: list[tuple]) -> list[tuple]:
     return [tuple(b) for b in rows]
 
 
-def _join(pieces: list, figures: dict) -> str:
-    """Pieces as inline HTML in reading order: lines joined with spaces."""
+TILE_MIN_DARK = 0.85     # a tile's fill is a colour (luminance under this), not a white or a pale tint
+TILE_SIZE_MATCH = 0.2    # tiles of one set are this alike in width and height, and start this close in height
+
+
+def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
+    """Coloured tiles set side by side, each with its own title (and maybe an icon) on a fill of
+    its own colour, and its explanation right under it ("Calibrated Response" over "Minimise
+    disproportionate loss …", four across). A tile is a coloured fill that holds exactly one
+    line of title text, has at least one more fill like it (same size, same height on the page,
+    each holding a title) and text under it within its width. Each tile's title, explanation and
+    icon are tagged meta["tile"] = (tile number, its fill colour, role), so the web page shows
+    each as one text card with the PDF's colour as its accent (web_layout.tile_cards)."""
+    texts = [e for e in els if e.kind == "text"]
+    heads = []
+    for f, colour in fills:
+        if _lum(colour) >= TILE_MIN_DARK:
+            continue
+        on = [e for e in texts if _inside(e.bbox, f, pad=1.0)]
+        # a box, not a label bar: clearly taller than its one line of title
+        if len(on) == 1 and (f[3] - f[1]) >= 1.6 * (on[0].bbox[3] - on[0].bbox[1]) and on[0].lines <= 3:
+            heads.append((f, colour, on[0]))
+    sets = []
+    for h in heads:
+        f = h[0]
+        mates = [g for g in heads if abs((g[0][2] - g[0][0]) - (f[2] - f[0])) <= TILE_SIZE_MATCH * (f[2] - f[0])
+                 and abs((g[0][3] - g[0][1]) - (f[3] - f[1])) <= TILE_SIZE_MATCH * (f[3] - f[1])
+                 and abs(g[0][1] - f[1]) <= TILE_SIZE_MATCH * (f[3] - f[1])]
+        if len(mates) >= 2 and not any(any(m[2] is x[2] for x in st) for st in sets for m in mates):
+            sets.append(sorted(mates, key=lambda m: m[0][0]))
+    k = 0
+    for st in sets:
+        boxes = [m[0] for m in st]
+        for f, colour, title in st:
+            h = f[3] - f[1]
+            below = [e for e in texts if e is not title and f[0] - 2 <= (e.bbox[0] + e.bbox[2]) / 2 <= f[2] + 2
+                     and f[3] - 2 <= e.bbox[1] <= f[3] + max(h, 60)
+                     and not any(_inside(e.bbox, g, pad=1.0) for g in boxes)]
+            if not below:
+                continue
+            k += 1
+            title.meta["tile"] = (k, colour, "title")
+            for e in below:
+                e.meta["tile"] = (k, colour, "body")
+            for e in els:
+                if e.kind == "picture" and _inside(e.bbox, f, pad=2.0):
+                    e.meta["tile"] = (k, colour, "picture")
+
+
+def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None = None, italic: bool = False) -> str:
+    """Pieces as inline HTML in reading order: lines joined with spaces. Words set apart from the
+    block's own type — bold in plain text, italic in upright, a colour of their own ("up 19%" in
+    blue) — keep that emphasis, as <strong> and <em>."""
     rows: list[list] = []
     for p in sorted(pieces, key=lambda p: (round(p.baseline), p.x0)):
         if rows and abs(rows[-1][0].baseline - p.baseline) < p.size * 0.5:
@@ -562,6 +637,15 @@ def _join(pieces: list, figures: dict) -> str:
         line = ""
         for k, p in enumerate(row):
             gap = p.x0 - row[k - 1].x1 if k else 0
-            line += (" " if k and gap > p.size * 0.08 else "") + pages_mod._inline(p, figures)
+            line += (" " if k and gap > p.size * 0.08 else "") + _emphasis(p, pages_mod._inline(p, figures), bold, color, italic)
         parts.append(line)
-    return " ".join(parts)
+    return " ".join(parts).replace("</strong> <strong>", " ").replace("</em> <em>", " ")
+
+
+def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool) -> str:
+    if not any(ch.isalnum() for ch in p.text):
+        return html_                                   # a mark or a bracket carries no emphasis
+    strong = (p.weight >= 600 and not bold) or (color is not None and p.color != color and p.color not in (0, 0xFFFFFF))
+    if p.italic and not italic:
+        html_ = f"<em>{html_}</em>"
+    return f"<strong>{html_}</strong>" if strong else html_

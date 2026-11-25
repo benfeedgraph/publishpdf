@@ -22,7 +22,7 @@ def _fig_of(schema: dict, runs: list[dict]) -> dict | None:
 # ------------------------------------------------------------------ FAQ-style reports
 
 _QMARK_TEXT = re.compile(r"^\s*(Q\s?\d{1,3}|\([a-z]\))")
-BULLETS = "•▪◦●‣–-·"
+BULLETS = "•▪◦●‣–―-·"
 
 
 def question_parts(schema: dict, sec: dict) -> tuple[list[dict], list[dict]] | None:
@@ -56,13 +56,49 @@ def bullet_runs(b: dict) -> list[dict] | None:
     """A paragraph that starts with a list glyph, returned without the glyph (so the
     page can draw its own marker); None for ordinary paragraphs."""
     runs = b.get("runs") or []
-    if not runs or "t" not in runs[0]:
+    if not runs:
         return None
-    t = runs[0]["t"].lstrip()
-    if not t or t[0] not in BULLETS or (t[0] in "–-" and len(t) > 1 and not t[1].isspace()):
-        return None
+    t = runs[0]["t"].lstrip() if "t" in runs[0] else ""
+    if not t or t[0] not in BULLETS or (t[0] in "–―-" and len(t) > 1 and not t[1].isspace()):
+        # a point the extractor found in a list (one nested under a bullet, whose own mark the
+        # PDF drew rather than typed) is a list item all the same
+        return runs if b.get("list") is not None else None
     head = t[1:].lstrip()
     return ([{"t": head}] if head else []) + runs[1:]
+
+
+def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+    """List items (paragraphs with the extractor's list level) as nested HTML lists: each item
+    gets the markup that opens it ("list_open", before its <li>) and closes it ("list_close",
+    after its text), so consecutive items read as one <ul> with their nesting. A level can only
+    go one deeper than the item before it. Blocks shown inside a picture (``apart``) are left as
+    they are."""
+    out = [dict(b) for b in blocks]
+    depth, prev = 0, None
+
+    def close_run() -> None:
+        nonlocal depth, prev
+        if prev is not None:
+            prev["list_close"] += "</li>" + "</ul></li>" * (depth - 1) + "</ul>"
+        depth, prev = 0, None
+
+    for b in out:
+        lv = b.get("list")
+        if b["type"] != "paragraph" or lv is None or b["id"] in apart or bullet_runs(b) is None:
+            close_run()
+            continue
+        want = min(int(lv) + 1, depth + 1) if depth else 1
+        b["list_close"] = ""
+        if depth == 0:
+            b["list_open"] = '<ul class="doc-list">'
+        elif want > depth:
+            b["list_open"] = "<ul>"
+        else:
+            b["list_open"] = ""
+            prev["list_close"] += "</li>" + "</ul></li>" * (depth - want)
+        depth, prev = want, b
+    close_run()
+    return out
 
 
 # ------------------------------------------------------------------ document layout
@@ -131,7 +167,7 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
             if len(joined) == 1:
                 out[prev][-1] = joined[0]
                 blocks = blocks[1:]
-        out[s["id"]] = mend_lists(_join_across_pages(blocks, apart))
+        out[s["id"]] = nest_lists(mend_lists(_join_across_pages(blocks, apart)), apart)
         prev = s["id"]
     return out
 
@@ -177,7 +213,7 @@ def mend_lists(blocks: list[dict]) -> list[dict]:
     for b in split:
         prev = out[-1] if out else None
         if prev and prev["type"] == b["type"] == "paragraph" and bullet_runs(prev) is not None \
-                and bullet_runs(b) is None and prev.get("runs") and b.get("runs") and not prev.get("_mended") \
+                and bullet_runs(b) is None and b.get("list") is None and prev.get("runs") and b.get("runs") and not prev.get("_mended") \
                 and _directly_below(prev, b):
             last = prev["runs"][-1]
             tail = last.get("t", "x").rstrip() if "t" in last else "x"

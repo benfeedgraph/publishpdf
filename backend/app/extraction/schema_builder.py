@@ -146,7 +146,8 @@ class Builder:
             words.extend(ln)
         runs = self.runs(tokenize(words), page, section_id=section_id)
         return {"id": bid, "type": "paragraph", "runs": runs,
-                "source": {"page": page, "bbox": _bbox(el.bbox)}}
+                "source": {"page": page, "bbox": _bbox(el.bbox)},
+                **({"list": el.list_level} if el.list_level is not None else {})}
 
     def table_block(self, el: layout.TableEl, page: int, section_id: str, bid: str) -> dict:
         caption_text = " ".join(w.text for w in el.caption_words)
