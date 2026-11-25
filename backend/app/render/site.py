@@ -1312,7 +1312,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # page keeps its text, the table cut out on its own)
             # (or: the page's only text is a few labels between two or more diagrams. Separator
             # marks such as "| |" are no longer paragraphs, so they no longer count as labels)
-            if charts and not any(c.get("from_table") for c in charts) and \
+            # (nor is a page with a table: its short lines beside the table, a statement's
+            # signatures, are the page's text, not a graphic's labels — as design_led_pages)
+            if charts and not any(c.get("from_table") for c in charts) and pg not in table_pages and \
                     ((len(frags) >= 4 and len(frags) * 2 >= len(paras))
                      or (len(charts) >= 2 and len(frags) >= 2 and len(frags) == len(paras))):
                 members = charts + frags

@@ -73,7 +73,7 @@ def statement_words():
         ("work-in-progress and intermediates", "24", "(2482.79)", "(640.50)"),
         ("VI Exceptional Items", "29(i)", "(183.87)", "527.96"),
         ("XI Exceptional Items of discontinued operations", "29(x)", "–", "15163.06"),
-        ("XVII Earnings per equity share (Face Value ₹ 1.00 each):", "29(ii)", None, None),
+        ("XVII Earnings per share (₹ 1 each):", "29(ii)", None, None),
         ("For Continuing Operations", None, None, None),
         ("(a) Basic (in ₹)", None, "16.20", "16.07"),
         ("(b) Diluted (in ₹)", None, "16.19", "16.05"),
