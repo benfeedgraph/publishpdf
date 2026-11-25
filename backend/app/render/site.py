@@ -33,6 +33,8 @@ REPORT_TYPE_SLUG = {"quarterly_results": "results", "investor_presentation": "in
                     "annual_report": "annual-report", "other": "report"}
 REPORT_TYPE_LABEL = {"quarterly_results": "results", "investor_presentation": "investor presentation",
                      "annual_report": "annual report", "other": "report"}
+# in a title the report's kind is a name, capitalised as the document's own titles are ("Q2 FY27 Results")
+REPORT_TYPE_TITLE = {k: " ".join(w[:1].upper() + w[1:] for w in v.split()) for k, v in REPORT_TYPE_LABEL.items()}
 SECTION_TYPE_LABEL = {"highlights": "Highlights", "profit_and_loss": "Profit and loss",
                       "balance_sheet": "Balance sheet", "cash_flow": "Cash flow",
                       "segment_results": "Segment results", "management_commentary": "Management commentary",
@@ -374,6 +376,23 @@ def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
     return out
 
 
+def title_apart(secs: list[dict], els: list, title: str | None) -> list[dict]:
+    """The page's title is a heading of its own: other lines a layout set in the same heading
+    (the slide's tagline, "India Remains Resilient" beside "Global Growth moderating …") follow
+    it as a line of their own, so the two never run together."""
+    el = _title_line(els, title)
+    if el is None:
+        return secs
+    out = []
+    for x in secs:
+        if x["type"] == "heading" and el.id in x["ids"] and len(x["ids"]) > 1:
+            out.append({**x, "ids": [el.id]})
+            out.append({"type": "paragraph", "ids": [i for i in x["ids"] if i != el.id]})
+        else:
+            out.append(x)
+    return out
+
+
 def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict[int, dict], base: str,
                art: dict, titles: dict[int, str] | None = None,
                titled: set[int] | None = None,
@@ -418,7 +437,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             if not secs:
                 continue
             # one heading rule for both layouts; the page's own title then stays its heading
-            secs = title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n))
+            secs = title_apart(title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n)),
+                               drawn, (titles or {}).get(n))
             if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n)):
                 titled.add(n)
             # nothing but the page's title and its subheading (a divider slide's name on a plain
@@ -908,19 +928,21 @@ def _norm_title(t: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
 
 
-def _is_junk_heading(t: str) -> bool:
-    """A heading that is really a caption, an instruction or page furniture, not a section title."""
+def _is_junk_heading(t: str, page_title: bool = False) -> bool:
+    """A heading that is really a caption, an instruction or page furniture, not a section title.
+    A page's own title (its top line in its largest type, page_titles) may be long ("Standalone
+    Statement of Profit and Loss for the year ended 31st March, 2026"): never junk for that."""
     t = (t or "").strip()
     words = t.split()
     if len(t) < 2 or not words:
         return True
     if _JUNK_HEADING.search(t):
         return True
-    if len(words) > 10:                                  # a sentence / caption, not a title
+    if len(words) > 10 and not page_title:               # a sentence / caption, not a title
         return True
     if t[0].islower():                                   # a wrapped continuation ("to Contents Page")
         return True
-    if t.endswith(".") and len(words) > 4:               # a full sentence
+    if t.endswith(".") and len(words) > 4 and not page_title:   # a full sentence
         return True
     if layout.unfinished(t):                             # cut off mid-phrase
         return True
@@ -942,9 +964,10 @@ def _clean_heading_chapters(heads: list[dict], page_count: int | None = None) ->
     page_titles.running_lines): a title a few pages share in the same place ("Portfolios
     Developed for the Future" over five pages) is one chapter's, listed once.
 
-    A page that opens with a title already listed, or with a running title, continues that
-    chapter: a heading lower on it (a sub-heading, a chart's name) never starts a chapter of
-    its own."""
+    A page that opens with a title already listed continues that chapter: a heading lower on it
+    (a sub-heading, a chart's name) never starts a chapter of its own. A running title is page
+    furniture: the page's next heading is its first ("Notes to the Standalone Financial
+    Statements" over "5. Loans")."""
     pages_of: dict[str, dict] = {}
     for s in heads:
         src = s.get("source") or {}
@@ -955,7 +978,7 @@ def _clean_heading_chapters(heads: list[dict], page_count: int | None = None) ->
     running = {norm for norm, places in pages_of.items()
                if max(len(p) for p in places.values()) > 2 and 2 * max(len(p) for p in places.values()) >= total}
     seen: set[str] = set()
-    continued: set = set()                    # pages that open with a listed or running title
+    continued: set = set()                    # pages that open with a title already listed
     opened: set = set()                       # pages whose first heading has been looked at
     out: list[tuple[str, str]] = []
     for s in heads:
@@ -966,13 +989,15 @@ def _clean_heading_chapters(heads: list[dict], page_count: int | None = None) ->
         opened.add(page)
         if page in continued:
             continue
-        if norm in seen or norm in running:   # listed already, or a repeated running title
+        if norm in seen:                      # listed already: the page continues that chapter
             if first_on_page:
                 continued.add(page)
-            seen.add(norm)
             continue
         seen.add(norm)
-        if _is_junk_heading(t):               # a caption, an instruction, page furniture
+        if norm in running:                   # page furniture: a heading under it may open a chapter
+            opened.discard(page)
+            continue
+        if _is_junk_heading(t, bool(s.get("page_title"))):   # a caption, an instruction, page furniture
             continue
         out.append((s["id"], t))
     return out
@@ -1047,6 +1072,68 @@ def _drop_empty_chapters(chapters: list[dict], sections_by_id: dict, pictures: d
     return kept
 
 
+_PAGE_REF = re.compile(r"(?:\d+|[ivxlcdm]+)(?:\s*[-–]\s*(?:\d+|[ivxlcdm]+))?", re.I)
+
+
+def _contents_entry(b: dict) -> bool:
+    """On the PDF's contents page: a block that is part of its list of links (a table, or a line
+    ending on a page number or range: "Chairman's Message 2", "Social Stewardship 136-237",
+    "i-xxiv"). The rest (photos, a note) is the page's own content."""
+    if b["type"] == "table" or b.get("from_table"):
+        return True
+    if b["type"] != "paragraph":
+        return False
+    words = "".join(r.get("t", "#") for r in b.get("runs") or []).split()
+    last = words[-1].strip(".,;:()") if words else ""
+    return bool(last) and (bool(_PAGE_REF.fullmatch(last)) or last == "#")
+
+
+def repeated_heads(c: dict, by_id: dict) -> set[str]:
+    """Sections on a chapter's web page whose heading only repeats the chapter's title or the
+    heading before them ("Key Highlights" over three slides): the title is shown once; their own
+    subheadings and content stay."""
+    out, last = set(), _norm_title(c.get("title") or "")
+    for sid in c["section_ids"]:
+        t = _norm_title((by_id.get(sid) or {}).get("heading_text") or "")
+        if not t:
+            continue
+        if sid != c["start_id"] and t == last:
+            out.add(sid)
+        last = t
+    return out
+
+
+def chapter_anchors(c: dict, by_id: dict, anchors: dict, pictures: dict, picture_anchors: set, hidden: set) -> dict:
+    """The #pN anchors on one chapter's web page: each section's own (the pages it opens), and
+    for a PDF page whose content runs on from another web page (an answer carried over the page
+    break, the rest of a slide), an anchor at the first of its content here. A page's anchor
+    sits at the start of its content on every web page that shows it."""
+    out = {sid: list(anchors.get(sid, [])) for sid in c["section_ids"]}
+    here = {n for sid in c["section_ids"] for n in anchors.get(sid, [])}
+    here |= {p["n"] for sid in c["section_ids"] for p in pictures.get(sid, []) if p["n"] in picture_anchors}
+    for sid in c["section_ids"]:
+        sec = by_id.get(sid) or {}
+        for b in sec.get("blocks") or []:
+            n = (b.get("source") or {}).get("page")
+            if n and n not in here and b["id"] not in hidden:
+                out[sid].append(n)
+                here.add(n)
+    return out
+
+
+def _without_title(page_html, title: str, sub: str):
+    """The rebuilt page's HTML without the heading that repeats its section's title (with or
+    without its subheading), or None when it has no such heading."""
+    from app.extraction.page_titles import key as _key
+    want = {_key(title), _key(f"{title} {sub}")} - {""}
+    for m in re.finditer(r'<h([1-6]) class="ai-h[^"]*"[^>]*>(.*?)</h\1>', str(page_html), flags=re.S):
+        if _key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(2)))) in want:
+            out = str(page_html)[:m.start()] + str(page_html)[m.end():]
+            out = re.sub(r'<div class="ai-panel">\s*</div>', "", out)
+            return Markup(out)
+    return None
+
+
 def _shown_in(b: dict, page_html: str) -> bool:
     """Block `b`'s words are all in this page HTML's text."""
     from app.extraction.page_titles import key as _key
@@ -1055,18 +1142,68 @@ def _shown_in(b: dict, page_html: str) -> bool:
     return all(w in text for w in words)
 
 
-def fold_dividers(chapters: list[dict], by_id: dict, cover_page: int | None = None) -> list[dict]:
+WEB_PAGE_PDF_PAGES = 6     # a web page holding more PDF pages than this is split at its own headings
+PART_MIN_PDF_PAGES = 3     # ...into parts of at least this many PDF pages each
+
+
+def split_long_chapters(chapters: list[dict], by_id: dict) -> list[dict]:
+    """A chapter too long to read as one web page (more than WEB_PAGE_PDF_PAGES of the PDF: a
+    report's notes to the accounts under one running title) is split at its own headings ("2. Use
+    of estimates and judgements", "4. Non-current Investments (Contd.)"), each part at least
+    PART_MIN_PDF_PAGES long. A part is titled by the heading it opens at, never by a title the
+    contents already lists."""
+    def pages(sids) -> set:
+        out = set()
+        for sid in sids:
+            sec = by_id[sid]
+            out |= {(b.get("source") or {}).get("page") for b in sec.get("blocks") or []}
+            out.add((sec.get("source") or {}).get("page"))
+        return out - {None}
+    used = {_norm_title(c["title"]) for c in chapters}
+    out: list[dict] = []
+    for c in chapters:
+        # chapters the PDF's outline, contents or the AI chose are kept as chosen
+        if not c.get("from_headings") or len(pages(c["section_ids"])) <= WEB_PAGE_PDF_PAGES:
+            out.append(c)
+            continue
+        part = {**c, "section_ids": []}
+        for sid in c["section_ids"]:
+            sec = by_id[sid]
+            t = (sec.get("heading_text") or "").strip()
+            if sid != c["start_id"] and sec.get("heading") and sec.get("slug") and \
+                    len(pages(part["section_ids"])) >= PART_MIN_PDF_PAGES and _norm_title(t) not in used and \
+                    not _is_junk_heading(t, bool(sec.get("page_title"))):
+                out.append(part)
+                used.add(_norm_title(t))
+                part = {"slug": sec["slug"], "title": t, "type": sec.get("type", "other"), "section_ids": [], "start_id": sid}
+            part["section_ids"].append(sid)
+        out.append(part)
+    return out
+
+
+def fold_dividers(chapters: list[dict], by_id: dict, cover_page: int | None = None,
+                  heights: dict | None = None) -> list[dict]:
     """A divider slide (a part's name on a page of its own, with a picture at most) is no web
     page of its own: its chapter opens the chapter after it, when that one starts on the next
-    page. A chapter is a divider when all its sections are on one page and none of them holds
-    text, a table, a figure tile or a chart's values. The cover's chapter (it opens on
-    `cover_page`, the page found to be the cover) is the report's front page, never a divider."""
+    page. A chapter is a divider when all its sections are on one page, none of them holds
+    text, a table, a figure tile or a chart's values, and its name stands below the top part of
+    the page where pages carry their titles (page_titles.TOP_SHARE): a photo page titled in its
+    title bar ("Impactful Brand Integration" over a collage) is a page of its own. The cover's
+    chapter (it opens on `cover_page`, the page found to be the cover) is the report's front page,
+    never a divider."""
+    from app.extraction.page_titles import TOP_SHARE
+
     def page(sid: str):
         return (by_id[sid].get("source") or {}).get("page")
 
+    def apart(c: dict) -> bool:
+        bb = (by_id[c["start_id"]].get("source") or {}).get("bbox")
+        h = (heights or {}).get(page(c["start_id"]))
+        return not (bb and h) or bb[1] >= TOP_SHARE * h
+
     def divider(c: dict) -> bool:
         pages = {page(sid) for sid in c["section_ids"]}
-        return len(pages) == 1 and not any(
+        return len(pages) == 1 and apart(c) and not any(
             b["type"] in ("paragraph", "table", "stat") or (b["type"] == "chart" and b.get("extracted"))
             for sid in c["section_ids"] for b in by_id[sid].get("blocks") or [])
     out: list[dict] = []
@@ -1149,7 +1286,9 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         head_ids = {s["id"] for s in heads}
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
                   if sid in head_ids and sid in by_id_all]
+    from_headings = False
     if not starts and (has_contents_page or (page_count or 0) >= CHAPTER_MIN_PAGES):
+        from_headings = True
         starts = _clean_heading_chapters(heads, page_count)
         # chapters open pages: of several on one page (a list of directors, a run of
         # sub-headings) only the first starts a chapter; the rest fold into it
@@ -1176,12 +1315,14 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
 
     def opens(sid: str) -> int:
         """Where a chapter starting at `sid` begins: a heading lower on a page whose top has no
-        heading takes that untitled top with it, so the page's content (and its #pN anchor)
-        stays on one web page, under the chapter its heading opens."""
+        heading takes that untitled top with it (a slide's logo or picture), so the page's
+        content (and its #pN anchor) stays on one web page, under the chapter its heading opens.
+        Text at the top carries on the chapter before (an answer running over the page break)."""
         i = order[sid]
         pg = (by_id[sid].get("source") or {}).get("page")
         while i > 0 and not sections[i - 1].get("heading") and pg and \
-                (sections[i - 1].get("source") or {}).get("page") == pg:
+                (sections[i - 1].get("source") or {}).get("page") == pg and \
+                not any(b["type"] in ("paragraph", "table", "stat") for b in sections[i - 1].get("blocks") or []):
             i -= 1
         return i
     chapters = []
@@ -1195,7 +1336,8 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         hi = opens(starts[k + 1][0]) if k + 1 < len(starts) else len(sections)
         members = [s["id"] for s in sections if lo <= order[s["id"]] < hi]
         chapters.append({"slug": by_id[sid]["slug"], "title": title or SECTION_TYPE_LABEL.get(by_id[sid]["type"], "Section"),
-                         "type": by_id[sid]["type"], "section_ids": members, "start_id": sid})
+                         "type": by_id[sid]["type"], "section_ids": members, "start_id": sid,
+                         **({"from_headings": True} if from_headings else {})})
     return chapters
 
 
@@ -1303,13 +1445,13 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
     figures = schema["figures"]
     sections = schema["sections"]
     type_label = REPORT_TYPE_LABEL[m["report_type"]]
-    title = f"{m['period_label']} {type_label} · {m['company']}"
+    title = f"{m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]} · {m['company']}"
     description = f"{m['company']} {m['period_label']} {type_label}: sections, tables and key figures taken unchanged from the published PDF."
     pdf_href = f"{ORIGIN_PLACEHOLDER}{base}source.pdf"
     css = page_css(theme)
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=Markup(css), company=m["company"],
-        report_type_label=type_label, origin=ORIGIN_PLACEHOLDER, base_path=f"{ORIGIN_PLACEHOLDER}{base}",
+        report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=f"{ORIGIN_PLACEHOLDER}{base}",
         pdf_href=pdf_href, disclaimer_html=Markup(disclaimer_html(disclaimer)), logo_src=logo_src,
         powered_by=powered_by_html(theme),
         fonts_href=theming.google_fonts_href(theme),
@@ -1357,7 +1499,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         # Design-led pages (a product spread: many pictures with short captions) read far
         # better as designed than cut into pieces: shown whole — or, with an AI layout,
         # rebuilt as web sections. Text-led pages become web text.
-        designed = design_led_pages(schema)
+        # The PDF's own contents page is a text page: its list of links is left out (the sidebar
+        # is the contents), the rest of it (its photos, a note) stays, under its #pN anchor.
+        designed = design_led_pages(schema) - skip
         for pg in designed:
             in_graphic.update(b["id"] for b in page_blocks.get(pg, []))
         for pg, bl in page_blocks.items():
@@ -1411,7 +1555,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         else:
             page_list, art, _ = pages_mod.render_pages(schema, pdf_bytes, page_methods=methods, progress=progress,
                                                        max_pages=max_pages, visuals=vis_boxes, pdf_page_sink=pdf_page_sink,
-                                                       skip_pages=skip | (set(range(1, total_pages + 1)) - wanted),
+                                                       skip_pages=set(range(1, total_pages + 1)) - wanted,
                                                        keep_printed=rebuilt)
             drawn = {"parts": deepcopy(page_list), "art": dict(art)}
         files.update({base.lstrip("/") + k: v for k, v in art.items()})
@@ -1451,16 +1595,18 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             return (prior[-1] if prior else sections[0])["id"] if sections else None
         pictures: dict[str, list] = {}
         for p in page_list:
-            if p is not cover and (p["n"] in designed or (not text_page(p["n"]) and p["n"] not in crop_pages)):
+            if p is not cover and p["n"] not in skip and \
+                    (p["n"] in designed or (not text_page(p["n"]) and p["n"] not in crop_pages)):
                 pictures.setdefault(owner_of(p["n"]), []).append(p)
         # Pages shown whole (the cover, design-led and picture pages) carry their own words:
         # blocks from them aren't repeated as text, and a section with nothing else to show
         # appears only as its pictures (no stray heading above a page that already has it).
         picture_pages = ({p["n"] for ps in pictures.values() for p in ps}
-                         | ({cover["n"]} if cover else set()) | skip)
+                         | ({cover["n"]} if cover else set()))
         for x in sections:
             for b in x["blocks"]:
-                if (b.get("source") or {}).get("page") in picture_pages:
+                if (b.get("source") or {}).get("page") in picture_pages or \
+                        ((b.get("source") or {}).get("page") in skip and _contents_entry(b)):
                     in_graphic.add(b["id"])
         lead = sections[0] if sections and not sections[0].get("heading") else None
         def quiet_sections() -> set[str]:
@@ -1557,13 +1703,15 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # layout doesn't show (set in the footer band it leaves out) follow it as small notes
             page_notes={pg: [b for b in bl if b.get("footnote") and not _shown_in(b, ai_pages[pg])]
                         for pg, bl in page_blocks.items() if pg in ai_pages},
-            titled_starts=set(),
+            titled_starts=set(), entry_heads=set(),
             # a section kept quiet because its page is shown as a picture still has its heading,
             # for screen readers, search and the page outline (the picture shows it to the eye);
             # a page rebuilt as web sections carries its title as its own heading instead, unless
             # the title is only inside one of its pictures
             hidden_heading={x["id"] for x in sections if x["id"] in quiet and x.get("heading")
-                            and (x.get("source") or {}).get("page") not in ai_titled})
+                            and (x.get("source") or {}).get("page") not in ai_titled},
+            # (the cover's title is in the hero: no hidden heading of its own on the page)
+            cover_heads={x["id"] for x in sections if cover and (x.get("source") or {}).get("page") == cover["n"]})
         tmpl = _ENV.get_template("web.html")
         # each text page's words against the PDF page's own, as its site page is finished
         from app.render.faithful import SiteChecker
@@ -1584,28 +1732,36 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         on_contents = {x["id"] for x in sections if pages_of(x) and pages_of(x) <= skip}
         chapters = report_chapters(sections, pdf_bytes, index_links, skip_ids | on_contents, bool(contents_pages),
                                    page_count, ai_starts=schema.get("chapters"))
-        if chapters:
-            start0 = chapters[0]["start_id"]
-            chapters[0]["section_ids"] = [sid for sid in chapters[0]["section_ids"] if sid == start0 or sid not in on_contents]
+        # the contents page's entries read as headings: on the web they are the sidebar's links
+        web_ctx["entry_heads"] = on_contents
         if chapters:
             chapters = _drop_empty_chapters(chapters, sections_by_id, pictures, quiet, in_graphic,
                                             set(region_at), crops, web_ctx["doc_order"])
-            chapters = fold_dividers(chapters, sections_by_id, cover["n"] if cover else None)
-            # The slide's title once on its web page: a chapter opening on a page rebuilt as web
-            # sections that carry its title keeps its <h1> for search and screen readers only;
-            # when that page is nothing but its title, the <h1> shows it and the page isn't drawn.
+            heights = {pi["page"]: pi.get("height") for pi in schema.get("pages", [])}
+            chapters = split_long_chapters(fold_dividers(chapters, sections_by_id, cover["n"] if cover else None, heights),
+                                           sections_by_id)
+            # The slide's title once on its web page, as the chapter's visible <h1>: the page
+            # rebuilt as web sections under it doesn't repeat it (and its subheading shows under
+            # the <h1>); a page that is nothing but its title isn't drawn at all.
             for c in chapters:
                 st = sections_by_id[c["start_id"]]
                 n = (st.get("source") or {}).get("page")
                 if n not in ai_pages:
                     continue
                 if n in title_only and first.get(n) == st["id"]:
-                    # the page is its title (and subheading): the <h1> and the section show them
                     for sid in pictures:
                         pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
                     quiet.discard(st["id"])
                 elif n in ai_titled:
-                    web_ctx["titled_starts"].add(c["start_id"])
+                    rest = _without_title(ai_pages[n], st.get("heading_text") or "", st.get("subheading_text") or "")
+                    if rest is not None:
+                        ai_pages[n] = rest
+                        # its subheading shows under the <h1>, unless the rebuilt page still has it
+                        if st.get("subheading") and not _shown_in({"runs": st["subheading"]}, rest):
+                            quiet.discard(st["id"])
+                        if not re.sub(r"<[^>]+>|\s", "", str(rest)) and "<img" not in str(rest) and first.get(n) == st["id"]:
+                            for sid in pictures:
+                                pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
         if page_map_sink is not None:
             page_map_sink.extend(page_map(schema, sections, chapters, first=first, owner_of=owner_of, left_out=skip,
                                           cover=cover["n"] if cover else None, pictures=pictures, ai_pages=ai_pages,
@@ -1626,13 +1782,15 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                         for c in chapters for sid in c["section_ids"] if sid in sections_by_id}
             ctx = dict(**web_ctx, sections_by_id=sections_by_id)
             for i, c in enumerate(chapters):
+                c_anchors = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                c_repeats = repeated_heads(c, sections_by_id)
                 # digit-safe meta description: plain_excerpt is digit-free, prefix is metadata only
                 ex = story.plain_excerpt(sections_by_id[c["start_id"]])
                 sdesc = (f"{m['company']} {m['period_label']} {type_label}" + (f": {ex}" if ex else ""))[:300]
                 is_first = i == 0
                 path = "index.html" if is_first else c["slug"] + "/index.html"
                 files[base.lstrip("/") + path] = finish(tmpl.render(
-                    **ctx, mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
+                    **{**ctx, "anchors": c_anchors, "entry_heads": ctx["entry_heads"] | c_repeats}, mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
                     start_href="#start" if is_first else None,
                     prev=(nav[i - 1] if i > 0 else None), next=(nav[i + 1] if i + 1 < len(chapters) else None),
                     page_title=(title if is_first else f"{c['title']} · {title}"),
@@ -1714,7 +1872,7 @@ def _jsonld(schema: dict, base: str) -> str:
             {"@type": "Organization", "@id": f"{ORIGIN_PLACEHOLDER}/#org", "name": m["company"],
              "url": f"{ORIGIN_PLACEHOLDER}/"},
             {"@type": "Report", "@id": f"{ORIGIN_PLACEHOLDER}{base}#report",
-             "name": f"{m['company']} {m['period_label']} {type_label}",
+             "name": f"{m['company']} {m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]}",
              "url": f"{ORIGIN_PLACEHOLDER}{base}", "inLanguage": "en",
              "publisher": {"@id": f"{ORIGIN_PLACEHOLDER}/#org"}, "about": {"@id": f"{ORIGIN_PLACEHOLDER}/#org"},
              "isBasedOn": f"{ORIGIN_PLACEHOLDER}{base}source.pdf",
@@ -1737,7 +1895,7 @@ def render_markdown(schema: dict, base: str) -> str:
     m = schema["metadata"]
     f = schema["figures"]
     type_label = REPORT_TYPE_LABEL[m["report_type"]]
-    out = [f"# {m['company']} — {m['period_label']} {type_label}", "",
+    out = [f"# {m['company']} — {m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]}", "",
            f"> The PDF filing is the official document: [original PDF]({ORIGIN_PLACEHOLDER}{base}source.pdf). "
            "Figures below are copied from it unchanged.", ""]
     for s in schema["sections"]:

@@ -23,7 +23,9 @@ def _fig_of(schema: dict, runs: list[dict]) -> dict | None:
 
 # ------------------------------------------------------------------ FAQ-style reports
 
-_QMARK_TEXT = re.compile(r"^\s*(Q\s?\d{1,3}|\([a-z]\))")
+# a numbered question: "Q1." "Q 2:" "Q3)" — the number is followed by its separator, so a
+# quarter ("Q2 FY27 Results") is never one (as layout._QMARK)
+_QMARK_TEXT = re.compile(r"^\s*(Q\s?\d{1,3}(?=\s*[.:)])|\([a-z]\))")
 
 
 def question_parts(schema: dict, sec: dict) -> tuple[list[dict], list[dict]] | None:
@@ -35,8 +37,10 @@ def question_parts(schema: dict, sec: dict) -> tuple[list[dict], list[dict]] | N
         return None
     first = runs[0]
     first_text = schema["figures"][first["f"]]["raw"] if "f" in first else first["t"]
-    m = _QMARK_TEXT.match(first_text)
-    if not m:
+    # the separator may be the next run ("Q1" read as a figure, then ". What is …")
+    probe = first_text + (runs[1].get("t", "") if "f" in first and len(runs) > 1 else "")
+    m = _QMARK_TEXT.match(probe)
+    if not m or m.end() > len(first_text):
         return None
     if "f" in first:
         marker, rest = [first], [dict(r) for r in runs[1:]]

@@ -164,4 +164,4 @@ def test_the_published_page_writes_the_year_as_typed(admin_client):
     meta = client.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/schema").json()["metadata"]
     assert (meta["fiscal_year"], meta["fiscal_year_label"], meta["period_label"]) == (2026, "FY26", "Q2 FY26")
     page = client.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/preview/").text
-    assert "<title>Q2 FY26 results · Acme Industries Limited" in page
+    assert "<title>Q2 FY26 Results · Acme Industries Limited" in page
