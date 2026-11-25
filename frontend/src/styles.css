@@ -582,3 +582,21 @@ html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
 .field input[aria-invalid="true"], .field select[aria-invalid="true"] { border-color: var(--danger, #c0392b); box-shadow: 0 0 0 3px rgba(192, 57, 43, .12); }
 /* Delete report: a quiet text action, not a main button */
 button.link.danger-link { color: var(--danger, #b42318); }
+
+/* ---- foldable sidebar: icons only, with the toggle at the top ---- */
+.shell { transition: grid-template-columns .18s ease; }
+.shell.collapsed { grid-template-columns: 68px minmax(0, 1fr); }
+.brand { justify-content: space-between; gap: 8px; }
+.sidebar-toggle { width: 30px; height: 30px; display: grid; place-items: center; flex: none; border-radius: 8px;
+  border: 1px solid var(--border, rgba(127, 127, 127, .35)); background: var(--surface, transparent);
+  color: inherit; cursor: pointer; padding: 0; min-height: 0; }   /* same colour as the sidebar's text, on any theme */
+.sidebar-toggle:hover { border-color: var(--accent, currentColor); color: var(--accent, inherit); }
+.sidebar-toggle svg { width: 18px; height: 18px; }
+.shell.collapsed .brand { flex-direction: column; padding: 2px 0 0; }
+.shell.collapsed .brand-mark { height: 26px; width: 26px; }
+.shell.collapsed .ws-name, .shell.collapsed .ws-switch, .shell.collapsed .nav-label,
+.shell.collapsed .nav-text, .shell.collapsed .who { display: none; }
+.shell.collapsed .nav a { justify-content: center; padding: 10px 0; }
+.shell.collapsed .nav svg { width: 18px; height: 18px; }
+.shell.collapsed .sidebar-foot { flex-direction: column; margin: auto 8px 0; padding: 10px 0 2px; }
+@media (max-width: 860px) { .sidebar-toggle { display: none; } .shell.collapsed { grid-template-columns: 1fr; } .shell.collapsed .nav-text { display: inline; } }
