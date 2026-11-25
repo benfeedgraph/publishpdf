@@ -139,23 +139,21 @@ def test_the_tagline_beside_the_title_is_the_subheading_not_the_name():
     assert len(page1[0]["blocks"]) >= 1
 
 
-def test_text_made_only_of_separators_is_not_content():
+def test_separators_repeated_round_the_page_number_are_not_content():
     """"| 9 |" round a slide's page number: the number is a page number, the bars are page
-    furniture that repeats at the same place on every page; a "| |" anywhere else on its own is
-    nothing to read either. Neither becomes a paragraph."""
+    furniture repeated identically at the same place on every page: left out. Marks that
+    don't repeat so are left where they are."""
     def make(doc):
         for n in range(1, 5):
             p = titled(doc, f"Slide title number {'one two three four'.split()[n - 1]}", footer=f"| {n} |")
             if n == 2:
                 p.insert_text((400, 300), "| |", fontname="hebo", fontsize=14)
     s = extract(build(make))
-    paras = [b for x in s["sections"] for b in x["blocks"] if b["type"] == "paragraph"]
-    assert paras
-    assert not any(not any(c.isalnum() for r in b["runs"] for c in r.get("t", "")) and not any("f" in r for r in b["runs"])
-                   for b in paras)
     for p in s["pages"]:
         left_out = {e["text"]: e.get("reason") for e in p["excluded_header_footer"]}
         assert left_out.get("|") == "decoration"
+    texts = ["".join(r.get("t", "") for r in b["runs"]) for x in s["sections"] for b in x["blocks"] if b["type"] == "paragraph"]
+    assert "| |" in texts            # mid-page on one slide only: not furniture
 
 
 def test_a_banner_lower_down_does_not_beat_the_title_bar():
@@ -274,3 +272,68 @@ def test_a_chapter_opening_halfway_down_a_page_takes_the_untitled_top_of_its_pag
     assert footprint["section_ids"][:2] == ["s3", "s4"]
     infotech = next(c for c in chapters if c["title"].startswith("ITC Infotech"))
     assert "s3" not in infotech["section_ids"]
+
+
+
+# ------------------------------------------------------------------ round 3
+def test_source_lines_and_footnotes_are_small_notes_with_their_own_lines():
+    """The deck's p4 and p29: "*Financial Year: Apr-Mar  Source: IMF WEO" and "Exceptional
+    items: / CY: … / LY: …" set small at the foot of the slide are notes (never body text, never
+    list items), their lines kept apart; a bullet in nearly body-size type at the foot is not."""
+    def make(doc):
+        p = doc.new_page(width=960, height=540)
+        p.insert_text((40, 50), "Key Financials", fontname="hebo", fontsize=24)
+        for k, line in enumerate(BODY * 3):
+            p.insert_text((40, 100 + 18 * k), line, fontname="helv", fontsize=16)
+        p.insert_text((40, 478), "- West Asia led disruptions pose downside risks", fontname="helv", fontsize=15)
+        p.insert_text((40, 500), "Exceptional items:", fontname="helv", fontsize=12)
+        p.insert_text((40, 514), "CY: Expenses incurred in relation to the acquisition", fontname="helv", fontsize=12)
+        p.insert_text((40, 528), "LY: Proceeds received on final settlement of the claim", fontname="helv", fontsize=12)
+        p.insert_text((600, 528), "*Financial Year: Apr-Mar  Source: IMF WEO", fontname="helv", fontsize=12)
+        titled(doc, "Outlook")
+    s = extract(build(make))
+    blocks = [b for x in s["sections"] for b in x["blocks"] if b["source"]["page"] == 1]
+    text = lambda b: "".join(r.get("t", "#") for r in b["runs"])  # noqa: E731
+    notes = [text(b) for b in blocks if b.get("footnote")]
+    assert any(t.startswith("Exceptional items:\nCY:") and "\nLY:" in t for t in notes)
+    assert any(t.startswith("*Financial Year") for t in notes)
+    assert not any("West Asia" in t for t in notes)
+    assert all(b.get("list") is None for b in blocks if b.get("footnote"))
+    order = story.document_order(s, story.document_layout(s, {}))
+    shown = [b for sec in s["sections"] for b in order[sec["id"]] if b.get("footnote")]
+    assert len(shown) == len(notes)          # never mended into a list item or another paragraph
+
+
+def test_ocr_read_off_a_photo_never_becomes_text():
+    """The deck's p22, a scanned slide with a phone screenshot on it: OCR read the screen's
+    tiny, uncertain words ("arSateh ure to A ara"); they are not the page's text. Small but
+    clearly read print (a scanned board list) is kept."""
+    from app.extraction import layout
+    from app.extraction.pdf import Word
+
+    def el(text, size, conf):
+        return layout.TextEl("paragraph", [[Word(t, (0, 0, 10, size), conf, size) for t in text.split()]], size)
+    assert schema_builder._read_off_a_photo(el("fora first, arSateh ure to A ara", 8.9, 0.3), 10.0)
+    assert schema_builder._read_off_a_photo(el("SEE VIDEOS FROM OTHER FARMERS", 4.1, 0.96), 10.0)
+    assert not schema_builder._read_off_a_photo(el("Navin Agarwal Hemant Bhargava", 7.0, 0.94), 7.0)
+    assert not schema_builder._read_off_a_photo(el("Agri Business", 21.1, 0.96), 10.0)
+    assert not schema_builder._read_off_a_photo(el("anything at all", 3.0, 0.2), 0.0)   # no text layer to compare with
+
+
+def test_a_divider_slide_opens_the_next_chapter_instead_of_a_page_of_its_own():
+    """The deck's p3 ("Macro Economic Context", alone on its slide): not a near-empty web page of
+    its own; its chapter takes in the chapter after it. A chapter with text is never folded."""
+    from app.render import site
+    def sec(i, page, heading, blocks=()):
+        return {"id": f"s{i}", "heading_text": heading, "source": {"page": page}, "blocks": list(blocks)}
+    para = {"type": "paragraph", "runs": [{"t": "text"}]}
+    by_id = {x["id"]: x for x in [sec(1, 1, "Home", [para]), sec(2, 3, "Macro Economic Context"),
+                                   sec(3, 4, "Global Growth moderating", [para]), sec(4, 6, "Weakest Monsoon", [para]),
+                                   sec(5, 7, "Agri Business", [{"type": "chart", "extracted": False}]),
+                                   sec(6, 9, "Financials", [para])]}
+    chapters = [{"slug": sid, "title": by_id[sid]["heading_text"], "start_id": sid, "section_ids": [sid]} for sid in by_id]
+    out = site.fold_dividers(chapters, by_id)
+    assert [c["start_id"] for c in out] == ["s1", "s2", "s4", "s5", "s6"]
+    assert out[1]["section_ids"] == ["s2", "s3"] and out[1]["title"] == "Macro Economic Context"
+    # p7's divider isn't followed by a chapter on the next page: it stays as it is
+    assert out[3]["section_ids"] == ["s5"]
