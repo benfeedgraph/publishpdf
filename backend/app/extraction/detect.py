@@ -237,16 +237,38 @@ class _Corpus:
         all-caps word says nothing either way ('ENGAGEMENT' in a section tab), so only a
         short acronym that is never written in lower case counts in that form."""
         title = caps = low = 0
+        before: Counter[str] = Counter()    # the word just before each capitalised use that ends its phrase
+        written_low: set[str] = set()
         for m in _word_re(word, re.I).finditer(self.all):
             s = m.group(0)
+            # a web address or file path isn't prose: it is lower case whatever the name
+            # ("itcportal.com/about-itc/values"), so it says nothing about how the word is used
+            end = self.all.find(" ", m.end())
+            token = self.all[self.all.rfind(" ", 0, m.start()) + 1:end if end >= 0 else len(self.all)]
+            if "/" in token or "@" in token:
+                continue
             if s.islower():
                 low += 1
             elif s.isupper():
                 caps += 1
             else:
                 title += 1
+                prev = re.search(r"(?<!\S)([^\W\d_]+)\s+$", self.all[max(0, m.start() - 40):m.start()])
+                if prev and not re.match(r"\s+" + _UP, self.all[m.end():m.end() + 2]):
+                    before[prev.group(1).lower()] += 1
+                    if prev.group(1).islower():
+                        written_low.add(prev.group(1))
         if word.isupper():
             return len(word) <= 5 and caps > 0 and low == 0
+        # A capitalised word the PDF (nearly) always writes after the same ordinary word, as the
+        # end of that phrase, is a defined term standing for the company ("the Company's
+        # strategies", "the Group", "the Bank"), not its name: a name is used in all kinds of
+        # sentences ("ITC's", "of ITC", "powering ITC"). The word before must be one the PDF
+        # writes in lower case, so "Dr. Reddy's" and "Tata Motors" aren't phrases of this kind.
+        if title >= 2 and before:
+            w, k = before.most_common(1)[0]
+            if w in written_low and k >= 0.8 * title:
+                return False
         # one stray lower-case use (an address OCR read without its dot: "mahindra com") is
         # forgiven a name used capitalised often; an ordinary word is lower case again and again
         return title > 0 and low <= max(1 if title + caps >= 5 else 0, 0.05 * (title + caps))

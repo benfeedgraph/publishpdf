@@ -443,3 +443,44 @@ def test_a_japanese_legal_name():
     pages = ["2026年3月期第2四半期決算 皆様にサクラ電機株式会社", "サクラの販売台数", "サクラの営業利益", "サクラの見通し"]
     found = _legal_candidates(_Corpus(pages, pages), pages, [[] for _ in pages])
     assert [x[0] for x in found] == ["サクラ電機株式会社"]
+
+
+def _results_deck() -> bytes:
+    """A results deck whose name is only in its logo picture: the text calls the company "the
+    Company" (a defined term, always capitalised) and names it only in passing."""
+    cover = [(60, 250, "Q2 FY27 Results", 40), (60, 300, "2nd November, 2026", 16)]
+    disclaimer = _body("This presentation describes the Company's strategies and objectives,",
+                       "based on events over which the Company exercises no control.",
+                       "The Company undertakes no obligation to update them.",
+                       "businesses in the Company's portfolio and changes in regulations.")
+    pages = [_body("Segment revenue up 8% QoQ", "EBITDA margin expanded")] * 12
+    pages += [_body("Fresh food outlets", "*Owned by Acme"), _body("Acme Master Chef range")]
+    pages += [_body("^Acme IndiVision Ltd - the Company's wholly owned subsidiary")]
+    return _deck(cover, disclaimer, *pages)
+
+
+def test_the_company_as_a_defined_term_is_never_the_company_name():
+    """"the Company's" is never written in lower case, but it always follows the same ordinary
+    word: a defined term standing for the company, not its name."""
+    from app.extraction.detect import _Corpus
+    meta = detect_metadata(_results_deck(), filename="deck.pdf")
+    assert meta.get("company_name") != "Company"
+    # the name the file and the text agree on, as a suggestion
+    meta = detect_metadata(_results_deck(), filename="Acme-Quarterly-Result-Presentation-Q2-FY2027.pdf")
+    assert (meta["company_name"], meta["confidence"]["company_name"]) == ("Acme", "low")
+    pages = ["Over the years, the Company has invested", "The Company's portfolio", "the Company's brands",
+             "Acme's brands", "At Acme, we grow", "Tata Motors Limited", "Tata Motors grew", "Dr. Reddy's and Dr. Reddy"]
+    c = _Corpus(pages, pages)
+    assert not c.proper("Company")
+    assert c.proper("Acme") and c.proper("Motors") and c.proper("Reddy")
+
+
+def test_a_web_address_in_lower_case_does_not_make_a_name_an_ordinary_word():
+    """'www.acmeportal.com/about-acme/values' writes the name in lower case; prose never does."""
+    from app.extraction.detect import _Corpus
+    pages = ["Acme's vision", "Core values of Acme. Please refer https://www.acmeportal.com/about-acme/values",
+             "Acme's strategy", "Write to investors@acme"]
+    c = _Corpus(pages, pages)
+    assert c.proper("Acme")
+    assert not _Corpus(["Acme's vision", "an acme of quality", "acme again"], []).proper("Acme")
+
