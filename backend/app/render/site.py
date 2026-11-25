@@ -376,7 +376,8 @@ def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
 def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict[int, dict], base: str,
                art: dict, titles: dict[int, str] | None = None,
                titled: set[int] | None = None,
-               title_only: set[int] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               title_only: set[int] | None = None,
+               subtitles: dict[int, str] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
@@ -416,12 +417,14 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             secs = title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n))
             if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n)):
                 titled.add(n)
-                # nothing but the title (a divider slide's name on a plain page)
-                from app.extraction.page_titles import key as _key
-                ids = [i for x in secs for i in x.get("ids", [])]
-                if title_only is not None and all(x["type"] == "heading" for x in secs) and \
-                        _key(" ".join(e.text for e in drawn if e.id in ids)) == _key((titles or {}).get(n) or ""):
-                    title_only.add(n)
+            # nothing but the page's title and its subheading (a divider slide's name on a plain
+            # page, "Q2 FY27 Results" over "Headline Financials & Business Highlights")
+            from app.extraction.page_titles import key as _key
+            ids = [i for x in secs for i in x.get("ids", [])]
+            if title_only is not None and all(x["type"] == "heading" for x in secs) and (titles or {}).get(n) and \
+                    _key(" ".join(e.text for e in drawn if e.id in ids)) in \
+                    {_key(titles[n]), _key(titles[n] + " " + ((subtitles or {}).get(n) or ""))}:
+                title_only.add(n)
             W, H = page.rect.width, page.rect.height
             sheet = Image.open(io.BytesIO(art[printed]))         # the page as printed, at render scale
             sx, sy = sheet.width / W, sheet.height / H
@@ -1398,10 +1401,12 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         picture_anchors = {p["n"] for ps in pictures.values() for p in ps if p["n"] not in first}
         # Each page's own title: the heading of the section that opens on it.
         opening_title: dict[int, str] = {}
+        opening_sub: dict[int, str] = {}
         for x in sections:
             pg = (x.get("source") or {}).get("page")
-            if pg and x.get("heading_text"):
-                opening_title.setdefault(pg, x["heading_text"])
+            if pg and x.get("heading_text") and pg not in opening_title:
+                opening_title[pg] = x["heading_text"]
+                opening_sub[pg] = x.get("subheading_text") or ""
         # Picture-led pages as web sections, not as pictures of the page.
         if reuse:
             ai_pages, ai_crops = dict(reuse["web_pages"]), dict(reuse["web_crops"])
@@ -1410,7 +1415,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         else:
             ai_titled, title_only = set(), set()
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
-                                            titles=opening_title, titled=ai_titled, title_only=title_only)
+                                            titles=opening_title, titled=ai_titled, title_only=title_only,
+                                            subtitles=opening_sub)
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
                                          "ai_titled": sorted(ai_titled), "title_only": sorted(title_only)})
@@ -1484,12 +1490,14 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             for c in chapters:
                 st = sections_by_id[c["start_id"]]
                 n = (st.get("source") or {}).get("page")
-                if n not in ai_pages or n not in ai_titled:
+                if n not in ai_pages:
                     continue
                 if n in title_only and first.get(n) == st["id"]:
+                    # the page is its title (and subheading): the <h1> and the section show them
                     for sid in pictures:
                         pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
-                else:
+                    quiet.discard(st["id"])
+                elif n in ai_titled:
                     web_ctx["titled_starts"].add(c["start_id"])
         if page_map_sink is not None:
             page_map_sink.extend(page_map(schema, sections, chapters, first=first, owner_of=owner_of, left_out=skip,
