@@ -524,9 +524,32 @@ def test_a_slogan_under_the_logo_is_not_the_company(monkeypatch):
 
 
 def test_a_title_in_capitals_is_not_part_of_the_legal_name():
-    """'KEY RATIOS FOR HILLTOP LTD (STANDALONE)': the name starts after 'For', as in a signature."""
+    """'KEY RATIOS FOR HILLTOP LTD (STANDALONE)': capitals show nothing about a word, so the PDF's
+    other uses decide. It writes 'for' in lower case ('Figures for the periods'), an ordinary
+    word, and 'HILLTOP' only ever in capitals: the name is 'Hilltop Ltd'."""
     deck = _deck([(60, 60, "KEY RATIOS FOR HILLTOP LTD (STANDALONE)", 14), (60, 100, "Key Ratios", 12),
-                  (60, 130, "Hence, the metrics under Key Ratios are shown in ₹ crore", 10)], landscape=False)
+                  (60, 130, "Hence, the metrics under Key Ratios are shown in ₹ crore", 10),
+                  (60, 160, "Figures for the periods prior to 2011 are re-grouped, adjusted for the bonus issue", 10)],
+                 landscape=False)
     assert detect_metadata(deck, filename="ratios.pdf")["company_name"] == "Hilltop Ltd"
-    from app.extraction.detect import _legal_matches
-    assert [n for n, _, _ in _legal_matches("Chartered Accountants For S R B C & CO LLP")] == ["S R B C & CO LLP"]
+
+
+def _legal_names(*pages: str) -> list[str]:
+    from app.extraction.detect import _Corpus, _legal_candidates
+    return [x[0] for x in _legal_candidates(_Corpus(list(pages), list(pages)), list(pages), [[] for _ in pages])]
+
+
+def test_a_signature_before_a_name_in_capitals_is_not_part_of_it():
+    """An auditor signs 'For S R B C & CO LLP' on two pages; the report writes 'for' in lower
+    case (an ordinary word), the firm's name only in capitals."""
+    sign = "Chartered Accountants For S R B C & CO LLP Firm Registration Number"
+    pages = [sign, sign, "Statement of profit and loss for the year, for the quarter and for the half year"]
+    assert _legal_names(*pages) == ["S R B C & CO LLP"]
+
+
+def test_an_ordinary_word_inside_a_legal_name_stays_in_it():
+    """'Aditya Birla Real Estate Limited': the report also writes 'real' in lower case, but the
+    words after it are written as names ('Estate'), not only in capitals: the name is whole."""
+    name = "the paper business acquired from Aditya Birla Real Estate Limited"
+    pages = [name, name, "real growth and real returns, a real advantage"]
+    assert _legal_names(*pages) == ["Aditya Birla Real Estate Limited"]

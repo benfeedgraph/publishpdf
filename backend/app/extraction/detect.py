@@ -383,14 +383,34 @@ def _identity(page: str, start: int, end: int) -> bool:
     return bool(_ID_AFTER.search(after) or _CIN.search(after) or _ID_BEFORE.search(page[max(0, start - 24):start]))
 
 
-def _after_for(raw: str) -> str:
-    """A name never has "For" in it: it starts after it, in a title ("KEY RATIOS FOR ITC LTD") as
-    in a signature ("For S R B C & CO LLP"). Whether the words before say the name is the
-    document's own is still read from where the match began (an auditor signs "For" too)."""
-    last = None
-    for last in re.finditer(r"(?<!\S)for\s+", raw, re.I):
-        pass
-    return raw[last.end():] if last else raw
+def _name_words(c: _Corpus, head: list[str]) -> list[str]:
+    """Which of the words a match read before the legal form are the name. Capitals show nothing
+    about a word ("KEY RATIOS FOR ITC LTD"), so how the PDF writes it elsewhere decides: when the
+    last words before the legal form are ones the PDF only ever writes in capitals ("ITC", an
+    acronym) and the word right before them is one it writes in lower case more often than not (an
+    ordinary word: "for"), the name is those last words: "ITC Ltd". A signature reads the same way
+    ("For S R B C & CO LLP" -> "S R B C & CO LLP"). A name's own ordinary words stay in it: the
+    words after them are written as names ("Aditya Birla Real Estate", not only in capitals). A
+    joiner ("of", "&") belongs inside a name, so a name never starts right after one; a letter on
+    its own ("S", "R") goes with the capitals round it. No word is looked up, only how this PDF
+    writes it."""
+    def single(w: str) -> bool:
+        return sum(ch.isalpha() for ch in w) < 2 and not any(ch.islower() for ch in w)
+
+    def capitals_only(w: str) -> bool:
+        low, title, caps = c.cases(w)
+        return caps > 0 and not low and not title
+    k = len(head)
+    while k and (single(head[k - 1]) or capitals_only(head[k - 1])):
+        k -= 1
+    run = head[k:]
+    if not k or not run or not run[0][:1].isupper() or all(single(w) for w in run):
+        return head
+    before = head[k - 1]
+    low, title, caps = c.cases(before)
+    if before.lower() in _JOINERS or single(before) or low <= title + caps:
+        return head
+    return run
 
 
 def _legal_matches(page: str):
@@ -398,10 +418,10 @@ def _legal_matches(page: str):
     spans = []
     for m in _COMPANY.finditer(page):
         spans.append((m.start(1), m.end(1)))
-        yield _after_for(m.group(1)), m.start(1), m.end(1)
+        yield m.group(1), m.start(1), m.end(1)
     for m in _COMPANY_CAPS.finditer(page):        # not a second time what the first pattern read ("BASF SE")
         if not any(a < m.end(1) and m.start(1) < b for a, b in spans):
-            yield _after_for(m.group(1)), m.start(1), m.end(1)
+            yield m.group(1), m.start(1), m.end(1)
     for m in _JP_COMPANY.finditer(page):
         yield m.group(0), m.start(0), m.end(0)
 
@@ -429,6 +449,9 @@ def _legal_candidates(c: _Corpus, pages: list[str], page_lines: list[list[Line]]
                 head = name[:suffix.start()].split()
                 if not head or sum(any(ch.isdigit() for ch in w) for w in head) > 1 or re.search(r"['’]\d", " ".join(head)):
                     continue                       # "Jun'25 Sep'25 CA SA": a table row, not a name
+                # (whether the words before say the name is the document's own is still read from
+                # where the match began: an auditor signs "For" too)
+                head = _name_words(c, head)
                 tails = [" ".join(head[k:]) for k in range(len(head)) if len(head) - k >= min(2, len(head))
                          and head[k][:1].isupper() and head[k][-1] not in "'’\""]
                 if not tails:
