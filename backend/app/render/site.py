@@ -207,7 +207,7 @@ data.neg{color:var(--c-negative)}
 .rows-toggle-label .hide,.rows-toggle:checked+.rows-toggle-label .show{display:none}
 .rows-toggle:checked+.rows-toggle-label .hide{display:inline}
 .rows-toggle:not(:checked)~.table-wrap.is-long tr.extra{display:none}
-.stat-tile{display:inline-flex;flex-direction:column;gap:2px;min-width:190px;margin:0 12px 12px 0;padding:16px 18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1);border-top:4px solid var(--c-primary);vertical-align:top}
+.stat-tile{display:inline-flex;flex-direction:column;gap:2px;min-width:min(190px,100%);margin:0 12px 12px 0;padding:16px 18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1);border-top:4px solid var(--c-primary);vertical-align:top}
 .stat-label{color:var(--c-muted);font-weight:600;font-size:.9em}.stat-value{font-family:var(--font-heading);font-size:1.8em;font-weight:800;font-variant-numeric:tabular-nums}
 .chart-missing{background:var(--c-surface);border:1px dashed var(--c-border);padding:16px;border-radius:14px;margin:1em 0}
 .archive{list-style:none;padding:0;display:grid;gap:10px}.archive a{display:block;padding:16px 18px;border:1px solid var(--c-border);border-radius:14px;text-decoration:none;font-weight:650;box-shadow:var(--shadow-1)}
@@ -676,8 +676,10 @@ WEB_CSS = """
 .part .pl:hover,.part .pl:focus-visible{background:color-mix(in srgb,var(--c-primary) 12%,transparent)}
 .web .doc-note{margin:40px auto 0;padding-top:28px;border-top:1px solid var(--c-border)}
 /* Design-led pages rebuilt as web sections: the PDF's structure (label bars, columns, cards)
-   drawn in the selected design's colours and typefaces. */
-.ai-page{--ww:min(1040px,calc(100vw - 48px));width:var(--ww);margin-left:calc((100% - var(--ww)) / 2);padding:clamp(12px,2vw,20px) 0}
+   drawn in the selected design's colours and typefaces. It, and a page shown as designed, fill
+   the content column and are never wider: past it they would run over the contents rail, out of
+   a single page's text column or off a phone screen (this overrides .web-page's width above). */
+.ai-page,.web-page{--ww:100%}.ai-page{width:var(--ww);margin-left:calc((100% - var(--ww)) / 2);padding:clamp(12px,2vw,20px) 0}
 .ai-page>:first-child{margin-top:clamp(20px,3vw,36px)}
 /* a card/section carried over from the PDF: the run of blocks that sat on one fill is grouped
    on the theme's surface colour, so the page keeps the report's blocking instead of going flat */
@@ -695,7 +697,8 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-list{margin:0 0 1.2em;padding-left:1.15em;line-height:1.6}
 .ai-list li{margin:.28em 0;padding-left:.2em}
 .ai-list li::marker{color:var(--c-link);content:"● ";font-size:.8em}
-.ai-list[data-cols]{columns:2;column-gap:40px}.ai-list[data-cols] li{break-inside:avoid}
+/* two columns of points, but never under 14em each (one column in a narrow box) */
+.ai-list[data-cols]{columns:14em 2;column-gap:40px}.ai-list[data-cols] li{break-inside:avoid}
 /* Parallel blocks tile into a dense grid that fills the width (auto-fit collapses empty
    tracks, so a part-full last row stretches instead of leaving blank cells). */
 .ai-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px;margin:18px 0 28px;
@@ -707,13 +710,16 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-card-t{margin:0 0 .6em;font-size:1.02em;color:var(--c-text)}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
 .ai-card .ai-p,.ai-card li{font-size:.95em;line-height:1.55}.ai-card .ai-p{margin:0 0 .7em}
 .ai-card .ai-h{font-size:1em;margin:.8em 0 .4em}
-.ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0 26px}
+.ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:14px 0 26px}
 .ai-stat{background:var(--c-primary-soft);border:1px solid var(--c-primary-line);border-left:4px solid var(--c-primary);
   border-radius:12px;padding:14px 16px;line-height:1.5;font-weight:550}
 /* the figure inside a KPI tile is the headline — make it stand out */
 .ai-stat data,.ai-stat time{font-family:var(--font-heading);font-weight:800;font-size:1.25em;color:var(--c-link);
   font-variant-numeric:tabular-nums}
-.ai-gallery{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:18px;margin:18px 0 28px}
+/* up to --cols tiles a row, but a tile never narrower than 9em (a caption stays readable): in a
+   narrow box (a card, beside a picture) the row wraps instead of shrinking its tiles */
+.ai-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(9em,(100% - (var(--cols,3) - 1) * 18px) / var(--cols,3))),1fr));
+  gap:18px;margin:18px 0 28px}
 .ai-tile{margin:0;display:flex;flex-direction:column;gap:8px}
 /* a picture is never shown larger than printed (--vw): a logo stays logo-sized, a photo
    isn't blown up past the page artwork's own resolution */
@@ -766,6 +772,9 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 @media (max-width:640px){.ai-page{--ww:100%}}
 @media (max-width:760px){.ai-list[data-cols]{columns:1}.ai-cards,.ai-media{grid-template-columns:1fr}.ai-media-right .ai-media-pic{order:0}.ai-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:480px){.ai-gallery{grid-template-columns:1fr}}
+/* a picture-beside-text row inside a card or beside another picture is in a box half the page wide
+   or less: its picture and text stack, so the text keeps a readable width */
+.ai-card .ai-media,.ai-media-body .ai-media{grid-template-columns:minmax(0,1fr)}.ai-card .ai-media-pic,.ai-media-body .ai-media-pic{order:0}
 .to-top{position:fixed;right:20px;bottom:20px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--c-primary);color:var(--c-on-primary);text-decoration:none;font-weight:700;box-shadow:0 8px 20px -8px rgba(0,0,0,.45)}
 @media (max-width:860px){
   .web-hero-in.has-cover{grid-template-columns:1fr}
