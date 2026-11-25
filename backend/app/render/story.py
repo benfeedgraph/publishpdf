@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from app.extraction.pdf import lead_mark
+
 def _fig_of(schema: dict, runs: list[dict]) -> dict | None:
     for r in runs:
         if "f" in r:
@@ -59,7 +61,9 @@ def bullet_runs(b: dict) -> list[dict] | None:
     if not runs:
         return None
     t = runs[0]["t"].lstrip() if "t" in runs[0] else ""
-    if not t or t[0] not in BULLETS or (t[0] in "–―-" and len(t) > 1 and not t[1].isspace()):
+    # any mark the extractor read as a list item's bullet ("➢", "✓") is drawn by the page instead
+    marked = bool(t) and b.get("list") is not None and lead_mark(t[0])
+    if not t or (t[0] not in BULLETS and not marked) or (t[0] in "–―-" and len(t) > 1 and not t[1].isspace()):
         # a point the extractor found in a list (one nested under a bullet, whose own mark the
         # PDF drew rather than typed) is a list item all the same
         return runs if b.get("list") is not None else None

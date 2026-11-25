@@ -144,6 +144,7 @@ def test_nested_list_html_is_balanced():
     assert html == ('<ul class="doc-list"><li>x<ul><li>x</li><li>x<ul><li>x</li></ul></li><li>x</li></ul></li></ul><p>x</p>')
     assert story.bullet_runs(blocks[1]) == [{"t": "Child one"}]          # a nested point is an item too
     assert story.bullet_runs(blocks[0]) == [{"t": "Top"}]
+    assert story.bullet_runs(para(7, 0, "➢ Embed sustainability")) == [{"t": "Embed sustainability"}]
 
 
 def test_ai_layout_lists_keep_their_nesting():
