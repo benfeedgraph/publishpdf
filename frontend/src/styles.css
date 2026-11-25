@@ -252,8 +252,14 @@ button.secondary.danger:hover:not(:disabled) { background: #F3DEDE; border-color
 
 /* ---- modal ---- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(23, 21, 59, .5); display: grid; place-items: center; padding: 20px; z-index: 50; }
-.modal { background: var(--surface); border-radius: 10px; width: 100%; max-width: 620px; max-height: calc(100vh - 40px); overflow: auto; border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 24px 48px rgba(20, 21, 31, .28); padding: 20px; }
-.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+/* The dialog fits the window: its head and buttons stay put and only the body scrolls (the page
+   behind doesn't scroll while it's open, so there's one scrollbar). */
+.modal { background: var(--surface); border-radius: 10px; width: 100%; max-width: 620px; max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 24px 48px rgba(20, 21, 31, .28); padding: 0; }
+.modal-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 20px 20px 12px; }
+.modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 16px; }
+.modal-foot { flex: none; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+.modal-foot .error { margin: 0 0 8px; }
+body:has(.modal-backdrop) { overflow: hidden; }
 .detected { font-size: .72rem; color: var(--ok); font-weight: 650; }
 
 /* ---- stepper ---- */
