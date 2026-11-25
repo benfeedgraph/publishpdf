@@ -82,6 +82,81 @@ export function groupByFigure(items: Issue[]): IssueGroup[] {
   return out;
 }
 
+const checkNames = (g: IssueGroup) => [...new Set(g.all.map((d) => CHECK_LABEL[d.check] ?? d.check))].join(" + ");
+
+/** Rows that read the same — same check, page and message, no value of their own (say 8 images
+ *  on page 4 that aren't reproduced) — show as one row that opens to list each. Only the rows
+ *  change: every count still counts the items. */
+interface Alike { key: string; groups: IssueGroup[] }
+function groupAlike(groups: IssueGroup[]): Alike[] {
+  const out: Alike[] = [];
+  const byKey = new Map<string, Alike>();
+  for (const g of groups) {
+    const i = g.lead;
+    const k = i.figure?.raw ? `one:${g.key}`
+      : `same:${checkNames(g)}|${i.page ?? ""}|${i.severity}|${i.status}|${i.resolution ?? ""}|${i.message}`;
+    const a = byKey.get(k);
+    if (a) a.groups.push(g);
+    else { const na = { key: k, groups: [g] }; byKey.set(k, na); out.push(na); }
+  }
+  return out;
+}
+
+const PLURAL_VERB: Record<string, string> = { "isn't": "aren't", is: "are", "doesn't": "don't", does: "do", "hasn't": "haven't", has: "have", "wasn't": "weren't", was: "were" };
+const plural = (w: string) => /(s|x|z|ch|sh)$/i.test(w) ? `${w}es` : /[^aeiou]y$/i.test(w) ? `${w.slice(0, -1)}ies` : `${w}s`;
+/** One line for N rows with the same message: "An image on this page (…) isn't reproduced on the
+ *  web page; …" on page 4, 8 times, reads "8 images on page 4 aren't reproduced on the web page …".
+ *  A message that doesn't start that way is kept whole, after "N items on page P:". */
+function alikeSummary(message: string, n: number, page: number | null | undefined): string {
+  const at = page ? ` on page ${page}` : "";
+  const m = message.replace(/\u2019/g, "'").match(/^(?:an?|one|this) ([a-z]+)(?: on this page)?(?: \([^)]*\))? ([a-z']+) ([^;.]+)([\s\S]*)$/i);
+  const verb = m && PLURAL_VERB[m[2].toLowerCase()];
+  if (m && verb) return `${n} ${plural(m[1].toLowerCase())}${at} ${verb} ${m[3].trim()}${m[4].trim().replace(/^\.$/, "") ? " …" : "."}`;
+  return `${n} items${at}: ${message}`;
+}
+
+/** The review list's rows (and the notes under the tiles), with alike rows as one. */
+function IssueRows({ groups, label, selectedKey, showResolution, onPick }: {
+  groups: IssueGroup[]; label: string; selectedKey?: string; showResolution?: boolean; onPick: (issueId: string) => void;
+}) {
+  const rows = useMemo(() => groupAlike(groups), [groups]);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  // The item on the right is in a combined row: open that row, so the item is seen in the list.
+  const holder = rows.find((r) => r.groups.length > 1 && r.groups.some((g) => g.key === selectedKey))?.key;
+  useEffect(() => { if (holder) setOpen((o) => (o.has(holder) ? o : new Set([...o, holder]))); }, [holder, selectedKey]);
+  const row = ({ key, lead: i, all: dup }: IssueGroup) => (
+    <li key={key}>
+      <button className={`issue ${selectedKey === key ? "sel" : ""} ${i.status}`} onClick={() => onPick(i.id)}>
+        <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
+        <span className="small muted">{checkNames({ key, lead: i, all: dup })}{i.page ? ` · p${i.page}` : ""}</span>
+        <div className="issue-msg">{i.figure?.raw ? <code>{i.figure.raw}</code> : null} {i.message}</div>
+        {showResolution && i.status === "resolved" && <div className="small ok-text">Resolved: {i.resolution}</div>}
+      </button>
+    </li>
+  );
+  return (
+    <ul className="issue-list" aria-label={label}>
+      {rows.map((r) => {
+        if (r.groups.length === 1) return row(r.groups[0]);
+        const g = r.groups[0], i = g.lead;
+        const shown = open.has(r.key);
+        const toggle = () => setOpen((o) => { const n = new Set(o); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; });
+        return (
+          <li key={r.key} className="issue-alike">
+            <button className={`issue ${!shown && holder === r.key ? "sel" : ""} ${i.status}`} aria-expanded={shown} onClick={toggle}>
+              <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
+              <span className="small muted">{checkNames(g)}{i.page ? ` · p${i.page}` : ""}</span>
+              <span className="small link alike-toggle">{shown ? "Hide" : `Show each (${r.groups.length})`}</span>
+              <div className="issue-msg">{alikeSummary(i.message, r.groups.length, i.page)}</div>
+            </button>
+            {shown && <ul className="issue-sublist">{r.groups.map(row)}</ul>}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 export default function ValidationTab({ tenantId, report, version, embedded = false }: { tenantId: string; report: Report; version: VersionDetail; embedded?: boolean }) {
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
@@ -224,17 +299,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
             canDecide={isAdmin && version.published_at === null} onDone={refresh} onStart={starting}
             onOpen={(id) => { select(id); setView("list"); }} />
           {notes.length > 0 && (
-            <ul className="issue-list" aria-label="Notes">
-              {notes.map(({ key, lead: i, all: dup }) => (
-                <li key={key}>
-                  <button className={`issue ${i.status}`} onClick={() => { select(i.id); setView("list"); }}>
-                    <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
-                    <span className="small muted">{[...new Set(dup.map((d) => CHECK_LABEL[d.check] ?? d.check))].join(" + ")}{i.page ? ` · p${i.page}` : ""}</span>
-                    <div className="issue-msg">{i.figure?.raw ? <code>{i.figure.raw}</code> : null} {i.message}</div>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            <IssueRows groups={notes} label="Notes" onPick={(id) => { select(id); setView("list"); }} />
           )}
         </>
       ) : groups.length === 0 ? (
@@ -244,18 +309,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
           : <p className="muted">No issues match these filters.</p>
       ) : (
         <div className="split issues-split">
-          <ul className="issue-list" aria-label="Issues">
-            {groups.map(({ key, lead: i, all: dup }) => (
-              <li key={key}>
-                <button className={`issue ${selected?.key === key ? "sel" : ""} ${i.status}`} onClick={() => select(i.id)}>
-                  <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
-                  <span className="small muted">{[...new Set(dup.map((d) => CHECK_LABEL[d.check] ?? d.check))].join(" + ")}{i.page ? ` · p${i.page}` : ""}</span>
-                  <div className="issue-msg">{i.figure?.raw ? <code>{i.figure.raw}</code> : null} {i.message}</div>
-                  {i.status === "resolved" && <div className="small ok-text">Resolved: {i.resolution}</div>}
-                </button>
-              </li>
-            ))}
-          </ul>
+          <IssueRows groups={groups} label="Issues" selectedKey={selected?.key} showResolution onPick={select} />
           {selected && <IssueDetail key={selected.key} issue={selected.lead} also={selected.all.filter((x) => x.id !== selected.lead.id)} base={base} version={version} isAdmin={isAdmin} onDone={refresh} onStart={starting} />}
         </div>
       )}

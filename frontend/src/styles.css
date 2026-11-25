@@ -322,6 +322,10 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .issue.sel { background: #FBFAF6; box-shadow: inset 2px 0 0 var(--accent); }
 .issue.resolved { opacity: .6; }
 .issue-msg { margin-top: 4px; font-size: .88rem; }
+/* alike rows shown as one ("8 images on page 4 …"), opened to list each */
+.issue-alike .alike-toggle { float: right; margin-left: 8px; }
+.issue-sublist { list-style: none; margin: 0; padding: 0 0 0 18px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.issue-sublist li:last-child .issue { border-bottom: 0; }
 .issue-title { font-size: 1rem; }
 .side-by-side { display: grid; gap: 14px; }
 .actions { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 14px; }
