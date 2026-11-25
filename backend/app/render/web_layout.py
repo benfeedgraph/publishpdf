@@ -20,7 +20,7 @@ from statistics import median
 
 from app.extraction.layout import not_a_title
 from app.extraction.numbers import has_digit
-from app.render.elements import Element, is_bullet, reading_order
+from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, reading_order
 
 ROW_GAP = 5.0            # points of white space that separate two rows
 COL_GAP = 10.0           # points of white space that separate two columns
@@ -298,7 +298,7 @@ def _flat(node: dict) -> list[Element]:
 def _reading(p: Element) -> tuple:
     """Where a picture reads on the page: from its own title when it has one, in rows."""
     top = p.meta["title"].bbox[1] if p.meta.get("title") is not None else p.bbox[1]
-    return (round(top / 6), p.bbox[0])
+    return (round(top / 6), p.bbox[0])          # the 6pt rows layout._order reads the page in
 
 
 def _charted(p: Element) -> bool:
@@ -573,7 +573,10 @@ def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
         return secs
     by_id = {e.id: e for e in els}
     cards = []
-    for k in sorted(tiles, key=lambda k: (round(by_id[tiles[k]["title"][0]].bbox[1] / 20) if tiles[k]["title"] else 0, tiles[k]["_x"])):
+    # tiles in rows, left to right: titles of one row start within a title's height of each other
+    heights = sorted(by_id[t["title"][0]].bbox[3] - by_id[t["title"][0]].bbox[1] for t in tiles.values() if t["title"])
+    row_h = max(1.0, heights[len(heights) // 2]) if heights else 1.0
+    for k in sorted(tiles, key=lambda k: (round(by_id[tiles[k]["title"][0]].bbox[1] / row_h) if tiles[k]["title"] else 0, tiles[k]["_x"])):
         c = tiles[k]
         c["body"].sort(key=lambda i: (by_id[i].bbox[1], by_id[i].bbox[0]))
         c.pop("_x")
@@ -637,7 +640,7 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
             ms = by_box[box]
             pics = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and inside(e, box)]
             first = min(ms, key=lambda e: (e.bbox[1], e.bbox[0]))
-            title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= 12 else []
+            title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= TITLE_MAX_WORDS else []
             rest = [e for e in ms if e.id not in title]
             body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
             cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})

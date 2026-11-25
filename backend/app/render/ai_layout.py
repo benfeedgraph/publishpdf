@@ -350,7 +350,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         for v in sorted(values, key=lambda lb: (lb.bbox[0], lb.bbox[1])):
             vx = (v.bbox[0] + v.bbox[2]) / 2
             under = [c for c in names if c.bbox[1] >= v.bbox[3] - 1 and c.bbox[0] - 2 <= vx <= c.bbox[2] + 2
-                     and len(c.text.split()) <= 4]
+                     and len(c.text.split()) <= 4]          # a category's name is a short label ("Sep-26"), not a sentence
             cat = min(under, key=lambda c: c.bbox[1], default=None)
             if cat is not None:
                 used.add(cat.id)

@@ -886,7 +886,7 @@ def _titles_over(pictures: list[tuple], texts: list[Element]) -> dict[int, Eleme
         for t in texts:
             tb = t.bbox
             lh = (tb[3] - tb[1]) / max(1, t.lines)
-            if t.lines > 2 or len(t.text.split()) > 12 or t.meta.get("bg") or is_bullet(t) or t.size >= largest - 0.1 \
+            if t.lines > 2 or len(t.text.split()) > TITLE_MAX_WORDS or t.meta.get("bg") or is_bullet(t) or t.size >= largest - 0.1 \
                     or not t.safe:
                 continue
             if not (p[1] - 1.5 * lh <= tb[3] <= p[1] + 0.5 * lh and p[0] - 2 <= tb[0] and tb[2] <= p[2] + 0.2 * (p[2] - p[0])):
@@ -942,7 +942,7 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
                    for t in text_blocks)
     inner = [(f, colour, k) for f, colour, k in paths
              if region[0] - 1 <= (f[0] + f[2]) / 2 <= region[2] + 1 and region[1] - 1 <= (f[1] + f[3]) / 2 <= region[3] + 1
-             and f[2] - f[0] >= 2 and f[3] - f[1] >= 2 and _lum(colour) <= 0.92 and _area(f) <= 0.25 * W * H
+             and f[2] - f[0] >= 2 and f[3] - f[1] >= 2 and _lum(colour) <= BAR_MAX_LUM and _area(f) <= 0.25 * W * H
              and not any(_overlap(f, r) > 0.5 * _area(f) for r in furniture)]
     # cards of words, in any colour (a near-white card still holds its icon)
     cards = [f for f, _c, _k in paths
@@ -959,7 +959,7 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
         mine = [f for f, _c, _k in inner if f != c and on(f, c)]
         if mine and sum(_area(f) for f in mine) < 0.25 * _area(c):
             icons.update(mine)
-    shapes = [(f, k) for f, _c, k in inner if f not in cards and f not in icons and _area(f) >= 30]
+    shapes = [(f, k) for f, _c, k in inner if f not in cards and f not in icons and _area(f) >= BAR_MIN_AREA]
     if sum(k for _f, k in shapes) < 3:
         return []
     widths = sorted(min(f[2] - f[0], f[3] - f[1]) / max(1, k ** 0.5) for f, k in shapes)
@@ -1107,6 +1107,9 @@ def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> N
             e.meta["band"] = k
 
 
+TITLE_MAX_WORDS = 12     # a title (over a picture, heading a box) is a phrase: two lines of more words are a sentence
+BAR_MAX_LUM = 0.92       # a chart's bar is drawn in a colour or a grey, not in white (1.0) or the palest tints
+BAR_MIN_AREA = 30.0      # pt²: a bar is more than a speck, about a 5.5pt square (twice MIN_VISIBLE_PT a side)
 TILE_MIN_DARK = 0.85     # a tile's fill is a colour (luminance under this), not a white or a pale tint
 TILE_SIZE_MATCH = 0.2    # tiles of one set are this alike in width and height, and start this close in height
 
