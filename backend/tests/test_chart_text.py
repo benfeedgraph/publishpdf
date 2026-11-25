@@ -317,3 +317,38 @@ def test_a_photo_with_a_passage_on_it_stays_a_picture_and_the_passage_stays_text
     pics = [e for e in els if e.kind == "picture"]
     assert len(pics) == 1 and pics[0].meta.get("backdrop") and not pics[0].meta.get("labels")
     assert sum(1 for e in els if e.kind == "text" and "farm programmes" in e.text) == 2
+
+
+def test_a_callout_box_is_drawn_as_printed_with_its_words_laid_over_it_when_it_can_be_cut():
+    lb = _label("l1", (703, 282, 889, 302), "Agri Output | Inflation", 20)
+    pic = Element("p1", "picture", (674, 260, 918, 325), meta={"labels": [lb]})
+    html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic], crop_url=lambda e: f"crop/{e.id}",
+                            W=W, H=H, overlay=lambda e: ("clean/p1", '<span class="w">Agri Output | Inflation</span>', e.bbox))
+    assert 'src="clean/p1"' in html and ">Agri Output | Inflation</span>" in html and 'class="ai-callout"' not in html
+
+
+def test_highlight_lines_stay_one_each_and_are_shown_as_tiles():
+    from app.render.elements import kpi_line
+    assert kpi_line("Gross Revenue: +78%") and kpi_line("Results: -27%") and not kpi_line("Robust growth of 19% YoY")
+    a = _label("t1", (69, 389, 229, 407), "Gross Revenue: +78%", 14)
+    b = _label("t2", (78, 420, 220, 437), "Net Revenue: -21%", 14)
+    html = _render([a, b], [{"type": "paragraph", "ids": ["t1", "t2"]}])
+    assert html.count('class="ai-stat"') == 2
+
+
+def test_a_maps_legend_set_under_it_is_part_of_it_and_a_row_reads_left_to_right():
+    from app.render.elements import _keys_under, _reading_order
+    assert _keys_under([(1, 121, 305, 466), (26, 492, 257, 520)], set()) == [(1, 121, 305, 520)]
+    map_ = Element("p1", "picture", (1, 121, 305, 466), meta={"title": _label("a", (15, 93, 255, 106), "State-wise rainfall")})
+    wpi = Element("p2", "picture", (333, 105, 617, 275), meta={"title": _label("b", (340, 87, 603, 100), "Sharp rise in WPI")})
+    assert [e.id for e in _reading_order([wpi, map_])] == ["p1", "p2"]
+
+
+def test_a_line_of_periods_under_a_chart_picture_is_its_axis():
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    _pic(p, (18, 333, 242, 482))
+    p.insert_text((40, 505), "Q2 FY22    Q2 FY25    Q2 FY27", fontname="helv", fontsize=11)
+    els = page_elements(p, {"figures": {}, "sections": []}, 1, [])
+    (pic,) = [e for e in els if e.kind == "picture"]
+    assert not [e for e in els if e.kind == "text"] and "FY22" in " ".join(lb.text for lb in pic.meta["labels"])
