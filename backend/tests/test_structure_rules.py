@@ -411,3 +411,44 @@ def test_one_item_lists_beside_a_picture_are_one_list():
     secs = [{"type": "media", "picture": "p1", "side": "left",
              "body": [{"type": "list", "items": [["t1"]]}, {"type": "list", "items": [["t2"]]}]}]
     assert web_layout.join_lists(secs, els)[0]["body"] == [{"type": "list", "items": [["t1"], ["t2"]]}]
+
+
+# ------------------------------------------------------------------ round 4: strips, chart axis, drawn marks
+
+
+def test_a_drawn_triangle_is_read_by_the_way_it_points():
+    from app.extraction.pdf import _triangle
+    up = {"rect": (151.4, 146.0, 171.1, 168.2), "fill": (0.0, 0.69, 0.31),
+          "items": [("l", (151.4, 168.2), (161.2, 146.0)), ("l", (161.2, 146.0), (171.1, 168.2)), ("l", (171.1, 168.2), (151.4, 168.2))]}
+    down = {"rect": (10, 10, 30, 30), "fill": (0.86, 0.2, 0.2),
+            "items": [("l", (10, 10), (30, 10)), ("l", (30, 10), (20, 30)), ("l", (20, 30), (10, 10))]}
+    square = {"rect": (10, 10, 20, 20), "fill": (0, 0, 0), "items": [("re", (10, 10, 20, 20))]}
+    assert _triangle(up)[0] == "▲" and _triangle(down)[0] == "▼" and _triangle(square) is None
+
+
+def test_stacked_strips_stay_whole_in_order():
+    els = [Element("p1", "picture", (0, 75, 929, 221)),
+           Element("p2", "picture", (0, 231, 561, 377)), Element("p3", "picture", (635, 234, 702, 359)),
+           Element("t4", "text", (441, 378, 555, 388), text="Rocky Rolls Brownie Almond", size=10),
+           Element("t5", "text", (638, 362, 703, 377), text="Aashirvaad", size=14),
+           Element("p4", "picture", (0, 395, 406, 535)), Element("p5", "picture", (463, 394, 512, 507)),
+           Element("t9", "text", (426, 507, 538, 533), text="Sunfeast Protein Choco Mocha", size=10)]
+    fills = [((0, 73, 960, 226), "#fff6e3"), ((0, 227, 960, 391), "#ffffff"), ((0, 391, 963, 540), "#e8f5ec")]
+    elements._mark_bands(els, fills, 960, 540)
+    assert [e.meta.get("band") for e in els] == [0, 1, 1, 1, 1, 2, 2, 2]
+    # a layout that carried a product of the second strip into the third strip's cards
+    secs = [{"type": "picture", "picture": "p1", "caption": []},
+            {"type": "cards", "cards": [{"title": [], "body": ["t4"], "picture": "p2"},
+                                        {"title": [], "body": ["t9", "t5"], "picture": "p5"}]},
+            {"type": "gallery", "items": [{"picture": "p3", "caption": []}, {"picture": "p4", "caption": []}]}]
+    out = web_layout.band_groups(secs, els)
+    assert out == [{"type": "picture", "picture": "p1", "caption": []},
+                   {"type": "gallery", "items": [{"picture": "p2", "caption": ["t4"]}, {"picture": "p3", "caption": ["t5"]}]},
+                   {"type": "gallery", "items": [{"picture": "p4", "caption": []}, {"picture": "p5", "caption": ["t9"]}]}]
+
+
+def test_a_charts_axis_under_its_area_is_read_right_after_it():
+    chart = layout.ChartEl((55, 243, 443, 478), extracted=False, labels=[], axis=[])
+    side = layout.TextEl("paragraph", [line("Digital-First Organic Portfolio", 570, 249)], BODY)
+    axis = layout.TextEl("paragraph", [line("FY20 FY21 FY22 FY23", 65, 476, size=13.9)], 13.9)
+    assert layout._order([side, axis, chart]) == [chart, axis, side]
