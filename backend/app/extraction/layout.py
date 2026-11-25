@@ -149,8 +149,12 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         prev = segs[-1][-1]
         g = w.bbox[0] - prev.bbox[2]
         # Numbers never share a segment with a neighbour across a column-sized gap,
-        # and two numeric tokens side by side are always separate cells.
-        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)):
+        # and two numeric tokens side by side are always separate cells. Nor does a value run on
+        # into words set more than a type size away from it ("-17.0%     ITC Infotech, …": a note
+        # beside a table), a gap no word space is.
+        size = max(w.size or w.h, prev.size or prev.h, 1.0)
+        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)) \
+                or (g > size and (is_numeric_cell(prev.text) or is_numeric_cell(w.text))):
             segs.append([w])
         else:
             segs[-1].append(w)
@@ -199,6 +203,7 @@ class TableEl:
     corner_words: list[Word] = field(default_factory=list)   # the PDF's own header over the row labels
     unplaced: int = 0                        # numbers in the value columns that found no free cell
     stray_rows: list[int] = field(default_factory=list)   # rows whose name took a value (see _build_table)
+    side_rows: list = field(default_factory=list)          # notes set beside the table (see _find_tables): text
 
 
 @dataclass
@@ -342,6 +347,9 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             elements.append(tbl)
         for i in idxs:
             used[i] = True
+        # a note set beside the table is the page's text, read after it
+        rows.extend(tbl.side_rows)
+        used.extend(False for _ in tbl.side_rows)
 
     # KPI tiles: a short text label directly above a short numeric value.
     consumed: set[int] = set()
@@ -863,17 +871,22 @@ def _order(elements: list[Element]) -> list[Element]:
 
 
 def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]]]:
+    """Tables found among the rows. A note set beside a table's rows (side text right of their
+    last values) doesn't end the table: those rows are cut to their values (rows[k] is replaced)
+    and the note's pieces are handed back as rows of their own on the table (side_rows), to be
+    read as text."""
     out = []
     i = 0
     n = len(rows)
+    core = [_side_note(r) for r in rows]
     while i < n:
-        if len(rows[i].numeric) == 0 or not _row_is_tabular(rows[i]):
+        if len(rows[i].numeric) == 0 or not _row_is_tabular(core[i][0]):
             i += 1
             continue
         j = i
         members = [i]
         while j + 1 < n:
-            nxt = rows[j + 1]
+            nxt = core[j + 1][0]
             vgap = nxt.y0 - rows[j].y1
             if vgap > 2.8 * med_h:
                 break
@@ -897,7 +910,13 @@ def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]
             if anchors and members and _group_over_first_row(rows, members[0], anchors, med_h):
                 members.insert(0, members[0] - 1)
             if len(anchors) >= 1:
+                side = []
+                for k in members:
+                    if core[k][1]:
+                        rows[k] = core[k][0]
+                        side.append(Row(core[k][1]))
                 tbl, extra = _build_table(rows, members, anchors, med_h)
+                tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
     return out
@@ -987,6 +1006,9 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             stray_rows.append(len(body))
         body.append((label, cells))
 
+    # where each value column's values start (its left edge), for the column names over them
+    col_left = [min((w.bbox[0] for _, cells in body if cells[c] for w in cells[c]), default=anchors[c] - colw)
+                for c in range(len(anchors))]
     # Header rows: up to 3 lines directly above whose segments sit over the numeric columns.
     extra: list[int] = []
     header_rows: list[list[TableCell]] = []
@@ -1007,6 +1029,8 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         if row.numeric and not _looks_like_header(row):
             break
         hr: list[TableCell] = []
+        corner = [w for s in row.segments if s not in segs for w in s.words] + corner
+        segs = [piece for s in segs for piece in _split_at_columns(s, anchors, col_left)]
         for s in segs:
             seg_w = s.x1 - s.x0 + 1
             span_cols = [c for c, a in enumerate(anchors)
@@ -1018,7 +1042,6 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             for c in span_cols:
                 col_words[c] = list(s.words) + col_words[c]
         header_rows.insert(0, hr)
-        corner = [w for s in row.segments if s not in segs for w in s.words] + corner
         extra.append(k)
         k -= 1
     # Caption (unit line) just above the header, left-aligned.
@@ -1035,6 +1058,37 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
                    stray_rows=stray_rows), extra
+
+
+def _split_at_columns(seg: Segment, anchors: list[float], col_left: list[float]) -> list[Segment]:
+    """Column names set close together on one line ("Q2 FY27  Q2 FY26  Goly(%)") read as one
+    piece of text: each is its own name. The line is cut at a gap clearly wider than a word
+    space (over half a type size) whose middle falls between one column's values and the next
+    column's. A name spanning columns ("Quarter ended") has only word spaces: it stays whole."""
+    out = [[seg.words[0]]]
+    for a, b in zip(seg.words, seg.words[1:]):
+        gap = b.bbox[0] - a.bbox[2]
+        mid = (a.bbox[2] + b.bbox[0]) / 2
+        size = max(a.size or a.h, b.size or b.h, 1.0)
+        if gap > 0.6 * size and any(anchors[k] - 2 <= mid <= col_left[k + 1] + 2 for k in range(len(anchors) - 1)):
+            out.append([b])
+        else:
+            out[-1].append(b)
+    return [Segment(ws) for ws in out] if len(out) > 1 else [seg]
+
+
+def _side_note(row: Row) -> tuple[Row, list[Segment]]:
+    """A row of values with a note set beside the table, to the right of its last value
+    ("PBT (bei) 5720 6891 -17.0%   Strong performance by Group entities"): (the row without the
+    note, the note's pieces). A note is text of three words or more after the row's last value."""
+    segs = row.segments
+    nums = [k for k, sg in enumerate(segs) if sg.is_numeric]
+    if not nums or nums[-1] == len(segs) - 1:
+        return row, []
+    side = segs[nums[-1] + 1:]
+    if all(len(sg.words) >= 3 and not sg.is_numeric for sg in side):
+        return Row(segs[:nums[-1] + 1]), side
+    return row, []
 
 
 def _looks_like_header(row: Row) -> bool:
