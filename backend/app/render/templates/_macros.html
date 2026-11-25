@@ -33,7 +33,7 @@
       Spices" are not, and nothing is said about them here. -#}
   {%- set cols = b.columns or [] %}
   {%- set periods_ok = cols and (cols|selectattr('period')|list) and not (cols|rejectattr('period')|rejectattr('change')|list) %}
-  <span class="cap-meta">Unit: {{ unit_label(b.unit) }} · Currency: {{ b.currency }}{% if b.header_rows and periods_ok %} · Periods: {% for row in b.header_rows[-1:] %}{% for c in row %}{{ runs(c.runs, figures) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endfor %}{% endif %}</span>
+  <span class="cap-meta">Unit: {{ unit_label(b.unit) }}{% if b.currency %} · Currency: {{ b.currency }}{% endif %}{% if b.header_rows and periods_ok %} · Periods: {% for row in b.header_rows[-1:] %}{% for c in row %}{{ runs(c.runs, figures) }}{% if not loop.last %}, {% endif %}{% endfor %}{% endfor %}{% endif %}</span>
 </caption>
 <thead>
 {%- for row in b.header_rows %}

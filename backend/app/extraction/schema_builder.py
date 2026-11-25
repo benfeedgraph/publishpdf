@@ -195,6 +195,14 @@ class Builder:
                         self.figures[r["f"]]["change"] = change
                 out_cells.append({"runs": runs})
             rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells})
+        # With no unit line of its own, a table takes the report's unit and currency only when it
+        # holds money amounts. Its values all percentages, basis points or multiples ("▲ 16%"):
+        # its unit is theirs, and no currency.
+        kinds = {self.figures[r["f"]]["kind"] for row in rows for cell in row["cells"] for r in cell["runs"] if "f" in r}
+        if unit_source == "report_metadata" and kinds - {"nil"} and kinds <= {"percent", "bps", "multiple", "nil"}:
+            own = sorted({self.figures[r["f"]]["unit"] for row in rows for cell in row["cells"] for r in cell["runs"]
+                          if "f" in r and self.figures[r["f"]]["kind"] != "nil"})
+            unit, currency, unit_source = "/".join(own), "", "values"
         return {
             "id": bid, "type": "table", "caption": caption, "unit": unit, "unit_source": unit_source,
             "currency": currency, "columns": [{"label": col_labels[c], "period": col_periods[c].as_json() if col_periods[c] else None,

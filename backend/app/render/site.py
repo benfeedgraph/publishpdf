@@ -38,7 +38,8 @@ SECTION_TYPE_LABEL = {"highlights": "Highlights", "profit_and_loss": "Profit and
                       "segment_results": "Segment results", "management_commentary": "Management commentary",
                       "outlook": "Outlook", "notes": "Notes", "other": "Overview"}
 UNIT_LABEL = {"crore": "crore", "lakh": "lakh", "million": "million", "billion": "billion",
-              "thousand": "thousand", "percent": "percent", "per_share": "per share", "absolute": "units"}
+              "thousand": "thousand", "percent": "percent", "per_share": "per share", "absolute": "units",
+              "bps": "basis points", "x": "times (x)"}
 
 
 def report_base_path(meta: dict) -> str:
@@ -1553,7 +1554,7 @@ def render_markdown(schema: dict, base: str) -> str:
                 head = (head + [""] * (ncols + 1))[: ncols + 1]
                 if b.get("caption"):
                     out += [f"_{_md_runs(b['caption'], f)}_", ""]
-                out += [f"Unit: {UNIT_LABEL.get(b['unit'], b['unit'])} · Currency: {b['currency']}", ""]
+                out += [f"Unit: {UNIT_LABEL.get(b['unit'], b['unit'])}" + (f" · Currency: {b['currency']}" if b.get("currency") else ""), ""]
                 out.append("| " + " | ".join(head) + " |")
                 out.append("|" + "---|" * (ncols + 1))
                 for r in b["rows"]:
