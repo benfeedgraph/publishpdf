@@ -289,7 +289,12 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         # into a narrow card: its labels must stay readable (see .ai-chart in site.WEB_CSS)
         if e.kind == "picture" and (alt or labels):
             cls += " ai-chart"
-        img = (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
+        # its own title, above it as printed: one unit with the picture wherever it is placed
+        head = ""
+        if e.kind == "picture" and e.meta.get("title") is not None:
+            t = e.meta["title"]
+            head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
+        img = head + (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
                f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
         return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")
 
@@ -297,6 +302,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         """The line of words set directly over a picture, within its width (its title), when it
         holds no number (an attribute never carries one)."""
         x0, y0, x1, _ = e.bbox
+        if e.meta.get("title") is not None:
+            t = e.meta["title"].text
+            return " ".join(t.split()) if not has_digit(t) else ""
         best = None
         for t in elements:
             if t.kind != "text" or t.lines != 1:
@@ -420,6 +428,30 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         flush()
         return "".join(out)
 
+    def charted(sec: dict) -> bool:
+        """A section showing a chart, map or titled picture."""
+        pic = by_id.get(sec.get("picture") or "") if sec.get("type") in ("picture", "media") else None
+        return pic is not None and bool(pic.meta.get("title") is not None or pic.meta.get("labels"))
+
+    def one_chart_per_card(cards: list[dict]) -> list[dict]:
+        """A card whose flow holds two charts or more is cut into one card per chart (each
+        with what follows it): two unrelated charts never share a card."""
+        out = []
+        for c in cards:
+            flow = c.get("flow")
+            if not flow or sum(1 for f in flow if charted(f)) < 2:
+                out.append(c)
+                continue
+            chunk: list[dict] = []
+            first = True
+            for f in flow:
+                if charted(f) and any(charted(x) for x in chunk):
+                    out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
+                    first, chunk = False, []
+                chunk.append(f)
+            out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
+        return out
+
     def draw(secs: list[dict]) -> list[str]:
         parts = []
         for sec in secs:
@@ -445,7 +477,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                         f'<li{attrs("", it)}>{text(it)}</li>' for it in sec["items"]) + "</ul>")
             elif t == "cards":
                 cards = []
-                for c in sec["cards"]:
+                for c in one_chart_per_card(sec["cards"]):
                     pic = crop(by_id[c["picture"]]) if c["picture"] else ""
                     title = f'<h4{attrs("ai-card-t", c["title"], True)}>{text(c["title"])}</h4>' if c["title"] else ""
                     body = "".join(draw(c["flow"])) if "flow" in c else items(c["body"])

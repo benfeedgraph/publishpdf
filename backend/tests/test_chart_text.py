@@ -159,3 +159,91 @@ def test_a_photo_with_its_caption_set_on_it_is_not_a_callout():
     pic = Element("p1", "picture", (0, 340, 310, 450), meta={"labels": [caption]})
     html = _render([pic], [{"type": "picture", "picture": "p1", "caption": []}])
     assert "<img" in html and "ai-callout" not in html and "New Growth Vectors" in html
+
+
+# ------------------------------------------------------------------ round 2: every picture and every word
+
+from app.extraction import pdf as pdf_mod  # noqa: E402
+from app.extraction.schema_builder import _logo_pictures, _running_logos  # noqa: E402
+from app.render.elements import _drawn_charts  # noqa: E402
+
+
+def test_a_collage_of_pictures_covering_the_slide_keeps_its_pictures():
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    for k, (x0, y0) in enumerate(((15, 120), (400, 120), (585, 120), (767, 120), (15, 317), (400, 345), (768, 344))):
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+        pix.set_rect(pix.irect, (30 * k, 210, 240))                     # each creative its own image
+        p.insert_image(pymupdf.Rect(x0, y0, x0 + 176, y0 + 190), pixmap=pix)
+    p.insert_text((20, 60), "Clutter-breaking Communication campaigns across the portfolio this quarter", fontname="helv", fontsize=14)
+    _w, method, _reason, regions, _h = pdf_mod._classify(p)
+    assert method == "text_layer" and len(regions) == 7
+
+
+def test_every_word_a_chart_takes_is_kept_and_its_numbers_are_figures():
+    # a coloured panel read as a chart: its KPI line "+78%" is not a data label (it has a sign)
+    ws = line("Gross Revenue: +78%", 69, 389, 18) + line("-21%", 183, 420, 18) + line("-27%", 162, 450, 18)
+    p = PageData(1, W, H, "text_layer", ws, "test", chart_regions=[(0, 380, 300, 480)])
+    (el,) = [e for e in layout.analyse_page(p, set(), BODY) if isinstance(e, layout.ChartEl)]
+    b = Builder(META, [p])
+    blk = b.chart_block(el, 1, "s1", "b1")
+    kept = [b.figures[r["f"]]["raw"] for ln in blk.get("texts", []) for r in ln if "f" in r]
+    shown = [b.figures[r["f"]]["raw"] for pt in blk["points"] for r in pt["value"] if "f" in r]
+    assert "+78%" in kept and sorted(shown + kept) == sorted(["+78%", "-21%", "-27%"])
+
+
+def test_a_two_line_axis_label_is_a_figure_per_line():
+    ws = line("221", 50, 100, 12) + line("Q2", 52, 130, 12) + line("FY20", 48, 144, 12) \
+        + line("403", 120, 100, 12) + line("Q2", 122, 130, 12) + line("FY22", 118, 144, 12)
+    p = PageData(1, W, H, "text_layer", ws, "test", chart_regions=[(30, 80, 200, 170)])
+    (el,) = [e for e in layout.analyse_page(p, set(), BODY) if isinstance(e, layout.ChartEl)]
+    b = Builder(META, [p])
+    blk = b.chart_block(el, 1, "s1", "b1")
+    figs = [b.figures[r["f"]] for pt in blk["points"] for r in pt["label"] if "f" in r]
+    assert figs and all("parts" not in f["source"] for f in figs)
+
+
+def test_a_row_of_small_logos_is_one_picture_and_the_template_logo_is_not():
+    template = (885.0, -13.0, 962.0, 74.0)
+    row = [(315, 407, 412, 480), (423, 411, 521, 483), (529, 413, 610, 474)]
+    pages = [PageData(n, W, H, "text_layer", [], "t", logo_regions=[template] + (row if n == 1 else [])) for n in (1, 2, 3)]
+    running = _running_logos(pages)
+    (pic,) = _logo_pictures(pages[0], [], running.get(1, []))
+    assert pic.bbox == (315, 407, 610, 483)
+
+
+def _shapes_page():
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    for k, hgt in enumerate((40, 60, 90)):                       # three bars, a bar's width apart
+        x = 300 + 70 * k
+        p.draw_rect(pymupdf.Rect(x, 400 - hgt, x + 40, 400), color=None, fill=(0.7, 0.78, 0.9))
+        p.insert_text((x + 8, 395 - hgt), str(100 + 50 * k), fontname="helv", fontsize=10)
+        p.insert_text((x + 6, 415), f"FY{22 + k}", fontname="helv", fontsize=10)
+    p.draw_rect(pymupdf.Rect(620, 300, 790, 400), color=None, fill=(0.96, 0.97, 0.99))    # a card of words
+    p.draw_rect(pymupdf.Rect(650, 310, 690, 345), color=None, fill=(0.0, 0.13, 0.38))     # with an icon
+    p.draw_rect(pymupdf.Rect(655, 315, 670, 330), color=None, fill=(0.85, 0.89, 0.95))
+    p.draw_rect(pymupdf.Rect(672, 332, 686, 342), color=None, fill=(0.0, 0.13, 0.38))
+    p.insert_text((630, 370), "South & West", fontname="helv", fontsize=14)
+    return p
+
+
+def test_a_chart_drawn_with_shapes_is_its_bars_with_the_words_round_them_not_its_region():
+    from app.render.elements import _filled_paths, _split_columns
+    p = _shapes_page()
+    raw = p.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    tb = _split_columns([b for b in raw["blocks"] if b.get("type") == 0])
+    (box,) = _drawn_charts((0, 250, 960, 540), _filled_paths(p), [], tb, W, H)
+    assert box[0] <= 300 and box[2] >= 480 and box[3] >= 415           # bars, values and axis
+    assert box[2] < 620                                                 # not the card with its icon
+
+
+def test_a_charts_own_title_stays_over_it_and_two_charts_never_share_a_card():
+    title = _label("p1t", (40, 84, 170, 97), "Heightened Uncertainty", 11)
+    a = Element("p1", "picture", (32, 101, 316, 271), meta={"title": title})
+    b = Element("p2", "picture", (33, 324, 317, 494), meta={"title": _label("p2t", (39, 303, 239, 318), "US Yield", 11)})
+    html = _render([a, b], [{"type": "cards", "cards": [{"title": [], "body": [], "picture": None,
+                                                         "flow": [{"type": "picture", "picture": "p1", "caption": []},
+                                                                  {"type": "picture", "picture": "p2", "caption": []}]}]}])
+    assert html.index('class="ai-chart-t"') < html.index("<img") and 'alt="Heightened Uncertainty"' in html
+    assert html.count('class="ai-card"') == 2

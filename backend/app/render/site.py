@@ -460,7 +460,8 @@ def design_led_pages(schema: dict) -> set[int]:
         # a table — or one shown as it looks in the PDF — makes the page a text page
         if any(b["type"] == "table" or b.get("from_table") for b in bl):
             continue
-        charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox")]
+        # (a run of small logos is shown, but doesn't make a page a picture page)
+        charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox") and not b.get("pictures")]
         paras = [b for b in bl if b["type"] == "paragraph"]
         w, h = sizes.get(pg, (595.0, 842.0))
         share = sum((b["source"]["bbox"][2] - b["source"]["bbox"][0]) * (b["source"]["bbox"][3] - b["source"]["bbox"][1])
@@ -656,9 +657,9 @@ WEB_CSS = """
 .pa{display:block;height:0;scroll-margin-top:92px}
 .web .doc-sec{scroll-margin-top:80px}
 /* Visuals may run wider than the text column, up to their own size. */
-/* (--qm, the question-number margin, is only set inside a FAQ document: elsewhere it is 0, or
-   the whole width would be invalid and every visual would stretch to the full column) */
-.web-vis{--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
+/* A visual is shown at its own size, never wider than the content column (it would run over the
+   contents rail). (--qm, the question-number margin, is only set inside a FAQ document.) */
+.web-vis{--ww:min(var(--vw),100%)}
 .web-page{--ww:min(1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web-vis,.web-page{width:var(--ww);margin:30px 0 34px calc((100% - var(--ww)) / 2)}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
@@ -725,8 +726,8 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-bar{gap:0;background:var(--c-primary);border-radius:0 22px 0 0;padding:6px 10px;justify-content:space-around}
 .ai-bar li{background:none;border:0;color:var(--c-on-primary);padding:6px 14px;border-radius:0}
 .ai-bar li+li{border-left:1px solid rgba(255,255,255,.55)}
-.ai-media{display:grid;grid-template-columns:fit-content(50%) minmax(0,1fr);gap:clamp(20px,3vw,36px);align-items:center;margin:22px 0 30px}
-.ai-media-right{grid-template-columns:minmax(0,1fr) fit-content(50%)}
+.ai-media{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,36px);align-items:center;margin:22px 0 30px}
+.ai-media-right{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .ai-media-left .ai-media-pic{order:0}.ai-media-right .ai-media-pic{order:2}
 .ai-media-pic{margin:0}.ai-media-pic .ai-pic{width:var(--vw);max-width:100%}
 .ai-media-body>:first-child{margin-top:0}
@@ -738,6 +739,9 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
   border-radius:12px;background:var(--c-primary-soft);font-family:var(--font-heading);font-weight:750;font-size:1.15em;color:var(--c-text);text-align:center}
 .ai-pic-text{margin:8px auto 18px;width:min(100%,var(--vw,100%));font-size:.9em;line-height:1.5;color:var(--c-muted)}
 .ai-pic-words{margin:.3em 0}
+.ai-chart-t{width:min(100%,var(--vw,100%));margin:0 auto .5em;font-weight:700;line-height:1.35;color:var(--c-text)}
+/* nothing in a grid squeezes its neighbour or runs out of the column */
+.ai-cards>*,.ai-gallery>*,.ai-media>*{min-width:0}.ai-page img{max-width:100%}
 .ai-cards:has(.ai-chart),.ai-gallery:has(.ai-chart){grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr))}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
 .ai-chart-vals dt{font-weight:600}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
@@ -1651,6 +1655,8 @@ def render_markdown(schema: dict, base: str) -> str:
             elif b["type"] == "stat":
                 out += [f"**{_md_runs(b['label'], f)}:** {_md_runs(b['value'], f)}", ""]
             elif b["type"] == "chart":
+                for ln in b.get("texts") or []:          # the words set on the chart or picture
+                    out += [_md_runs(ln, f), ""]
                 if b.get("stats"):
                     for t in b["stats"]:
                         chg = f" · {_md_runs(t['change'], f)}" if t.get("change") else ""
