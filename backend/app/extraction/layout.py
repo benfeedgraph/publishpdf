@@ -278,7 +278,11 @@ def _real_chart_regions(regions: list, words: list[Word]) -> list:
         return regions
     med_h = statistics.median(w.h for w in words)
     rows = [Row(split_segments(ln, max(14.0, 2.2 * med_h))) for ln in group_lines(words)]
-    tables = [idxs for _t, idxs in _find_tables(rows, med_h) if len(idxs) >= 4]
+    found = [(t, idxs) for t, idxs in _find_tables(rows, med_h) if len(idxs) >= 4]
+    tables = [idxs for _t, idxs in found]
+    # Tables that read as tables (names on the left, values lined up under column names): the
+    # words of their rows.
+    sound = [{id(w) for i in idxs for sg in rows[i].segments for w in sg.words} for t, idxs in found if not table_problems(t)]
     keep = []
     for r in regions:
         shading = False
@@ -287,6 +291,12 @@ def _real_chart_regions(regions: list, words: list[Word]) -> list:
             if 0 < inside <= len(idxs) / 2:
                 shading = True
                 break
+        # A statement's year columns and its header shaded in bands (with the page's logo near
+        # them, all one cluster of coloured shapes): most of the words over the shapes are a
+        # sound table's. A chart's words are its own labels, not a table's rows.
+        over = [w for w in words if _inside(w, r)]
+        if not shading and over and any(2 * sum(1 for w in over if id(w) in ws) > len(over) for ws in sound):
+            shading = True
         if not shading:
             keep.append(r)
     return keep
