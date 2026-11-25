@@ -203,9 +203,21 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     for g in sorted(drawn_boxes):
         pictures = [p for p in pictures if not _inside(p, g, pad=2.0)] + [g]
     pieces = pages_mod.page_pieces(page, schema, n)
+    # a drawn direction mark goes with the text block it touches on its line (it sits just
+    # outside that block's box: "▲" | "12.0%")
+    drawn = _drawn_mark_pieces(page, pieces)
+    mark_of: dict[int, list] = {}
+    for mp in drawn:
+        def gap(b):
+            bb = b["bbox"]
+            on_line = bb[1] - 1 <= mp.baseline - mp.size * 0.3 <= bb[3] + 1
+            return max(bb[0] - mp.x1, mp.x0 - bb[2], 0.0) if on_line else 1e9
+        k = min(range(len(text_blocks)), key=lambda i: gap(text_blocks[i]), default=None)
+        if k is not None and gap(text_blocks[k]) <= mp.size:
+            mark_of.setdefault(k, []).append(mp)
     out: list[Element] = []
     on_picture: dict[int, list[Element]] = {}          # picture index -> the words set on it
-    for blk in text_blocks:
+    for bi, blk in enumerate(text_blocks):
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
         bullet = _mark_for(bx, (first[1], first[3]), marks)
@@ -237,6 +249,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         fname, fflags = max(fonts.items(), key=lambda kv: kv[1])[0]
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
         mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
+        mine += mark_of.get(bi, [])
         html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit)
         # every number printed in the block must have reached the HTML as a figure
         shown_digits = sum(len(_DIGIT.findall(figures[p.fid]["raw"])) for p in mine if p.fid)
@@ -287,6 +300,24 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # (a picture with its own title reads from where its title starts)
     out.sort(key=lambda e: (round((e.meta["title"].bbox[1] if e.meta.get("title") is not None else e.bbox[1]) / 6), e.bbox[0]))
     assert len([e for e in out if e.kind == "text"]) == n_text
+    return out
+
+
+def _drawn_mark_pieces(page: pymupdf.Page, pieces: list) -> list:
+    """A direction mark drawn as a triangle beside a value (pdf.drawn_marks) as a piece of text on
+    the value's line, set like the value and in the mark's own colour, so "4452 cr. ▲12.0%" keeps
+    its ▲."""
+    from dataclasses import replace
+
+    from app.extraction.pdf import drawn_marks
+    vals = [p for p in pieces if p.fid or any(ch.isdigit() for ch in p.text)]
+    if not vals:
+        return []
+    boxes = [(p.x0, p.baseline - 0.8 * p.size, p.x1, p.baseline + 0.2 * p.size) for p in vals]
+    out = []
+    for mark, b, colour in drawn_marks(page, boxes):
+        near = min(vals, key=lambda p: min(abs(p.x0 - b[2]), abs(b[0] - p.x1)) + abs((p.baseline - 0.3 * p.size) - (b[1] + b[3]) / 2))
+        out.append(replace(near, x0=b[0], x1=b[2], color=colour, text=mark, fid=None, chars=[]))
     return out
 
 
