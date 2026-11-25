@@ -703,10 +703,16 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-list li::marker{color:var(--c-link);content:"● ";font-size:.8em}
 /* two columns of points, but never under 14em each (one column in a narrow box) */
 .ai-list[data-cols]{columns:14em 2;column-gap:40px}.ai-list[data-cols] li{break-inside:avoid}
-/* Parallel blocks tile into a dense grid that fills the width (auto-fit collapses empty
-   tracks, so a part-full last row stretches instead of leaving blank cells). */
-.ai-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px;margin:18px 0 28px;
-  align-items:stretch}
+/* Parallel blocks tile into a grid of equal columns (one column by default, see below). */
+.ai-cards{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;margin:18px 0 28px;align-items:start}
+/* A row of N equal cards stays one row while each card is at least 180px wide in the box the cards
+   sit in (180px x N + the gaps); narrower, it wraps evenly (4 -> 2 + 2, 6 -> 3 + 3, 3 -> one column),
+   never N-1 + 1. Cards keep their own height: a short card isn't stretched to a tall empty box.
+   (:where keeps every rule at one specificity, so the widest box that applies wins by order.) */
+.ai-page,.ai-panel,.ai-card,.ai-media-body{container-type:inline-size}
+@container (min-width:378px){.ai-cards:where(:has(>:nth-child(2)):not(:has(>:nth-child(3):last-child)):not(:has(.ai-chart))){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (min-width:576px){.ai-cards:where(:has(>:nth-child(3):last-child),:has(>:nth-child(5))):where(:not(:has(.ai-chart))){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (min-width:774px){.ai-cards:where(:has(>:nth-child(4):last-child):not(:has(.ai-chart))){grid-template-columns:repeat(4,minmax(0,1fr))}}
 .ai-card{padding:18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);
   box-shadow:var(--shadow-1)}
 .ai-card>:last-child{margin-bottom:0}
@@ -780,6 +786,11 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
    or less: its picture and text stack, so the text keeps a readable width */
 .ai-card .ai-media,.ai-media-body .ai-media{grid-template-columns:minmax(0,1fr)}.ai-card .ai-media-pic,.ai-media-body .ai-media-pic{order:0}
 .to-top{position:fixed;right:20px;bottom:20px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--c-primary);color:var(--c-on-primary);text-decoration:none;font-weight:700;box-shadow:0 8px 20px -8px rgba(0,0,0,.45)}
+/* the back-to-top button (44px, 20px from the edge) stays out of the content column: from tablet
+   width up, the column's right gutter is at least 76px (wider screens already have it) */
+@media (min-width:641px){.web-shell{padding-right:max(24px,calc(76px - max(0px,(100% - 1320px) / 2)))}
+  .web-body{padding-right:max(24px,calc(76px - max(0px,(100% - 1088px) / 2)))}}
+@media (min-width:641px) and (max-width:1120px){.web-shell{padding-right:max(24px,calc(76px - max(0px,(100% - 900px) / 2)))}}
 @media (max-width:860px){
   .web-hero-in.has-cover{grid-template-columns:1fr}
   .web-cover{justify-self:start;max-width:280px;transform:none}

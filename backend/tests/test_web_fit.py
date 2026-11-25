@@ -90,3 +90,26 @@ def test_a_single_page_report_column_holds_its_widest_visual_and_its_text_keeps_
 def test_a_table_row_label_keeps_a_readable_width():
     # numbers never wrap (td nowrap), so without a minimum the row labels took what was left
     assert _last("tbody th", "min-width") == "9em"
+
+
+def test_a_row_of_equal_cards_stays_one_row_or_wraps_evenly_and_cards_keep_their_height():
+    # 4 cards in the 933px column were cut 3 + 1 by a 240px minimum; now N cards stay one row while
+    # each is 180px wide (180 x N + 18px gaps), else 2 + 2 / 3 + 3, else one column
+    css = site.WEB_CSS
+    assert _last(".ai-cards", "grid-template-columns") == "minmax(0,1fr)"
+    assert _last(".ai-cards", "align-items") == "start"
+    for width, cols, picks in ((378, 2, ":has(>:nth-child(2))"), (576, 3, ":has(>:nth-child(3):last-child)"),
+                               (774, 4, ":has(>:nth-child(4):last-child)")):
+        rule = re.search(r"@container \(min-width:%dpx\)\{([^}]*)\}" % width, css).group(1)
+        assert picks in rule and f"repeat({cols},minmax(0,1fr))" in rule and ":not(:has(.ai-chart))" in rule
+        n = cols
+        assert width == 180 * n + 18 * (n - 1)
+    assert _last(".ai-card", "container-type") == "inline-size"
+
+
+def test_the_back_to_top_button_keeps_out_of_the_content_column():
+    # the button is 44px wide, 20px from the edge: from tablet width up the column leaves 76px
+    css = site.WEB_CSS
+    assert ".to-top{position:fixed;right:20px;bottom:20px;width:44px" in css
+    m = re.search(r"@media \(min-width:641px\)\{\.web-shell\{padding-right:max\(24px,calc\(76px - ", css)
+    assert m and ".web-body{padding-right:max(24px,calc(76px - max(0px,(100% - 1088px) / 2)))}" in css
