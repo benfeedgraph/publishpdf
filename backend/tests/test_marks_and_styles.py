@@ -1,8 +1,9 @@
-"""List marks by Unicode category, bold/italic from the font (not its name)."""
+"""List marks by Unicode category, bold/italic from the font (not its name), a tile's reach."""
 
 import pymupdf
 
 from app.extraction.pdf import lead_list_mark, list_mark, text_layer_words
+from app.render import elements
 
 
 def test_list_marks_are_read_by_unicode_category():
@@ -27,3 +28,11 @@ def test_bold_and_italic_come_from_the_font_not_its_name():
     words, _, _ = text_layer_words(pymupdf.open("pdf", doc.tobytes())[0])
     style = {w.text: w.style[:2] for w in words}
     assert style["Plain"] == (False, False) and style["Heavy"] == (True, False) and style["Slanted"] == (False, True)
+
+
+def test_a_tiles_explanation_reaches_to_the_bottom_of_its_card():
+    tile, card = (25, 184, 241, 230), (25, 184, 241, 436)
+    assert elements._tile_reach(tile, [(tile, "#224088"), (card, "#f2f2f2")]) == 436
+    # no card: as far as the next fill below in its column, and never more than the tile's height
+    assert elements._tile_reach(tile, [(tile, "#224088"), ((0, 250, 960, 300), "#002060")]) == 250
+    assert elements._tile_reach(tile, [(tile, "#224088"), ((0, 0, 960, 540), "#ffffff")]) == 230 + 46

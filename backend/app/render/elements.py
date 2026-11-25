@@ -1140,9 +1140,9 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
     for st in sets:
         boxes = [m[0] for m in st]
         for f, colour, title in st:
-            h = f[3] - f[1]
+            reach = _tile_reach(f, fills)
             below = [e for e in texts if e is not title and f[0] - 2 <= (e.bbox[0] + e.bbox[2]) / 2 <= f[2] + 2
-                     and f[3] - 2 <= e.bbox[1] <= f[3] + max(h, 60)
+                     and f[3] - 2 <= e.bbox[1] <= reach
                      and not any(_inside(e.bbox, g, pad=1.0) for g in boxes)]
             if not below:
                 continue
@@ -1153,6 +1153,18 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
             for e in els:
                 if e.kind == "picture" and _inside(e.bbox, f, pad=2.0):
                     e.meta["tile"] = (k, colour, "picture")
+
+
+def _tile_reach(f: tuple, fills: list[tuple]) -> float:
+    """How far down a tile's explanation may start: to the bottom of the card the tile heads (a
+    fill as wide as the tile, holding it and running on below it), else to the next fill below it in its
+    column, and never further below the tile than the tile is high."""
+    cards = [g[3] for g, _c in fills if g[0] <= f[0] + 2 and g[2] >= f[2] - 2 and g[1] <= f[1] + 2 and g[3] > f[3] + 2
+             and (g[2] - g[0]) - (f[2] - f[0]) <= TILE_SIZE_MATCH * (f[2] - f[0])]      # its own column, not the page
+    if cards:
+        return min(cards)
+    nxt = [g[1] for g, _c in fills if g[1] >= f[3] - 1 and g[0] < f[2] and g[2] > f[0] and g != f]
+    return min([f[3] + (f[3] - f[1]), *nxt])
 
 
 def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None = None, italic: bool = False) -> str:
