@@ -197,3 +197,22 @@ def test_contents_lists_each_chapter_once_and_a_continued_page_never_starts_one(
     assert {"s3", "s4", "s5", "s6"} <= set(highlights["section_ids"])
     others = next(c for c in chapters if c["title"] == "FMCG Others")
     assert others["start_id"] == "s7" and {"s8", "s9", "s10"} <= set(others["section_ids"])
+
+
+def test_a_smaller_heading_over_the_title_is_its_subheading_not_a_second_section():
+    """An annual report's pages carry the report's chapter line in smaller type over each
+    page's own title: the title names the page's section, the line over it is the subheading,
+    and the page's text stays under the title."""
+    def make(doc):
+        for t in ("FMCG: Core & Adjacencies", "Portfolios developed for the future", "Agri business overview"):
+            p = doc.new_page(width=595, height=842)
+            p.insert_text((130, 78), "Future-Forward Enterprise for a Viksit Bharat", fontname="hebo", fontsize=14)
+            p.insert_text((45, 118), t, fontname="hebo", fontsize=22)
+            for k, line in enumerate(BODY):
+                p.insert_text((45, 170 + 16 * k), line[:70], fontname="helv", fontsize=10)
+    s = extract(build(make))
+    for n, t in enumerate(("FMCG: Core & Adjacencies", "Portfolios developed for the future", "Agri business overview"), start=1):
+        on_page = [x for x in s["sections"] if (x.get("source") or {}).get("page") == n]
+        assert on_page[0]["heading_text"] == t
+        assert on_page[0]["subheading_text"] == "Future-Forward Enterprise for a Viksit Bharat"
+        assert len(on_page[0]["blocks"]) >= 1

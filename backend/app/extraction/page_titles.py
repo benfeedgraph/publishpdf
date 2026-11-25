@@ -214,17 +214,20 @@ def picture_titles(per_page: dict[int, tuple[list, float, float]], text_titles: 
 def taglines(els: list, title: TextEl) -> list[TextEl]:
     """The title bar's second phrase: text set beside the title, level with it (it shares the
     title's height on the page, not its columns), in smaller type; with the lines stacked right
-    under it in the same column ("Robust growth across" / "Non-Cigarette Segments"). It is the
-    section's subheading, never its name. Top to bottom."""
+    under it in the same column ("Robust growth across" / "Non-Cigarette Segments"). And a
+    heading set over the title in smaller type (a report's running chapter line above each
+    page's title): read in order it would open the page's section and take its content. Both
+    are the section's subheading, never its name. Top to bottom."""
     tx0, ty0, tx1, ty1 = title.bbox
     tsize = max(w.size for w in title.words)
     out: list[TextEl] = []
     for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines),
                     key=lambda e: e.bbox[1]):
         x0, y0, x1, y1 = e.bbox
-        if not (x0 >= tx1 or x1 <= tx0):
-            continue                                  # under or over the title: not beside it
-        level = y0 < ty1 and y1 > ty0
+        over = e.kind == "heading" and y1 <= ty0 + 1
+        if not over and not (x0 >= tx1 or x1 <= tx0):
+            continue                                  # under the title: not beside it
+        level = over or (y0 < ty1 and y1 > ty0)
         under = any(x0 < o.bbox[2] and x1 > o.bbox[0] and 0 <= y0 - o.bbox[3] <= statistics.median(w.h for w in o.words)
                     for o in out)
         # smaller type than the title by more than rounding (half a point, as for `big` above)
