@@ -9,7 +9,7 @@ from typing import Literal
 
 import pymupdf
 
-from app.extraction import ocr
+from app.extraction import glyphs, ocr
 
 Method = Literal["text_layer", "ocr"]
 
@@ -205,6 +205,13 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
     words: list[Word] = []
     total = bad = 0
     m = upright(page)
+    # a sign a font draws on another character's key ("`" drawn as "₹"): the words say what is drawn
+    used: dict[str, set[str]] = {}
+    for block in raw["blocks"]:
+        for line in block.get("lines", ()):
+            for span in line["spans"]:
+                used.setdefault(span["font"], set()).update(ch["c"] for ch in span["chars"])
+    rereads = glyphs.page_rereads(page, used)
     for block in raw["blocks"]:
         if block.get("type") != 0:
             continue
@@ -248,8 +255,9 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                 bold = bool(span["flags"] & 16) or declared[0]
                 italic = bool(span["flags"] & 2) or declared[1]
                 unseen = unseen_span(span)
+                drawn = rereads.get(span["font"], {})
                 for ch in span["chars"]:
-                    c = ch["c"]
+                    c = drawn.get(ch["c"], ch["c"])
                     total += 1
                     if _bad_char(c):
                         bad += 1

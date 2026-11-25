@@ -396,8 +396,14 @@ def _pdfminer_words(pdf_bytes: bytes, page_numbers: list[int]) -> dict[int, list
     from pdfminer.high_level import extract_pages
     from pdfminer.layout import LAParams, LTChar, LTTextContainer, LTTextLine
 
+    from app.extraction.glyphs import drawn_characters
+
     out: dict[int, list[tuple[str, list[float]]]] = {}
     wanted = sorted(set(page_numbers))
+    # A sign a font draws on another character's key ("`" drawn as "₹") is read as drawn, as the
+    # extractor reads it (extraction.glyphs): from the font programs, not from either parser.
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        drawn = {p: drawn_characters(doc[p - 1]) for p in wanted}
     for pno, layout in zip(wanted, extract_pages(_io.BytesIO(pdf_bytes), page_numbers=[p - 1 for p in wanted],
                                                    laparams=LAParams(char_margin=1.0, word_margin=0.1, all_texts=True))):
         h = layout.height
@@ -419,7 +425,7 @@ def _pdfminer_words(pdf_bytes: bytes, page_numbers: list[int]) -> dict[int, list
                     x1 = max(c.x1 for c in cur)
                     y0 = h - max(c.y1 for c in cur)
                     y1 = h - min(c.y0 for c in cur)
-                    words.append(("".join(c.get_text() for c in cur), [x0, y0, x1, y1]))
+                    words.append(("".join(drawn[pno].get(c.get_text(), c.get_text()) for c in cur), [x0, y0, x1, y1]))
                 cur.clear()
 
             for ch in ln:
