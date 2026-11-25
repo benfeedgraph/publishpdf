@@ -268,7 +268,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         x0, y0, x1, y1 = e.bbox
         w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
         # (a word holding a number that isn't a verified figure stays in the picture only)
-        every = e.meta.get("labels") or []
+        every = [lb for lb in e.meta.get("labels") or [] if any(ch.isalnum() for ch in lb.text)]   # not a lone "(%)"
         labels = [lb for lb in every if lb.safe]
         if e.kind == "picture" and labels:
             form = picture_text(e, labels)
@@ -285,6 +285,10 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             form = ("", "")
         # what the picture shows, for screen readers: its own title (the line set over it)
         alt = title_over(e) if e.kind == "picture" else ""
+        # a chart or map (a picture with its own title, or with words set on it) is never squeezed
+        # into a narrow card: its labels must stay readable (see .ai-chart in site.WEB_CSS)
+        if e.kind == "picture" and (alt or labels):
+            cls += " ai-chart"
         img = (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
                f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
         return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")

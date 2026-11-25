@@ -138,3 +138,16 @@ def test_highlight_figures_on_a_photo_become_tiles_and_unverified_numbers_stay_i
     pic.meta["labels"] = tiles + [unverified]
     html = _render([pic], [{"type": "picture", "picture": "p1", "caption": []}])
     assert "4.2" not in html and "<img" in html
+
+
+def test_tiles_in_the_markdown_edition_pass_the_number_check():
+    from app import validation
+    from app.render import site
+    ws = (line("Segment Revenue", 46, 116, 24) + line("3016 cr.", 52, 148, 32) + line("35.9%", 188, 157, 20)
+          + line("Segment Results", 53, 220, 24) + line("282 cr.", 57, 254, 32) + line("47.6%", 176, 263, 20))
+    b, blk = chart_block(ws, (16, 70, 265, 330))
+    schema = {"metadata": {"company": "Acme Ltd", "period_label": "Q2 FY2026", "report_type": "investor_presentation"},
+              "figures": b.figures, "sections": [{"heading": [{"t": "Paper"}], "type": "other", "blocks": [blk]}]}
+    md = site.render_markdown(schema, "/r/")
+    assert "**Segment Revenue:** 3016 cr. · 35.9%" in md
+    assert validation.check_markdown(schema, md) == []

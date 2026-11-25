@@ -723,6 +723,7 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
   border-radius:12px;background:var(--c-primary-soft);font-family:var(--font-heading);font-weight:750;font-size:1.15em;color:var(--c-text);text-align:center}
 .ai-pic-text{margin:8px auto 18px;width:min(100%,var(--vw,100%));font-size:.9em;line-height:1.5;color:var(--c-muted)}
 .ai-pic-words{margin:.3em 0}
+.ai-cards:has(.ai-chart),.ai-gallery:has(.ai-chart){grid-template-columns:repeat(auto-fit,minmax(min(420px,100%),1fr))}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
 .ai-chart-vals dt{font-weight:600}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
 .ai-stat-l{display:block;font-size:.9em;color:var(--c-muted)}
@@ -1561,7 +1562,7 @@ def render_markdown(schema: dict, base: str) -> str:
             elif b["type"] == "chart":
                 if b.get("stats"):
                     for t in b["stats"]:
-                        chg = f" ({_md_runs(t['change'], f)})" if t.get("change") else ""
+                        chg = f" · {_md_runs(t['change'], f)}" if t.get("change") else ""
                         out += [f"**{_md_runs(t['label'], f)}:** {_md_runs(t['value'], f)}{chg}", ""]
                 elif b.get("extracted"):
                     out += ["Chart data (from the chart's data labels):", "", "| Label | Value |", "|---|---|"]
