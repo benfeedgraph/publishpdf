@@ -56,12 +56,14 @@ def is_bullet(e: "Element") -> bool:
 
 def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]:
     """Page furniture, computed once per open document: digests of images, and (per page) the
-    boxes of vector drawings, that sit in the top or bottom margin band at the same place on at
-    least FURNITURE_MIN_PAGES pages."""
+    boxes of vector drawings, that sit in the top or bottom margin band — or, for an image,
+    along the page's edge (a slide frame), or at exactly the same place (a divider slide's
+    logo panel) — on at least FURNITURE_MIN_PAGES pages."""
     key = (id(doc), doc.page_count)
     if key in _FURNITURE:
         return _FURNITURE[key]
     images: dict[str, set[int]] = {}
+    placed: dict[tuple, set[int]] = {}
     drawings: dict[tuple, set[int]] = {}
     rects: dict[tuple, tuple] = {}
     for page in doc:
@@ -70,9 +72,17 @@ def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]
         def in_band(y0: float, y1: float) -> bool:
             return y1 <= H * FURNITURE_BAND or y0 >= H * (1 - FURNITURE_BAND)
 
+        W = page.rect.width
         for info in page.get_image_info(hashes=True):
-            if info.get("digest") and in_band(info["bbox"][1], info["bbox"][3]):
+            # (an image sits in the band when its middle does: a corner logo may reach a little
+            # below the band) — or it runs along the page's edge: a slide's frame, a side bar
+            b = info["bbox"]
+            edge = b[0] <= 2 or b[1] <= 2 or b[2] >= W - 2 or b[3] >= H - 2
+            if info.get("digest") and (in_band(*([(b[1] + b[3]) / 2] * 2)) or edge):
                 images.setdefault(info["digest"].hex(), set()).add(page.number)
+            elif info.get("digest"):
+                # anywhere else, the same image at the same place (a divider slide's logo panel)
+                placed.setdefault((info["digest"].hex(),) + tuple(round(v / 4) for v in b), set()).add(page.number)
         for r, fill in vector_paths(page):
             if in_band(r.y0, r.y1):
                 # same shape at the same x, top or bottom band; the y may shift a few points
@@ -86,7 +96,8 @@ def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]
                 per_page.setdefault(n, []).append(rects[(sig, n)])
     if len(_FURNITURE) > 32:
         _FURNITURE.clear()
-    _FURNITURE[key] = ({d for d, pgs in images.items() if len(pgs) >= FURNITURE_MIN_PAGES}, per_page)
+    _FURNITURE[key] = ({d for d, pgs in images.items() if len(pgs) >= FURNITURE_MIN_PAGES}
+                       | {k[0] for k, pgs in placed.items() if len(pgs) >= FURNITURE_MIN_PAGES}, per_page)
     return _FURNITURE[key]
 
 
@@ -111,6 +122,20 @@ def _without_furniture(bb: tuple, furniture: list[tuple], text_blocks: list[dict
     if any(_overlap(t["bbox"], rest) > 0 for t in text_blocks):
         return None
     return rest
+
+
+# A small picture in a corner of the page's top or bottom margin band is the template's brand
+# mark, even on a one-page document where it can't be seen repeating: CORNER_MARK_SHARE of the
+# page at most (a logo is ~0.3–0.6%), its middle in the band and in the outer quarter of the width.
+CORNER_MARK_SHARE = 0.015
+
+
+def corner_mark(b: tuple, W: float, H: float) -> bool:
+    """A page-corner brand mark (see CORNER_MARK_SHARE). Shared with the extractor
+    (schema_builder._logo_pictures) so text pages leave it out too."""
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H \
+        and (cy <= FURNITURE_BAND * H or cy >= (1 - FURNITURE_BAND) * H) and (cx <= 0.25 * W or cx >= 0.75 * W)
 
 
 def _hex(c: int) -> str:
@@ -139,7 +164,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         x0, y0, x1, y1 = info["bbox"]
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
-        if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H:
+        if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H and not corner_mark((x0, y0, x1, y1), W, H):
             boxes.append([x0, y0, x1, y1])
     # A page-sized image with smaller pictures set on top of it is the slide template's
     # background, not a picture: as a picture it would swallow every word on the page. (The
@@ -893,7 +918,10 @@ def _titles_over(pictures: list[tuple], texts: list[Element]) -> dict[int, Eleme
                 continue
             others = [q for j, q in enumerate(pictures) if j != k and min(tb[2], q[2]) - max(tb[0], q[0]) > 0
                       and 0 <= q[1] - tb[3] <= 2 * lh]
-            if others or any(t is v for v in out.values()):
+            # a line set directly under another picture as well is that picture's caption
+            under = [q for j, q in enumerate(pictures) if j != k and min(tb[2], q[2]) - max(tb[0], q[0]) > 0
+                     and -0.5 * lh <= tb[1] - q[3] <= 2 * lh]
+            if others or under or any(t is v for v in out.values()):
                 continue
             if best is None or tb[3] > best.bbox[3]:
                 best = t

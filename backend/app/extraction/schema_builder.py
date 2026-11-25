@@ -735,8 +735,9 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
     if p.method == "ocr":
         return []            # a scanned page is one picture; its small regions only guide the OCR
     taken = [e.bbox for e in els]
+    from app.render.elements import corner_mark
     boxes = [list(r) for r in p.logo_regions
-             if not any(near(r, b, 0.0) for b in taken)
+             if not any(near(r, b, 0.0) for b in taken) and not corner_mark(r, p.width, p.height)
              and not any(abs(r[0] - q[0]) <= 3 and abs(r[1] - q[1]) <= 3 for q in running)
              and not any(r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3] for w in p.words)]
     merged = True
