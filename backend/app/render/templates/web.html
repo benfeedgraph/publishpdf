@@ -49,6 +49,7 @@
       <div class="web-hero-text">
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
         <h1>{{ meta("period_label", m.period_label) }} <span>{{ report_type_label }}</span></h1>
+        {%- for b in cover_text|default([]) %}<p class="web-cover-line">{{ runs(b.runs, figures) }}</p>{% endfor %}
         <p class="web-actions">
           {%- if start_href or first_q %}<a class="btn btn-primary" href="{{ start_href or ('#' + first_q.slug) }}">{{ 'Start reading' if mode == 'full' else 'Read the report' }} <span class="arr" aria-hidden="true">{{ '↓' if mode == 'full' else '→' }}</span></a>{% endif %}
           <a class="btn" href="{{ pdf_href }}">Download the PDF</a>
