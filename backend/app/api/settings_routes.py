@@ -322,6 +322,10 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     except theming.ThemeError as e:
         raise HTTPException(400, str(e)) from e
     used, _ = theming.enforce(t)
+    # Which of the report's web pages to show ("" = the first): its Contents entries open them.
+    page = body.get("page") or ""
+    if not isinstance(page, str) or not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,200})?", page):
+        raise HTTPException(400, "Unknown page.")
     with db.session(ctx) as s:
         q = select(ReportVersion).where(ReportVersion.schema_json.is_not(None))
         if body.get("report_id"):
@@ -351,7 +355,10 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
                                logo_src=f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None,
                                memo=_preview_memo(memo_key) if memo_key and pdf else None)
     base = site.report_base_path(schema["metadata"]).lstrip("/")
-    html = files[base + "index.html"].decode()
+    # A long report is one web page per chapter: <base><slug>/index.html after the first.
+    pages = {k[len(base):-len("/index.html")] for k in files if k.startswith(base) and k.endswith("/index.html")}
+    page = page if page in pages else ""
+    html = files[base + (page + "/" if page else "") + "index.html"].decode()
     import base64
     stored: set[str] = set()
     if stored_base and bundle_key:
@@ -371,9 +378,18 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     # is this report, "Archive" opens the archive over it (as it will read once this report is
     # published) and the PDF opens in a new tab. Every other link would load the dashboard
     # inside the preview frame: those stay visible but inert; in-page anchors still scroll.
+    # Links to the report's own pages (the Contents sidebar, "previous / next") show that page in
+    # the preview: the frame runs no scripts, so the dashboard reads data-preview-page on a click
+    # and draws that page. A link to the page shown is an in-page link.
+    def own_page(m: re.Match) -> str:
+        slug, frag = m.group(1).rstrip("/"), m.group(2) or ""
+        if slug and slug not in pages:
+            return m.group(0)
+        return f'href="{frag or "#"}"' if slug == page else f'href="{frag or "#"}" data-preview-page="{slug}"'
+    html = re.sub(r'href="' + re.escape(site.ORIGIN_PLACEHOLDER + "/" + base) + r'((?:[a-z0-9][a-z0-9-]*/)?)(#[^"]*)?"', own_page, html)
     if nav is not None:
         origin = re.escape(site.ORIGIN_PLACEHOLDER)
-        html = re.sub(rf'href="{origin}/latest/"', 'href="#"', html)
+        html = re.sub(rf'href="{origin}/latest/"', 'href="#"' if not page else 'href="#" data-preview-page=""', html)
         html = re.sub(rf'href="{origin}/archive/"', 'href="#ppdf-archive"', html)
         if stored_base:
             pdf_link = f'href="{stored_base}source.pdf" target="_blank" rel="noopener"'

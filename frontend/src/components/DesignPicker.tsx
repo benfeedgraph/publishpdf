@@ -283,7 +283,20 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
   const lastFooter = useRef(footerKey);
   const showFooter = useRef(false);
   if (footerKey !== lastFooter.current) { lastFooter.current = footerKey; showFooter.current = true; }
+  // Which of the report's web pages the preview shows ("" = the first). The frame runs no scripts:
+  // a click on one of the report's own links (data-preview-page, e.g. a Contents entry) is read
+  // here, and that page is drawn in this design.
+  const [page, setPage] = useState("");
+  const pageNow = useRef(page);
+  pageNow.current = page;
   const onFrameLoad = () => {
+    frame.current?.contentDocument?.addEventListener("click", (e) => {
+      const a = (e.target as Element | null)?.closest?.("a[data-preview-page]");
+      if (!a) return;
+      e.preventDefault();
+      const next = a.getAttribute("data-preview-page") ?? "";
+      if (next !== pageNow.current) setPage(next);
+    });
     if (!showFooter.current) return;
     showFooter.current = false;
     // The footer ends the page: jump the preview (not the page around it) to its bottom. Instant,
@@ -299,7 +312,7 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
       try {
         const res = await fetch(`/api/tenants/${tenantId}/theme/preview`, {
           method: "POST", headers: { "Content-Type": "application/json", "X-PPDF-CSRF": "1" },
-          body: JSON.stringify({ theme, report_id: reportId }),
+          body: JSON.stringify({ theme, report_id: reportId, page }),
         });
         if (n !== seq.current) return;
         if (res.ok) {
@@ -318,7 +331,7 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
       }
     }, 300);
     return () => window.clearTimeout(timer.current);
-  }, [tenantId, reportId, theme]);
+  }, [tenantId, reportId, theme, page]);
   return (
     <div className="card live-preview">
       <div className="toolbar live-preview-bar"><span className="muted small">Your report in this design. Nothing is saved until you apply it.</span>{pending && <Spinner label="Updating the preview" />}</div>
