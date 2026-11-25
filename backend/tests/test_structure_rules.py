@@ -7,7 +7,9 @@
   - nested list items are drawn as one nested <ul>;
   - coloured tiles side by side (a title on a fill of its own colour, its explanation under it)
     are one text card each, with the tile's colour as the card's accent;
-  - words set bold or in a colour of their own inside a block keep that emphasis.
+  - words set bold or in a colour of their own inside a block keep that emphasis, on pages
+    rebuilt as web sections and on text pages alike (run flags b / i / em in the schema);
+  - a table of percentages with no unit line of its own says its values' unit, not crore/INR.
 """
 
 from __future__ import annotations
@@ -203,3 +205,68 @@ def test_bold_and_coloured_words_keep_their_emphasis():
           Piece(122, 160, 20, 12, 0, "c", 400, True, "f", "this year")]
     html = elements._join(ps, {}, bold=False, color=0, italic=False)
     assert html == "Revenue up <strong>strongly</strong> <em>this year</em>"
+
+
+# ------------------------------------------------------------------ emphasis on text pages
+
+
+def _styled(text, x, y, style, **kw):
+    out = line(text, x, y, **kw)
+    for w in out:
+        w.style = style
+    return out
+
+
+def test_text_page_runs_keep_emphasis_and_the_same_text():
+    from app.extraction.schema_builder import Builder
+    from app.extraction.tokens import tokenize
+    plain, blue, bold = (False, False, 0), (False, False, 0x0000FF), (True, False, 0)
+    ws = _styled("Consolidated Revenue up", 65, 146, plain) + _styled("19%", 260, 146, blue) \
+        + _styled("YoY driven by", 300, 146, plain) + _styled("strong brands", 420, 146, bold)
+    b = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(ws)])
+    runs = b.emphasised_runs(ws, 1, section_id="s1")
+    shown = "".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in runs)
+    plain_runs = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(ws)]).runs(tokenize(ws), 1, section_id="s1")
+    assert shown == "".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in plain_runs)
+    assert [(("f" in r), r.get("em"), r.get("b")) for r in runs] == [
+        (False, None, None), (True, True, None), (False, None, None), (False, None, True)]
+    # a passage set all in bold carries no marks
+    allbold = _styled("All of this is bold", 65, 200, bold)
+    assert all(set(r) <= {"t", "f"} for r in b.emphasised_runs(allbold, 1, section_id="s1"))
+
+
+def test_emphasis_flags_are_valid_schema_and_render_as_strong_and_em():
+    import json as _json
+
+    import jsonschema
+
+    from app.extraction.jsonschema_check import SCHEMA_PATH
+    from app.render import site
+    defs = _json.loads(SCHEMA_PATH.read_text())["$defs"]
+    runs = [{"t": "up "}, {"f": "p1f1", "em": True}, {"t": " and "}, {"t": "more", "b": True, "i": True}]
+    jsonschema.validate(runs, {"$defs": defs, "$ref": "#/$defs/runs"})
+    try:
+        jsonschema.validate([{"t": "x", "b": False}], {"$defs": defs, "$ref": "#/$defs/runs"})
+        raise AssertionError("a false flag is not a flag")
+    except jsonschema.ValidationError:
+        pass
+    figs = {"p1f1": {"id": "p1f1", "kind": "percent", "raw": "19%", "value": "19", "status": "active"}}
+    tpl = site._ENV.from_string('{% import "_macros.html" as m %}{{ m.runs(rs, figs) }}')
+    html = tpl.render(rs=runs, figs=figs)
+    assert html == 'up <strong><data value="19" data-fig="p1f1">19%</data></strong> and <strong><em>more</em></strong>'
+    assert story.bullet_runs({"runs": [{"t": "• Lead", "b": True}, {"t": " rest"}]}) == [{"t": "Lead", "b": True}, {"t": " rest"}]
+
+
+def test_a_table_of_percentages_takes_its_values_unit_not_the_reports():
+    from app.extraction.schema_builder import Builder
+    els = layout.analyse_page(page(_grid()), set(), BODY)
+    t = next(e for e in els if isinstance(e, layout.TableEl))
+    blk = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(_grid())]).table_block(t, 1, "s1", "b1")
+    assert (blk["unit"], blk["currency"], blk["unit_source"]) == ("percent", "", "values")
+    # money amounts keep the report's unit
+    ws = line("Revenue", 104, 140) + [word("1,200", 440, 140, w=40), word("1,300", 720, 140, w=40)]
+    ws += line("Profit", 104, 170) + [word("200", 459, 170, w=20), word("300", 740, 170, w=20)]
+    ws = line("FY26", 440, 110) + line("FY27", 730, 110) + ws
+    t2 = next(e for e in layout.analyse_page(page(ws), set(), BODY) if isinstance(e, layout.TableEl))
+    blk2 = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(ws)]).table_block(t2, 1, "s1", "b2")
+    assert (blk2["unit"], blk2["currency"]) == ("crore", "INR")

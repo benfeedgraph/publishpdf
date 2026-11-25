@@ -140,11 +140,66 @@ class Builder:
 
     # ------------------------------------------------------------------ blocks
 
+    def emphasised_runs(self, words: list[Word], page: int, **kw) -> list[dict]:
+        """Runs of a passage, each word group set apart from the passage's own type marked as the
+        PDF sets it: "b" for bold in plain text, "i" for italic in upright, "em" for a colour of
+        its own ("up 19%" in blue in black text). The passage's own type (most of its letters) is
+        never marked, so an all-bold passage carries no marks. The text is the same as unmarked
+        runs give: only cut where the type changes."""
+        def weight(attr) -> dict:
+            out: dict = {}
+            for w in words:
+                out[attr(w)] = out.get(attr(w), 0) + len(w.text)
+            return out
+        if not words:
+            return []
+        own_bold = max(weight(lambda w: w.style[0]).items(), key=lambda kv: kv[1])[0]
+        own_italic = max(weight(lambda w: w.style[1]).items(), key=lambda kv: kv[1])[0]
+        own_color = max(weight(lambda w: w.style[2]).items(), key=lambda kv: kv[1])[0]
+
+        def marks(w: Word) -> dict:
+            if not any(ch.isalnum() for ch in w.text):
+                return {}                                  # a mark or a bracket carries no emphasis
+            bold, italic, color = w.style
+            m = {}
+            if bold and not own_bold:
+                m["b"] = True
+            if italic and not own_italic:
+                m["i"] = True
+            if color != own_color and color not in (0, 0xFFFFFF):
+                m["em"] = True
+            return m
+        groups: list[tuple[dict, list[Word]]] = []
+        for w in words:
+            m = marks(w)
+            if not any(ch.isalnum() for ch in w.text) and groups:
+                m = groups[-1][0]                          # punctuation stays with the word before it
+            if groups and groups[-1][0] == m:
+                groups[-1][1].append(w)
+            else:
+                groups.append((m, [w]))
+        if len(groups) == 1 and not groups[0][0]:
+            return self.runs(tokenize(words), page, **kw)
+        out: list[dict] = []
+        for k, (m, ws) in enumerate(groups):
+            rs = self.runs(tokenize(ws), page, **kw)
+            if k and rs:
+                out.append({"t": " "})                 # the space between two groups carries no emphasis
+            out.extend({**r, **m} for r in rs)
+        merged: list[dict] = []                        # text runs set alike, one after another, as one
+        for r in out:
+            if "t" in r and merged and "t" in merged[-1] and {k: v for k, v in r.items() if k != "t"} == \
+                    {k: v for k, v in merged[-1].items() if k != "t"}:
+                merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}
+            else:
+                merged.append(r)
+        return merged
+
     def text_block(self, el: layout.TextEl, page: int, section_id: str, bid: str) -> dict:
         words: list[Word] = []
         for ln in el.lines:
             words.extend(ln)
-        runs = self.runs(tokenize(words), page, section_id=section_id)
+        runs = self.emphasised_runs(words, page, section_id=section_id)
         return {"id": bid, "type": "paragraph", "runs": runs,
                 "source": {"page": page, "bbox": _bbox(el.bbox)},
                 **({"list": el.list_level} if el.list_level is not None else {})}

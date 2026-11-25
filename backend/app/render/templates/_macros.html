@@ -15,8 +15,12 @@
 {%- endmacro -%}
 
 {#- Web addresses printed in the PDF are links (see story.linkify); nothing else changes. -#}
+{#- Words the PDF sets apart (bold, italic, a colour of their own: run flags b, i, em) keep that
+    emphasis as <strong> and <em>. -#}
 {%- macro runs(rs, figures) -%}
-{%- for r in linkify(rs, figures) -%}{%- if r.a is defined -%}<a class="ext" href="{{ r.a }}" rel="noopener">{{ plain_runs(r.runs, figures) }}</a>{%- elif r.f is defined -%}{{ fig(figures[r.f]) }}{%- else -%}{{ r.t }}{%- endif -%}{%- endfor -%}
+{%- for r in linkify(rs, figures) -%}{%- if r.b or r.em %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
+{%- if r.a is defined -%}<a class="ext" href="{{ r.a }}" rel="noopener">{{ plain_runs(r.runs, figures) }}</a>{%- elif r.f is defined -%}{{ fig(figures[r.f]) }}{%- else -%}{{ r.t }}{%- endif -%}
+{%- if r.i %}</em>{% endif %}{% if r.b or r.em %}</strong>{% endif -%}{%- endfor -%}
 {%- endmacro -%}
 
 {%- macro meta(key, value) -%}<span data-meta="{{ key }}">{{ value }}</span>{%- endmacro -%}

@@ -68,7 +68,7 @@ def bullet_runs(b: dict) -> list[dict] | None:
         # PDF drew rather than typed) is a list item all the same
         return runs if b.get("list") is not None else None
     head = t[1:].lstrip()
-    return ([{"t": head}] if head else []) + runs[1:]
+    return ([{**runs[0], "t": head}] if head else []) + runs[1:]
 
 
 def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset()) -> list[dict]:
@@ -282,7 +282,7 @@ def lead_label(runs: list[dict]) -> tuple[str, list[dict]] | None:
     if not m or len(words) > 3 or not all(w[0].isupper() or w in ("&", "of", "and") for w in words):
         return None
     rest = runs[0]["t"][m.end():]
-    return m.group(2), ([{"t": rest}] if rest else []) + runs[1:]
+    return m.group(2), ([{**runs[0], "t": rest}] if rest else []) + runs[1:]
 
 
 _WRAP_HYPHEN = re.compile(r"(?<=[a-z])- (?=[a-z])")
@@ -296,13 +296,14 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     space. Figure runs stay whole; their text is untouched."""
     # A compound word the PDF broke at its hyphen ("pay- outs") is re-joined; the hyphen
     # stays, only the line-wrap space goes.
-    runs = [{"t": _WRAP_HYPHEN.sub("-", r["t"])} if "t" in r else r for r in runs]
+    runs = [{**r, "t": _WRAP_HYPHEN.sub("-", r["t"])} if "t" in r else r for r in runs]
     toks: list[dict] = []
     for r in runs:
+        style = {k: r[k] for k in ("b", "i", "em") if r.get(k)}       # emphasis stays with its words
         if "f" in r:
-            toks.append({"f": r["f"], "s": figures[r["f"]]["raw"]})
+            toks.append({"f": r["f"], "s": figures[r["f"]]["raw"], "st": style})
         else:
-            toks += [{"t": p, "s": p} for p in re.split(r"(\s+)", r["t"]) if p]
+            toks += [{"t": p, "s": p, "st": style} for p in re.split(r"(\s+)", r["t"]) if p]
     if not any(_URL_START.match(t["s"]) for t in toks):
         return runs
     out: list[dict] = []
@@ -310,7 +311,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     while i < len(toks):
         t = toks[i]
         if not _URL_START.match(t["s"]):
-            out.append({"f": t["f"]} if "f" in t else {"t": t["s"]})
+            out.append({"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
             i += 1
             continue
         group, href, j = [t], t["s"], i + 1
@@ -343,9 +344,11 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
         i = j
     # Merge adjacent text runs back together.
     merged: list[dict] = []
+    def style(r: dict) -> dict:
+        return {k: r[k] for k in ("b", "i", "em") if r.get(k)}
     for r in out:
-        if "t" in r and merged and "t" in merged[-1]:
-            merged[-1] = {"t": merged[-1]["t"] + r["t"]}
+        if "t" in r and merged and "t" in merged[-1] and style(r) == style(merged[-1]):
+            merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}
         else:
             merged.append(r)
     return merged

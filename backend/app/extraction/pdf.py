@@ -24,6 +24,9 @@ class Word:
     src: tuple[float, float, float, float] | None = None   # original-page bbox if bbox was deskewed
     font: str = ""             # font name (text layer only); icon fonts are never figures
     invisible: bool = False    # text layer drawn neither filled nor stroked: nobody sees it (an OCR layer over a scan)
+    # how most of its letters and digits are set (text layer only): bold, italic, fill colour as
+    # 0xRRGGBB. ("kitchens;" is bold though its ";" is not.) Used to keep emphasis on the web page.
+    style: tuple[bool, bool, int] = (False, False, 0)
 
     @property
     def source_bbox(self) -> tuple[float, float, float, float]:
@@ -134,6 +137,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                 continue
             cur: list[tuple[str, tuple]] = []
             cur_size, cur_bold, cur_font = 0.0, False, ""
+            cur_styles: list[tuple[bool, bool, int]] = []
             cur_unseen = True
 
             def flush() -> None:
@@ -144,7 +148,11 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     ys0 = min(b[1] for _, b in cur)
                     xs1 = max(b[2] for _, b in cur)
                     ys1 = max(b[3] for _, b in cur)
-                    w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen)
+                    styles = cur_styles or [(cur_bold, False, 0)]
+                    style = (2 * sum(st[0] for st in styles) > len(styles), 2 * sum(st[1] for st in styles) > len(styles),
+                             max(set(st[2] for st in styles), key=lambda c: sum(1 for st in styles if st[2] == c)))
+                    w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
+                             style=style)
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)
@@ -152,6 +160,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         words.append(w)
                 cur = []
                 cur_unseen = True
+                cur_styles.clear()
 
             for span in line["spans"]:
                 bold = bool(span["flags"] & 16) or "bold" in span["font"].lower()
@@ -167,6 +176,9 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         flush()
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
+                    if c.isalnum():
+                        cur_styles.append((bold, bool(span["flags"] & 2) or any(k in span["font"].lower() for k in ("italic", "oblique")),
+                                           int(span.get("color") or 0)))
                     cur_unseen = cur_unseen and unseen
                     # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,
                     # so the value is a number and the bullet a bullet (a mark after a word, "®",

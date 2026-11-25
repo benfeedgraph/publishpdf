@@ -92,11 +92,11 @@
       "type": "array",
       "items": {
         "oneOf": [
-          { "type": "object", "required": ["t"], "properties": { "t": { "type": "string", "not": { "pattern": "[0-9]" } } }, "additionalProperties": false },
-          { "type": "object", "required": ["f"], "properties": { "f": { "type": "string" } }, "additionalProperties": false }
+          { "type": "object", "required": ["t"], "properties": { "t": { "type": "string", "not": { "pattern": "[0-9]" } }, "b": { "const": true }, "i": { "const": true }, "em": { "const": true } }, "additionalProperties": false },
+          { "type": "object", "required": ["f"], "properties": { "f": { "type": "string" }, "b": { "const": true }, "i": { "const": true }, "em": { "const": true } }, "additionalProperties": false }
         ]
       },
-      "description": "Text runs never contain digits: every digit is a figure reference."
+      "description": "Text runs never contain digits: every digit is a figure reference. Optional emphasis, as the PDF sets it apart from the passage around it: b (bold), i (italic), em (a colour of its own)."
     },
     "source": {
       "type": "object",
