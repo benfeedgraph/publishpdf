@@ -60,12 +60,14 @@ def key(text: str) -> str:
     return " ".join(re.sub(r"[^\w&%]+", " ", t).split())
 
 
-def title_element(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> TextEl | None:
+def title_element(els: list, body: float, page_height: float, top_share: float = TOP_SHARE,
+                  running: set | frozenset = frozenset()) -> TextEl | None:
     """The page's title among its elements: of the wordy text elements in the top part of the
     page (`top_share` of it; 1 for anywhere) whose type is clearly bigger than the body text,
     the one in the largest type (the top-most, of several that size). None when the page has
-    no such line."""
-    cands = _candidates(els, body, page_height, top_share)
+    no such line. Lines in `running` (see `running_lines`) are the report's running title, no
+    page's own: the page's title is its most prominent other line."""
+    cands = [e for e in _candidates(els, body, page_height, top_share) if _placed(e.words) not in running]
     if not cands:
         return None
     big = max(e.size for e in cands)
@@ -118,19 +120,13 @@ def _stacked(first: list, lines: list) -> list:
 
 
 def title_on_picture(els: list, body: float, page_height: float, top_share: float = TOP_SHARE,
-                     slot: tuple | None = None) -> list | None:
+                     slot: tuple | None = None, running: set | frozenset = frozenset()) -> list | None:
     """A title printed over one of the page's pictures (a banner, a slide drawn as one image):
     of the lines of words lying on its pictures, the same test as `title_element`. Its words,
     left to right (a title wrapped over lines: line by line); they stay part of the picture as
     well, and open the page's section. A line set where the report's slides carry their title
     (`slot`, see `title_slot`) is the title even when a banner lower down is set larger."""
-    if not body:
-        return None
-    big_lines = [ln for ln in _picture_lines(els) if ln and max(w.size for w in ln) >= body * TITLE_SIZE]
-    # a title wrapped over lines is judged whole: its first line alone may stop mid-phrase
-    # ("Paperboards, Paper &")
-    cands = [t for ln in big_lines if min(w.bbox[1] for w in ln) < top_share * page_height
-             for t in [_stacked(ln, big_lines)] if len(t) <= MAX_WORDS and is_wordy(" ".join(w.text for w in t), t)]
+    cands = [t for t in _picture_candidates(els, body, page_height, top_share) if _placed(t) not in running]
     if not cands:
         return None
     in_slot = [t for t in cands if slot and _slot_of(t) == slot]
@@ -138,6 +134,60 @@ def title_on_picture(els: list, body: float, page_height: float, top_share: floa
         return in_slot[0]
     big = max(max(w.size for w in t) for t in cands)
     return min((t for t in cands if max(w.size for w in t) >= big - 0.5), key=lambda t: min(w.bbox[1] for w in t))
+
+
+def _picture_candidates(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> list[list]:
+    """The lines on the page's pictures that could be its title (see `title_on_picture`)."""
+    if not body:
+        return []
+    lines = [ln for ln in _picture_lines(els) if ln]
+    big_lines = [ln for ln in lines if max(w.size for w in ln) >= body * TITLE_SIZE]
+    # a title wrapped over lines is judged whole: its first line alone may stop mid-phrase
+    # ("Paperboards, Paper &")
+    return [t for ln in big_lines if min(w.bbox[1] for w in ln) < top_share * page_height
+            for t in [_stacked(ln, big_lines)] if len(t) <= MAX_WORDS and is_wordy(" ".join(w.text for w in t), t)
+            and not _labels_a_figure(t, lines)]
+
+
+def _labels_a_figure(words: list, lines: list[list]) -> bool:
+    """The words name a figure set right over or under them in larger type ("150+" over
+    "Hotels", a KPI tile drawn as a picture): a label, not a title. Right over or under: in the
+    same column, no more than the words' own line height away (the boxes of large type may
+    overlap the line under them a little)."""
+    x0, y0 = min(w.bbox[0] for w in words), min(w.bbox[1] for w in words)
+    x1, y1 = max(w.bbox[2] for w in words), max(w.bbox[3] for w in words)
+    size, h = max(w.size for w in words), statistics.median(w.h for w in words)
+    for ln in lines:
+        lx0, ly0 = min(w.bbox[0] for w in ln), min(w.bbox[1] for w in ln)
+        lx1, ly1 = max(w.bbox[2] for w in ln), max(w.bbox[3] for w in ln)
+        if max(w.size for w in ln) > size + 0.5 and lx0 < x1 and lx1 > x0 and \
+                not is_wordy(" ".join(w.text for w in ln)) and \
+                ((ly0 + ly1 < y0 + y1 and y0 - ly1 <= h) or (y0 + y1 < ly0 + ly1 and ly0 - y1 <= h)):
+            return True
+    return False
+
+
+def running_lines(per_page: dict[int, tuple[list, float, float]]) -> set[tuple]:
+    """The report's running titles (`_placed` keys): title-sized lines at the top of a page, in
+    text or on a picture, that come back at the same place in the same type on several pages
+    (RUNNING_PAGES or more) and are page furniture there: printed on at least half the report's
+    pages, or, on most of the pages that carry them, set smaller than another title-sized line
+    on the page (a report's chapter line over each page's own title). A title a few pages share
+    as their largest line ("Portfolios Developed for the Future" over four pages) stays each
+    page's title."""
+    smaller_on: dict[tuple, list[bool]] = {}
+    for els, body, h in per_page.values():
+        lines = [e.words for e in _candidates(els, body, h)] + _picture_candidates(els, body, h)
+        if not lines:
+            continue
+        big = max(max(w.size for w in ws) for ws in lines)
+        sizes: dict[tuple, float] = {}
+        for ws in lines:
+            sizes[_placed(ws)] = max(sizes.get(_placed(ws), 0.0), max(w.size for w in ws))
+        for k, size in sizes.items():
+            smaller_on.setdefault(k, []).append(size < big - 0.5)
+    return {k for k, smaller in smaller_on.items() if len(smaller) >= RUNNING_PAGES
+            and (2 * len(smaller) >= len(per_page) or 2 * sum(smaller) > len(smaller))}
 
 
 def _slot_of(words: list) -> tuple:
@@ -163,28 +213,29 @@ def has_heading(els: list) -> bool:
     return any(isinstance(e, TextEl) and e.kind == "heading" for e in els)
 
 
-def _first_title(els: list, body: float, h: float) -> TextEl | None:
+def _first_title(els: list, body: float, h: float, running: set | frozenset = frozenset()) -> TextEl | None:
     """The page's title in text: its top line in its largest type, else (a page with no
     heading at all) its most prominent line anywhere on the page."""
-    return title_element(els, body, h) or (None if has_heading(els) else title_element(els, body, h, 1.0))
+    return title_element(els, body, h, running=running) or \
+        (None if has_heading(els) else title_element(els, body, h, 1.0, running=running))
 
 
 def page_titles(per_page: dict[int, tuple[list, float, float]]) -> dict[int, TextEl]:
     """{page: title element} for every page that has a title of its own. `per_page` maps a page
-    number to (its elements, the body text size, the page height). A line that is the "title"
-    of several pages is the report's running title and is no page's own."""
-    found = {n: _first_title(els, body, h) for n, (els, body, h) in per_page.items()}
+    number to (its elements, the body text size, the page height). The report's running title
+    is no page's own (`running_lines`)."""
+    running = running_lines(per_page)
+    found = {n: _first_title(els, body, h, running) for n, (els, body, h) in per_page.items()}
     found = {n: t for n, t in found.items() if t is not None}
     # where the report's pages carry their titles (a deck's title bar): a line set there is the
     # page's title even when a banner under it is set larger
     slot = title_slot(found)
     if slot:
         for n, (els, body, h) in per_page.items():
-            there = [e for e in _candidates(els, body, h) if _slot_of(e.words) == slot]
+            there = [e for e in _candidates(els, body, h) if _slot_of(e.words) == slot and _placed(e.words) not in running]
             if there:
                 found[n] = there[0]
-    counts = Counter(_placed(t.words) for t in found.values())
-    return {n: t for n, t in found.items() if counts[_placed(t.words)] < RUNNING_PAGES}
+    return found
 
 
 def _placed(words: list) -> tuple:
@@ -199,16 +250,14 @@ def _placed(words: list) -> tuple:
 
 def picture_titles(per_page: dict[int, tuple[list, float, float]], text_titles: dict[int, TextEl]) -> dict[int, list]:
     """{page: the title's words} for pages with no title of their own in text, whose title is
-    printed over a picture; running titles (the same on several pages) left out, as for text."""
+    printed over a picture; running titles left out, as for text (`running_lines`)."""
     # at the page's top first; a page with no heading at all (a divider slide drawn as a
     # picture, its name halfway down a side panel) by its most prominent line anywhere
     slot = title_slot(text_titles)
-    found = {n: t for n, (els, body, h) in per_page.items() if n not in text_titles
-             for t in [title_on_picture(els, body, h, slot=slot)
-                       or (None if has_heading(els) else title_on_picture(els, body, h, 1.0))] if t}
-    counts = Counter(_placed(t) for t in found.values())
-    counts.update(_placed(t.words) for t in text_titles.values())
-    return {n: t for n, t in found.items() if counts[_placed(t)] < RUNNING_PAGES}
+    running = running_lines(per_page)
+    return {n: t for n, (els, body, h) in per_page.items() if n not in text_titles
+            for t in [title_on_picture(els, body, h, slot=slot, running=running)
+                      or (None if has_heading(els) else title_on_picture(els, body, h, 1.0, running=running))] if t}
 
 
 def taglines(els: list, title: TextEl) -> list[TextEl]:

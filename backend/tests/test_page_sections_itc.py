@@ -132,7 +132,9 @@ def test_the_tagline_beside_the_title_is_the_subheading_not_the_name():
     s = extract(build(make))
     page1 = [x for x in s["sections"] if (x.get("source") or {}).get("page") == 1]
     assert page1[0]["heading_text"] == "Key Highlights: Q2 FY27"
-    assert page1[0]["subheading_text"] == "Robust growth across Non-Cigarette Segments"
+    # each line of the title bar's phrase as the PDF sets it, never run into the title
+    assert page1[0]["subheading_text"] == "Robust growth across\nNon-Cigarette Segments"
+    assert {"t": "\n"} in page1[0]["subheading"]
     assert all(x["heading_text"] not in ("Robust growth across", "Non-Cigarette Segments") for x in s["sections"])
     assert len(page1[0]["blocks"]) >= 1
 
@@ -216,3 +218,72 @@ def test_a_smaller_heading_over_the_title_is_its_subheading_not_a_second_section
         assert on_page[0]["heading_text"] == t
         assert on_page[0]["subheading_text"] == "Future-Forward Enterprise for a Viksit Bharat"
         assert len(on_page[0]["blocks"]) >= 1
+
+
+
+# ------------------------------------------------------------------ round 2
+def test_a_title_a_few_pages_share_stays_their_title_and_the_chapter_line_over_them_does_not():
+    """ITC's annual report: the report's chapter line ("Future-Forward Enterprise ...") in small
+    type over every page's own title is a running title; "Portfolios Developed for the Future",
+    the largest line of four pages in a row, is each of those pages' title, not a running one."""
+    names = ["FMCG: Core & Adjacencies", "Health and nutrition overview"] + \
+        ["Portfolios Developed for the Future"] * 4 + ["Agri business overview", "Paperboards and packaging",
+                                                      "Hotels business", "Information technology", "Our people",
+                                                      "Board of directors"]
+    def make(doc):
+        for t in names:
+            p = doc.new_page(width=595, height=842)
+            p.insert_text((130, 78), "Future-Forward Enterprise for a Viksit Bharat", fontname="hebo", fontsize=14)
+            p.insert_text((45, 118), t, fontname="hebo", fontsize=22)
+            for k, line in enumerate(BODY):
+                p.insert_text((45, 170 + 16 * k), line[:70], fontname="helv", fontsize=10)
+    s = extract(build(make))
+    assert [p["title"] for p in s["pages"]] == names
+
+
+def test_ocr_read_off_a_logo_is_never_a_title():
+    """The deck's p22, a scanned slide: OCR read "imX" off the logo in large type; the page's
+    largest legible line is its name."""
+    from app.extraction import layout
+    from app.extraction.pdf import PageData, Word
+
+    def el(kind, text, y, size, conf):
+        ws, x = [], 40.0
+        for t in text.split():
+            ws.append(Word(t, (x, y, x + size * 0.6 * len(t), y + size), conf, size))
+            x += size * 0.6 * len(t) + size * 0.3
+        return layout.TextEl(kind, [ws], size)
+    junk, name = el("heading", "imX", 134, 28.6, 0.0), el("paragraph", "Agri Business", 273, 21.1, 0.96)
+    page = PageData(1, 960, 540, "ocr", junk.words + name.words, "scanned")
+    assert schema_builder._legible(page, [junk, name]) == [name]
+    from app.extraction import page_titles
+    assert page_titles.page_titles({1: ([junk, name], 16.0, 540)})[1] is junk      # the junk wins unless set aside
+    assert page_titles.page_titles({1: (schema_builder._legible(page, [junk, name]), 16.0, 540)})[1] is name
+
+
+def test_a_figures_label_on_a_picture_is_not_a_title():
+    """A KPI tile drawn as a picture: "95+" in large type over "Destinations" is a figure and
+    its label, never the page's title."""
+    from app.extraction.page_titles import _labels_a_figure
+    from app.extraction.pdf import Word
+    figure = [Word("95+", (437, 166, 470, 213), 1.0, 26.2)]
+    label = [Word("Destinations", (437, 193, 506, 211), 1.0, 10.5)]
+    far = [Word("Destinations", (437, 300, 506, 318), 1.0, 10.5)]
+    assert _labels_a_figure(label, [figure, label])
+    assert not _labels_a_figure(far, [figure, far])
+
+
+def test_a_chapter_opening_halfway_down_a_page_takes_the_untitled_top_of_its_page():
+    """ITC's annual report p26: no title at its top, a heading ("Expanding Footprint ...")
+    halfway down that starts a chapter. The page's untitled top goes with that chapter, so the
+    page's content and its #p26 anchor are on one web page."""
+    from app.render import site
+    secs = [_sec(1, 1, "Results overview"), _sec(2, 2, "ITC Infotech: Driving NextGen"),
+            _sec(3, 3, ""), _sec(4, 3, "Expanding Footprint: Select New Openings", top=339, h=16),
+            *[_sec(5 + k, 4 + k, f"Financial statement part {'abcdefghij'[k]}") for k in range(10)]]
+    secs[2]["blocks"] = [{"id": "b1", "type": "paragraph", "runs": [{"t": "Hotels"}], "source": {"page": 3, "bbox": [0, 0, 1, 1]}}]
+    chapters = site.report_chapters(secs, None, {}, page_count=13)
+    footprint = next(c for c in chapters if c["title"].startswith("Expanding Footprint"))
+    assert footprint["section_ids"][:2] == ["s3", "s4"]
+    infotech = next(c for c in chapters if c["title"].startswith("ITC Infotech"))
+    assert "s3" not in infotech["section_ids"]
