@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import statistics
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -306,6 +307,9 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     noise_reasons = noise.noise_words(pages, exclude)
     for n, reasons in noise_reasons.items():
         exclude[n] = exclude[n] | set(reasons)
+    for n, ids in _band_ornaments(pages).items():
+        noise_reasons.setdefault(n, {}).update({i: "decoration" for i in ids if i not in exclude[n]})
+        exclude[n] = exclude[n] | ids
 
     sizes = [w.size for p in pages if p.method == "text_layer" for w in p.words if w.size]
     body_size = statistics.median(sizes) if sizes else 0.0
@@ -347,6 +351,17 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     for p, page_body, els in page_els:
         _combine_small_charts(page_charts)
         page_charts = []
+        # Every page opens a section of its own: a page break ends a section, so a page whose
+        # title isn't recognised (a divider slide, a picture page) is never folded into the
+        # page before it. It opens under its title, else its first heading, else untitled.
+        opened = False
+        # The title bar's line opens the page's section, with the phrase set beside it in
+        # smaller type (the slide's tagline) as its subheading: read in order, a tagline that
+        # starts a little higher than the title would otherwise open the section and name it.
+        bar = titles.get(p.number) or page_titles.bar_title(els, title_body[p.number], p.height)
+        tags = page_titles.taglines(els, bar) if bar is not None and p.method == "text_layer" else []
+        if bar is not None:
+            els = [bar] + [e for e in els if e is not bar and not any(e is t for t in tags)]
         excluded_words = [w for w in p.words if id(w) in exclude[p.number]]
         page_info.append({
             "page": p.number, "width": _r(p.width), "height": _r(p.height), "method": p.method,
@@ -366,6 +381,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                                    max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
             page_info[-1]["title"] = current["heading_text"]
             page_info[-1]["title_on_picture"] = True
+            opened = True
         for src in els:
             el = src
             # OCR of a logo or texture read as a 'heading' ('gtaaliyy', 'MM ENA'), or a short
@@ -386,11 +402,22 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 sid = f"s{len(sections) + 1}"
                 runs = b.runs(tokenize(el.words), p.number, section_id=sid, role="heading")
                 current = new_section(runs, " ".join(w.text for w in el.words), p.number, el.bbox)
+                opened = True
                 if src is titles.get(p.number):
                     page_info[-1]["title"] = current["heading_text"]
+                if src is bar and tags:
+                    tag_words = [w for t in tags for w in t.words]
+                    current["subheading"] = b.runs(tokenize(tag_words), p.number, section_id=sid, role="heading")
+                    current["subheading_text"] = " ".join(w.text for w in tag_words)
                 continue
-            if current is None:
+            if _decoration(el):
+                # only separators or ornaments ("| |" round a slide's page number): no words, no
+                # numbers, nothing to read; noted as left out, like a page number
+                page_info[-1]["excluded_header_footer"].extend(_excluded(w, "decoration") for w in el.words)
+                continue
+            if current is None or not opened:
                 current = new_section(None, "", p.number, None)
+                opened = True
             block_no += 1
             bid = f"b{block_no}"
             if isinstance(el, layout.TableEl):
@@ -506,6 +533,34 @@ def _combine_small_charts(charts: list[dict]) -> None:
         }
         for c in members[1:]:
             c["series_of"] = first["id"]
+
+
+def _band_ornaments(pages: list[PageData]) -> dict[int, set[int]]:
+    """{page: {id(word)}} for the ornaments of a running header or footer: words with no letter
+    and no digit (only separators or symbols, as `_decoration`) in the page's top or bottom band
+    (layout.BAND) that recur at the same place on as many pages as a running footer does
+    (layout.header_footer_words: half of them). "The same place": centres apart by less than the
+    word's own height, so a "|" moved a little by a wider page number ("| 9 |", "| 19 |") still
+    counts. Elsewhere on a page such marks stay where they are."""
+    marks = {p.number: [w for w in p.words if not any(unicodedata.category(c)[0] in "LN" for c in w.text)
+                        and (w.bbox[3] < p.height * layout.BAND or w.bbox[1] > p.height * (1 - layout.BAND))]
+             for p in pages}
+    need = max(2, len(pages) // 2)
+    out: dict[int, set[int]] = {}
+    for n, ws in marks.items():
+        for w in ws:
+            same = sum(1 for m, others in marks.items()
+                       if any(abs(o.xc - w.xc) < w.h and abs(o.yc - w.yc) < w.h and o.text == w.text for o in others))
+            if len(pages) >= 2 and same >= need:
+                out.setdefault(n, set()).add(id(w))
+    return out
+
+
+def _decoration(el) -> bool:
+    """Text with no letter and no digit in it (Unicode categories L and N): only punctuation,
+    separators or symbols, such as the "| |" left round a slide's page number."""
+    return isinstance(el, layout.TextEl) and bool(el.words) and \
+        not any(unicodedata.category(c)[0] in "LN" for w in el.words for c in w.text)
 
 
 def _excluded(w: Word, reason: str | None) -> dict:

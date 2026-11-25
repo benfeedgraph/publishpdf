@@ -3,7 +3,13 @@
 A slide or report page usually opens with its title: the top line set in the page's largest
 type, clearly bigger than the report's body text. That title is where the page's section starts,
 even when the line doesn't pass the general heading rules (a full-sentence slide title, one
-ending in a full stop). A page with no such line continues the section before it.
+ending in a full stop). A page with no line like that at its top and no heading at all (a divider
+slide whose name sits halfway down a side panel) is titled by its most prominent line anywhere
+on the page; a page with none still gets a section of its own (schema_builder).
+
+A title bar often carries a second, smaller phrase beside the title (a slide's tagline: "India
+Remains Resilient" to the right of "Global Growth moderating ..."): that is the section's
+subheading, never its name (`taglines`).
 
 Everything here is decided from the PDF's own type sizes and positions, relative to the same
 document: no word lists, no page numbers. Used by section building (schema_builder) and by the
@@ -54,14 +60,15 @@ def key(text: str) -> str:
     return " ".join(re.sub(r"[^\w&%]+", " ", t).split())
 
 
-def title_element(els: list, body: float, page_height: float) -> TextEl | None:
+def title_element(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> TextEl | None:
     """The page's title among its elements: of the wordy text elements in the top part of the
-    page whose type is clearly bigger than the body text, the one in the largest type (the
-    top-most, of several that size). None when the page has no such line."""
+    page (`top_share` of it; 1 for anywhere) whose type is clearly bigger than the body text,
+    the one in the largest type (the top-most, of several that size). None when the page has
+    no such line."""
     if not body:
         return None
     cands = [e for e in els if isinstance(e, TextEl) and e.lines
-             and e.size >= body * TITLE_SIZE and e.bbox[1] < TOP_SHARE * page_height
+             and e.size >= body * TITLE_SIZE and e.bbox[1] < top_share * page_height
              and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS
              and is_wordy(" ".join(w.text for w in e.words), e.words)
              # set over several lines, it must not read as running text (a pull quote in large
@@ -73,42 +80,150 @@ def title_element(els: list, body: float, page_height: float) -> TextEl | None:
     return min((e for e in cands if e.size >= big - 0.5), key=lambda e: (e.bbox[1], e.bbox[0]))
 
 
-def title_on_picture(els: list, body: float, page_height: float) -> list | None:
+def _picture_lines(els: list) -> list[list]:
+    """The lines of words lying on the page's pictures, each one run of words: a line on a
+    picture is split at column-sized gaps (as the page reader splits text into columns), so
+    captions side by side never read as one title. A picture's name (the line over all its
+    values, `ChartEl.title`) is one of its lines too, and so are the marks read as its values
+    (a dash in "FMCG Cigarettes – Q2 FY27"): a line of values alone is no title (`is_wordy`)."""
+    return [seg.words for e in els if isinstance(e, ChartEl)
+            for ln in group_lines(list(e.axis) + list(e.title) + list(e.labels))
+            for seg in split_segments(ln, max(14.0, 2.2 * statistics.median(w.h for w in ln)))]
+
+
+def _stacked(first: list, lines: list) -> list:
+    """`first` and the lines set right under it in the same type and column: a title the
+    picture wraps over two or three lines ("Paperboards, Paper &" / "Packaging"). Words in
+    reading order."""
+    out, last = [first], first
+    size = max(w.size for w in first)
+    for ln in sorted(lines, key=lambda ln: min(w.bbox[1] for w in ln)):
+        if len(out) >= MAX_LINES or ln is last or any(ln is o for o in out):
+            continue
+        top, bottom = min(w.bbox[1] for w in ln), max(w.bbox[3] for w in last)
+        h = statistics.median(w.h for w in last)
+        same_col = min(w.bbox[0] for w in ln) < max(w.bbox[2] for w in last) and \
+            max(w.bbox[2] for w in ln) > min(w.bbox[0] for w in last)
+        # the next line of the same title: same type size, under it with no more than a
+        # line's gap (more is a separate line: a caption, a figure under a divider's name)
+        if same_col and abs(max(w.size for w in ln) - size) <= 0.5 and 0 <= top - bottom <= h:
+            out.append(ln)
+            last = ln
+    return [w for ln in out for w in sorted(ln, key=lambda w: w.bbox[0])]
+
+
+def title_on_picture(els: list, body: float, page_height: float, top_share: float = TOP_SHARE,
+                     slot: tuple | None = None) -> list | None:
     """A title printed over one of the page's pictures (a banner, a slide drawn as one image):
     of the lines of words lying on its pictures, the same test as `title_element`. Its words,
-    left to right; they stay part of the picture as well, and open the page's section."""
+    left to right (a title wrapped over lines: line by line); they stay part of the picture as
+    well, and open the page's section. A line set where the report's slides carry their title
+    (`slot`, see `title_slot`) is the title even when a banner lower down is set larger."""
     if not body:
         return None
-    # one run of words: a line on a picture is split at column-sized gaps (as the page reader
-    # splits text into columns), so captions side by side never read as one title
-    lines = [seg.words for e in els if isinstance(e, ChartEl) for ln in group_lines(e.axis)
-             for seg in split_segments(ln, max(14.0, 2.2 * statistics.median(w.h for w in ln)))]
-    cands = [ln for ln in lines if ln and max(w.size for w in ln) >= body * TITLE_SIZE
-             and min(w.bbox[1] for w in ln) < TOP_SHARE * page_height and len(ln) <= MAX_WORDS
-             and is_wordy(" ".join(w.text for w in ln), ln)]
+    big_lines = [ln for ln in _picture_lines(els) if ln and max(w.size for w in ln) >= body * TITLE_SIZE]
+    # a title wrapped over lines is judged whole: its first line alone may stop mid-phrase
+    # ("Paperboards, Paper &")
+    cands = [t for ln in big_lines if min(w.bbox[1] for w in ln) < top_share * page_height
+             for t in [_stacked(ln, big_lines)] if len(t) <= MAX_WORDS and is_wordy(" ".join(w.text for w in t), t)]
     if not cands:
         return None
-    big = max(max(w.size for w in ln) for ln in cands)
-    top = min((ln for ln in cands if max(w.size for w in ln) >= big - 0.5), key=lambda ln: min(w.bbox[1] for w in ln))
-    return sorted(top, key=lambda w: w.bbox[0])
+    in_slot = [t for t in cands if slot and _slot_of(t) == slot]
+    if in_slot:
+        return in_slot[0]
+    big = max(max(w.size for w in t) for t in cands)
+    return min((t for t in cands if max(w.size for w in t) >= big - 0.5), key=lambda t: min(w.bbox[1] for w in t))
+
+
+def _slot_of(words: list) -> tuple:
+    """Where a title sits: its top and left edge to the nearest line height, its size to the point."""
+    h = max(1.0, statistics.median(w.h for w in words))
+    return (round(min(w.bbox[1] for w in words) / h), round(min(w.bbox[0] for w in words) / h),
+            round(max(w.size for w in words)))
+
+
+def title_slot(text_titles: dict[int, TextEl]) -> tuple | None:
+    """The place a report's pages carry their titles (a slide deck's title bar): the slot
+    (`_slot_of`) most of its text titles share, when as many pages share it as make a title
+    running (RUNNING_PAGES). None when titles sit anywhere."""
+    counts = Counter(_slot_of(t.words) for t in text_titles.values())
+    if not counts:
+        return None
+    slot, n = counts.most_common(1)[0]
+    return slot if n >= RUNNING_PAGES else None
+
+
+def has_heading(els: list) -> bool:
+    """The page reader found a heading on the page (it opens a section there)."""
+    return any(isinstance(e, TextEl) and e.kind == "heading" for e in els)
+
+
+def _first_title(els: list, body: float, h: float) -> TextEl | None:
+    """The page's title in text: its top line in its largest type, else (a page with no
+    heading at all) its most prominent line anywhere on the page."""
+    return title_element(els, body, h) or (None if has_heading(els) else title_element(els, body, h, 1.0))
 
 
 def page_titles(per_page: dict[int, tuple[list, float, float]]) -> dict[int, TextEl]:
     """{page: title element} for every page that has a title of its own. `per_page` maps a page
     number to (its elements, the body text size, the page height). A line that is the "title"
     of several pages is the report's running title and is no page's own."""
-    found = {n: title_element(els, body, h) for n, (els, body, h) in per_page.items()}
+    found = {n: _first_title(els, body, h) for n, (els, body, h) in per_page.items()}
     found = {n: t for n, t in found.items() if t is not None}
-    counts = Counter(key(" ".join(w.text for w in t.words)) for t in found.values())
-    return {n: t for n, t in found.items() if counts[key(" ".join(w.text for w in t.words))] < RUNNING_PAGES}
+    counts = Counter(_placed(t.words) for t in found.values())
+    return {n: t for n, t in found.items() if counts[_placed(t.words)] < RUNNING_PAGES}
+
+
+def _placed(words: list) -> tuple:
+    """A title's text and where it sits: a running title repeats both (the same line at the same
+    place, in the same type, page after page), while a divider slide's name may come back as the
+    next slides' title in their title bar. Positions are taken to the nearest line height, sizes
+    to the point."""
+    h = max(1.0, statistics.median(w.h for w in words))
+    return (key(" ".join(w.text for w in words)), round(min(w.bbox[1] for w in words) / h),
+            round(max(w.size for w in words)))
 
 
 def picture_titles(per_page: dict[int, tuple[list, float, float]], text_titles: dict[int, TextEl]) -> dict[int, list]:
     """{page: the title's words} for pages with no title of their own in text, whose title is
     printed over a picture; running titles (the same on several pages) left out, as for text."""
+    # at the page's top first; a page with no heading at all (a divider slide drawn as a
+    # picture, its name halfway down a side panel) by its most prominent line anywhere
+    slot = title_slot(text_titles)
     found = {n: t for n, (els, body, h) in per_page.items() if n not in text_titles
-             for t in [title_on_picture(els, body, h)] if t}
-    text = lambda ws: key(" ".join(w.text for w in ws))  # noqa: E731
-    counts = Counter(text(t) for t in found.values())
-    counts.update(text(t.words) for t in text_titles.values())
-    return {n: t for n, t in found.items() if counts[text(t)] < RUNNING_PAGES}
+             for t in [title_on_picture(els, body, h, slot=slot)
+                       or (None if has_heading(els) else title_on_picture(els, body, h, 1.0))] if t}
+    counts = Counter(_placed(t) for t in found.values())
+    counts.update(_placed(t.words) for t in text_titles.values())
+    return {n: t for n, t in found.items() if counts[_placed(t)] < RUNNING_PAGES}
+
+
+def taglines(els: list, title: TextEl) -> list[TextEl]:
+    """The title bar's second phrase: text set beside the title, level with it (it shares the
+    title's height on the page, not its columns), in smaller type; with the lines stacked right
+    under it in the same column ("Robust growth across" / "Non-Cigarette Segments"). It is the
+    section's subheading, never its name. Top to bottom."""
+    tx0, ty0, tx1, ty1 = title.bbox
+    tsize = max(w.size for w in title.words)
+    out: list[TextEl] = []
+    for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines),
+                    key=lambda e: e.bbox[1]):
+        x0, y0, x1, y1 = e.bbox
+        if not (x0 >= tx1 or x1 <= tx0):
+            continue                                  # under or over the title: not beside it
+        level = y0 < ty1 and y1 > ty0
+        under = any(x0 < o.bbox[2] and x1 > o.bbox[0] and 0 <= y0 - o.bbox[3] <= statistics.median(w.h for w in o.words)
+                    for o in out)
+        # smaller type than the title by more than rounding (half a point, as for `big` above)
+        if (level or under) and max(w.size for w in e.words) < tsize - 0.5 and len(e.lines) <= MAX_LINES \
+                and len(e.words) <= MAX_WORDS and is_wordy(" ".join(w.text for w in e.words), e.words):
+            out.append(e)
+    return out
+
+
+def bar_title(els: list, body: float, page_height: float) -> TextEl | None:
+    """The line in the page's title bar, its own title or not (a running title such as "Key
+    Highlights" over several slides), when the page reader took it for a heading: the line
+    whose taglines are set beside it."""
+    t = title_element(els, body, page_height)
+    return t if t is not None and t.kind == "heading" else None

@@ -109,8 +109,13 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
     """Blocks per section in PDF reading order, except that a floated visual moves just
     before the first paragraph that wraps around it (a float must precede its text).
     ``apart``: blocks shown inside a picture (the cover, a graphic) — never joined with text
-    from another page, or that text would be hidden with them."""
-    out = {}
+    from another page, or that text would be hidden with them.
+
+    Every page opens a section of its own (schema_builder), so a sentence carried over a page
+    break can end the previous section: the first paragraph of an untitled page's section is
+    joined to it as it would be within one section."""
+    out: dict[str, list[dict]] = {}
+    prev: str | None = None
     for s in schema["sections"]:
         blocks = list(s["blocks"])
         for b in [x for x in blocks if layout.get(x["id"], {}).get("float")]:
@@ -121,7 +126,13 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
                 if p["type"] == "paragraph" and p["source"]["page"] == pg and bb and bb[1] < y1 - 6 and bb[3] > y0 + 6:
                     blocks.insert(j, blocks.pop(i))
                     break
+        if prev is not None and out[prev] and blocks and not s.get("heading"):
+            joined = _join_across_pages([out[prev][-1], blocks[0]], apart)
+            if len(joined) == 1:
+                out[prev][-1] = joined[0]
+                blocks = blocks[1:]
         out[s["id"]] = mend_lists(_join_across_pages(blocks, apart))
+        prev = s["id"]
     return out
 
 
