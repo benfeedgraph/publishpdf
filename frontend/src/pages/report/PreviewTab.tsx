@@ -146,8 +146,10 @@ function Comments({ base, sectionId, rows, readonly, onChange }: { base: string;
   );
 }
 
-export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin }: {
+export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, onGo }: {
   tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; siteOrigin?: string;
+  /** Opens another step (the wizard's links back to Review page and Design). */
+  onGo?: (step: "review" | "design") => void;
 }) {
   const qc = useQueryClient();
   const [confirmed, setConfirmed] = useState(false);
@@ -175,6 +177,8 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin }:
   if (!version.validated_current && version.status !== "processing") reasons.push("The latest changes haven't been checked yet.");
   if (version.disclaimer_problem) reasons.push(version.disclaimer_problem);
   const ready = reasons.length === 0;
+  // Why the button can't be used yet, said next to it.
+  const why = !ready ? (reasons.length === 1 ? reasons[0] : "Sort the items listed above first.") : !confirmed ? "Tick the box above first." : null;
   return (
     <div className="card publish">
       <h2>Approve and publish</h2>
@@ -188,9 +192,19 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin }:
             I have reviewed the figures on this page against the PDF.
           </label>
           {err && <p className="error" role="alert">{err}</p>}
-          <Button className="primary" disabled={!ready || !confirmed} busy={publish.isPending} busyLabel="Publishing" onClick={() => publish.mutate()}>
-            Approve and publish
-          </Button>
+          <div className="btn-row">
+            <Button className="primary" disabled={!ready || !confirmed} busy={publish.isPending} busyLabel="Publishing" aria-describedby={why ? "publish-why" : undefined} onClick={() => publish.mutate()}>
+              Approve and publish
+            </Button>
+            {why && <span id="publish-why" className={`small ${ready ? "muted" : "error"}`}>{why}</span>}
+          </div>
+          {onGo && (
+            <p className="small btn-row">
+              <button type="button" className="link" onClick={() => onGo("review")}>Preview the page</button>
+              <span className="muted" aria-hidden>·</span>
+              <button type="button" className="link" onClick={() => onGo("design")}>Back to Design</button>
+            </p>
+          )}
           <p className="muted small">Publishing creates a permanent, unchangeable version. Later changes become a new draft; you can roll back at any time.</p>
         </>
       )}

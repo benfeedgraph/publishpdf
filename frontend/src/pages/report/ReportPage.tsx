@@ -146,7 +146,7 @@ export default function ReportPage() {
       {v && step === "verify" && <VerifyStep tenantId={tenantId!} report={r} version={v} onContinue={() => go("design")} />}
       {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
       {v && step === "review" && <ReviewStep tenantId={tenantId!} report={r} version={v} back={back} onContinue={() => go("publish")} />}
-      {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} />}
+      {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} onGo={go} />}
     </>
   );
 }
@@ -231,7 +231,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
       {tab === "issues" && <ValidationTab tenantId={tenantId} report={report} version={version} />}
       {tab === "data" && <SchemaTab tenantId={tenantId} report={report} version={version} />}
       <WizardFooter back={back}
-        hint={tab === "page" ? "Looks right? Continue to approve and publish." : "When you're happy with the page, continue to approve and publish."}
+        hint={tab === "page" ? "Check that headings, tables and key numbers match the PDF. Looks right? Continue to approve and publish." : "When you're happy with the page, continue to approve and publish."}
         next={{
           label: `Next: ${STEP.publish.title} →`, onClick: onContinue,
           disabled: rebuilding || open > 0, waiting: rebuilding,
@@ -241,7 +241,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
   );
 }
 
-function PublishStep({ tenantId, report, version, isAdmin, back }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back }) {
+function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back; onGo: (s: Step) => void }) {
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ site_origin: string }>(`/api/tenants/${tenantId}/settings`) });
   const [copied, setCopied] = useState(false);
   const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.path}` : null;
@@ -254,7 +254,7 @@ function PublishStep({ tenantId, report, version, isAdmin, back }: { tenantId: s
   return (
     <div className="stack">
       <PublishPanel tenantId={tenantId} report={report} version={version} isAdmin={isAdmin}
-        siteOrigin={settings.data?.site_origin} />
+        siteOrigin={settings.data?.site_origin} onGo={onGo} />
       <div className="card">
         <h2>Version history</h2>
         <VersionsTab tenantId={tenantId} report={report} />
