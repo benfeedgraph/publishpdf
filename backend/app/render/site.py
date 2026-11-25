@@ -278,8 +278,6 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 @media print{.layout-document{background:#fff}.sheet{box-shadow:none;padding:0}.doc-rail,.cover-actions{display:none}}
 .powered-by{margin:1.2em 0 0;font-size:.85em}.powered-by a{display:inline-flex;align-items:center;gap:6px;color:var(--c-muted);text-decoration:none}.powered-by a:hover span{text-decoration:underline}.powered-by svg{flex:none}.disclaimer{color:var(--c-muted);font-size:.9em;max-width:60em}
 .card{font-size:1.1em}
-.kpi-photo{display:grid}.kpi-photo>*{grid-area:1/1}.kpi-photo .kpi-bg{opacity:.3}
-.web-vis.kpi-photo{--ww:min(var(--vw),560px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .kpi-tiles{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:12px;padding:16px;position:relative}
 .kpi-tiles .stat-tile{margin:0}.stat-change{font-weight:700;font-variant-numeric:tabular-nums;color:var(--c-link)}
 details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointer;font-weight:650;color:var(--c-link);font-size:.9em}
@@ -381,7 +379,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                titled: set[int] | None = None,
                title_only: set[int] | None = None,
                subtitles: dict[int, str] | None = None,
-               checked: dict[int, dict] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               checked: dict[int, dict] | None = None,
+               tops: dict[int, float] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
@@ -444,16 +443,49 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                         crop_files[name] = pages_mod.webp(_sheet.crop(box))
                 return f"{ORIGIN_PLACEHOLDER}{base}{name}"
 
-            out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H))
+            # A picture with words of its own set on it (captions under packs, a chart's labels) is
+            # cut from the page's artwork without its text, and the words are laid over it as text
+            # where they are printed — as on a text page — so they are never shown twice (once in
+            # the picture, once as text).
+            art_name = f"pages/p{n:04d}.webp"
+            c0 = (tops or {}).get(n)
+            overlay = None
+            if art_name in art and c0 is not None and (schema["metadata"].get("extraction") or {}).get("methods", {}).get(str(n)) != "ocr":
+                artwork = Image.open(io.BytesIO(art[art_name]))
+                ax = artwork.width / W
+                pieces = pages_mod._merge_adjacent(pages_mod.page_pieces(page, schema, n))
+
+                def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces):
+                    labels = e.meta.get("labels") or []
+                    if e.kind != "picture" or not labels:
+                        return None
+                    x0 = min([e.bbox[0]] + [lb.bbox[0] for lb in labels])
+                    y0 = min([e.bbox[1]] + [lb.bbox[1] for lb in labels])
+                    x1 = max([e.bbox[2]] + [lb.bbox[2] for lb in labels])
+                    y1 = max([e.bbox[3]] + [lb.bbox[3] for lb in labels])
+                    box = (max(0, int(x0 * _ax)), max(0, int((y0 - _c0) * _ax)),
+                           min(_art.width, int(round(x1 * _ax))), min(_art.height, int(round((y1 - _c0) * _ax))))
+                    if y0 < _c0 - 0.5 or (y1 - _c0) * _ax > _art.height + 1 or box[2] <= box[0] or box[3] <= box[1]:
+                        return None                    # partly outside the drawn part of the page
+                    name = f"pages/p{_n:04d}-c{e.id}.webp"
+                    if name not in crop_files:
+                        crop_files[name] = pages_mod.webp(_art.crop(box))
+                    rw, rh = x1 - x0, y1 - y0
+                    inside = [q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1
+                              and y0 - 1 <= q.baseline - q.size and q.baseline <= y1 + 1]
+                    html_ = pages_mod.pieces_html(inside, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0))
+                    return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
+
+            out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
             # the last check: every word of the PDF page once, nothing added (render/faithful.py);
             # an AI arrangement that still loses words or parts a number from its label gives way
             # to the built-in layout
             from app.render import faithful
 
-            def built_in(_els=els, _n=n, _cu=crop_url, _W=W, _H=H):
+            def built_in(_els=els, _n=n, _cu=crop_url, _W=W, _H=H, _ov=overlay):
                 s2, d2 = web_layout.auto_layout(_els, bands.get(_n))
                 s2 = title_first(web_layout.checked_headings(s2, d2), d2, (titles or {}).get(_n)) if s2 else s2
-                return (ai_layout.render(s2, d2, crop_url=_cu, W=_W, H=_H), d2,
+                return (ai_layout.render(s2, d2, crop_url=_cu, W=_W, H=_H, overlay=_ov), d2,
                         has_title_heading(s2, d2, (titles or {}).get(_n))) if s2 else None
             page_html, note, fell = faithful.finish_rebuilt_page(str(out[n]), page, bands.get(n), drawn,
                                                                  fallback=built_in if by_ai else None)
@@ -1472,7 +1504,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             ai_titled, title_only, checked = set(), set(), {}
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
                                             titles=opening_title, titled=ai_titled, title_only=title_only,
-                                            subtitles=opening_sub, checked=checked)
+                                            subtitles=opening_sub, checked=checked,
+                                            tops={p["n"]: p["c0"] for p in page_list if "c0" in p})
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
                                          "ai_titled": sorted(ai_titled), "title_only": sorted(title_only),

@@ -743,7 +743,7 @@ def render_pages(schema: dict, pdf_bytes: bytes, *, page_methods: dict[int, str]
             name = f"pages/p{n:04d}.webp"
             files[name] = r["webp"]
             links = links_html(doc[n - 1], W, c1 - c0, doc.page_count, c0, c1, kept)
-            parts.append({"n": n, "w": W, "h": c1 - c0, "bg": name, "bg_w": r["bg_w"], "bg_h": r["bg_h"],
+            parts.append({"n": n, "w": W, "h": c1 - c0, "c0": c0, "bg": name, "bg_w": r["bg_w"], "bg_h": r["bg_h"],
                           "html": r["body"] + links, "ocr": r["ocr"], "vis": r["vis"]})
         # Menu entries point at the part that holds their page (or the next one kept).
         ks = sorted(kept)

@@ -256,7 +256,7 @@ def _section_ids(sec: dict) -> list[str]:
 # ------------------------------------------------------------------ HTML
 
 
-def render(sections: list[dict], elements: list[Element], *, crop_url, W: float, H: float) -> str:
+def render(sections: list[dict], elements: list[Element], *, crop_url, W: float, H: float, overlay=None) -> str:
     """The page as web HTML. Text comes from the elements' safe HTML (figures as data-fig);
     pictures, and any text block holding an unverified number, are crops of the printed page.
 
@@ -295,6 +295,17 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         if e.kind == "picture" and e.meta.get("title") is not None:
             t = e.meta["title"]
             head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
+        ov = overlay(e) if overlay is not None and e.kind == "picture" and labels else None
+        if ov is not None:
+            # the picture without its text, its words laid over it where printed (site._web_pages)
+            url, words, (bx0, by0, bx1, by1) = ov
+            bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+            img = head + (f'<div class="{cls} rf-vis" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px">'
+                          f'<img src="{html_mod.escape(url)}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async" '
+                          f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
+            # its words are on it now: only the values paired with their categories follow
+            vals = form[1][form[1].find('<dl class="ai-chart-vals">'):] if '<dl class="ai-chart-vals">' in form[1] else ""
+            return img + (f'<div class="ai-pic-text" style="--vw:{round(bw * 1.6)}px">{vals}</div>' if vals else "")
         img = head + (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
                f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
         return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")
