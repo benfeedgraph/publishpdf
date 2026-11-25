@@ -84,7 +84,7 @@ td, th, .stat-n, .count, .fig, table.schema-table { font-variant-numeric: tabula
 .sidebar-foot button.link { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: rgba(244, 242, 234, .5); }
 .sidebar-foot button.link:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .sidebar :focus-visible { outline-color: var(--pp-indigo-glow); box-shadow: 0 0 0 3px rgba(165, 163, 245, .28); }
-.content { padding: 26px 36px 64px; max-width: 1180px; width: 100%; min-width: 0; }
+.content { padding: 28px 40px 64px; width: 100%; min-width: 0; }   /* fills the space beside the sidebar, same padding left and right */
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: sticky; top: 0; z-index: 20; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; }
@@ -238,7 +238,7 @@ button.secondary.danger:hover:not(:disabled) { background: #F3DEDE; border-color
 .dropzone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .dz-icon { width: 40px; height: 40px; border-radius: 8px; margin: 0 auto 12px; background: var(--pp-midnight); color: var(--pp-indigo-glow); display: grid; place-items: center; }
 .dz-title { font-size: 1.1rem; font-weight: 700; margin: 0 0 4px; }
-.report-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }   /* cards share the full row: no empty slot at the end */
 .report-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; color: var(--text); transition: border-color .12s; }
 .report-card:hover { border-color: #B9B5A8; text-decoration: none; }
 .rc-top { display: flex; gap: 12px; align-items: flex-start; }
