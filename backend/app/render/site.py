@@ -830,7 +830,7 @@ def _is_junk_heading(t: str) -> bool:
     return False
 
 
-def _clean_heading_chapters(heads: list[dict]) -> list[tuple[str, str]]:
+def _clean_heading_chapters(heads: list[dict], page_count: int | None = None) -> list[tuple[str, str]]:
     """(section id, title) for the heading-sections that are real chapter titles: duplicates and
     running titles (same text on several pages) collapse to one that is then dropped as furniture,
     captions/instructions are dropped, and only distinct, title-like headings remain.
@@ -838,7 +838,10 @@ def _clean_heading_chapters(heads: list[dict]) -> list[tuple[str, str]]:
     A running title repeats at the same place on the page (a header): the same words opening a
     divider slide halfway down it and then the next slides' title bars ("FMCG Others" on three
     pages) are one chapter's title, listed once, not furniture. Places are compared to the
-    nearest line height (the heading's own box height).
+    nearest line height (the heading's own box height). And a running title is page furniture
+    on much of the report (half its pages or more, as for a page's own title:
+    page_titles.running_lines): a title a few pages share in the same place ("Portfolios
+    Developed for the Future" over five pages) is one chapter's, listed once.
 
     A page that opens with a title already listed, or with a running title, continues that
     chapter: a heading lower on it (a sub-heading, a chart's name) never starts a chapter of
@@ -849,7 +852,9 @@ def _clean_heading_chapters(heads: list[dict]) -> list[tuple[str, str]]:
         bb = src.get("bbox")
         place = round(bb[1] / max(1.0, bb[3] - bb[1])) if bb else None
         pages_of.setdefault(_norm_title(s.get("heading_text", "")), {}).setdefault(place, set()).add(src.get("page"))
-    running = {norm for norm, places in pages_of.items() if max(len(p) for p in places.values()) > 2}
+    total = page_count or len({(s.get("source") or {}).get("page") for s in heads})
+    running = {norm for norm, places in pages_of.items()
+               if max(len(p) for p in places.values()) > 2 and 2 * max(len(p) for p in places.values()) >= total}
     seen: set[str] = set()
     continued: set = set()                    # pages that open with a listed or running title
     opened: set = set()                       # pages whose first heading has been looked at
@@ -1013,7 +1018,7 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
                   if sid in head_ids and sid in by_id_all]
     if not starts and (has_contents_page or (page_count or 0) >= CHAPTER_MIN_PAGES):
-        starts = _clean_heading_chapters(heads)
+        starts = _clean_heading_chapters(heads, page_count)
         # chapters open pages: of several on one page (a list of directors, a run of
         # sub-headings) only the first starts a chapter; the rest fold into it
         page_of = {s["id"]: (s.get("source") or {}).get("page") or 0 for s in heads}

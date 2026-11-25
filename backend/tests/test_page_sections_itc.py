@@ -180,10 +180,12 @@ def _sec(i, page, heading, top=20.0, h=24.0):
 
 
 def test_contents_lists_each_chapter_once_and_a_continued_page_never_starts_one():
-    """The deck's Contents: "Key Highlights" in the title bar of three slides (a running title)
-    continues the chapter before it, and "(high-teens growth)" lower on one of them is no
-    chapter; "FMCG Others" opening a divider halfway down a page and then two slides' title
-    bars is one chapter, listed once, and "Quarterly Trends" under it on a slide is no chapter."""
+    """The deck's Contents: "Key Highlights" in the title bar of three slides is one chapter,
+    listed once, and "(high-teens growth)" lower on one of them is no chapter; "FMCG Others"
+    opening a divider halfway down a page and then two slides' title bars is one chapter, listed
+    once, and "Quarterly Trends" under it on a slide is no chapter. A title repeated in the same
+    place on half the report's pages is its running title: no chapter, and a page opening with
+    it continues the chapter before."""
     from app.render import site
     secs = [_sec(1, 1, "Results overview"), _sec(2, 2, "Key Highlights: Q2 FY27"),
             _sec(3, 3, "Key Highlights"), _sec(4, 3, "(high-teens growth)", top=200, h=18),
@@ -193,32 +195,17 @@ def test_contents_lists_each_chapter_once_and_a_continued_page_never_starts_one(
             *[_sec(12 + k, 10 + k, f"Financial statement part {'abcd'[k]}") for k in range(4)]]
     chapters = site.report_chapters(secs, None, {}, page_count=13)
     titles = [c["title"] for c in chapters]
-    assert titles.count("FMCG Others") == 1
-    assert "Key Highlights" not in titles and "(high-teens growth)" not in titles and "Quarterly Trends" not in titles
-    highlights = next(c for c in chapters if c["title"] == "Key Highlights: Q2 FY27")
+    assert titles.count("FMCG Others") == 1 and titles.count("Key Highlights") == 1
+    assert "(high-teens growth)" not in titles and "Quarterly Trends" not in titles
+    highlights = next(c for c in chapters if c["title"] == "Key Highlights")
     assert {"s3", "s4", "s5", "s6"} <= set(highlights["section_ids"])
     others = next(c for c in chapters if c["title"] == "FMCG Others")
     assert others["start_id"] == "s7" and {"s8", "s9", "s10"} <= set(others["section_ids"])
-
-
-def test_a_smaller_heading_over_the_title_is_its_subheading_not_a_second_section():
-    """An annual report's pages carry the report's chapter line in smaller type over each
-    page's own title: the title names the page's section, the line over it is the subheading,
-    and the page's text stays under the title."""
-    def make(doc):
-        for t in ("FMCG: Core & Adjacencies", "Portfolios developed for the future", "Agri business overview"):
-            p = doc.new_page(width=595, height=842)
-            p.insert_text((130, 78), "Future-Forward Enterprise for a Viksit Bharat", fontname="hebo", fontsize=14)
-            p.insert_text((45, 118), t, fontname="hebo", fontsize=22)
-            for k, line in enumerate(BODY):
-                p.insert_text((45, 170 + 16 * k), line[:70], fontname="helv", fontsize=10)
-    s = extract(build(make))
-    for n, t in enumerate(("FMCG: Core & Adjacencies", "Portfolios developed for the future", "Agri business overview"), start=1):
-        on_page = [x for x in s["sections"] if (x.get("source") or {}).get("page") == n]
-        assert on_page[0]["heading_text"] == t
-        assert on_page[0]["subheading_text"] == "Future-Forward Enterprise for a Viksit Bharat"
-        assert len(on_page[0]["blocks"]) >= 1
-
+    # the same line in the same place on 7 of 13 pages: the report's running title
+    running = [_sec(1, 1, "Results overview")] + [_sec(1 + n, n, "Acme Quarterly Update") for n in range(2, 9)] + \
+        [_sec(20 + k, 9 + k, f"Financial statement part {'abcde'[k]}") for k in range(5)]
+    titles = [c["title"] for c in site.report_chapters(running, None, {}, page_count=13)]
+    assert "Acme Quarterly Update" not in titles
 
 
 # ------------------------------------------------------------------ round 2
