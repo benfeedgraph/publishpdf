@@ -457,7 +457,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
 
                 def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces):
                     labels = e.meta.get("labels") or []
-                    if e.kind != "picture" or not labels:
+                    if e.kind != "picture" or not (labels or e.meta.get("backdrop")):
                         return None
                     x0 = min([e.bbox[0]] + [lb.bbox[0] for lb in labels])
                     y0 = min([e.bbox[1]] + [lb.bbox[1] for lb in labels])
@@ -471,8 +471,10 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     if name not in crop_files:
                         crop_files[name] = pages_mod.webp(_art.crop(box))
                     rw, rh = x1 - x0, y1 - y0
-                    inside = [q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1
-                              and y0 - 1 <= q.baseline - q.size and q.baseline <= y1 + 1]
+                    # (a photo behind a passage: the passage is the page's text, nothing is laid over)
+                    inside = [] if e.meta.get("backdrop") else [
+                        q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1 and y0 - 1 <= q.baseline - q.size
+                        and q.baseline <= y1 + 1]
                     html_ = pages_mod.pieces_html(inside, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0))
                     return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
 
@@ -515,7 +517,8 @@ def design_led_pages(schema: dict) -> set[int]:
         if any(b["type"] == "table" or b.get("from_table") for b in bl):
             continue
         # (a run of small logos is shown, but doesn't make a page a picture page)
-        charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox") and not b.get("pictures")]
+        charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox") and not b.get("pictures")
+                  and not b.get("backdrop")]
         paras = [b for b in bl if b["type"] == "paragraph"]
         w, h = sizes.get(pg, (595.0, 842.0))
         share = sum((b["source"]["bbox"][2] - b["source"]["bbox"][0]) * (b["source"]["bbox"][3] - b["source"]["bbox"][1])
@@ -1414,6 +1417,11 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         files.update({base.lstrip("/") + k: v for k, v in pages_mod.font_files().items()})
         # Charts and graphics: cut from their page's artwork, labels as real text on top.
         crops = {bid: {**v, "bg": p["bg"]} for p in page_list for bid, v in p["vis"].items()}
+        # a photo behind a passage is shown without words over it: the passage is set as text
+        for x in sections:
+            for b in x["blocks"]:
+                if b.get("backdrop") and b["id"] in crops:
+                    crops[b["id"]] = {**crops[b["id"]], "html": ""}
         for first_id, rid in region_at.items():
             if rid in crops:
                 crops[first_id] = crops[rid]

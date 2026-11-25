@@ -138,6 +138,45 @@ def corner_mark(b: tuple, W: float, H: float) -> bool:
         and (cy <= FURNITURE_BAND * H or cy >= (1 - FURNITURE_BAND) * H) and (cx <= 0.25 * W or cx >= 0.75 * W)
 
 
+# A photo shows detail: neighbouring pixels differ (mean step on a 64×64 grey copy, 0–255).
+# A box drawn as an image to hold text — a plain or graded fill — steps by a few levels at most
+# (≤ ~7 on the ITC decks' banners and text boxes); photos and artwork step by 12 and more.
+PHOTO_DETAIL = 10.0
+_DETAIL: dict[tuple, float] = {}
+
+
+def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
+    key = (id(doc), xref)
+    if key not in _DETAIL:
+        try:
+            import io
+
+            from PIL import Image
+            im = Image.open(io.BytesIO(doc.extract_image(xref)["image"])).convert("L").resize((64, 64))
+            px = im.tobytes()
+            dx = sum(abs(px[i] - px[i + 1]) for i in range(len(px) - 1) if (i + 1) % 64) / (63 * 64)
+            dy = sum(abs(px[i] - px[i + 64]) for i in range(len(px) - 64)) / (63 * 64)
+            _DETAIL[key] = dx + dy
+        except Exception:  # noqa: BLE001 - an image we can't read is not taken for a photo
+            _DETAIL[key] = None
+        if len(_DETAIL) > 4096:
+            _DETAIL.clear()
+    return _DETAIL.get(key)
+
+
+def photo_boxes(page: pymupdf.Page) -> list[tuple]:
+    """Boxes of the photos (pictures with detail, PHOTO_DETAIL) drawn on the page."""
+    out = []
+    try:
+        for info in page.get_image_info(xrefs=True):
+            d = picture_detail(page.parent, info.get("xref") or 0) if info.get("xref") else None
+            if d is not None and d >= PHOTO_DETAIL:
+                out.append(tuple(info["bbox"]))
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
 def _hex(c: int) -> str:
     return f"#{c:06x}"
 
@@ -217,8 +256,18 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A text box drawn as an image (running text on a plain shape) is not a picture: its text is
     # the page's text, as the extractor reads it (layout.reads_as_prose). Page-sized images
     # (a background, a full-page photo) are left as they are.
-    pictures = [b for b in pictures if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H
-                or not layout.reads_as_prose(_lines_inside(b, text_blocks))]
+    # ...but a photo with a passage set on it stays a picture: the passage is the page's text,
+    # the photo is shown behind nothing (cut from the artwork without the words).
+    photos = photo_boxes(page)
+    backdrops = set()
+    kept = []
+    for b in pictures:
+        if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H or not layout.reads_as_prose(_lines_inside(b, text_blocks)):
+            kept.append(b)
+        elif any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos):
+            kept.append(b)
+            backdrops.add(tuple(b))
+    pictures = kept
     # A row of product packs is drawn as many small images side by side; keep them as ONE
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures])
@@ -250,7 +299,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # a label bar or a bullet point is text, even where it overlaps a picture's box; a label
         # on a picture stays in the picture, and is kept as the picture's own words (its
         # labels), so the web page can carry them as text too
-        host = None if bullet or label else next((k for k, p in enumerate(pictures) if _on_picture(bx, p)), None)
+        host = None if bullet or label else next((k for k, p in enumerate(pictures)
+                                                  if _on_picture(bx, p) and tuple(p) not in backdrops), None)
         # text too small for anyone to read (a chart's values hidden behind its bars, as the
         # extractor leaves them out: pdf.MIN_VISIBLE_PT) is no text of the page
         spans = [s for ln in blk["lines"] for s in ln["spans"] if s["text"].strip() and s["size"] >= MIN_VISIBLE_PT]
@@ -319,6 +369,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         if k - 1 in titles:
             meta["title"] = titles[k - 1]
             titles[k - 1].id = f"p{k}t"
+        if tuple(p) in backdrops:
+            meta["backdrop"] = True                 # its words are the page's text, set apart
+            out.append(Element(f"p{k}", "picture", tuple(p), meta=meta))
+            continue
         out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]), meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)

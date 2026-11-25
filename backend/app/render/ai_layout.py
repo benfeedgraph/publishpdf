@@ -295,7 +295,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         if e.kind == "picture" and e.meta.get("title") is not None:
             t = e.meta["title"]
             head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
-        ov = overlay(e) if overlay is not None and e.kind == "picture" and labels else None
+        ov = overlay(e) if overlay is not None and e.kind == "picture" and (labels or e.meta.get("backdrop")) else None
         if ov is not None:
             # the picture without its text, its words laid over it where printed (site._web_pages)
             url, words, (bx0, by0, bx1, by1) = ov

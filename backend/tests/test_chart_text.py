@@ -293,3 +293,27 @@ def test_a_picture_with_its_words_is_drawn_without_them_and_the_words_laid_over_
                             W=W, H=H, overlay=lambda e: ("clean/p1", '<span class="w">Sunfeast Farmlite</span>', e.bbox))
     assert 'src="clean/p1"' in html and 'class="rf-vis-t"><span class="w">Sunfeast Farmlite</span>' in html
     assert "ai-pic-words" not in html and "crop/p1" not in html
+
+
+def _photo_pix(seed=7):
+    import random
+    rnd = random.Random(seed)
+    data = bytes(rnd.randrange(256) for _ in range(64 * 64 * 3))
+    return pymupdf.Pixmap(pymupdf.csRGB, 64, 64, data, False)
+
+
+def test_a_photo_with_a_passage_on_it_stays_a_picture_and_the_passage_stays_text():
+    doc = pymupdf.open()
+    p = doc.new_page(width=595, height=842)
+    p.insert_image(pymupdf.Rect(36, 83, 283, 777), pixmap=_photo_pix())                # a photo
+    box = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+    box.set_rect(box.irect, (230, 240, 250))
+    p.insert_image(pymupdf.Rect(300, 83, 560, 300), pixmap=box)                       # a plain text box
+    text = ("Our farm programmes reach thousands of villages across the country and help growers "
+            "raise their yields while protecting the soil and water they depend on")
+    for k, x in enumerate((50, 310)):
+        p.insert_textbox(pymupdf.Rect(x, 100, x + 220, 260), text, fontname="helv", fontsize=10)
+    els = page_elements(p, {"figures": {}, "sections": []}, 1, [])
+    pics = [e for e in els if e.kind == "picture"]
+    assert len(pics) == 1 and pics[0].meta.get("backdrop") and not pics[0].meta.get("labels")
+    assert sum(1 for e in els if e.kind == "text" and "farm programmes" in e.text) == 2

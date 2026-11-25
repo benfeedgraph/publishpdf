@@ -328,6 +328,10 @@ class Builder:
         return out
 
     def _chart_block(self, el: layout.ChartEl, page: int, section_id: str, bid: str, used: set[int]) -> dict:
+        if isinstance(el, _BackdropEl):
+            return {"id": bid, "type": "chart", "extracted": False, "backdrop": True,
+                    "note": "a photo behind a passage of the page's text",
+                    "source": {"page": page, "bbox": _bbox(el.bbox)}}
         if isinstance(el, _LogoEl):
             return {"id": bid, "type": "chart", "extracted": False, "pictures": True,
                     "note": "small pictures set together (logos, badges)",
@@ -530,7 +534,8 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         page_body = body_size if p.method == "text_layer" and body_size else \
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
         els = layout.analyse_page(p, exclude[p.number], page_body)
-        page_els.append((p, page_body, layout._order(els + _logo_pictures(p, els, running.get(p.number, [])))))
+        els = els + _logo_pictures(p, els, running.get(p.number, []))
+        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]))))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
@@ -766,6 +771,35 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
             e = hit[0]
             e.bbox = (min(e.bbox[0], b[0]), min(e.bbox[1], b[1]), max(e.bbox[2], b[2]), max(e.bbox[3], b[3]))
     return out
+
+
+def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layout.ChartEl]:
+    """Photos with a passage of the page's text set on them: the extractor reads the passage
+    as text (layout: a picture holding prose is a text box), so the photo itself would be lost.
+    Each becomes a picture block that takes none of the words. A box drawn as an image to hold
+    the text (a plain or graded fill, not a photo: render.elements.PHOTO_DETAIL) is not one."""
+    if p.method == "ocr" or not p.image_regions:
+        return []
+    from app.render.elements import photo_boxes
+
+    def cover(a, b) -> float:
+        w = min(a[2], b[2]) - max(a[0], b[0])
+        h = min(a[3], b[3]) - max(a[1], b[1])
+        return max(0.0, w) * max(0.0, h)
+    photos = photo_boxes(page)
+    charts = [e.bbox for e in els if isinstance(e, layout.ChartEl)]
+    out = []
+    for r in p.image_regions:
+        area = (r[2] - r[0]) * (r[3] - r[1])
+        if not area or any(cover(r, c) >= 0.8 * area for c in charts) or any(cover(r, o.bbox) >= 0.8 * area for o in out):
+            continue
+        if any(cover(r, ph) >= 0.8 * area for ph in photos):
+            out.append(_BackdropEl(tuple(r), extracted=False, labels=[], axis=[], from_image=True))
+    return out
+
+
+class _BackdropEl(layout.ChartEl):
+    """A photo behind a passage of text (see _backdrop_pictures)."""
 
 
 class _LogoEl(layout.ChartEl):
