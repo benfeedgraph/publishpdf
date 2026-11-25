@@ -538,8 +538,14 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}{cap}</figure>')
             elif t == "media":
                 side = "left" if sec.get("side") == "left" else "right"
+                body = "".join(draw(sec["body"]))
+                if not body.strip():
+                    # nothing left beside the picture (its text went to the page's heading, or was
+                    # template furniture): the picture alone, full width — never beside an empty column
+                    parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}</figure>')
+                    continue
                 parts.append(f'<div class="ai-media ai-media-{side}"><figure class="ai-media-pic">{crop(by_id[sec["picture"]])}</figure>'
-                             f'<div class="ai-media-body">{"".join(draw(sec["body"]))}</div></div>')
+                             f'<div class="ai-media-body">{body}</div></div>')
         return parts
 
     parts = draw(sections)
