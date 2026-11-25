@@ -302,6 +302,35 @@ class Builder:
                 "label_text": label_text, "source": {"page": page, "bbox": _bbox(el.bbox)}}
 
     def chart_block(self, el: layout.ChartEl, page: int, section_id: str, bid: str) -> dict:
+        """The chart, and every word it took from the page that it doesn't show as one of its
+        values, axis labels or name (a callout, a KPI line set on the shapes, the words on a
+        picture) kept as its `texts`, one run list per line — so no word, and no number, the
+        PDF prints is dropped: each number there is a figure like any other."""
+        used: set[int] = set()
+        out = self._chart_block(el, page, section_id, bid, used)
+        rest = [w for w in el.title + el.axis + el.labels if id(w) not in used]
+        if rest:
+            out["texts"] = [self.runs(tokenize(ln), page, section_id=section_id, table_id=bid,
+                                      unit=self.meta["reporting_unit_canonical"], currency=self.meta["currency"],
+                                      role="text")
+                            for ln in layout.group_lines(rest)]
+        return out
+
+    def _axis_runs(self, words: list[Word], page: int, section_id: str, bid: str) -> list[dict]:
+        """An axis label line by line ("Q2" over "FY20"): each figure in it sits on one line, so
+        the web page can show it as text where it is printed."""
+        out: list[dict] = []
+        for k, ln in enumerate(layout.group_lines(words)):
+            if k:
+                out.append({"t": " "})
+            out += self.runs(tokenize(ln, header=True), page, section_id=section_id, table_id=bid, role="chart_axis")
+        return out
+
+    def _chart_block(self, el: layout.ChartEl, page: int, section_id: str, bid: str, used: set[int]) -> dict:
+        if isinstance(el, _LogoEl):
+            return {"id": bid, "type": "chart", "extracted": False, "pictures": True,
+                    "note": "small pictures set together (logos, badges)",
+                    "source": {"page": page, "bbox": _bbox(el.bbox)}}
         if not el.extracted:
             return {"id": bid, "type": "chart", "extracted": False,
                     "note": "image only, not extracted",
@@ -314,6 +343,7 @@ class Builder:
                                                        table_id=bid, unit=self.meta["reporting_unit_canonical"],
                                                        currency=self.meta["currency"], role="chart_label")}
                       for w in sorted(el.labels, key=lambda w: (round(w.yc), w.xc))]
+            used.update(id(w) for w in el.labels)
             return {"id": bid, "type": "chart", "extracted": True, "from_table": True, "points": points,
                     "note": "a table whose numbers don't line up in rows and columns; shown as in the PDF",
                     "source": {"page": page, "bbox": _bbox(el.bbox)}}
@@ -322,6 +352,7 @@ class Builder:
         if tiles:
             # Highlight figures set on a picture, not a chart: each label over its value (and
             # the change printed after it). Every number is still a figure, named by its label.
+            used.update(id(w) for w in el.title + el.axis + el.labels)
             stats = []
             for label, value, change in tiles:
                 label_text = " ".join(w.text for w in label)
@@ -343,8 +374,9 @@ class Builder:
             axis_words = sorted(axis, key=lambda a: (round(a.yc), a.bbox[0]))
             axis_label = " ".join(a.text for a in axis_words)
             period = parse_period(axis_label) if axis_label else None
-            label_runs = self.runs(tokenize(axis_words, header=True), page, section_id=section_id,
-                                   table_id=bid, role="chart_axis") if axis_words else []
+            label_runs = self._axis_runs(axis_words, page, section_id, bid) if axis_words else []
+            used.update(id(a) for a in axis_words)
+            used.add(id(w))
             val_runs = self.runs(tokenize([w], table_cell=True), page, section_id=section_id, table_id=bid,
                                  col_label=axis_label or None, period=period,
                                  row_label=" ".join(t.text for t in el.title) or None,
@@ -360,6 +392,7 @@ class Builder:
             out["title"] = self.runs(tokenize(el.title, header=True), page, section_id=section_id, table_id=bid,
                                      role="chart_axis")
             out["title_text"] = " ".join(w.text for w in el.title)
+            used.update(id(w) for w in el.title)
         return out
 
 
@@ -491,10 +524,12 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     page_charts: list[dict] = []
     # Every page's elements first, so each page's own title is known before sections are built.
     page_els = []
+    running = _running_logos(pages)
     for p in pages:
         page_body = body_size if p.method == "text_layer" and body_size else \
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
-        page_els.append((p, page_body, layout.analyse_page(p, exclude[p.number], page_body)))
+        els = layout.analyse_page(p, exclude[p.number], page_body)
+        page_els.append((p, page_body, layout._order(els + _logo_pictures(p, els, running.get(p.number, [])))))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
@@ -670,6 +705,56 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                    "chart_regions": [_bbox(r) for r in p.chart_regions]} for p in pages],
     }
     return schema, artifact
+
+
+def _running_logos(pages: list[PageData]) -> dict[int, list]:
+    """Small pictures printed at the same place on three pages or more (a logo in the slide
+    template): page furniture, per page."""
+    seen: dict[tuple, list[int]] = {}
+    for p in pages:
+        for r in p.logo_regions:
+            seen.setdefault(tuple(round(v / 2) for v in r), []).append(p.number)
+    out: dict[int, list] = {}
+    for key, nums in seen.items():
+        if len(nums) >= 3:
+            for n in nums:
+                out.setdefault(n, []).append(tuple(v * 2 for v in key))
+    return out
+
+
+def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl]:
+    """The page's small pictures (logos, badges, packs) that nothing else on the page took:
+    each run of them set together — side by side or stacked, about a picture's height apart —
+    is one picture block, so the web page shows it (a row of brand logos is content). The slide
+    template's own logo, and a small picture with words on it, are left alone."""
+    def near(a, b, pad=2.0):
+        return a[0] - pad <= b[2] and b[0] - pad <= a[2] and a[1] - pad <= b[3] and b[1] - pad <= a[3]
+    taken = [e.bbox for e in els]
+    boxes = [list(r) for r in p.logo_regions
+             if not any(near(r, b, 0.0) for b in taken)
+             and not any(abs(r[0] - q[0]) <= 3 and abs(r[1] - q[1]) <= 3 for q in running)
+             and not any(r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3] for w in p.words)]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                h = max(min(a[3] - a[1], b[3] - b[1]), 1.0)
+                if near(a, b, h):
+                    boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    boxes.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
+    return [_LogoEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True) for b in boxes
+            if not any(near(b, t, 0.0) for t in taken)]
+
+
+class _LogoEl(layout.ChartEl):
+    """Small pictures set together (logos, badges): shown, but not what makes a page a picture
+    page (site.design_led_pages)."""
 
 
 def _combine_small_charts(charts: list[dict]) -> None:
