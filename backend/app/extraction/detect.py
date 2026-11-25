@@ -246,11 +246,14 @@ class _Corpus:
     def proper(self, word: str) -> bool:
         return self._cached("proper", word, lambda: self._proper(word))
 
-    def _proper(self, word: str) -> bool:
-        """Used as a name, not an ordinary word: it (almost) never appears in lower case.
-        'Focus', 'Creating' and 'Engagement' do; 'Infosys', 'ITC' and 'Apple' don't. An
-        all-caps word says nothing either way ('ENGAGEMENT' in a section tab), so only a
-        short acronym that is never written in lower case counts in that form."""
+    def cases(self, word: str) -> tuple[int, int, int]:
+        """How often the PDF writes it in lower case, capitalised and in capitals."""
+        return self._uses(word)[:3]
+
+    def _uses(self, word: str):
+        return self._cached("uses", word, lambda: self._count_uses(word))
+
+    def _count_uses(self, word: str) -> tuple[int, int, int, Counter[str], set[str]]:
         title = caps = low = 0
         before: Counter[str] = Counter()    # the word just before each capitalised use that ends its phrase
         written_low: set[str] = set()
@@ -273,6 +276,14 @@ class _Corpus:
                     before[prev.group(1).lower()] += 1
                     if prev.group(1).islower():
                         written_low.add(prev.group(1))
+        return low, title, caps, before, written_low
+
+    def _proper(self, word: str) -> bool:
+        """Used as a name, not an ordinary word: it (almost) never appears in lower case.
+        'Focus', 'Creating' and 'Engagement' do; 'Infosys', 'ITC' and 'Apple' don't. An
+        all-caps word says nothing either way ('ENGAGEMENT' in a section tab), so only a
+        short acronym that is never written in lower case counts in that form."""
+        low, title, caps, before, written_low = self._uses(word)
         if word.isupper():
             return len(word) <= 5 and caps > 0 and low == 0
         # A capitalised word the PDF (nearly) always writes after the same ordinary word, as the
