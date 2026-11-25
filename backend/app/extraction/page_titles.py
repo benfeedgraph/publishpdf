@@ -65,19 +65,24 @@ def title_element(els: list, body: float, page_height: float, top_share: float =
     page (`top_share` of it; 1 for anywhere) whose type is clearly bigger than the body text,
     the one in the largest type (the top-most, of several that size). None when the page has
     no such line."""
-    if not body:
-        return None
-    cands = [e for e in els if isinstance(e, TextEl) and e.lines
-             and e.size >= body * TITLE_SIZE and e.bbox[1] < top_share * page_height
-             and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS
-             and is_wordy(" ".join(w.text for w in e.words), e.words)
-             # set over several lines, it must not read as running text (a pull quote in large
-             # type), by the same rule the page reader uses for headings; one line may be a sentence
-             and not (len(e.lines) > 1 and _reads_as_text(e))]
+    cands = _candidates(els, body, page_height, top_share)
     if not cands:
         return None
     big = max(e.size for e in cands)
     return min((e for e in cands if e.size >= big - 0.5), key=lambda e: (e.bbox[1], e.bbox[0]))
+
+
+def _candidates(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> list[TextEl]:
+    """The text elements that could be the page's title (see `title_element`)."""
+    if not body:
+        return []
+    return [e for e in els if isinstance(e, TextEl) and e.lines
+            and e.size >= body * TITLE_SIZE and e.bbox[1] < top_share * page_height
+            and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS
+            and is_wordy(" ".join(w.text for w in e.words), e.words)
+            # set over several lines, it must not read as running text (a pull quote in large
+            # type), by the same rule the page reader uses for headings; one line may be a sentence
+            and not (len(e.lines) > 1 and _reads_as_text(e))]
 
 
 def _picture_lines(els: list) -> list[list]:
@@ -170,6 +175,14 @@ def page_titles(per_page: dict[int, tuple[list, float, float]]) -> dict[int, Tex
     of several pages is the report's running title and is no page's own."""
     found = {n: _first_title(els, body, h) for n, (els, body, h) in per_page.items()}
     found = {n: t for n, t in found.items() if t is not None}
+    # where the report's pages carry their titles (a deck's title bar): a line set there is the
+    # page's title even when a banner under it is set larger
+    slot = title_slot(found)
+    if slot:
+        for n, (els, body, h) in per_page.items():
+            there = [e for e in _candidates(els, body, h) if _slot_of(e.words) == slot]
+            if there:
+                found[n] = there[0]
     counts = Counter(_placed(t.words) for t in found.values())
     return {n: t for n, t in found.items() if counts[_placed(t.words)] < RUNNING_PAGES}
 

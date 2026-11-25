@@ -815,19 +815,42 @@ def _is_junk_heading(t: str) -> bool:
 def _clean_heading_chapters(heads: list[dict]) -> list[tuple[str, str]]:
     """(section id, title) for the heading-sections that are real chapter titles: duplicates and
     running titles (same text on several pages) collapse to one that is then dropped as furniture,
-    captions/instructions are dropped, and only distinct, title-like headings remain."""
-    pages_of: dict[str, set] = {}
+    captions/instructions are dropped, and only distinct, title-like headings remain.
+
+    A running title repeats at the same place on the page (a header): the same words opening a
+    divider slide halfway down it and then the next slides' title bars ("FMCG Others" on three
+    pages) are one chapter's title, listed once, not furniture. Places are compared to the
+    nearest line height (the heading's own box height).
+
+    A page that opens with a title already listed, or with a running title, continues that
+    chapter: a heading lower on it (a sub-heading, a chart's name) never starts a chapter of
+    its own."""
+    pages_of: dict[str, dict] = {}
     for s in heads:
-        pages_of.setdefault(_norm_title(s.get("heading_text", "")), set()).add((s.get("source") or {}).get("page"))
+        src = s.get("source") or {}
+        bb = src.get("bbox")
+        place = round(bb[1] / max(1.0, bb[3] - bb[1])) if bb else None
+        pages_of.setdefault(_norm_title(s.get("heading_text", "")), {}).setdefault(place, set()).add(src.get("page"))
+    running = {norm for norm, places in pages_of.items() if max(len(p) for p in places.values()) > 2}
     seen: set[str] = set()
+    continued: set = set()                    # pages that open with a listed or running title
+    opened: set = set()                       # pages whose first heading has been looked at
     out: list[tuple[str, str]] = []
     for s in heads:
         t = (s.get("heading_text") or "").strip()
         norm = _norm_title(t)
-        if norm in seen:
+        page = (s.get("source") or {}).get("page")
+        first_on_page = page not in opened
+        opened.add(page)
+        if page in continued:
+            continue
+        if norm in seen or norm in running:   # listed already, or a repeated running title
+            if first_on_page:
+                continued.add(page)
+            seen.add(norm)
             continue
         seen.add(norm)
-        if _is_junk_heading(t) or len(pages_of.get(norm, ())) > 2:   # junk, or a repeated running title
+        if _is_junk_heading(t):               # a caption, an instruction, page furniture
             continue
         out.append((s["id"], t))
     return out

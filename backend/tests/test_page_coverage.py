@@ -132,12 +132,16 @@ def test_a_full_sentence_title_still_opens_its_page():
     assert titles(s)[2].rstrip(".") == long.rstrip(".")
 
 
-def test_a_page_without_a_title_continues_the_section_before():
+def test_a_page_without_a_title_is_an_untitled_section_of_its_own():
+    """A page break ends a section: a page with no title isn't folded into the page before it
+    (its content stays with its page), it is a section of its own with no heading."""
     s = extract(pdf_of(dict(title="Management commentary", body=BODY), dict(body=BODY + BODY)))
     assert 2 not in opening(s)
     assert titles(s)[2] is None
     commentary = next(x for x in s["sections"] if x["heading_text"] == "Management commentary")
-    assert {b["source"]["page"] for b in commentary["blocks"]} == {1, 2}
+    assert {b["source"]["page"] for b in commentary["blocks"]} == {1}
+    page2 = [x for x in s["sections"] if (x.get("source") or {}).get("page") == 2]
+    assert len(page2) == 1 and not page2[0]["heading"] and {b["source"]["page"] for b in page2[0]["blocks"]} == {2}
 
 
 def test_a_running_title_on_every_page_is_no_pages_own_title():
