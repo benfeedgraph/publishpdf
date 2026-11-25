@@ -306,9 +306,13 @@ def _classify(page: pymupdf.Page):
     if method == "text_layer" and image_cover > 0.6:
         page_sized = [r for r in image_regions if (r[2] - r[0]) * (r[3] - r[1]) >= PAGE_SIZED * area]
         on_top = [r for r in image_regions if r not in page_sized]
+        # A scan cut into strips is bands across the page; pictures that each take only part of
+        # its width and height (a collage of creatives) are pictures, kept as they are.
+        strips = all(r[2] - r[0] >= 0.9 * page.rect.width or r[3] - r[1] >= 0.9 * page.rect.height
+                     for r in image_regions if r not in page_sized)
         if page_sized and on_top:
             image_regions = on_top
-        else:
+        elif page_sized or strips:
             reason = "text layer over a full-page image (previously OCR'd scan)"
             image_regions = []
     hidden_numbers = sum(1 for w in hidden if any(ch.isdigit() for ch in w.text))
@@ -363,7 +367,8 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                 pending[n] = (pool.submit(ocr.run_prepared, ocr.prepare_page(page)), reason)
             else:
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
-                                      image_regions, _chart_regions(page), hidden_numbers)
+                                      image_regions, _chart_regions(page), hidden_numbers,
+                                      logo_regions=_logo_regions(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():
