@@ -1029,10 +1029,32 @@ def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]
                         rows[k] = core[k][0]
                         side.append(Row(core[k][1]))
                 tbl, extra = _build_table(rows, members, anchors, med_h)
+                # One column read as two: its values set a little apart (bold totals, a value with
+                # a footnote mark), so two neighbouring columns overlap across the page and never
+                # hold values in the same row. They are one column, at the right edge of both.
+                while len(anchors) > 1:
+                    split = _split_column(tbl)
+                    if split is None:
+                        break
+                    anchors = anchors[:split] + [max(anchors[split], anchors[split + 1])] + anchors[split + 2:]
+                    tbl, extra = _build_table(rows, members, anchors, med_h)
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
     return out
+
+
+def _split_column(t: TableEl) -> int | None:
+    """The first of two neighbouring columns that are one column read as two (see _find_tables),
+    else None."""
+    ncols = len(t.anchors)
+    holds = [{i for i, (_, cells) in enumerate(t.rows) if cells[k]} for k in range(ncols)]
+    span = [(min((w.bbox[0] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0),
+             max((w.bbox[2] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0)) for k in range(ncols)]
+    for k in range(ncols - 1):
+        if holds[k] and holds[k + 1] and not holds[k] & holds[k + 1] and _overlap(span[k], span[k + 1]) > 0:
+            return k
+    return None
 
 
 def _values_left(rows: list[Row], members: list[int]) -> float:
@@ -1182,7 +1204,9 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     # where each value column's values start (its left edge), for the column names over them
     col_left = [min((w.bbox[0] for _, cells in body if cells[c] for w in cells[c]), default=anchors[c] - colw)
                 for c in range(len(anchors))]
-    # Header rows: up to 3 lines directly above whose segments sit over the numeric columns.
+    # Header rows: up to 5 lines directly above whose segments sit over the numeric columns
+    # (a results statement names a column over five: "Preceding" / "3 Months" / "ended" /
+    # "31.03.2026" / "(Audited)").
     extra: list[int] = []
     header_rows: list[list[TableCell]] = []
     corner: list[Word] = []                  # header text over the row labels ("Particulars")
@@ -1191,7 +1215,7 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     top = members[0]
     k = top - 1
     left_edge = anchors[0] - colw
-    while k >= 0 and len(header_rows) < 3:
+    while k >= 0 and len(header_rows) < 5:
         row = rows[k]
         if rows[k + 1].y0 - row.y1 > 2.2 * med_h:
             break
@@ -1261,8 +1285,8 @@ def _place_header_cells(header_rows: list[list[TableCell]], spans: list[list[lis
             for c in cols[1:]:
                 group[find(c)] = find(cols[0])
     named = {c for row in spans for cols in row for c in cols}
-    for c in range(ncols - 2, -1, -1):          # an unnamed column joins the group on its right
-        if c not in named:
+    for c in range(ncols - 2, -1, -1):          # an unnamed column after a named one joins the group on its right
+        if c not in named and any(o in named for o in range(c)):
             group[find(c)] = find(c + 1)
     members: dict[int, list[int]] = {}
     for c in range(ncols):
@@ -1340,6 +1364,11 @@ def _join_wrapped_names(body: list, stray_rows: list[int]) -> tuple[list, list[i
                 continue
         if lab and not any(cells) and not stray:
             nxt = rows[k + 1] if k + 1 < len(rows) else None
+            # (values with no name of their own, set on a name's middle line, take it too)
+            if nxt and not nxt[0] and any(nxt[1]) and not nxt[2]:
+                rows[k + 1] = (lab, nxt[1], nxt[2])
+                del rows[k]
+                continue
             if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (unfinished(txt(lab)) or _continues(txt(nxt[0]))):
                 rows[k + 1] = (lab + nxt[0], nxt[1], nxt[2])
                 del rows[k]

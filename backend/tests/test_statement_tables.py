@@ -210,3 +210,21 @@ def test_document_with_no_words_does_not_crash():
     doc.new_page(width=400, height=600)
     schema, _art = extract(doc.tobytes(), dict(META))
     assert schema["sections"] is not None
+
+
+def test_column_read_as_two_is_one_column_and_nameless_values_take_the_name_above():
+    ws = line("30.06.2026", 0, 100, right=420) + line("30.06.2025", 0, 100, right=520)
+    y = 112
+    for j, (name, a, b) in enumerate((("Revenue", "29409.82", "23007.49"), ("Other income", "655.71", "682.21"),
+                                       ("TOTAL INCOME", "30179.01", "23811.56"), ("Excise duty", "10408.93", "1634.56"))):
+        ws += line(name, 60, y)
+        # the bold total is set a little left of the column's other values
+        ws += line(a, 0, y, right=420 - (9 if name.isupper() else 0)) + line(b, 0, y, right=520)
+        y += 10
+    ws += line("c) Changes in inventories of finished goods,", 60, y)
+    ws += line("(957.34)", 0, y + 10, right=420) + line("97.99", 0, y + 10, right=520)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert len(t.anchors) == 2 and layout.table_problems(t) == []
+    cells = {" ".join(w.text for w in lab): [" ".join(w.text for w in c) if c else "" for c in cs] for lab, cs in t.rows}
+    assert cells["TOTAL INCOME"] == ["30179.01", "23811.56"]
+    assert cells["c) Changes in inventories of finished goods,"] == ["(957.34)", "97.99"]
