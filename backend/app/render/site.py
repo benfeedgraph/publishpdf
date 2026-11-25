@@ -274,7 +274,7 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .powered-by{margin:1.2em 0 0;font-size:.85em}.powered-by a{display:inline-flex;align-items:center;gap:6px;color:var(--c-muted);text-decoration:none}.powered-by a:hover span{text-decoration:underline}.powered-by svg{flex:none}.disclaimer{color:var(--c-muted);font-size:.9em;max-width:60em}
 .card{font-size:1.1em}
 .kpi-photo{display:grid}.kpi-photo>*{grid-area:1/1}.kpi-photo .kpi-bg{opacity:.3}
-.web-vis.kpi-photo{--ww:min(var(--vw),560px,calc(100vw - 48px - 2 * var(--qm)))}
+.web-vis.kpi-photo{--ww:min(var(--vw),560px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .kpi-tiles{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:12px;padding:16px;position:relative}
 .kpi-tiles .stat-tile{margin:0}.stat-change{font-weight:700;font-variant-numeric:tabular-nums;color:var(--c-link)}
 details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointer;font-weight:650;color:var(--c-link);font-size:.9em}
@@ -644,8 +644,10 @@ WEB_CSS = """
 .pa{display:block;height:0;scroll-margin-top:92px}
 .web .doc-sec{scroll-margin-top:80px}
 /* Visuals may run wider than the text column, up to their own size. */
-.web-vis{--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm)))}
-.web-page{--ww:min(1040px,calc(100vw - 48px - 2 * var(--qm)))}
+/* (--qm, the question-number margin, is only set inside a FAQ document: elsewhere it is 0, or
+   the whole width would be invalid and every visual would stretch to the full column) */
+.web-vis{--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
+.web-page{--ww:min(1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web-vis,.web-page{width:var(--ww);margin:30px 0 34px calc((100% - var(--ww)) / 2)}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
