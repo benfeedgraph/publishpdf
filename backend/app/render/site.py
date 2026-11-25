@@ -197,7 +197,7 @@ caption{text-align:left;padding:16px 18px;background:var(--c-surface);border-bot
 caption>span{display:block}.cap-title{font-weight:750;font-size:1.05em;font-family:var(--font-heading)}.cap-note,.cap-meta{color:var(--c-muted);font-size:.86em}
 th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-border);vertical-align:top}
 thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
-tbody th{text-align:left;font-weight:500}td{text-align:right;white-space:nowrap}
+tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}
 tbody tr:hover{background:var(--c-primary-soft)}
 tbody tr[data-emph] th,tbody tr[data-emph] td{font-weight:750}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
@@ -649,7 +649,11 @@ WEB_CSS = """
 .sections-menu li a[aria-current]{color:var(--c-link);font-weight:650;background:var(--c-primary-soft)}
 @media (max-width:1120px){.web-shell{grid-template-columns:minmax(0,1fr);max-width:900px}.web-rail{display:none}.sections-menu{display:block}}
 @media (max-width:560px){.web-prevnext{flex-direction:column}.web-prevnext a{max-width:100%}}
-.web-body{max-width:828px;margin:0 auto;padding:clamp(8px,2vw,24px) 24px 0}
+/* A single-page report's column is as wide as its widest visual (1040px), so a slide, a rebuilt page
+   or a page shown as designed fits inside it at a readable size; its text keeps the 780px measure. */
+.web-body{max-width:1088px;margin:0 auto;padding:clamp(8px,2vw,24px) 24px 0}
+.web-body>:not(.ai-page):not(.web-page):not(.doc-note){max-width:780px;margin-left:auto;margin-right:auto}
+.web-body .web-vis:not(.kpi-photo){--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web .doc-sec{padding:clamp(34px,4.5vw,52px) 0}
 .web .doc-sec:first-of-type{border-top:0}
 .web .doc-q{font-size:clamp(1.3em,2.3vw,1.65em);line-height:1.28;letter-spacing:-.02em}

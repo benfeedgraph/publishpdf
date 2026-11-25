@@ -77,3 +77,16 @@ def test_points_in_two_columns_fall_to_one_in_a_narrow_box():
 def test_a_picture_beside_text_inside_a_card_or_beside_a_picture_stacks():
     assert _last(".ai-card .ai-media", "grid-template-columns") == "minmax(0,1fr)"
     assert _last(".ai-media-body .ai-media", "grid-template-columns") == "minmax(0,1fr)"
+
+
+def test_a_single_page_report_column_holds_its_widest_visual_and_its_text_keeps_the_measure():
+    # visuals there run up to 1040px: the column (with its 24px sides) is that wide, so they no
+    # longer stick out of it, while the text sections stay 780px wide
+    assert _last(".web-body", "max-width") == "1088px"
+    assert _last(".web-body>:not(.ai-page):not(.web-page):not(.doc-note)", "max-width") == "780px"
+    assert _last(".web-body .web-vis:not(.kpi-photo)", "--ww").startswith("min(var(--vw),1040px,")
+
+
+def test_a_table_row_label_keeps_a_readable_width():
+    # numbers never wrap (td nowrap), so without a minimum the row labels took what was left
+    assert _last("tbody th", "min-width") == "9em"
