@@ -227,6 +227,26 @@ class Builder:
             return {"id": bid, "type": "chart", "extracted": True, "from_table": True, "points": points,
                     "note": "a table whose numbers don't line up in rows and columns; shown as in the PDF",
                     "source": {"page": page, "bbox": _bbox(el.bbox)}}
+        tiles = kpi_tiles([(ln, " ".join(w.text for w in ln)) for ln in layout.group_lines(el.title + el.axis + el.labels)],
+                          box=lambda w: w.bbox, digit=lambda w: has_digit(w.text), height=lambda w: w.h)
+        if tiles:
+            # Highlight figures set on a picture, not a chart: each label over its value (and
+            # the change printed after it). Every number is still a figure, named by its label.
+            stats = []
+            for label, value, change in tiles:
+                label_text = " ".join(w.text for w in label)
+                kw = dict(section_id=section_id, table_id=bid, row_label=label_text,
+                          unit=self.meta["reporting_unit_canonical"], currency=self.meta["currency"], role="chart_label")
+                stats.append({"label": self.runs(tokenize(label, header=True), page, section_id=section_id,
+                                                 table_id=bid, role="chart_axis"),
+                              "label_text": label_text, "value": self.runs(tokenize(value), page, **kw),
+                              "change": self.runs(tokenize(change), page, **kw) if change else []})
+            out = {"id": bid, "type": "chart", "extracted": True, "points": [], "stats": stats,
+                   "note": "highlight figures set on a picture: each label over its value",
+                   "source": {"page": page, "bbox": _bbox(el.bbox)}}
+            if el.from_image:
+                out["from_image"] = True
+            return out
         points = []
         for w in sorted(el.labels, key=lambda w: w.xc):
             axis = [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
@@ -251,6 +271,48 @@ class Builder:
                                      role="chart_axis")
             out["title_text"] = " ".join(w.text for w in el.title)
         return out
+
+
+def kpi_tiles(lines: list[tuple[list, str]], *, box, digit, height) -> list[tuple[list, list, list]] | None:
+    """Highlight figures ("Segment Revenue" over "3016 cr. 35.9%"), not a chart: the lines,
+    top to bottom, pair up as a label — words, no digit — directly over its value line: a
+    number set at least as large as the label, its unit words, and at most one more number
+    (the change). Returns (label, value, change) items per tile, or None unless every line
+    pairs up that way. A chart's data labels fail it: they are set smaller than its name, and
+    a row of them holds more than two numbers.
+
+    `lines` are (items, text) in reading order; `box`, `digit` and `height` read an item (its
+    bbox, whether it holds a digit, its type height), so
+    the extractor (words) and the web page builder (text blocks) apply the same rule."""
+    if len(lines) < 2 or len(lines) % 2:
+        return None
+    tiles = []
+    for (lab, lab_text), (val, _t) in zip(lines[::2], lines[1::2]):
+        if any(digit(w) for w in lab) or sum(ch.isalpha() for ch in lab_text) < 3:
+            return None
+        nums = [k for k, w in enumerate(val) if digit(w)]
+        if not nums or nums[0] != 0 or len(nums) > 2:
+            return None
+        lb, vb = _union([box(w) for w in lab]), _union([box(w) for w in val])
+        lh, vh = max(height(w) for w in lab), height(val[0])
+        if vh < 0.95 * lh:                                 # the value is the big type
+            return None
+        gap = vb[1] - lb[3]
+        # directly under its label (a line's gap at most), and across from it
+        if not (-0.3 * lh <= gap <= vh) or min(lb[2], vb[2]) - max(lb[0], vb[0]) <= 0:
+            return None
+        # one label and one value: two tiles side by side are set a column gap apart, wider
+        # than a word space in the label and than the space before a value's change
+        if any(box(b)[0] - box(a)[2] > 2 * lh for a, b in zip(lab, lab[1:])) \
+                or any(box(b)[0] - box(a)[2] > 1.5 * vh for a, b in zip(val, val[1:])):
+            return None
+        cut = nums[1] if len(nums) > 1 else len(val)
+        tiles.append((lab, val[:cut], val[cut:]))
+    return tiles
+
+
+def _union(boxes: list) -> tuple:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 def _period_from_label(label: str) -> Period | None:
