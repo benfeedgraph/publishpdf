@@ -1120,13 +1120,14 @@ def _split_at_columns(seg: Segment, anchors: list[float], col_left: list[float])
 def _side_note(row: Row) -> tuple[Row, list[Segment]]:
     """A row of values with a note set beside the table, to the right of its last value
     ("PBT (bei) 5720 6891 -17.0%   Strong performance by Group entities"): (the row without the
-    note, the note's pieces). A note is text of three words or more after the row's last value."""
+    note, the note's pieces). A note is words, three or more and no digits, after the row's last
+    value (a value glued to words, "1,36,530 ESG score", is another table's, not a note)."""
     segs = row.segments
     nums = [k for k, sg in enumerate(segs) if sg.is_numeric]
     if not nums or nums[-1] == len(segs) - 1:
         return row, []
     side = segs[nums[-1] + 1:]
-    if all(len(sg.words) >= 3 and not sg.is_numeric for sg in side):
+    if all(len(sg.words) >= 3 and not any(ch.isdigit() for ch in sg.text) for sg in side):
         return Row(segs[:nums[-1] + 1]), side
     return row, []
 
