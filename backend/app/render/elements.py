@@ -276,7 +276,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     titles = _titles_over(pictures, texts)
     # a line in another full-width strip than the picture (the caption under the strip's last
     # item, just over the next strip's picture) is no title of it
-    strips = _band_boxes(fills, W, H)
+    strips = _band_boxes(fills, W, H, pictures)
 
     def strip_of(b) -> int | None:
         cy = (b[1] + b[3]) / 2
@@ -1063,13 +1063,17 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tu
 
 
 BAND_MIN_WIDTH = 0.9          # a band runs (nearly) the page's full width
-BAND_HEIGHT = (0.1, 0.5)      # and is a strip: between a tenth and half of the page high
+BAND_MAX_HEIGHT = 0.5         # and is a strip, at most half the page high (not the page's backdrop)
 
 
-def _band_boxes(fills: list[tuple], W: float, H: float) -> list[tuple]:
-    """The full-width strips drawn on the page, top to bottom (strips that overlap are one)."""
+def _band_boxes(fills: list[tuple], W: float, H: float, pictures: list[tuple]) -> list[tuple]:
+    """The full-width strips drawn on the page, top to bottom, that each hold a picture lying
+    wholly inside them — a strip taller than what it holds, however thin (strips that overlap are
+    one). A bar with no picture in it (a title bar, a footer) is no strip of items."""
+    def holds(f: tuple) -> bool:
+        return any(f[1] - 2 <= p[1] and p[3] <= f[3] + 2 and min(f[2], p[2]) - max(f[0], p[0]) > 0 for p in pictures)
     cand = sorted((f for f, _c in fills if (f[2] - f[0]) >= BAND_MIN_WIDTH * W
-                   and BAND_HEIGHT[0] * H <= (f[3] - f[1]) <= BAND_HEIGHT[1] * H), key=lambda f: f[1])
+                   and 0 < (f[3] - f[1]) <= BAND_MAX_HEIGHT * H and holds(f)), key=lambda f: f[1])
     bands: list[tuple] = []
     for f in cand:
         if bands and min(bands[-1][3], f[3]) - max(bands[-1][1], f[1]) > 0.5 * min(bands[-1][3] - bands[-1][1], f[3] - f[1]):
@@ -1084,7 +1088,7 @@ def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> N
     four, …): each element is tagged meta["band"] = (band number, from the top), so the web page
     keeps every band's items together, band after band (web_layout.band_groups). Two strips or
     more, each holding a picture; strips that overlap are one."""
-    bands = _band_boxes(fills, W, H)
+    bands = _band_boxes(fills, W, H, [e.bbox for e in els if e.kind == "picture"])
 
     def band_of(e: Element) -> int | None:
         cy = (e.bbox[1] + e.bbox[3]) / 2
@@ -1092,9 +1096,9 @@ def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> N
     members: dict[int, list[Element]] = {}
     for e in els:
         k = band_of(e)
-        # (a page number or stray mark on the strip, or text on a bar of its own — the footer's —
-        # is no item of it)
-        if k is not None and (e.kind == "picture" or (len(e.text.strip()) > 3 and not e.meta.get("bg"))):
+        # (a page number or stray marks on the strip — no letters — or text on a bar of its own,
+        # the footer's, is no item of it)
+        if k is not None and (e.kind == "picture" or (any(ch.isalpha() for ch in e.text) and not e.meta.get("bg"))):
             members.setdefault(k, []).append(e)
     good = [k for k, ms in members.items() if any(m.kind == "picture" for m in ms)]
     if len(good) < 2:

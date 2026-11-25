@@ -716,7 +716,10 @@ def band_groups(secs: list[dict], els: list[Element]) -> list[dict]:
             groups.append({"type": "picture", "picture": pics[0].id, "caption": caps[pics[0].id]})
         else:
             groups.append({"type": "gallery", "items": [{"picture": p.id, "caption": caps[p.id]} for p in pics]})
-        groups.extend({"type": "paragraph", "ids": [i]} for i in rest)
+        # a strip's other words keep what the layout made them (a heading stays a heading)
+        heads = {i: sec.get("level", 2) for sec in secs if sec["type"] == "heading" for i in sec["ids"]}
+        groups.extend({"type": "heading", "level": heads[i], "ids": [i]} if i in heads else {"type": "paragraph", "ids": [i]}
+                      for i in rest)
     ids = {e.id for ms in by_band.values() for e in ms}
     out: list[dict] = []
     placed = False

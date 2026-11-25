@@ -452,3 +452,19 @@ def test_a_charts_axis_under_its_area_is_read_right_after_it():
     side = layout.TextEl("paragraph", [line("Digital-First Organic Portfolio", 570, 249)], BODY)
     axis = layout.TextEl("paragraph", [line("FY20 FY21 FY22 FY23", 65, 476, size=13.9)], 13.9)
     assert layout._order([side, axis, chart]) == [chart, axis, side]
+
+
+def test_a_thin_strip_of_logos_is_a_strip_and_a_bar_without_pictures_is_not():
+    els = [Element("p1", "picture", (20, 80, 900, 110)), Element("p2", "picture", (20, 130, 900, 160)),
+           Element("t1", "text", (920, 525, 954, 539), text="| 19 |", size=14),
+           Element("t2", "text", (40, 112, 300, 122), text="Our brands", size=10)]
+    fills = [((0, 75, 960, 125), "#fff6e3"), ((0, 126, 960, 165), "#e8f5ec"), ((0, 522, 960, 540), "#1f4e79")]
+    elements._mark_bands(els, fills, 960, 540)
+    assert [e.meta.get("band") for e in els] == [0, 1, None, 0]
+
+
+def test_a_large_drawn_triangle_beside_a_large_value_is_its_mark():
+    from app.extraction.pdf import _triangle
+    big = {"rect": (100, 100, 160, 150), "fill": (0.0, 0.69, 0.31),
+           "items": [("l", (100, 150), (130, 100)), ("l", (130, 100), (160, 150)), ("l", (160, 150), (100, 150))]}
+    assert _triangle(big)[0] == "▲"

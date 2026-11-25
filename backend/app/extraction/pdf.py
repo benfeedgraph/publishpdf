@@ -243,14 +243,12 @@ def vector_paths(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple | None]]:
     return out
 
 
-MARK_MAX_PT = 30.0     # a drawn direction mark is a small shape: no side longer than this
-
-
 def _triangle(d: dict) -> tuple[str, tuple] | None:
-    """(mark, bbox) for a small filled triangle — a path of three straight sides — pointing up,
-    down, right or left; None for any other shape."""
+    """(mark, bbox) for a filled triangle — a path of three straight sides — pointing up, down,
+    right or left; None for any other shape."""
     r = pymupdf.Rect(d["rect"])
-    if not d.get("fill") or not (2 <= r.width <= MARK_MAX_PT and 2 <= r.height <= MARK_MAX_PT):
+    # (how small it is, against the value beside it, is drawn_marks' test)
+    if not d.get("fill") or r.width <= 0 or r.height <= 0:
         return None
     items = d.get("items") or []
     if not items or any(it[0] != "l" for it in items) or len(items) > 4:
