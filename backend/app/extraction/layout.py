@@ -1283,7 +1283,7 @@ def _group_starts(body: list, med_h: float, rules: list, bbox) -> list[int]:
         ws = list(lab) + [w for c in cells if c for w in c]
         boxes.append((min(w.bbox[1] for w in ws), max(w.bbox[3] for w in ws)) if ws else None)
     gaps = [(k, a, b) for k, (a, b) in enumerate(zip(boxes, boxes[1:]), start=1) if a and b]
-    if len(gaps) < 3:
+    if len(gaps) < 3:                         # too few row gaps to tell a usual gap from a wider one
         return []
     usual = statistics.median(b[0] - a[1] for _k, a, b in gaps)
     out = {k for k, a, b in gaps if b[0] - a[1] > usual + 0.5 * med_h}
