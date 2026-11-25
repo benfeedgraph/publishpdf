@@ -138,11 +138,12 @@ def corner_mark(b: tuple, W: float, H: float) -> bool:
         and (cy <= FURNITURE_BAND * H or cy >= (1 - FURNITURE_BAND) * H) and (cx <= 0.25 * W or cx >= 0.75 * W)
 
 
-# A photo shows detail: neighbouring pixels differ (mean step on a 64×64 grey copy, 0–255).
-# A box drawn as an image to hold text — a plain or graded fill — steps by a few levels at most
-# (≤ ~7 on the ITC decks' banners and text boxes); photos and artwork step by 12 and more.
-PHOTO_DETAIL = 10.0
+# A photo shows detail: neighbouring pixels differ (mean step on a 64×64 grey copy). A box drawn
+# as an image to hold text — a plain or graded fill — hardly steps at all. Where the line falls is
+# read from the document itself (_photo_split): its pictures' detail values, split at their
+# widest gap.
 _DETAIL: dict[tuple, float] = {}
+_SPLIT: dict[tuple, float | None] = {}
 
 
 def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
@@ -164,13 +165,39 @@ def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
     return _DETAIL.get(key)
 
 
+def _photo_split(doc: pymupdf.Document) -> float | None:
+    """The detail above which a picture of this document is a photo: the middle of the widest
+    gap between its pictures' detail values (on a log scale), when one value there is at least
+    twice the other — two kinds of picture, plain boxes and photos. None when the document's
+    pictures don't fall into two such groups: then none is taken for a photo."""
+    key = (id(doc), doc.page_count)
+    if key not in _SPLIT:
+        import math
+        vals = set()
+        for page in doc:
+            try:
+                for info in page.get_image_info(xrefs=True):
+                    d = picture_detail(doc, info["xref"]) if info.get("xref") else None
+                    if d is not None:
+                        vals.add(round(d, 2))
+            except Exception:  # noqa: BLE001
+                continue
+        logs = sorted(math.log(v + 1) for v in vals)
+        best = max(((b - a, (a + b) / 2) for a, b in zip(logs, logs[1:])), default=(0.0, 0.0))
+        _SPLIT[key] = math.exp(best[1]) - 1 if best[0] >= math.log(2) else None
+        if len(_SPLIT) > 32:
+            _SPLIT.clear()
+    return _SPLIT[key]
+
+
 def photo_boxes(page: pymupdf.Page) -> list[tuple]:
-    """Boxes of the photos (pictures with detail, PHOTO_DETAIL) drawn on the page."""
+    """Boxes of the photos (pictures with detail, _photo_split) drawn on the page."""
+    split = _photo_split(page.parent)
     out = []
     try:
         for info in page.get_image_info(xrefs=True):
             d = picture_detail(page.parent, info.get("xref") or 0) if info.get("xref") else None
-            if d is not None and d >= PHOTO_DETAIL:
+            if d is not None and split is not None and d >= split:
                 out.append(tuple(info["bbox"]))
     except Exception:  # noqa: BLE001
         return []
@@ -214,7 +241,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         boxes = [b for b in boxes if b not in page_sized]
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
     marks, fills = _drawn(page)
-    text_blocks = _split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes)
+    text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
 
     # A chart read from a picture (with the name, values and axis gathered round it) and a table
     # shown as it looks in the PDF are each one picture, labels and all: their numbers are in the
@@ -262,11 +289,16 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     backdrops = set()
     kept = []
     for b in pictures:
-        if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H or not layout.reads_as_prose(_lines_inside(b, text_blocks)):
+        lines = _lines_inside(b, text_blocks)
+        photo = any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos)
+        if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H:
             kept.append(b)
-        elif any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos):
+        elif layout.reads_as_prose(lines):
+            if photo:
+                kept.append(b)
+                backdrops.add(tuple(b))
+        else:
             kept.append(b)
-            backdrops.add(tuple(b))
     pictures = kept
     # A row of product packs is drawn as many small images side by side; keep them as ONE
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
@@ -275,6 +307,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
         pictures = [p for p in pictures if not _inside(p, g, pad=2.0)] + [g]
+    pictures = _keys_under(pictures, drawn_boxes | backdrops)
     pieces = pages_mod.page_pieces(page, schema, n)
     # a drawn direction mark goes with the text block it touches on its line (it sits just
     # outside that block's box: "▲" | "12.0%")
@@ -347,6 +380,21 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A chart, map or picture with its own title — a short line set directly over it, across no
     # other picture — is one unit with it: the title stays its heading, above it, wherever the
     # web page puts the picture.
+    # A line of periods set directly under a picture ("Q2 FY22  Q2 FY25  Q2 FY27") is its axis:
+    # one of the words set on it.
+    for t in list(texts):
+        lh = (t.bbox[3] - t.bbox[1]) / max(1, t.lines)
+        # (a period is a short token with a digit — "Q2", "FY27", "Sep-25", "2026" — or a date)
+        if t.lines != 1 or not t.text.split() or not all(layout._period_word(w) or (_DIGIT.search(w) and len(w) <= 6)
+                                                         for w in t.text.split()):
+            continue
+        for k, p in enumerate(pictures):
+            if 0 <= t.bbox[1] - p[3] <= 1.5 * lh and p[0] - 2 <= t.bbox[0] and t.bbox[2] <= p[2] + 2 \
+                    and tuple(p) not in backdrops:
+                on_picture.setdefault(k, []).append(t)
+                pictures[k] = (p[0], p[1], p[2], max(p[3], t.bbox[3]))
+                texts.remove(t)
+                break
     titles = _titles_over(pictures, texts)
     # a line in another full-width strip than the picture (the caption under the strip's last
     # item, just over the next strip's picture) is no title of it
@@ -385,7 +433,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 if pc:
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
-    # (a picture with its own title reads from where its title starts)
+    # (a picture with its own title reads from where its title starts; tops within half a line are one row)
     out = reading_order(out)
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
@@ -607,6 +655,8 @@ def _wraps(a: Element, b: Element) -> bool:
     differ (a paragraph can carry bold or differently-set phrases); size and colour must match,
     so a heading or a coloured label never merges into body text."""
     if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg") or a.meta.get("row") or b.meta.get("row"):
+        return False
+    if kpi_line(a.text) and kpi_line(b.text):          # highlight lines stay one each
         return False
     if abs(a.size - b.size) > 1.0 or a.color != b.color:
         return False
@@ -951,6 +1001,74 @@ def _merge(boxes: list[list[float]]) -> list[tuple[float, float, float, float]]:
     return [tuple(b) for b in boxes]
 
 
+def kpi_line(text: str) -> bool:
+    """A highlight line: a short label, then its number ("Gross Revenue: +78%", "Results: -27%")
+    — at most six words, the last holding a digit and none before it."""
+    toks = text.split()
+    return 2 <= len(toks) <= 6 and bool(_DIGIT.search(toks[-1])) and not any(_DIGIT.search(t) for t in toks[:-1]) \
+        and sum(ch.isalpha() for ch in " ".join(toks[:-1])) >= 3
+
+
+def _line_text(ln: dict) -> str:
+    return " ".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln["spans"]).strip()
+
+
+def _split_kpi_lines(blocks: list[dict]) -> list[dict]:
+    """A block of highlight lines, one under another, is one element per line: each is a figure
+    of its own, never run together into one sentence."""
+    out = []
+    for b in blocks:
+        lines = b.get("lines") or []
+        if len(lines) >= 2 and all(kpi_line(_line_text(ln)) for ln in lines):
+            out.extend({**b, "bbox": ln["bbox"], "lines": [ln]} for ln in lines)
+        else:
+            out.append(b)
+    return out
+
+
+def _reading_order(els: list[Element]) -> list[Element]:
+    """Top to bottom, then left to right: elements whose tops lie within about half a line of
+    each other are one row. A picture with its own title reads from where its title starts."""
+    def head(e: Element) -> Element:
+        return e.meta["title"] if e.meta.get("title") is not None else e
+
+    def top(e: Element) -> float:
+        return head(e).bbox[1]
+
+    def line(e: Element) -> float:
+        h = head(e)
+        return (h.bbox[3] - h.bbox[1]) / max(1, h.lines) if h.kind == "text" else 12.0
+    rows: list[list[Element]] = []
+    for e in sorted(els, key=top):
+        if rows and top(e) - top(rows[-1][0]) <= max(6.0, 0.6 * min(line(e), line(rows[-1][0]))):
+            rows[-1].append(e)
+        else:
+            rows.append([e])
+    return [e for r in rows for e in sorted(r, key=lambda e: e.bbox[0])]
+
+
+def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
+    """A small picture set directly under a bigger one and within its width (a map's legend, a
+    chart's key) is part of it."""
+    out = [list(p) for p in pictures]
+    changed = True
+    while changed:
+        changed = False
+        for i, a in enumerate(out):
+            for j, b in enumerate(out):
+                if i == j or tuple(b) in keep_apart or tuple(a) in keep_apart:
+                    continue
+                if _area(b) <= 0.25 * _area(a) and 0 <= b[1] - a[3] <= 0.1 * (a[3] - a[1]) \
+                        and b[0] >= a[0] - 2 and b[2] <= a[2] + 2:
+                    out[i] = [a[0], a[1], a[2], max(a[3], b[3])]
+                    out.pop(j)
+                    changed = True
+                    break
+            if changed:
+                break
+    return [tuple(p) for p in out]
+
+
 def _titles_over(pictures: list[tuple], texts: list[Element]) -> dict[int, Element]:
     """{picture index: its title}: a text of one or two short lines (twelve words at most), set
     directly over the picture — its bottom within a line and a half of the picture's top — and
@@ -1131,8 +1249,14 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tu
                 gap = max(a[0], b[0]) - min(a[2], b[2])             # horizontal gap (negative = overlap)
                 # A row of similar-height packs with a small gap, OR a small logo pressed right up
                 # against a larger image on the same band (a trailing brand mark on a logo wall).
+                u = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                # never into a strip that would cut through another picture (a tall photo beside a
+                # shorter one reaching into the next row); one it holds whole joins it next
+                if any(k not in (i, j) and 0.02 * _area(rows[k]) < _overlap(u, rows[k]) < 0.98 * _area(rows[k])
+                       for k in range(len(rows))):
+                    continue
                 if (lo / hi >= 0.45 and gap <= 0.35 * lo) or gap <= 6:
-                    rows[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    rows[i] = u
                     rows.pop(j)
                     nj = named.pop(j)
                     named[i] = named[i] or nj
