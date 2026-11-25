@@ -230,11 +230,35 @@ def _widest(groups: list[list[Element]], axis: int) -> float:
     return max(min(e.bbox[lo] for e in b) - max(e.bbox[hi] for e in a) for a, b in zip(groups, groups[1:]))
 
 
+def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
+    """Coloured panels set one above another (an "Inputs" band over a "Business Activities" band
+    over an "Outcomes" band): the page is cut into rows at their borders first, so each band's
+    pieces are read together and a cut down the columns never runs through a panel's border
+    (the Outcomes figures never land under the Activities heading). Only when two or more panels
+    hold text, none overlaps another top to bottom, and nothing on the page straddles a border."""
+    boxes = sorted({tuple(e.meta["panel_box"]) for e in els if e.kind == "text" and e.meta.get("panel_box")},
+                   key=lambda b: b[1])
+    if len(boxes) < 2 or any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
+        return None
+    cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
+    if any(e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
+        return None
+    groups: list[list[Element]] = [[] for _ in range(len(cuts) + 1)]
+    for e in els:
+        cy = (e.bbox[1] + e.bbox[3]) / 2
+        groups[sum(1 for y in cuts if cy > y)].append(e)
+    groups = [g for g in groups if g]
+    return groups if len(groups) > 1 else None
+
+
 def xy_cut(els: list[Element], depth: int = 0) -> dict:
     """{"rows": [...]} | {"cols": [...]} | {"leaf": [elements]} — rows first, the way a
     page is read; a leaf is one column of elements top to bottom."""
     if len(els) <= 1 or depth > 12:
         return {"leaf": reading_order(els)}
+    bands = _panel_bands(els)
+    if bands:
+        return {"rows": [xy_cut(g, depth + 1) for g in bands]}
     grid = _grid_cols(els)
     if grid:
         return {"cols": [xy_cut(c, depth + 1) for c in grid]}
@@ -304,8 +328,10 @@ class _Builder:
         out: list[list[Element]] = []
         for e in els:
             prev = out[-1][-1] if out else None
+            # (a line kept as a crop of the page is never run on into text set as text: its
+            # words and the text's would read as one sentence, the text's number inside it)
             if (prev is not None and e.kind == "text" and prev.kind == "text" and not is_bullet(e)
-                    and abs(e.size - prev.size) < 0.6 and -prev.size <= e.bbox[1] - prev.bbox[3] < max(4.0, prev.size * 0.9)
+                    and e.safe == prev.safe and abs(e.size - prev.size) < 0.6 and -prev.size <= e.bbox[1] - prev.bbox[3] < max(4.0, prev.size * 0.9)
                     and min(e.bbox[2], prev.bbox[2]) - max(e.bbox[0], prev.bbox[0]) > 0):
                 out[-1].append(e)
             else:
