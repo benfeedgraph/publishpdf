@@ -89,7 +89,9 @@
 {%- elif b.type == 'chart' -%}
 <figure class="chart-missing"><figcaption>This chart is an image in the PDF. <a href="{{ pdf_href }}#page={{ b.source.page }}">See it in the original PDF</a>.</figcaption></figure>
 {%- elif b.type == 'table' and index_links.get(b.id) -%}{% if not (crops is defined) %}{{ index_table(b, figures, index_links[b.id]) }}{% endif %}
-{%- elif b.type == 'table' -%}{{ chart_of(b, figures) }}{{ table(b, figures, section, m) }}
+{#- A table is shown as the table it is: no chart is drawn from it, since the PDF shows that data
+    as a table, not a chart (the web edition adds no visual the PDF doesn't have). -#}
+{%- elif b.type == 'table' -%}{{ table(b, figures, section, m) }}
 {%- elif b.type == 'stat' -%}<div class="stat-tile"><span class="stat-label">{{ runs(b.label, figures) }}</span><span class="stat-value">{{ runs(b.value, figures) }}</span></div>
 {%- endif -%}
 {%- endmacro -%}
