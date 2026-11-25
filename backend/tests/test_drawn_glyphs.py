@@ -5,7 +5,6 @@ Also: a tab in the text layer is spacing, not an unreadable character."""
 
 from __future__ import annotations
 
-import re
 import struct
 from pathlib import Path
 
@@ -39,12 +38,19 @@ def _with_cmap(font: bytes, mapping: dict[int, int]) -> bytes:
     return head + records + body
 
 
-def _rupee_on_grave_key() -> bytes:
-    """A font like the rupee fonts used in Indian financial statements: its "`" draws "₹"."""
-    face = pymupdf.Font(fontfile=str(ARIMO))
+FONTS = ARIMO.parent
+
+
+def _sign_on_key(sign: str, key: str, face_file: Path = ARIMO) -> bytes:
+    """A font like the rupee fonts used in Indian financial statements: its `key` draws `sign`."""
+    face = pymupdf.Font(fontfile=str(face_file))
     mapping = {cp: face.has_glyph(cp) for cp in face.valid_codepoints()}
-    mapping[ord("`")] = face.has_glyph(0x20B9)
-    return _with_cmap(ARIMO.read_bytes(), mapping)
+    mapping[ord(key)] = face.has_glyph(ord(sign))
+    return _with_cmap(face_file.read_bytes(), mapping)
+
+
+def _rupee_on_grave_key() -> bytes:
+    return _sign_on_key("₹", "`")
 
 
 def _pdf(text: str, font: bytes | None = None) -> pymupdf.Document:
@@ -57,12 +63,19 @@ def _pdf(text: str, font: bytes | None = None) -> pymupdf.Document:
         page.insert_text((40, 80), text, fontsize=12, fontname="F1")
     doc = pymupdf.open("pdf", doc.tobytes())
     if font is not None:
-        # as in the real files, the text layer (ToUnicode) names the key: "`", not "₹"
+        # as in the real files, the text layer (ToUnicode) names the key ("`"), not the sign ("₹")
         xref = doc[0].get_fonts()[0][0]
         kind, cmap = doc.xref_get_key(xref, "ToUnicode")
         if kind == "xref":
-            cm = int(cmap.split()[0])
-            doc.update_stream(cm, re.sub(rb"<20[bB]9>", b"<0060>", doc.xref_stream(cm)))
+            # a fresh map: each glyph drawn names the character typed (the key for the sign)
+            face = pymupdf.Font(fontbuffer=font)
+            pairs = sorted({(face.has_glyph(ord(c)), ord(c)) for c in text if not c.isspace()} | {(face.has_glyph(32), 32)})
+            body = "".join(f"<{g:04X}> <{u:04X}>\n" for g, u in pairs)
+            doc.update_stream(int(cmap.split()[0]), (
+                "/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CIDSystemInfo << /Registry (Adobe) "
+                "/Ordering (UCS) /Supplement 0 >> def /CMapName /Adobe-Identity-UCS def /CMapType 2 def\n"
+                f"1 begincodespacerange <0000> <FFFF> endcodespacerange\n{len(pairs)} beginbfchar\n{body}endbfchar\n"
+                "endcmap CMapName currentdict /CMap defineresource pop end end\n").encode())
         doc = pymupdf.open("pdf", doc.tobytes())
     return doc
 
@@ -72,6 +85,22 @@ def test_the_text_layer_names_the_key_but_the_page_shows_the_sign():
     assert "`" in doc[0].get_text()          # what the text layer itself says
     words, _, _ = text_layer_words(doc[0])
     assert [w.text for w in words] == ["(₹", "in", "Crores)", "₹1,234"]
+
+
+def test_another_face_and_another_sign_are_read_the_same_way():
+    # Poppins (not the site face) with its yen sign on the "^" key: the page's own letters, set in
+    # Poppins, calibrate how close a Poppins glyph comes to the site face's
+    font = _sign_on_key("¥", "^", FONTS / "Poppins-Regular.ttf")
+    doc = _pdf("Dividend ^120 per share in Tokyo", font)
+    assert "^120" in doc[0].get_text()
+    assert [w.text for w in text_layer_words(doc[0])[0]][:2] == ["Dividend", "¥120"]
+
+
+def test_a_sign_drawn_too_differently_to_be_sure_of_stays_as_the_text_layer_says():
+    # Libre Bodoni's rupee looks more like a "T" than like the site face's rupee: no evidence, no change
+    font = _sign_on_key("₹", "`", FONTS / "LibreBodoni.ttf")
+    doc = _pdf("Revenue in Crores `1,234 and more words here", font)
+    assert "`1,234" in [w.text for w in text_layer_words(doc[0])[0]]
 
 
 def test_an_ordinary_font_keeps_its_characters():

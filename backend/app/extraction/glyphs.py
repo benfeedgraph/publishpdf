@@ -13,6 +13,7 @@ category S*: currency signs, arrows, ticks): words, numbers and their digits are
 
 from __future__ import annotations
 
+import hashlib
 import io
 import unicodedata
 from functools import lru_cache
@@ -26,14 +27,21 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 _FACES = [Path(__file__).resolve().parents[1] / "render" / "assets" / "fonts" / f
           for f in ("Arimo-Regular.ttf", "Arimo-Bold.ttf")]
 EM = 48                 # px per em for the comparison; plenty for shapes this different
-# Ink overlap (shared ink / all ink, 0..1) of two drawings in the same em frame. Measured on real
-# fonts against the site face: a font's own punctuation and letters overlap their counterpart by
-# 0.34 or more (Calibri, Times and Bodoni included); a sign put on another key overlaps that key's
-# character by under 0.1 ("`" in a rupee font: 0.09) and its own sign by about 0.6 (next best,
-# "T", 0.5).
-NOT_THE_CHARACTER = 0.2     # the glyph overlaps the character the text layer names less than this
-IS_THE_SYMBOL = 0.5         # ... and overlaps one symbol at least this much
-CLEAR_LEAD = 0.08           # ... ahead of the next-best character of any kind by at least this
+# Ink overlap (shared ink / all ink, 0..1) of two drawings in the same em frame. How well a PDF
+# font agrees with the site face depends on the font (Helvetica letters ~0.83, Calibri ~0.66,
+# italics ~0.55), so the decision is read off the page itself (see _drawn_as):
+#  - the glyph is its character when it agrees with it as well as the page's letters and digits
+#    agree with theirs (`agreement`, their median); otherwise
+#  - it is not the character the text layer names when that character ranks in the bottom half of
+#    all characters for it (it looks less like its name than a typical other character);
+#  - it is a symbol when that symbol is its best match of all characters, at least half as close
+#    as the page's letters come to theirs (a floor against faint, accidental matches), and
+#  - clearly ahead of the runner-up, by CLEAR_LEAD: an overlap gap no wrongly-matched glyph reached
+#    when the currency signs of six other faces (Poppins x4, Libre Bodoni x2: 42 glyphs) were matched
+#    against the site face (wrong best matches led by 0.06 at most, right ones by up to 0.2; the
+#    rupee fonts in the ITC files lead by 0.13). A design further from the site face's is left as
+#    the text layer says: the rule fails towards no change.
+CLEAR_LEAD = 0.08
 
 
 def _ink(font: ImageFont.FreeTypeFont, ch: str) -> np.ndarray | None:
@@ -79,10 +87,80 @@ def candidate(ch: str) -> bool:
     return not ch.isalnum() and not ch.isspace() and unicodedata.category(ch) not in ("Cc", "Cf", "Co")
 
 
-def drawn_as(font_program: bytes, chars: set[str]) -> dict[str, str]:
+@lru_cache(maxsize=1)
+def _stacked() -> tuple[np.ndarray, list[str]]:
+    every, _ = _reference()
+    names = [c for c, refs in every.items() for _ in refs]
+    return np.stack([r for refs in every.values() for r in refs]), names
+
+
+def _scores(ink: np.ndarray) -> list[tuple[float, str]]:
+    """Every character of the site face by how much the glyph overlaps it, best first."""
+    refs, names = _stacked()
+    ov = np.minimum(refs, ink).sum(axis=(1, 2)) / np.maximum(np.maximum(refs, ink).sum(axis=(1, 2)), 1e-9)
+    best: dict[str, float] = {}
+    for c, v in zip(names, ov.tolist()):
+        best[c] = max(best.get(c, 0.0), v)
+    return sorted(((v, c) for c, v in best.items()), reverse=True)
+
+
+_SEEN: dict[tuple, object] = {}       # (font program digest, character...) -> result, across calls
+
+
+def _remember(key: tuple, make):
+    """The pipeline reads a page's text layer several times; a font's glyphs are judged once."""
+    if key not in _SEEN:
+        if len(_SEEN) > 20000:
+            _SEEN.clear()
+        _SEEN[key] = make()
+    return _SEEN[key]
+
+
+def _digest(program: bytes) -> str:
+    return hashlib.sha1(program).hexdigest()
+
+
+def agreement(fonts: list[tuple[bytes, set[str]]]) -> float | None:
+    """How well this page's fonts agree with the site face: the median overlap of the letters and
+    digits each font sets on the page with the same characters in the site face (8 at least)."""
+    vals: list[float] = []
+    for program, chars in fonts:
+        vals += _remember(("letters", _digest(program), frozenset(c for c in chars if c.isalnum())),
+                          lambda program=program, chars=chars: _letter_overlaps(program, chars))
+    return float(np.median(vals)) if len(vals) >= 8 else None
+
+
+def _letter_overlaps(program: bytes, chars: set[str]) -> list[float]:
+    every, _ = _reference()
+    try:
+        import pymupdf
+
+        has = pymupdf.Font(fontbuffer=program).has_glyph
+        font = ImageFont.truetype(io.BytesIO(program), EM)
+    except Exception:  # noqa: BLE001
+        return []
+    vals: list[float] = []
+    for c in chars:
+        if c.isalnum() and c in every and has(ord(c)):
+            ink = _ink(font, c)
+            if ink is not None:
+                vals.append(max(_overlap(ink, r) for r in every[c]))
+    return vals
+
+
+def drawn_as(font_program: bytes, chars: set[str], level=None) -> dict[str, str]:
+    """See _drawn_as; remembered per font program, characters and page level."""
+    if callable(level):
+        level = level()
+    return _remember(("drawn", _digest(font_program), frozenset(chars), level),
+                     lambda: _drawn_as(font_program, chars, level))
+
+
+def _drawn_as(font_program: bytes, chars: set[str], level=None) -> dict[str, str]:
     """{character the text layer names: what the font program draws for it} for those of `chars`
     the font has a glyph for: the character itself, or the one symbol it clearly is instead.
-    (A glyph that is neither is left out: no evidence either way.)"""
+    (A glyph that is neither is left out: no evidence either way.) `level`: the page's
+    `agreement`, or a callable giving it (worked out only when a glyph needs it)."""
     try:
         import pymupdf
 
@@ -92,6 +170,7 @@ def drawn_as(font_program: bytes, chars: set[str]) -> dict[str, str]:
         return {}
     every, symbols = _reference()
     out = {}
+    lvl: list[float | None] = []
     for ch in chars:
         # the glyph the font program has for this character, compared with the site face's
         if ch not in every or not has(ord(ch)):
@@ -99,15 +178,25 @@ def drawn_as(font_program: bytes, chars: set[str]) -> dict[str, str]:
         ink = _ink(font, ch)
         if ink is None:
             continue
-        if max(_overlap(ink, r) for r in every[ch]) >= NOT_THE_CHARACTER:
-            out[ch] = ch            # it is the character the text layer names
+        if not lvl:
+            lvl.append(level() if callable(level) else level)
+        if lvl[0] is None:
+            continue                # nothing on the page to calibrate with: no evidence
+        if max(_overlap(ink, r) for r in every[ch]) >= lvl[0]:
+            out[ch] = ch            # as like its character as the page's letters are like theirs
+            continue
+        scores = _scores(ink)
+        rank = next(i for i, (_, c) in enumerate(scores) if c == ch)
+        if rank < len(scores) / 2:
+            out[ch] = ch            # it is (or may be) the character the text layer names
             continue
         # it must look most like one symbol, clearly more than like any other character (a long
-        # hyphen that looks like a dash is no symbol, and stays as it is)
-        scores = sorted(((max(_overlap(ink, r) for r in refs), c) for c, refs in every.items()), reverse=True)
-        if scores and scores[0][1] in symbols and scores[0][0] >= IS_THE_SYMBOL \
-                and (len(scores) < 2 or scores[0][0] - scores[1][0] >= CLEAR_LEAD):
-            out[ch] = scores[0][1]
+        # hyphen that looks like a dash is no symbol, and stays as it is), and as much like it as
+        # the page's own letters look like theirs
+        best, sym = scores[0]
+        if sym in symbols and best >= lvl[0] / 2 \
+                and (len(scores) < 2 or best - scores[1][0] >= CLEAR_LEAD):
+            out[ch] = sym
     return out
 
 
@@ -133,16 +222,31 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
     by_name: dict[str, list[int]] = {}
     for f in fonts:
         by_name.setdefault(_key(str(f[3])), []).append(f[0])
+    programs: dict[int, bytes] = {}
+
+    def program_of(xref: int) -> bytes:
+        if xref not in programs:
+            try:
+                programs[xref] = doc.extract_font(xref)[3] or b""
+            except Exception:  # noqa: BLE001
+                programs[xref] = b""
+        return programs[xref]
+
+    level: list[float | None] = []
+
+    def page_level() -> float | None:
+        if not level:
+            level.append(agreement([(pr, used.get(n, set())) for n in used for x in by_name.get(_key(n), [])
+                                    if (pr := program_of(x))]))
+        return level[0]
+
     out: dict[str, dict[str, str]] = {}
     for name, chars in want.items():
         reads: list[dict[str, str]] = []
         for xref in by_name.get(_key(name), []):
-            try:
-                program = doc.extract_font(xref)[3]
-            except Exception:  # noqa: BLE001
-                program = b""
+            program = program_of(xref)
             if program:
-                reads.append(drawn_as(program, chars))
+                reads.append(drawn_as(program, chars, page_level))
         agreed = {}
         for c in chars:
             seen = {r[c] for r in reads if c in r}
