@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import type React from "react";
-import { api, post, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
+import { api, CHECK_LABEL, post, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import { IconAlert, IconCheck, IconSparkle } from "../../components/Icons";
 import { Button, Spinner } from "../../components/Spinner";
@@ -10,6 +10,19 @@ import WizardFooter from "./WizardFooter";
 import { STEP } from "../../steps";
 
 interface Agent { key: string; name: string; description: string; ran: boolean; confirmed: number; blocking: number; warnings: number }
+
+/** What each check does, in plain words (the API's own names and descriptions are technical). */
+const AGENT_TEXT: Record<string, [string, string]> = {
+  traceability: [CHECK_LABEL.traceability, "Finds each figure at its exact spot in the PDF."],
+  second_parser: [CHECK_LABEL.second_parser, "Reads each figure again with a different PDF reader and compares the two."],
+  re_extraction: [CHECK_LABEL.re_extraction, "Looks at a picture of the page and reads each number, percentage and date again."],
+  arithmetic: [CHECK_LABEL.arithmetic, "Totals add up, the balance sheet balances and stated % changes match."],
+  cross_table: [CHECK_LABEL.cross_table, "The same line and period shows the same value in every table."],
+  period_unit: [CHECK_LABEL.period_unit, "Each table states its unit, each value sits under the right period, and crore and lakh aren't mixed up."],
+  rendered_page: [CHECK_LABEL.rendered_page, "Every number on the web page matches the data exactly."],
+  completeness: [CHECK_LABEL.completeness, "Counts the numbers on each PDF page against the figures we captured."],
+  low_confidence: ["Unclear values", "Figures that couldn't be read cleanly come to you, unless a second reading agrees exactly."],
+};
 
 const STAGE_ORDER = ["queued", "extract", "render", "validate", "done"];
 
@@ -193,53 +206,6 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             </div>
           )}
 
-          {cons && consTotal > 0 && (
-            <div className={`card ${processing ? "is-stale" : ""}`} aria-busy={processing || undefined}>
-              <h2>How many independent agents confirmed each number</h2>
-              <div className="consensus" role="img" aria-label="Share of numbers confirmed by three or more, two, one, or no agents">
-                {(["3+", "2", "1", "0"] as const).map((k) => cons[k] ? <span key={k} className={`c${k[0]}`} style={{ width: `${(cons[k] / consTotal) * 100}%` }} title={`${cons[k]} numbers`} /> : null)}
-              </div>
-              <div className="legend">
-                <span><i className="c3" />3 or more agents: {processing ? "…" : (cons["3+"] ?? 0).toLocaleString()}</span>
-                <span><i className="c2" />2 agents: {processing ? "…" : (cons["2"] ?? 0).toLocaleString()}</span>
-                <span><i className="c1" />1 agent: {processing ? "…" : (cons["1"] ?? 0).toLocaleString()}</span>
-                <span><i className="c0" />not confirmed: {processing ? "…" : (cons["0"] ?? 0).toLocaleString()}</span>
-              </div>
-            </div>
-          )}
-
-          {s.agents && (
-            <div className={`card ${processing ? "is-stale" : ""}`} aria-busy={processing || undefined}>
-              <h2>Validation agents</h2>
-              <p className="muted small">Each agent checks the extracted data a different way. A number is published only when nothing blocks it.
-                {" "}Each card counts that agent's own results. One figure flagged by two agents shows on both cards, so the cards can add up to more than the boxes above.</p>
-              <div className="agents">
-                {s.agents.filter((a) => a.key !== "schema").map((a) => {
-                  // mid re-check an agent's last result says nothing about the new run
-                  const state = !a.ran || processing ? "idle" : a.blocking ? "bad" : a.warnings ? "warn" : "ok";
-                  return (
-                    <div key={a.key} className={`agent ${state}`}>
-                      <span className="agent-dot" aria-hidden>{state === "ok" ? <IconCheck size={14} /> : state === "bad" ? <IconAlert size={16} /> : state === "warn" ? "•" : "–"}</span>
-                      <div>
-                        <div className="agent-name">{a.name}</div>
-                        <div className="agent-desc">{a.description}</div>
-                        <div className="agent-res">
-                          {!a.ran ? <span className="muted">{a.key === "second_parser" ? "Not applicable (scanned pages have no text layer)" : "Not run"}</span> : processing ? <span className="muted">…</span> : (
-                            [a.confirmed > 0 && <span key="c" className="ok-text">{a.confirmed.toLocaleString()} confirmed</span>,
-                             a.blocking > 0 && <span key="b" className="error">{a.blocking} blocking</span>,
-                             a.warnings > 0 && <span key="w" className="muted">{a.warnings} warning{a.warnings > 1 ? "s" : ""}</span>]
-                              .filter(Boolean).reduce<React.ReactNode[]>((acc, x, i) => (i ? [...acc, " · ", x] : [x]), [])
-                              .concat(!a.confirmed && !a.blocking && !a.warnings ? [<span key="n" className="ok-text">No problems</span>] : [])
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
         </>
       )}
 
@@ -262,6 +228,56 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             <ValidationTab tenantId={tenantId} report={report} version={version} embedded />
           </>}
         </div>
+      )}
+      {s && ((cons && consTotal > 0) || s.agents) && (
+        <details className={`card how-checked ${processing ? "is-stale" : ""}`} aria-busy={processing || undefined}>
+          <summary>How we checked the figures</summary>
+          {cons && consTotal > 0 && (
+            <>
+              <h3>How many separate checks confirmed each figure</h3>
+              <div className="consensus" role="img" aria-label="Share of figures confirmed by three or more, two, one, or no checks">
+                {(["3+", "2", "1", "0"] as const).map((k) => cons[k] ? <span key={k} className={`c${k[0]}`} style={{ width: `${(cons[k] / consTotal) * 100}%` }} title={`${cons[k]} figures`} /> : null)}
+              </div>
+              <div className="legend">
+                <span><i className="c3" />3 or more checks: {processing ? "…" : (cons["3+"] ?? 0).toLocaleString()}</span>
+                <span><i className="c2" />2 checks: {processing ? "…" : (cons["2"] ?? 0).toLocaleString()}</span>
+                <span><i className="c1" />1 check: {processing ? "…" : (cons["1"] ?? 0).toLocaleString()}</span>
+                <span><i className="c0" />not confirmed: {processing ? "…" : (cons["0"] ?? 0).toLocaleString()}</span>
+              </div>
+            </>
+          )}
+          {s.agents && (
+            <>
+              <h3>Each check and what it found</h3>
+              <p className="muted small">Each check reads the figures a different way. A figure is published only when nothing blocks it.
+                {" "}One figure flagged by two checks shows on both cards, so the cards can add up to more than the numbers above.</p>
+              <div className="agents">
+                {s.agents.filter((a) => a.key !== "schema").map((a) => {
+                  // mid re-check an agent's last result says nothing about the new run
+                  const state = !a.ran || processing ? "idle" : a.blocking ? "bad" : a.warnings ? "warn" : "ok";
+                  return (
+                    <div key={a.key} className={`agent ${state}`}>
+                      <span className="agent-dot" aria-hidden>{state === "ok" ? <IconCheck size={14} /> : state === "bad" ? <IconAlert size={16} /> : state === "warn" ? "•" : "–"}</span>
+                      <div>
+                        <div className="agent-name">{AGENT_TEXT[a.key]?.[0] ?? a.name}</div>
+                        <div className="agent-desc">{AGENT_TEXT[a.key]?.[1] ?? a.description}</div>
+                        <div className="agent-res">
+                          {!a.ran ? <span className="muted">{a.key === "second_parser" ? "Not used: scanned pages have no text to read" : "Not run"}</span> : processing ? <span className="muted">…</span> : (
+                            [a.confirmed > 0 && <span key="c" className="ok-text">{a.confirmed.toLocaleString()} confirmed</span>,
+                             a.blocking > 0 && <span key="b" className="error">{a.blocking} to decide</span>,
+                             a.warnings > 0 && <span key="w" className="muted">{a.warnings} note{a.warnings > 1 ? "s" : ""}</span>]
+                              .filter(Boolean).reduce<React.ReactNode[]>((acc, x, i) => (i ? [...acc, " · ", x] : [x]), [])
+                              .concat(!a.confirmed && !a.blocking && !a.warnings ? [<span key="n" className="ok-text">No problems</span>] : [])
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </details>
       )}
       {isAdmin && !processing && version.published_at === null && (
         <p className="muted small">
