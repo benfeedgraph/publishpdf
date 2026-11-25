@@ -535,8 +535,9 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
     # one, else the median glyph height of all its scanned pages.
     ocr_heights = [w.h for p in pages if p.method == "ocr" for w in p.words]
+    # (A document none of whose pages has a word, text layer or OCR, has no body size: 0.)
     title_body = {p.number: body_size if (p.method == "text_layer" or not ocr_heights) and body_size
-                  else body_size or statistics.median(ocr_heights) for p, _b, _e in page_els}
+                  else body_size or (statistics.median(ocr_heights) if ocr_heights else 0.0) for p, _b, _e in page_els}
     per_page = {p.number: (_legible(p, els, smallest), title_body[p.number], p.height) for p, _b, els in page_els}
     titles = page_titles.page_titles(per_page)
     on_pictures = page_titles.picture_titles(per_page, titles)

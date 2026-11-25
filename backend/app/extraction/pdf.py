@@ -199,11 +199,15 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
     styles = declared_styles(page)
     words: list[Word] = []
     total = bad = 0
+    m = upright(page)
     for block in raw["blocks"]:
         if block.get("type") != 0:
             continue
         for line in block["lines"]:
-            if abs(line["dir"][1]) > 0.1:        # skip rotated text (watermarks, axis labels)
+            dx, dy = line["dir"]
+            if m is not None:                    # its direction as the page is shown
+                dx, dy = dx * m.a + dy * m.c, dx * m.b + dy * m.d
+            if abs(dy) > 0.1:                    # skip rotated text (watermarks, axis labels)
                 continue
             cur: list[tuple[str, tuple]] = []
             cur_size, cur_bold, cur_font = 0.0, False, ""
@@ -246,7 +250,8 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         bad += 1
                     # an icon glyph set against a number ("✉19700") is not part of the word:
                     # it ends the word as a space would (it still counts as unreadable above)
-                    if c.isspace() or private_use(c):
+                    # (a control character, "\x07", is never printed: it parts words as a space does)
+                    if c.isspace() or private_use(c) or unicodedata.category(c) == "Cc":
                         flush()
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
@@ -257,7 +262,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     # so the value is a number and the bullet a bullet (a mark after a word, "®",
                     # stays with it)
                     lone = not cur and lead_mark(c)
-                    cur.append((c, tuple(ch["bbox"])))
+                    cur.append((c, tuple(ch["bbox"]) if m is None else tuple(pymupdf.Rect(ch["bbox"]) * m)))
                     if lone:
                         flush()
             flush()
@@ -267,11 +272,25 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
 PAGE_SIZED = 0.9      # an image covering this much of the page is the page's background (or a scan)
 
 
+def upright(page: pymupdf.Page) -> pymupdf.Matrix | None:
+    """For a page the PDF tells viewers to turn (/Rotate 90, a landscape table set on a portrait
+    sheet): the matrix from where PyMuPDF reports text, pictures and paths (the unturned sheet) to
+    the page as it is shown, which is where page.rect and every rendering of the page are. None
+    for a page shown as it is set. Everything read off a page goes through it, so a turned page
+    reads like any other (its lines left to right) and its boxes match its pictures."""
+    return page.rotation_matrix if page.rotation % 360 else None
+
+
+def _shown(page: pymupdf.Page, r) -> pymupdf.Rect:
+    m = upright(page)
+    return pymupdf.Rect(r) if m is None else pymupdf.Rect(r) * m
+
+
 def _image_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     area = page.rect.width * page.rect.height
     out = []
     for img in page.get_images(full=True):
-        for r in page.get_image_rects(img[0]):
+        for r in (_shown(page, r) for r in page.get_image_rects(img[0])):
             if r.width * r.height > 0.03 * area:
                 out.append((r.x0, r.y0, r.x1, r.y1))
     return out
@@ -291,7 +310,7 @@ def _logo_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]
             rects = page.get_image_rects(img[0])
         except Exception:  # noqa: BLE001
             continue
-        for r in rects:
+        for r in (_shown(page, r) for r in rects):
             if 0.0002 * area < r.width * r.height <= 0.03 * area and r.width < 0.3 * page.rect.width \
                     and r.height < 0.2 * page.rect.height:
                 out.append((r.x0, r.y0, r.x1, r.y1))
@@ -306,7 +325,9 @@ def vector_paths(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple | None]]:
     thousands of paths (ITC page with a 16k-path illustration: ~400 MB), which got the
     worker killed for running out of memory. The callback streams paths one at a time."""
     out: list[tuple[pymupdf.Rect, tuple | None]] = []
-    page.get_cdrawings(callback=lambda d: out.append((pymupdf.Rect(d["rect"]), d.get("fill"))))
+    m = upright(page)
+    page.get_cdrawings(callback=lambda d: out.append((pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m,
+                                                      d.get("fill"))))
     return out
 
 

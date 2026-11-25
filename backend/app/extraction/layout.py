@@ -1002,8 +1002,9 @@ def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]
                 j = run[-1]
                 continue
             break
-        # Rows of bare years/periods at the top ("2025  2024") are header rows, not data.
-        while members and _looks_like_header(rows[members[0]]):
+        # Rows of bare years/periods at the top ("2025  2024", "Year ending March  2009  2010 …")
+        # are header rows, not data.
+        while members and _period_row(rows[members[0]]):
             members.pop(0)
         numeric_rows = [k for k in members if rows[k].numeric]
         if len(numeric_rows) >= 2:
@@ -1189,7 +1190,7 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         segs = [s for s in row.segments if s.x0 >= left_edge - 12]
         if not segs or len(segs) < len(row.segments) and any(s.x0 < left_edge - 12 and s.x1 > left_edge for s in row.segments):
             break
-        if row.numeric and not _looks_like_header(row):
+        if row.numeric and not _period_row(Row(segs)):
             break
         hr: list[TableCell] = []
         spans: list[list[int]] = []
@@ -1314,6 +1315,19 @@ def _join_wrapped_names(body: list, stray_rows: list[int]) -> tuple[list, list[i
     k = 0
     while k < len(rows):
         lab, cells, stray = rows[k]
+        if lab and not any(cells) and not stray and not any(ch.isalnum() for w in lab for ch in w.text) \
+                and len(rows) > 1:
+            # a footnote mark set a little above or below the line it marks ("Gross Sales Value $"):
+            # it is that row's, the row whose name is nearest to it
+            def dist(other) -> float:
+                return abs((other[0][0].bbox[1] + other[0][0].bbox[3]) / 2 - (lab[0].bbox[1] + lab[0].bbox[3]) / 2) \
+                    if other[0] else 1e9
+            near = [o for o in (k - 1, k + 1) if 0 <= o < len(rows)]
+            o = min(near, key=lambda o: dist(rows[o]))
+            if rows[o][0]:
+                rows[o] = (rows[o][0] + lab, rows[o][1], rows[o][2])
+                del rows[k]
+                continue
         if lab and not any(cells) and not stray:
             nxt = rows[k + 1] if k + 1 < len(rows) else None
             if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (unfinished(txt(lab)) or _continues(txt(nxt[0]))):
@@ -1359,6 +1373,25 @@ def _side_note(row: Row) -> tuple[Row, list[Segment]]:
     if all(len(sg.words) >= 3 and not any(ch.isdigit() for ch in sg.text) for sg in side):
         return Row(segs[:nums[-1] + 1]), side
     return row, []
+
+
+def _period_row(row: Row) -> bool:
+    """A line of column names that are periods: every piece a year or period, or one name over
+    the row names first ("Year ending March") and two or more periods after it."""
+    def bare(sg: Segment) -> Segment:        # without a footnote mark after it ("2016^^", "FY25 $")
+        ws = list(sg.words)
+        while len(ws) > 1 and not any(ch.isalnum() for ch in ws[-1].text):
+            ws.pop()
+        t = ws[-1].text
+        k = len(t)
+        while k > 1 and not t[k - 1].isalnum() and t[k - 1] != ")":
+            k -= 1
+        return Segment(ws[:-1] + [Word(t[:k], ws[-1].bbox, size=ws[-1].size)]) if k < len(t) or len(ws) < len(sg.words) else sg
+
+    segs = [bare(sg) for sg in row.segments]
+    if _looks_like_header(Row(segs)):
+        return True
+    return len(segs) >= 3 and not segs[0].is_numeric and _looks_like_header(Row(segs[1:]))
 
 
 def _looks_like_header(row: Row) -> bool:
