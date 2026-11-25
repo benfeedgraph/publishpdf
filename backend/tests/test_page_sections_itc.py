@@ -266,12 +266,16 @@ def test_a_chapter_opening_halfway_down_a_page_takes_the_untitled_top_of_its_pag
     secs = [_sec(1, 1, "Results overview"), _sec(2, 2, "ITC Infotech: Driving NextGen"),
             _sec(3, 3, ""), _sec(4, 3, "Expanding Footprint: Select New Openings", top=339, h=16),
             *[_sec(5 + k, 4 + k, f"Financial statement part {'abcdefghij'[k]}") for k in range(10)]]
-    secs[2]["blocks"] = [{"id": "b1", "type": "paragraph", "runs": [{"t": "Hotels"}], "source": {"page": 3, "bbox": [0, 0, 1, 1]}}]
+    secs[2]["blocks"] = [{"id": "b1", "type": "chart", "extracted": False, "source": {"page": 3, "bbox": [0, 0, 1, 1]}}]
     chapters = site.report_chapters(secs, None, {}, page_count=13)
     footprint = next(c for c in chapters if c["title"].startswith("Expanding Footprint"))
     assert footprint["section_ids"][:2] == ["s3", "s4"]
     infotech = next(c for c in chapters if c["title"].startswith("ITC Infotech"))
     assert "s3" not in infotech["section_ids"]
+    # text at the top of the page carries on the chapter before (an answer over the page break)
+    secs[2]["blocks"] = [{"id": "b1", "type": "paragraph", "runs": [{"t": "and so on."}], "source": {"page": 3, "bbox": [0, 0, 1, 1]}}]
+    chapters = site.report_chapters(secs, None, {}, page_count=13)
+    assert "s3" in next(c for c in chapters if c["title"].startswith("ITC Infotech"))["section_ids"]
 
 
 
@@ -352,3 +356,140 @@ def test_the_cover_chapter_is_never_folded_as_a_divider():
     assert [c["section_ids"] for c in site.fold_dividers(chapters, by_id, cover_page=1)] == [["s1"], ["s2", "s3"]]
     # no cover found: page 1 is a divider like any other
     assert [c["section_ids"] for c in site.fold_dividers(chapters, by_id)] == [["s1", "s2"], ["s3"]]
+
+
+# ------------------------------------------------------------------ round 4
+def test_a_figure_with_its_unit_is_not_a_title():
+    """The sustainability report's p7: "₹9.34 billion" set large is a figure, not the page's title."""
+    from app.extraction.page_titles import is_wordy
+    assert not is_wordy("₹9.34 billion") and not is_wordy("~9 million") and is_wordy("Triple Bottomline Performance")
+
+
+def test_a_title_set_over_two_lines_is_one_heading():
+    """The annual report's p3: "ITC: Building a Future-Forward Enterprise" / "for a Viksit Bharat"."""
+    from app.extraction import layout
+    from app.extraction.page_titles import title_continuation
+    from app.extraction.pdf import Word
+
+    def el(kind, text, y):
+        ws, x = [], 70.0
+        for t in text.split():
+            ws.append(Word(t, (x, y, x + 11 * len(t), y + 37), 1.0, 22.0, True))
+            x += 11 * len(t) + 6
+        return layout.TextEl(kind, [ws], 22.0)
+    title = el("heading", "ITC: Building a Future-Forward Enterprise", 97)
+    more = el("paragraph", "for a Viksit Bharat", 123)
+    body = el("paragraph", "Mission and values", 300)
+    assert title_continuation([title, more, body], title) == [more]
+
+
+def test_a_numbered_bold_line_is_a_heading_and_ocr_read_off_a_logo_is_not():
+    """Financial statements: "5. Loans" in bold on its own line opens a section; "MENA" read
+    off the logo with low confidence never does."""
+    from app.extraction import layout
+    from app.extraction.pdf import Word
+    words = lambda text, bold=True, conf=1.0: [Word(t, (0, 0, 10, 10), conf, 9.0, bold) for t in text.split()]  # noqa: E731
+    assert schema_builder._numbered_title(layout.TextEl("paragraph", [words("5. Loans")], 9.0))
+    assert schema_builder._numbered_title(layout.TextEl("paragraph", [words("1. Material Accounting Policies (Contd.)")], 9.0))
+    assert not schema_builder._numbered_title(layout.TextEl("paragraph", [words("5. Loans", bold=False)], 9.0))
+    assert not schema_builder._numbered_title(layout.TextEl("paragraph", [words(
+        "1. The above Statement of Cash Flows has been prepared under the method")], 9.0))
+    assert schema_builder._ocr_garbage_text(layout.TextEl("heading", [words("MENA", conf=0.44)], 12.0))
+
+
+def _sec4(i, page, heading, kinds=("paragraph",), extra_pages=()):
+    blocks = [{"id": f"b{i}{k}", "type": t, "runs": [{"t": "text"}], "source": {"page": page}} for k, t in enumerate(kinds)]
+    blocks += [{"id": f"b{i}x{n}", "type": "paragraph", "runs": [{"t": "more"}], "source": {"page": n}} for n in extra_pages]
+    return {"id": f"s{i}", "type": "other", "heading": [{"t": heading}] if heading else [], "heading_text": heading,
+            "slug": heading.lower().replace(" ", "-") or f"other-{i}", "source": {"page": page, "bbox": [0, 90, 300, 116]},
+            "blocks": blocks}
+
+
+def test_a_chapter_too_long_for_one_web_page_is_split_at_its_own_headings():
+    """The financial statements' notes: one running title over twenty pages. The web page is
+    split at the notes' own headings, each part a few PDF pages, never under a title listed twice."""
+    from app.render import site
+    secs = [_sec4(1, 7, "Notes to the Financial Statements", extra_pages=(8,)),
+            _sec4(2, 9, "1. Accounting Policies (Contd.)", extra_pages=(10, 11)),
+            _sec4(3, 12, "2. Use of estimates", extra_pages=(13, 14, 15)),
+            _sec4(4, 16, "1. Accounting Policies (Contd.)"), _sec4(5, 17, "4. Investments", extra_pages=(18, 19))]
+    by_id = {x["id"]: x for x in secs}
+    chapter = {"slug": "notes", "title": "Notes to the Financial Statements", "type": "other",
+               "section_ids": [x["id"] for x in secs], "start_id": "s1", "from_headings": True}
+    out = site.split_long_chapters([chapter], by_id)
+    assert [c["title"] for c in out] == ["Notes to the Financial Statements", "2. Use of estimates",
+                                         "1. Accounting Policies (Contd.)"]
+    assert sum(len(c["section_ids"]) for c in out) == len(secs)
+
+
+def test_a_pages_anchor_is_on_every_web_page_that_shows_its_content():
+    """The FAQ's p15: the answer to Q19 runs over the page break (its anchor is there), and
+    Q20 starts lower on the page on the next web page: that page carries #p15 too."""
+    from app.render import site
+    secs = {"s1": _sec4(1, 14, "Q19. Acquisitions", extra_pages=(15,)), "s2": _sec4(2, 15, "Q20. Dividends")}
+    anchors = {"s1": [14, 15]}
+    c2 = {"section_ids": ["s2"]}
+    assert site.chapter_anchors(c2, secs, anchors, {}, set(), set()) == {"s2": [15]}
+    c1 = {"section_ids": ["s1"]}
+    assert site.chapter_anchors(c1, secs, anchors, {}, set(), set()) == {"s1": [14, 15]}
+
+
+def test_the_contents_page_keeps_all_but_its_list_of_links():
+    """The contents page: its entries ("Chairman's Message 2", "Social Stewardship 136-237",
+    "i-xxiv") are the sidebar's links; a note or a photo on it stays."""
+    from app.render import site
+    para = lambda t: {"type": "paragraph", "runs": [{"t": t}]}  # noqa: E731
+    assert site._contents_entry(para("Chairman's Message 2"))
+    assert site._contents_entry(para("Social Stewardship 136-237"))
+    assert site._contents_entry(para("ITC: Building a Future-Forward Enterprise i-xxiv"))
+    assert site._contents_entry({"type": "table", "rows": []})
+    assert not site._contents_entry(para("To know more about ITC, scan this"))
+    assert not site._contents_entry({"type": "chart", "extracted": False})
+
+
+def test_the_chapters_title_is_its_visible_h1_not_repeated_below():
+    """A divider's rebuilt page that carries the title in a small panel heading: the title is
+    taken out of it (the chapter's h1 shows it); a page without that heading is left alone."""
+    from app.render import site
+    page = ('<section class="ai-page"><div class="ai-panel"><h2 class="ai-h ai-h-a" style="font-size:1.00em">'
+            'Fresh Food Business</h2></div><figure class="ai-figure"><img src="x.webp" alt=""></figure></section>')
+    out = str(site._without_title(page, "Fresh Food Business", ""))
+    assert "Fresh Food Business" not in out and "<img" in out and "ai-panel" not in out
+    assert site._without_title(page, "Agri Business", "") is None
+
+
+def test_a_marked_footnote_set_inside_a_slide_picture_is_kept_as_a_note():
+    """The deck's p15/p23/p27: "*Owned by ITC", "^Annual RunRate basis" at the foot of a slide
+    the page reader took as one picture: taken out of the picture's words as notes."""
+    from app.extraction import layout
+    from app.extraction.pdf import Word
+    w = lambda t, x, y, size: Word(t, (x, y, x + 6 * len(t), y + size), 1.0, size)  # noqa: E731
+    axis = [w("Innovation", 40, 100, 16), w("*Owned", 10, 520, 12), w("by", 60, 520, 12), w("ITC", 80, 520, 12),
+            w("Q2", 300, 470, 12), w("FY27", 320, 470, 12)]
+    chart = layout.ChartEl((0, 0, 960, 540), extracted=False, labels=[], axis=list(axis))
+    notes = schema_builder._marked_notes_off_charts([chart], 16.0, 540)
+    assert [" ".join(x.text for x in n.words) for n in notes] == ["*Owned by ITC"]
+    assert [x.text for x in chart.axis] == ["Innovation", "Q2", "FY27"]
+
+
+def test_a_photo_page_titled_in_its_title_bar_is_not_a_divider_and_a_quarter_is_not_a_question():
+    from app.render import site, story
+    def sec(i, page, heading, top, blocks=()):
+        return {"id": f"s{i}", "heading_text": heading, "source": {"page": page, "bbox": [20, top, 300, top + 24]},
+                "blocks": list(blocks)}
+    para = {"type": "paragraph", "runs": [{"t": "text"}]}
+    by_id = {x["id"]: x for x in [sec(1, 1, "Home", 20, [para]), sec(2, 20, "Impactful Brand Integration", 21),
+                                   sec(3, 21, "Clutter-breaking Communication", 21, [para])]}
+    chapters = [{"slug": sid, "title": by_id[sid]["heading_text"], "start_id": sid, "section_ids": [sid]} for sid in by_id]
+    assert len(site.fold_dividers(chapters, by_id, {1: 540, 20: 540, 21: 540})) == 3
+    schema = {"figures": {}}
+    assert story.question_parts(schema, {"heading": [{"t": "Q2 FY27 Results"}]}) is None
+    assert story.question_parts(schema, {"heading": [{"t": "Q1. What is ITC's Vision?"}]}) is not None
+
+
+def test_a_heading_repeated_on_a_chapters_page_is_shown_once():
+    from app.render import site
+    by_id = {"s1": {"heading_text": "Key Highlights"}, "s2": {"heading_text": "Key Highlights"},
+             "s3": {"heading_text": "Key Highlights"}, "s4": {"heading_text": "Outlook"}}
+    c = {"title": "Key Highlights", "start_id": "s1", "section_ids": ["s1", "s2", "s3", "s4"]}
+    assert site.repeated_heads(c, by_id) == {"s2", "s3"}
