@@ -1,7 +1,8 @@
 {#- Figures render as their exact PDF string. value/datetime attributes carry the
     normalised form for machines. Nothing here may format or compute a number. -#}
 {%- macro fig(f) -%}
-{%- if f.kind in ('number', 'percent', 'bps', 'multiple', 'nil') -%}
+{#- a dash or blank set for "nil" has no value: it is text, never an empty <data> -#}
+{%- if f.kind in ('number', 'percent', 'bps', 'multiple') and f.value is not none and f.value != '' -%}
 <data value="{{ f.value or '' }}" data-fig="{{ f.id }}"{% if f.status != 'active' %} class="nf"{% elif f.negative %} class="neg"{% endif %}>{{ f.raw }}</data>
 {%- elif f.kind == 'date' -%}
 <time{% if f.iso %} datetime="{{ f.iso }}"{% endif %} data-fig="{{ f.id }}">{{ f.raw }}</time>

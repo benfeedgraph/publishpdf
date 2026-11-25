@@ -423,7 +423,7 @@ def piece_html(p: Piece, W: float, H: float, figures: dict, y0: float = 0.0, x0:
     if p.fid:
         f = figures[p.fid]
         raw = html.escape(f["raw"])
-        if f["kind"] in ("number", "percent", "bps", "multiple", "nil"):
+        if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return (f'<data class="w {cls}" style="{style}" value="{html.escape(str(f.get("value") or ""))}" '
                     f'data-fig="{f["id"]}">{raw}</data>')
         if f["kind"] == "date":
@@ -601,7 +601,7 @@ def contents_page(page: pymupdf.Page) -> bool:
 def _inline(p: "Piece", figures: dict) -> str:
     if p.fid:
         f = figures[p.fid]
-        if f["kind"] in ("number", "percent", "bps", "multiple", "nil"):
+        if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>'
         return f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
     return html.escape(p.text)

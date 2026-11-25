@@ -1826,6 +1826,12 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
     return files
 
 
+def has_value(f: dict) -> bool:
+    """A figure shown as <data value>: a number with a value. A dash or blank set for "nil"
+    ("–" in a table cell or a title) has none, so it is text (a span), never an empty <data>."""
+    return f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, "")
+
+
 def _runs_html(runs: list[dict], figures: dict) -> str:
     """Runs as inline HTML; figures keep their exact PDF string and data-fig."""
     out = []
@@ -1834,7 +1840,7 @@ def _runs_html(runs: list[dict], figures: dict) -> str:
             out.append(html.escape(r["t"]))
             continue
         f = figures[r["f"]]
-        if f["kind"] in ("number", "percent", "bps", "multiple", "nil"):
+        if has_value(f):
             out.append(f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>')
         else:
             out.append(f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>')
