@@ -229,6 +229,14 @@ class _Corpus:
         rx = _word_re(word)
         return self._cached("inside", word, lambda: any(m.start() > 0 for ln in self.lines for m in rx.finditer(ln)))
 
+    def in_a_sentence(self, phrase: str) -> bool:
+        """The PDF writes it next to an ordinary lower-case word on the same line ('Lotus Bank is
+        a leading bank', 'ICICI Bank undertakes'), not only on a line of its own or between
+        separators ('Responsible Competitiveness | Enduring Value')."""
+        rx = re.compile(r"(?:(?<![^\W\d_])[a-z]+[,;]?\s+)" + _word_re(phrase).pattern
+                        + r"|" + _word_re(phrase).pattern + r"(?:[,;]?\s+[a-z]+(?![^\W\d_]))")
+        return self._cached("sentence", phrase, lambda: any(rx.search(ln) for ln in self.lines))
+
     def count(self, phrase: str) -> int:
         return self._cached("count", phrase, lambda: len(_word_re(phrase).findall(self.all)))
 
@@ -563,10 +571,15 @@ def _logo_names(c: _Corpus, ocr_cover_texts: list[tuple[str, bool]], cover_layer
                 found = m.group(0).split()
                 # the first word a name, the rest capitalised as the report writes them ("Lotus
                 # Bank": "bank" is an ordinary word elsewhere, but not in the name)
+                # and the text uses it as a name: in a sentence, or on more than one page. The slogan
+                # under a logo ("Enduring Value") is written as a tagline, on a line of its own.
+                written = _norm(m.group(0))
+                if not (c.pages_with(written) >= 2 or c.in_a_sentence(written)):
+                    continue
                 if (len(found) >= 2 and found[0] not in _JOINERS and found[-1] not in _JOINERS and c.brand_word(found[0])
                         and all(w[:1].isupper() or w in _JOINERS for w in found)) \
                         or (len(found) == 1 and found[0].isupper() and 2 <= len(found[0]) <= 5 and c.brand_word(found[0])):
-                    out.append(_norm(m.group(0)))
+                    out.append(written)
         words = t.split()
         for a in set(re.findall(r"(?<![A-Za-z])[A-Z]{3,5}(?![A-Za-z])", c.body)):
             if c.body_count(a) >= 2 and c.brand_word(a) and sum(1 for w in words if w != a and a in w.upper()) >= 2:

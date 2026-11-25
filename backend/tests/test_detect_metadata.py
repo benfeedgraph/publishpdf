@@ -509,6 +509,20 @@ def test_a_word_that_only_ever_starts_a_title_is_not_the_company():
     assert not c.inside_a_line("Creating") and c.inside_a_line("Infosys")
 
 
+def test_a_slogan_under_the_logo_is_not_the_company(monkeypatch):
+    """The cover's logo reads 'Enduring Value' (the slogan under it); the text writes that once,
+    as a tagline, while it names the company on page after page."""
+    from app.extraction import ocr
+    monkeypatch.setattr(ocr, "read_pictures", lambda page, rects, dpi=150: "Enduring Value" if page.number == 0 else "")
+    deck = _html_deck((True, [(250, "Announcing Strategic Acquisition of"), (300, "Century Pulp Undertaking")]),
+                      (True, [(100, "Acme Group"), (160, "Responsible Competitiveness | Enduring Value")]),
+                      *[(True, [(100, "Acme Paperboards & Specialty Papers Business"),
+                                (160, "The Undertaking will be part of Acme's Paperboards Segment")]) for _ in range(4)],
+                      images=(0,))
+    meta = detect_metadata(deck, filename="deck.pdf")
+    assert meta["company_name"] == "Acme"
+
+
 def test_a_title_in_capitals_is_not_part_of_the_legal_name():
     """'KEY RATIOS FOR HILLTOP LTD (STANDALONE)': the name starts after 'For', as in a signature."""
     deck = _deck([(60, 60, "KEY RATIOS FOR HILLTOP LTD (STANDALONE)", 14), (60, 100, "Key Ratios", 12),
