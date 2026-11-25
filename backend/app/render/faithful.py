@@ -19,9 +19,10 @@ Ground truth is the PDF's text layer read with pymupdf: no OCR, no network. Page
 what the renderer already knows as furniture: the running header/footer band
 (pages.running_bands) — no word lists. Words drawn inside a picture that the web page shows as
 a cut-out count as shown when they are its alt text or its words beside it; when a picture's
-words are their only copy they are put back as visible text under it — except a number held as
-printed until it is verified (ai_layout.textcrop: an unverified number is never typed into the
-page), which is reported, not typed.
+words are their only copy they are put back as visible text under it. A number is never typed in
+here: an unverified number is never typed into the page (ai_layout.textcrop), so a number left out
+is reported (and a number inside a cut-out is shown by it, reported as held as printed); an AI
+arrangement that loses one gives way to the built-in layout when that one keeps it.
 
 Everything here works on the HTML this backend writes (a flat, well-formed tag stream), not on
 arbitrary web pages.
@@ -289,9 +290,7 @@ def match(pdf: PdfPage, web: Web) -> list[int | None]:
                     out[i] = k + j
                     used[k + j] = True
                 break
-    # 2) word by word
-    _word_by_word(pdf, web, out, used, by_tok)
-    # 3) a word the PDF runs together ("bpson") shown as two ("bps on"), and two PDF words shown as
+    # 2) a word the PDF runs together ("bpson") shown as two ("bps on"), and two PDF words shown as
     #    one ("Run Rate" / "RunRate"): the same letters, only the spacing differs
     for i, t in enumerate(pdf.toks):
         if out[i] is not None or pdf.toks[i].digit:
@@ -323,6 +322,9 @@ def match(pdf: PdfPage, web: Web) -> list[int | None]:
                     out[q] = k
                 used[k] = True
                 break
+    # 3) word by word
+    _word_by_word(pdf, web, out, used, by_tok)
+    web.used = used
     return out
 
 
@@ -554,8 +556,8 @@ def check_and_repair(html: str, pdf: PdfPage, *, held_boxes: list[tuple] | None 
     # -- invented visible words: shown more often than the page prints them
     from collections import Counter
     have = Counter(t.tok for t in pdf.toks)
-    shown_c = Counter(t.tok for t in web.toks if t.visible)
-    rep.invented = sorted(t for t, c in shown_c.items() if t not in have)[:40]
+    used = getattr(web, "used", [False] * len(web.toks))
+    rep.invented = sorted({t.tok for k, t in enumerate(web.toks) if t.visible and not used[k] and t.tok not in have})[:40]
 
     # -- a number and its label in one web block
     for li, idx in enumerate(pdf.lines):
@@ -636,13 +638,13 @@ def _finish_rebuilt(html: str, page, band, elements, fallback) -> tuple[str, dic
     pdf = pdf_page(page, band)
     if not pdf.toks:
         return html, {}, None
-    out, rep = check_and_repair(html, pdf, held_boxes=_held_boxes(html, elements))
+    out, rep = check_and_repair(html, pdf, held_boxes=_held_boxes(html, elements), restore_numbers=False)
     fell = None
     if fallback is not None and _cost(rep) != (0, 0):
         alt = fallback()
         if alt is not None:
             html2, els2, titled2 = alt
-            out2, rep2 = check_and_repair(html2, pdf, held_boxes=_held_boxes(html2, els2))
+            out2, rep2 = check_and_repair(html2, pdf, held_boxes=_held_boxes(html2, els2), restore_numbers=False)
             if _cost(rep2) <= _cost(rep):
                 out, rep, fell = out2, rep2, titled2
                 rep.fell_back = True
