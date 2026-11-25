@@ -267,8 +267,85 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
     def crop(e: Element, cls: str = "ai-pic") -> str:
         x0, y0, x1, y1 = e.bbox
         w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
-        return (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
-                f'<img src="{html_mod.escape(crop_url(e))}" alt="" loading="lazy" decoding="async"></div>')
+        # (a word holding a number that isn't a verified figure stays in the picture only)
+        every = e.meta.get("labels") or []
+        labels = [lb for lb in every if lb.safe]
+        if e.kind == "picture" and labels:
+            form = picture_text(e, labels)
+            if form[0] in ("callout", "stats") and len(labels) < len(every):
+                form = ("words", form[1]) if form[0] == "stats" else ("words", "".join(
+                    f'<p class="ai-pic-words">{lb.html}</p>' for lb in labels))
+            # words that fill the picture were all it showed (a box, a photo backdrop): shown as
+            # text instead of the picture; under words that fill only part of it, the rest stays
+            # (a callout box is a few lines tall by its own rule)
+            fill = max(lb.bbox[3] for lb in labels) - min(lb.bbox[1] for lb in labels)
+            if form[0] == "callout" or (form[0] == "stats" and fill >= 0.5 * h):
+                return form[1]
+        else:
+            form = ("", "")
+        # what the picture shows, for screen readers: its own title (the line set over it)
+        alt = title_over(e) if e.kind == "picture" else ""
+        img = (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
+               f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
+        return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")
+
+    def title_over(e: Element) -> str:
+        """The line of words set directly over a picture, within its width (its title), when it
+        holds no number (an attribute never carries one)."""
+        x0, y0, x1, _ = e.bbox
+        best = None
+        for t in elements:
+            if t.kind != "text" or t.lines != 1:
+                continue
+            th = t.bbox[3] - t.bbox[1]
+            if y0 - 1.6 * th <= t.bbox[3] <= y0 + 0.5 * th and x0 <= (t.bbox[0] + t.bbox[2]) / 2 <= x1:
+                if best is None or t.bbox[3] > best.bbox[3]:
+                    best = t
+        return " ".join(best.text.split()) if best is not None and not has_digit(best.text) else ""
+
+    def picture_text(e: Element, labels: list[Element]) -> tuple[str, str]:
+        """The words set on a picture, as web text (they are the PDF's text layer, so crawlers
+        and screen readers get them):
+          - "callout": a box drawn as a picture whose words fill it (at most a few lines tall,
+            the words across most of it) — the words are the content: a callout;
+          - "stats": highlight figures, each label over its value (schema_builder.kpi_tiles) —
+            stat tiles;
+          - otherwise a chart, map or photo with labels — the picture stays, its words listed
+            under it, each number with the label set under it (its category) where there is one."""
+        from app.extraction.schema_builder import kpi_tiles
+        x0, y0, x1, y1 = e.bbox
+        lh = max(lb.bbox[3] - lb.bbox[1] for lb in labels) / max(1, max(lb.lines for lb in labels))
+        ux0, ux1 = min(lb.bbox[0] for lb in labels), max(lb.bbox[2] for lb in labels)
+        if y1 - y0 <= 4 * lh * max(1, sum(lb.lines for lb in labels)) and ux1 - ux0 >= 0.6 * (x1 - x0) \
+                and len(labels) <= 2:
+            return "callout", '<p class="ai-callout">' + " ".join(lb.html for lb in labels) + "</p>"
+        tiles = kpi_tiles([([lb], lb.text) for lb in labels], box=lambda lb: lb.bbox, digit=lambda lb: has_digit(lb.text),
+                          height=lambda lb: lb.size)
+        if tiles:
+            return "stats", '<div class="ai-stats">' + "".join(
+                f'<div class="ai-stat"><span class="ai-stat-l">{" ".join(x.html for x in lab)}</span> '
+                f'{" ".join(x.html for x in val + chg)}</div>' for lab, val, chg in tiles) + "</div>"
+        # a value is a label that is a number ("11.4", "9.9%"), as the extractor reads a chart's
+        # data labels; a date ("Sep-26") names a category; a sentence with a number in it is the
+        # picture's text, listed as it reads
+        from app.extraction.layout import is_numeric_cell
+        values = [lb for lb in labels if is_numeric_cell(lb.text.strip().rstrip("%")) or is_numeric_cell(lb.text.strip())]
+        names = [lb for lb in labels if lb not in values]
+        pairs, used = [], set()
+        for v in sorted(values, key=lambda lb: (lb.bbox[0], lb.bbox[1])):
+            vx = (v.bbox[0] + v.bbox[2]) / 2
+            under = [c for c in names if c.bbox[1] >= v.bbox[3] - 1 and c.bbox[0] - 2 <= vx <= c.bbox[2] + 2
+                     and len(c.text.split()) <= 4]
+            cat = min(under, key=lambda c: c.bbox[1], default=None)
+            if cat is not None:
+                used.add(cat.id)
+            pairs.append((cat, v))
+        rest = [lb for lb in names if lb.id not in used]
+        out = "".join(f'<p class="ai-pic-words">{lb.html}</p>' for lb in rest)
+        if pairs:
+            out += '<dl class="ai-chart-vals">' + "".join(
+                f'<div><dt>{c.html if c is not None else ""}</dt><dd>{v.html}</dd></div>' for c, v in pairs) + "</dl>"
+        return "words", out
 
     def text(ids: list[str], sep: str = " ", alt: str | None = None, pictured: bool = False) -> str:
         out = []

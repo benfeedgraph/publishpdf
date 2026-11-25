@@ -718,6 +718,14 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-pic{position:relative;overflow:hidden;width:min(100%,var(--vw));margin:0 auto}
 .ai-pic img{display:block;width:100%;height:100%;object-fit:cover}
 .ai-textcrop{display:inline-block;vertical-align:middle;margin:0}
+/* words set on a picture, as text: a callout box, or a chart's labels and values under it */
+.ai-callout{display:block;width:fit-content;max-width:100%;margin:14px auto 22px;padding:.7em 1.4em;border:1px solid var(--c-primary-line);
+  border-radius:12px;background:var(--c-primary-soft);font-family:var(--font-heading);font-weight:750;font-size:1.15em;color:var(--c-text);text-align:center}
+.ai-pic-text{margin:8px auto 18px;width:min(100%,var(--vw,100%));font-size:.9em;line-height:1.5;color:var(--c-muted)}
+.ai-pic-words{margin:.3em 0}
+.ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
+.ai-chart-vals dt{font-weight:600}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
+.ai-stat-l{display:block;font-size:.9em;color:var(--c-muted)}
 /* Tables of amounts get a bar chart above them, drawn from the table's own figures */
 .tchart{margin:22px 0 10px;padding:18px 20px 14px;border:1px solid var(--c-border);border-radius:16px;background:var(--c-surface)}
 .tchart-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;font-size:.86em;color:var(--c-muted)}
