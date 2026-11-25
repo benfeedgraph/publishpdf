@@ -95,6 +95,7 @@ function Authenticated() {
         />
         <Route path="t/:tenantId" element={<Home />} />
         <Route path="t/:tenantId/upload" element={<Upload />} />
+        <Route path="t/:tenantId/reports" element={<Navigate to=".." relative="path" replace />} />
         <Route path="t/:tenantId/reports/:reportId" element={<ReportPage />} />
         <Route path="t/:tenantId/theme" element={<Theme />} />
         <Route path="t/:tenantId/domain" element={<Domain />} />
