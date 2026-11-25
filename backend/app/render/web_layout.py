@@ -616,6 +616,11 @@ def join_lists(secs: list[dict], els: list[Element]) -> list[dict]:
     by_id = {e.id: e for e in els}
     out: list[dict] = []
     for sec in secs:
+        # the same inside a picture-beside-text section and inside a card
+        if sec["type"] == "media":
+            sec = {**sec, "body": join_lists(sec["body"], els)}
+        elif sec["type"] == "cards":
+            sec = {**sec, "cards": [{**c, "flow": join_lists(c["flow"], els)} if "flow" in c else c for c in sec["cards"]]}
         prev = out[-1] if out else None
         if prev is not None and prev["type"] == sec["type"] == "list" and prev.get("cols", 1) == sec.get("cols", 1) == 1:
             a, b = by_id.get(prev["items"][-1][-1]), by_id.get(sec["items"][0][0])

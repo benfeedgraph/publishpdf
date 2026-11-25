@@ -394,3 +394,20 @@ def test_no_chart_is_drawn_from_a_table():
 def test_a_point_with_another_mark_is_its_own_level_even_close_by():
     assert layout.list_indents([(308, "▪", 17), (321, "-", 15.5), (308, "▪", 17), (321, "-", 15.5)]) == [0, 1, 0, 1]
     assert layout.list_indents([(44, "▪", 20), (54, "▪", 20), (80, None, 18)]) == [0, 0, 1]
+
+
+def test_points_set_in_columns_are_not_nested():
+    els = [Element("t5", "text", (454, 148, 529, 164), text="▪ Gold Flake", size=12),
+           Element("t7", "text", (454, 166, 507, 182), text="▪ Classic", size=12),
+           Element("t6", "text", (608, 148, 661, 164), text="▪ Bristol", size=12),
+           Element("t8", "text", (608, 166, 713, 182), text="▪ Players & Wave", size=12)]
+    assert ai_layout.list_levels(els) == [0, 0, 0, 0]
+
+
+def test_one_item_lists_beside_a_picture_are_one_list():
+    els = [Element("t1", "text", (255, 81, 732, 100), text="▪ Strong growth", size=17),
+           Element("t2", "text", (275, 148, 732, 163), text="- Lower domestic demand", size=15.5),
+           Element("p1", "picture", (4, 86, 242, 295))]
+    secs = [{"type": "media", "picture": "p1", "side": "left",
+             "body": [{"type": "list", "items": [["t1"]]}, {"type": "list", "items": [["t2"]]}]}]
+    assert web_layout.join_lists(secs, els)[0]["body"] == [{"type": "list", "items": [["t1"], ["t2"]]}]

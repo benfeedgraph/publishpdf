@@ -521,7 +521,17 @@ def list_levels(els: list[Element]) -> list[int]:
     def mark(e: Element) -> str | None:
         m = _LEAD_BULLET.match(e.text)
         return m.group(0).strip() or None if m else None
-    return list_depths(list_indents([(e.bbox[0], mark(e), max(e.size, 1.0)) for e in els]))
+    # points set in columns (a box's brands three across): a point that starts higher than the one
+    # before it begins the next column, a list of its own at the same depth — a column further
+    # right is no deeper indent
+    out: list[int] = []
+    start = 0
+    for k in range(1, len(els) + 1):
+        if k == len(els) or els[k].bbox[1] < els[k - 1].bbox[1] - 1:
+            col = els[start:k]
+            out += list_depths(list_indents([(e.bbox[0], mark(e), max(e.size, 1.0)) for e in col]))
+            start = k
+    return out
 
 
 def nested_list(open_tag: str, items: list[tuple[str, Element]], flat: bool = False) -> str:
