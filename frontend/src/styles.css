@@ -312,7 +312,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
 /* ---- validation ---- */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 460px); gap: 16px; align-items: start; }
 @media (max-width: 1080px) { .split { grid-template-columns: 1fr; } }
-.sticky { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+.sticky { position: sticky; top: 16px; max-height: calc(100vh - 32px - var(--wizard-footer-space, 0px)); overflow: auto; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .filters .seg { margin-left: auto; }
 .filters select { padding: 7px 10px; }
@@ -458,6 +458,10 @@ button.link.is-busy:disabled { opacity: .8; }
 .wizard-footer .wf-hint .spinner { color: var(--accent); }
 .wizard-footer .wf-hint.blocked { color: var(--danger); }
 .wizard-footer .wf-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+/* Keep clear of the sticky bar (WizardFooter sets its height): a jump to an item stops above it,
+   and the page ends with room for it, so no card, note or table row is left under it. */
+html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
+.content:has(.wizard-footer) { padding-bottom: max(64px, var(--wizard-footer-space, 0px)); }
 @media (max-width: 640px) { .wizard-footer { bottom: 8px; } .wizard-footer .wf-actions { width: 100%; justify-content: flex-end; } }
 .live-next { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .live-next code { min-width: 0; overflow-wrap: anywhere; }

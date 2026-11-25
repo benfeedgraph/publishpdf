@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, type ReactNode } from "react";
 import { Button, Spinner } from "../../components/Spinner";
 
 export interface NextAction {
@@ -28,10 +28,23 @@ export default function WizardFooter({ back, next, hint, extra }: {
   extra?: ReactNode;
 }) {
   const id = useId();
+  // The bar's height (plus its gap to the window's edge), for the page to keep clear of it:
+  // a sticky panel ends above it and scrolling to an item doesn't leave it under the bar.
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const root = document.documentElement.style;
+    const set = () => root.setProperty("--wizard-footer-space", `${Math.ceil(el.getBoundingClientRect().height) + 24}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => { ro.disconnect(); root.removeProperty("--wizard-footer-space"); };
+  }, []);
   const blocked = !!next?.disabled && !next.busy;
   const message = blocked && next?.reason ? next.reason : hint;
   return (
-    <div className="wizard-footer" role="region" aria-label="Next step">
+    <div ref={bar} className="wizard-footer" role="region" aria-label="Next step">
       {back && <button type="button" className="link" onClick={back.onClick} aria-label={`Back to ${back.label}`} title={`Back to ${back.label}`}>← Back</button>}
       <div id={id} className={`wf-hint ${blocked && !next?.waiting ? "blocked" : ""}`} aria-live="polite">
         {blocked && next?.waiting && <Spinner decorative />}
