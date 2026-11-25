@@ -996,11 +996,12 @@ def _shown_in(b: dict, page_html: str) -> bool:
     return all(w in text for w in words)
 
 
-def fold_dividers(chapters: list[dict], by_id: dict) -> list[dict]:
+def fold_dividers(chapters: list[dict], by_id: dict, cover_page: int | None = None) -> list[dict]:
     """A divider slide (a part's name on a page of its own, with a picture at most) is no web
     page of its own: its chapter opens the chapter after it, when that one starts on the next
     page. A chapter is a divider when all its sections are on one page and none of them holds
-    text, a table, a figure tile or a chart's values."""
+    text, a table, a figure tile or a chart's values. The cover's chapter (it opens on
+    `cover_page`, the page found to be the cover) is the report's front page, never a divider."""
     def page(sid: str):
         return (by_id[sid].get("source") or {}).get("page")
 
@@ -1012,7 +1013,8 @@ def fold_dividers(chapters: list[dict], by_id: dict) -> list[dict]:
     out: list[dict] = []
     for c in chapters:
         prev = out[-1] if out else None
-        if prev is not None and len(out) > 1 and divider(prev) and page(c["start_id"]) == page(prev["start_id"]) + 1:
+        if prev is not None and divider(prev) and page(prev["start_id"]) != cover_page \
+                and page(c["start_id"]) == page(prev["start_id"]) + 1:
             prev["section_ids"] = prev["section_ids"] + c["section_ids"]
             continue
         out.append(dict(c))
@@ -1516,7 +1518,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         if chapters:
             chapters = _drop_empty_chapters(chapters, sections_by_id, pictures, quiet, in_graphic,
                                             set(region_at), crops, web_ctx["doc_order"])
-            chapters = fold_dividers(chapters, sections_by_id)
+            chapters = fold_dividers(chapters, sections_by_id, cover["n"] if cover else None)
             # The slide's title once on its web page: a chapter opening on a page rebuilt as web
             # sections that carry its title keeps its <h1> for search and screen readers only;
             # when that page is nothing but its title, the <h1> shows it and the page isn't drawn.

@@ -337,3 +337,18 @@ def test_a_divider_slide_opens_the_next_chapter_instead_of_a_page_of_its_own():
     assert out[1]["section_ids"] == ["s2", "s3"] and out[1]["title"] == "Macro Economic Context"
     # p7's divider isn't followed by a chapter on the next page: it stays as it is
     assert out[3]["section_ids"] == ["s5"]
+
+
+def test_the_cover_chapter_is_never_folded_as_a_divider():
+    """A cover (title and picture on page 1) looks like a divider slide; its chapter is the
+    report's front page, so it doesn't take in the next chapter. Which chapter is the cover is the
+    page found to be the cover, not the chapter's position."""
+    from app.render import site
+    pic = {"type": "chart", "extracted": False}
+    by_id = {"s1": {"id": "s1", "source": {"page": 1}, "blocks": [pic]},
+             "s2": {"id": "s2", "source": {"page": 2}, "blocks": [pic]},
+             "s3": {"id": "s3", "source": {"page": 3}, "blocks": [{"type": "paragraph", "runs": [{"t": "x"}]}]}}
+    chapters = [{"slug": s, "title": s, "start_id": s, "section_ids": [s]} for s in by_id]
+    assert [c["section_ids"] for c in site.fold_dividers(chapters, by_id, cover_page=1)] == [["s1"], ["s2", "s3"]]
+    # no cover found: page 1 is a divider like any other
+    assert [c["section_ids"] for c in site.fold_dividers(chapters, by_id)] == [["s1", "s2"], ["s3"]]
