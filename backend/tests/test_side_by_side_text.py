@@ -83,7 +83,9 @@ def test_a_value_is_read_with_the_label_under_it_not_the_tile_beside_it():
     value = _t("v", (924, 378, 1043, 408), "270 million", 26, True)
     label = _t("l", (924, 407, 1062, 443), "Person-days Employment Generated through Social and Farm Forestry Initiatives")
     other = _t("o", (660, 385, 752, 450), "61 Units with Zero On-site Lost Time Accident Performance")
-    assert [e.id for e in reading_order([value, other, label])] == ["v", "l", "o"]
+    order = [e.id for e in reading_order([value, other, label])]
+    assert order.index("l") == order.index("v") + 1           # the tile beside it, on the same row, reads before it
+    assert order == ["o", "v", "l"]
 
 
 def test_a_picture_is_read_with_the_caption_under_it():
@@ -123,4 +125,51 @@ def test_a_region_no_cut_divides_reads_a_value_with_its_label():
     label = _t("l", (924, 407, 1062, 443), "Person-days Employment Generated through Social and Farm Forestry Initiatives")
     other = _t("o", (660, 385, 752, 450), "61 Units with Zero On-site Lost Time Accident Performance")
     leaf = xy_cut([other, label, value], depth=13)["leaf"]
-    assert [e.id for e in leaf] == ["v", "l", "o"]
+    assert [e.id for e in leaf] == ["o", "v", "l"]
+
+
+def _on(id, box, text, panel, size=9.0, safe=True):
+    e = _t(id, box, text, size)
+    e.safe = safe
+    e.meta["panel_box"] = panel
+    return e
+
+
+def test_panels_set_one_above_another_are_read_band_by_band():
+    from app.render.web_layout import xy_cut, _flat
+    inputs, activities, outcomes = (30, 125, 760, 245), (30, 250, 760, 400), (30, 402, 580, 545)
+    els = [_on("i1", (57, 164, 160, 230), "Financial ₹699+ billion Shareholders' Funds", inputs),
+           _on("i2", (303, 164, 385, 230), "Intellectual ₹9.34 billion R&D Spend", inputs),
+           _on("a1", (237, 327, 367, 345), "Business Activities", activities, 16.0),
+           _on("a2", (68, 371, 152, 397), "Multiple Drivers of Growth", activities),
+           _on("o1", (57, 420, 135, 470), "₹267.68 billion PBT", outcomes),
+           _on("o2", (303, 420, 367, 470), "Nearly 100 New Product Launches", outcomes)]
+    order = [e.id for e in _flat(xy_cut(els))]
+    assert order.index("a1") > max(order.index("i1"), order.index("i2"))
+    assert min(order.index("o1"), order.index("o2")) > max(order.index("a1"), order.index("a2"))
+
+
+def test_a_line_kept_as_a_crop_is_not_run_into_the_text_under_it():
+    from app.render.web_layout import _Builder
+    crop = _on("c", (646, 623, 745, 672), "~7.6 million tCO2e GHG Removals", None, safe=False)
+    text = _on("t", (646, 680, 736, 717), ">67 million kl Rainwater Harvesting Potential Created", None)
+    assert [[e.id for e in r] for r in _Builder([crop, text]).runs([crop, text])] == [["c"], ["t"]]
+
+
+def test_a_small_table_set_as_loose_lines_is_read_row_by_row():
+    from app.render.elements import _join_wrapped, _rows_across
+    els = [_t("n1", (28, 439, 98, 456), "Revenue:", 17, True), _t("n2", (34, 467, 89, 484), "Results:", 17, True),
+           _t("a1", (117, 440, 156, 457), "+16%", 17, True), _t("b1", (221, 440, 259, 457), "+19%", 17, True),
+           _t("a2", (117, 469, 156, 486), "+28%", 17, True), _t("b2", (221, 469, 259, 486), "+31%", 17, True)]
+    out = _join_wrapped(_rows_across(els))
+    assert sorted(e.text for e in out) == ["Results: +28% +31%", "Revenue: +16% +19%"]
+    # two lists of words side by side are left as they are
+    words = [_t("n1", (28, 439, 98, 456), "Revenue:"), _t("n2", (34, 467, 89, 484), "Results:"),
+             _t("w1", (117, 440, 196, 457), "Biscuits"), _t("w2", (117, 469, 186, 486), "Noodles")]
+    assert len(_rows_across(words)) == 4
+
+
+def test_a_row_name_set_a_little_lower_than_its_values_is_read_first():
+    vals = [_t("a", (432, 241, 479, 259), "▲ 16%", 16, True), _t("b", (713, 241, 760, 259), "▲ 19%", 16, True)]
+    name = _t("n", (104, 243.4, 255, 259), "FMCG Others Segment", 16, True)
+    assert [e.id for e in reading_order(vals + [name])] == ["n", "a", "b"]

@@ -265,7 +265,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # Many design-tool PDFs store each wrapped line of a paragraph as its own text object, so a
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
     # into one paragraph element, so the web page reads as prose, not one line per row.
-    texts = _join_wrapped([e for e in out if e.kind == "text"])
+    texts = _join_wrapped(_rows_across([e for e in out if e.kind == "text"]))
     for i, e in enumerate(texts, start=1):
         e.id = f"t{i}"
     out = texts
@@ -397,8 +397,25 @@ def reading_order(els: list[Element]) -> list[Element]:
                                and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
             continue                                   # a grid's rows: read across
         nxt[i] = j
-    heads = [i for i in range(n) if i not in set(nxt.values())]
-    heads.sort(key=lambda i: (round(boxes[i][1] / 6), boxes[i][0]))
+    heads = sorted((i for i in range(n) if i not in set(nxt.values())), key=lambda i: (boxes[i][1], boxes[i][0]))
+
+    def line(i: int) -> float:
+        """The type size a piece reads in: its own, or (a picture) that of the caption stacked on it."""
+        k: int | None = i
+        while k is not None:
+            if size(k):
+                return size(k)
+            k = nxt.get(k)
+        return 0.0
+    # pieces whose tops lie within half a line of the first of them are one row, read left to
+    # right (a label set a point or two lower than its values is still on their row)
+    rows: list[list[int]] = []
+    for i in heads:
+        if rows and boxes[i][1] - boxes[rows[-1][0]][1] <= max(3.0, 0.5 * (line(rows[-1][0]) or 12.0)):
+            rows[-1].append(i)
+        else:
+            rows.append([i])
+    heads = [i for r in rows for i in sorted(r, key=lambda i: boxes[i][0])]
     out: list[Element] = []
     seen: set[int] = set()
     for h in heads:
@@ -442,6 +459,64 @@ def _join_wrapped(texts: list[Element]) -> list[Element]:
     return items
 
 
+def _rows_across(texts: list[Element]) -> list[Element]:
+    """A small table set as loose lines — row names ("Revenue:" over "Results:") with a value
+    beside each for every column ("+16%" | "+19%", "+28%" | "+31%") — read row by row: each row
+    one element, its name then its values ("Revenue: +16% +19%"), so a value never loses its
+    row's name (joined down the columns, the names would read "Revenue: Results:" and the values
+    "+16% +28%"). Only for two rows or more, one under the other, each a name of words with no
+    digit and the same number of values (digits, no word) on its row, the values of every row in
+    the same columns, the rows stacked as tight as a paragraph's lines."""
+    def value(e: Element) -> bool:
+        return bool(_DIGIT.search(e.text)) and not layout._letters(e.text)
+
+    def name(e: Element) -> bool:
+        return layout._letters(e.text) and not _DIGIT.search(e.text) and e.lines == 1
+
+    def on_row(a: Element, b: Element) -> bool:
+        ca, cb = (a.bbox[1] + a.bbox[3]) / 2, (b.bbox[1] + b.bbox[3]) / 2
+        return abs(ca - cb) <= 0.3 * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
+
+    rows = []
+    for n in texts:
+        if not (n.safe and name(n)):
+            continue
+        vals = sorted((v for v in texts if v is not n and v.safe and value(v) and v.bbox[0] >= n.bbox[2] - 1 and on_row(n, v)),
+                      key=lambda v: v.bbox[0])
+        # nothing but values between the name and its last value
+        if vals and not any(t is not n and t not in vals and t.bbox[0] >= n.bbox[2] - 1 and t.bbox[2] <= vals[-1].bbox[2] + 1
+                            and on_row(n, t) for t in texts):
+            rows.append((n, vals))
+    # rows of one table: stacked tight (each next row under the one before as a paragraph's next line
+    # is, _wraps: so close that its pieces would be joined down the columns), their names in one
+    # column, the same count of values, each value in the column of the one above. (Rows set
+    # further apart are read across anyway: reading_order.)
+    table: list[tuple] = []
+    for n, vals in sorted(rows, key=lambda r: r[0].bbox[1]):
+        if table:
+            pn, pv = table[-1]
+            lh = pn.bbox[3] - pn.bbox[1]
+            size = max(n.size, pn.size) or 10.0
+            if not (-0.6 * size <= n.bbox[1] - pn.bbox[3] <= 1.4 * size and abs(n.bbox[0] - pn.bbox[0]) <= lh and len(vals) == len(pv)
+                    and all(min(a.bbox[2], b.bbox[2]) > max(a.bbox[0], b.bbox[0]) for a, b in zip(pv, vals))):
+                if len(table) >= 2:
+                    break
+                table = []
+        table.append((n, vals))
+    if len(table) < 2:
+        return texts
+    merged: dict[int, Element] = {}
+    drop: set[int] = set()
+    for n, vals in table:
+        e = n
+        for v in vals:
+            e = _combine_text(e, v)
+            drop.add(id(v))
+        e.meta["row"] = True
+        merged[id(n)] = e
+    return [merged.get(id(t), t) for t in texts if id(t) not in drop]
+
+
 def _join_captions(labels: list[Element]) -> list[Element]:
     """The words set on a picture with each caption's wrapped lines joined ("River Sub-basin" /
     "Rejuvenation"), as _join_wrapped joins a paragraph's; a chart's numbers stay one a label."""
@@ -453,7 +528,7 @@ def _wraps(a: Element, b: Element) -> bool:
     """b is the next wrapped line directly under a, in the same paragraph. Weight and face may
     differ (a paragraph can carry bold or differently-set phrases); size and colour must match,
     so a heading or a coloured label never merges into body text."""
-    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg"):
+    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg") or a.meta.get("row") or b.meta.get("row"):
         return False
     if abs(a.size - b.size) > 1.0 or a.color != b.color:
         return False
