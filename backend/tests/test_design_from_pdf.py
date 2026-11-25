@@ -81,7 +81,7 @@ def test_a_scan_falls_back_to_the_rendered_pages():
 
 def test_report_design_from_its_own_pdf_and_new_reports_start_in_it(admin_client):
     client, t, _ = admin_client
-    up = upload(client, t, "acme_q2fy26_results.pdf")
+    up = upload(client, t, "acme_q2fy26_presentation.pdf")        # a deck with brand colours
     rid, vid = up["report_id"], up["version"]["id"]
     drain()
     r = client.post(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/design/from-pdf")
@@ -100,6 +100,10 @@ def test_report_design_from_its_own_pdf_and_new_reports_start_in_it(admin_client
     # Choosing the workspace design is remembered as that.
     assert client.put(f"/api/tenants/{t.id}/reports/{rid}/theme", json={"theme_override": None}).status_code == 200
     assert client.get(f"/api/tenants/{t.id}/reports/{rid}").json()["design_source"] == "workspace"
+    # A PDF with no brand colour of its own (black text only) keeps the workspace design.
+    plain = upload(client, t, "acme_q2fy26_results.pdf", period="q3")
+    drain()
+    assert client.get(f"/api/tenants/{t.id}/reports/{plain['report_id']}").json()["design_source"] == "workspace"
     missing = client.post(f"/api/tenants/{t.id}/reports/{rid}/versions/00000000-0000-0000-0000-000000000000/design/from-pdf")
     assert missing.status_code == 404
 

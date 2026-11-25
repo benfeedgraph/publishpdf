@@ -237,12 +237,16 @@ def design_from_pdf_for_new_report(s: Session, ctx: Context, report: Report, v: 
     A workspace with its own design keeps it; a report that already has one keeps that."""
     if report.theme_override or v.version_no != 1 or workspace_has_own_design(settings_for(s, ctx)):
         return False
+    from app.render import analyze
     try:
-        override = pdf_design_override(pdf_design_proposal(ctx, v.source_sha256, pdf))
+        proposal = pdf_design_proposal(ctx, v.source_sha256, pdf)
+        override = pdf_design_override(proposal)
         theming.validate(override)
     except Exception:  # noqa: BLE001 - the workspace design is always a safe page
         log.warning("couldn't read a design from the PDF of report %s", report.id, exc_info=True)
         return False
+    if override["colors"]["primary"] == analyze.FALLBACK_PRIMARY:
+        return False            # the PDF has no brand colour of its own (plain black text): keep the workspace's
     report.theme_override = override
     audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
                  before={"theme_override": None}, after={"theme_override": override, "source": "pdf"})
