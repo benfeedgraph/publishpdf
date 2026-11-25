@@ -220,6 +220,16 @@ class Builder:
                 "source": {"page": page, "bbox": _bbox(el.bbox)},
                 **({"list": el.list_level} if el.list_level is not None else {})}
 
+    def note_block(self, el: layout.TextEl, page: int, section_id: str, bid: str) -> dict:
+        """A source line or footnote ("*Financial Year: Apr-Mar  Source: IMF WEO"): a paragraph
+        marked as a note, its lines kept as the PDF sets them ("CY: …" over "LY: …"), never run
+        together, never a list item."""
+        runs: list[dict] = []
+        for k, ln in enumerate(el.lines):
+            runs += ([{"t": "\n"}] if k else []) + self.emphasised_runs(list(ln), page, section_id=section_id)
+        return {"id": bid, "type": "paragraph", "runs": runs, "footnote": True,
+                "source": {"page": page, "bbox": _bbox(el.bbox)}}
+
     def table_block(self, el: layout.TableEl, page: int, section_id: str, bid: str) -> dict:
         caption_text = " ".join(w.text for w in el.caption_words)
         unit, currency = detect_unit(caption_text)
@@ -456,6 +466,11 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
 
     sizes = [w.size for p in pages if p.method == "text_layer" for w in p.words if w.size]
     body_size = statistics.median(sizes) if sizes else 0.0
+    # The smallest type the document prints in its own text layer (its 2nd percentile, so a
+    # stray speck of tiny type doesn't set it). On a scanned page of a document that has one,
+    # OCR text read uncertainly in smaller type than this was read off a photo or a screenshot
+    # on the slide, not the page's own words: it never becomes text or a figure (_read_off_a_photo).
+    smallest = sorted(sizes)[int(0.02 * (len(sizes) - 1))] if sizes else 0.0
 
     meta = dict(metadata)
     meta["reporting_unit_canonical"] = canonical_unit(metadata["reporting_unit"])
@@ -487,7 +502,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     ocr_heights = [w.h for p in pages if p.method == "ocr" for w in p.words]
     title_body = {p.number: body_size if (p.method == "text_layer" or not ocr_heights) and body_size
                   else body_size or statistics.median(ocr_heights) for p, _b, _e in page_els}
-    per_page = {p.number: (_legible(p, els), title_body[p.number], p.height) for p, _b, els in page_els}
+    per_page = {p.number: (_legible(p, els, smallest), title_body[p.number], p.height) for p, _b, els in page_els}
     titles = page_titles.page_titles(per_page)
     on_pictures = page_titles.picture_titles(per_page, titles)
 
@@ -525,8 +540,12 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             page_info[-1]["title"] = current["heading_text"]
             page_info[-1]["title_on_picture"] = True
             opened = True
+        notes = _footnotes(els, body_size, p.height) if p.method == "text_layer" else set()
         for src in els:
             el = src
+            if p.method == "ocr" and isinstance(el, layout.TextEl) and _read_off_a_photo(el, smallest):
+                page_info[-1]["excluded_header_footer"].extend(_excluded(w, "ocr_in_picture") for w in el.words)
+                continue
             # OCR of a logo or texture read as a 'heading' ('gtaaliyy', 'MM ENA'), or a short
             # low-confidence scrap of the same: drop it rather than open a section with it.
             # Anything carrying a digit is kept (as a paragraph): its figures go through the
@@ -558,11 +577,6 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                     current["subheading"] = sub
                     current["subheading_text"] = "\n".join(" ".join(w.text for w in t.words) for t in tags)
                 continue
-            if _decoration(el):
-                # only separators or ornaments ("| |" round a slide's page number): no words, no
-                # numbers, nothing to read; noted as left out, like a page number
-                page_info[-1]["excluded_header_footer"].extend(_excluded(w, "decoration") for w in el.words)
-                continue
             if current is None or not opened:
                 current = new_section(None, "", p.number, None)
                 opened = True
@@ -575,6 +589,8 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             elif isinstance(el, layout.ChartEl):
                 current["blocks"].append(b.chart_block(el, p.number, current["id"], bid))
                 page_charts.append(current["blocks"][-1])
+            elif id(src) in notes:
+                current["blocks"].append(b.note_block(el, p.number, current["id"], bid))
             else:
                 current["blocks"].append(b.text_block(el, p.number, current["id"], bid))
 
@@ -685,7 +701,7 @@ def _combine_small_charts(charts: list[dict]) -> None:
 
 def _band_ornaments(pages: list[PageData]) -> dict[int, set[int]]:
     """{page: {id(word)}} for the ornaments of a running header or footer: words with no letter
-    and no digit (only separators or symbols, as `_decoration`) in the page's top or bottom band
+    and no digit (Unicode categories L and N: only separators or symbols) in the page's top or bottom band
     (layout.BAND) that recur at the same place on as many pages as a running footer does
     (layout.header_footer_words: half of them). "The same place": centres apart by less than the
     word's own height, so a "|" moved a little by a wider page number ("| 9 |", "| 19 |") still
@@ -704,11 +720,40 @@ def _band_ornaments(pages: list[PageData]) -> dict[int, set[int]]:
     return out
 
 
-def _decoration(el) -> bool:
-    """Text with no letter and no digit in it (Unicode categories L and N): only punctuation,
-    separators or symbols, such as the "| |" left round a slide's page number."""
-    return isinstance(el, layout.TextEl) and bool(el.words) and \
-        not any(unicodedata.category(c)[0] in "LN" for w in el.words for c in w.text)
+FOOT = 0.15      # the foot of a page: its bottom 15% (twice the running header/footer band, layout.BAND)
+NOTE_SIZE = 0.85  # a note's type is a clear step down from the body text (as a heading's is a step up)
+
+
+def _footnotes(els: list, body: float, page_height: float) -> set[int]:
+    """{id(element)} of the page's source lines and footnotes: the text set at the foot of the
+    page, below everything else on it, in type clearly smaller than the report's body text, and
+    not a list item ("*Financial
+    Year: Apr-Mar  Source: IMF WEO", "^Annual Run rate basis GMV", "Exceptional items: CY: … LY:
+    …"). Read from the bottom of the page up, they end at the first thing that isn't such text.
+    Decided by type size and position only, never by what the words say."""
+    if not body:
+        return set()
+    out: set[int] = set()
+    for e in sorted(els, key=lambda e: -e.bbox[3]):
+        small = isinstance(e, layout.TextEl) and e.kind == "paragraph" and e.words and \
+            max(w.size for w in e.words) <= NOTE_SIZE * body and e.list_level is None and \
+            not layout._LIST_MARK.match(" ".join(w.text for w in e.lines[0]))
+        if not small or e.bbox[3] < (1 - FOOT) * page_height:
+            break
+        out.add(id(e))
+    return out
+
+
+def _read_off_a_photo(el: layout.TextEl, smallest: float) -> bool:
+    """OCR text read off a photo or screenshot on a scanned slide (a phone screen, a pack), not
+    the page's own words: set smaller than the smallest type of the document's own text layer
+    (see `extract`) and read uncertainly (under the confidence OCR read off a picture is trusted
+    at, noise.LOGO_TRUST_CONF), or too small to read at all (under half that type). A scanned
+    page of small but clear print keeps its words."""
+    if not smallest or not el.words:
+        return False
+    size = statistics.median(w.size for w in el.words)
+    return size < smallest / 2 or (size < smallest and statistics.mean(w.conf for w in el.words) < noise.LOGO_TRUST_CONF)
 
 
 def _excluded(w: Word, reason: str | None) -> dict:
@@ -718,11 +763,12 @@ def _excluded(w: Word, reason: str | None) -> dict:
     return e
 
 
-def _legible(p: PageData, els: list) -> list:
-    """The page's elements that can be its title: OCR read off a logo or a texture ("imX") is
-    never one (it is dropped as the page is read), so a scanned page is titled by its largest
-    legible line instead."""
-    return [e for e in els if not (p.method == "ocr" and isinstance(e, layout.TextEl) and _ocr_garbage_text(e))]
+def _legible(p: PageData, els: list, smallest: float = 0.0) -> list:
+    """The page's elements that can be its title: OCR read off a logo or a texture ("imX"), or
+    off a photo, is never one (it is dropped as the page is read), so a scanned page is titled
+    by its largest legible line instead."""
+    return [e for e in els if not (p.method == "ocr" and isinstance(e, layout.TextEl)
+                                   and (_ocr_garbage_text(e) or _read_off_a_photo(e, smallest)))]
 
 
 def _ocr_garbage_text(el: layout.TextEl) -> bool:

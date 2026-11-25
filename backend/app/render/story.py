@@ -199,7 +199,8 @@ def mend_lists(blocks: list[dict]) -> list[dict]:
       | "Results grew at CAGR of 27%") joins its bullet again."""
     split: list[dict] = []
     for b in blocks:
-        if b["type"] != "paragraph" or not any("t" in r and _INLINE_BULLET.search(r["t"]) for r in b.get("runs") or []):
+        if b["type"] != "paragraph" or b.get("footnote") or \
+                not any("t" in r and _INLINE_BULLET.search(r["t"]) for r in b.get("runs") or []):
             split.append(b)
             continue
         pieces: list[list[dict]] = [[]]
@@ -218,7 +219,8 @@ def mend_lists(blocks: list[dict]) -> list[dict]:
     out: list[dict] = []
     for b in split:
         prev = out[-1] if out else None
-        if prev and prev["type"] == b["type"] == "paragraph" and bullet_runs(prev) is not None \
+        if prev and prev["type"] == b["type"] == "paragraph" and not (prev.get("footnote") or b.get("footnote")) \
+                and bullet_runs(prev) is not None \
                 and bullet_runs(b) is None and b.get("list") is None and prev.get("runs") and b.get("runs") and not prev.get("_mended") \
                 and _directly_below(prev, b):
             last = prev["runs"][-1]
@@ -242,7 +244,7 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
     out: list[dict] = []
     for b in blocks:
         prev = out[-1] if out else None
-        if prev and (prev["id"] in apart) == (b["id"] in apart) \
+        if prev and (prev["id"] in apart) == (b["id"] in apart) and not (prev.get("footnote") or b.get("footnote")) \
                 and prev["type"] == b["type"] == "paragraph" and bullet_runs(b) is None \
                 and b.get("source", {}).get("page") == (prev.get("source", {}).get("page") or 0) + 1 + prev.get("_extra_pages", 0):
             tail = _run_text(prev["runs"][-1]).rstrip() if prev["runs"] and "t" in prev["runs"][-1] else "x"
