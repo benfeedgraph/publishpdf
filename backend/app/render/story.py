@@ -74,34 +74,36 @@ def bullet_runs(b: dict) -> list[dict] | None:
 def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """List items (paragraphs with the extractor's list level) as nested HTML lists: each item
     gets the markup that opens it ("list_open", before its <li>) and closes it ("list_close",
-    after its text), so consecutive items read as one <ul> with their nesting. A level can only
-    go one deeper than the item before it. Blocks shown inside a picture (``apart``) are left as
-    they are."""
+    after its text), so consecutive items read as one <ul> with their nesting (depths from
+    layout.list_depths). Blocks shown inside a picture (``apart``) are left as they are."""
+    from app.extraction.layout import list_depths
     out = [dict(b) for b in blocks]
-    depth, prev = 0, None
 
-    def close_run() -> None:
-        nonlocal depth, prev
-        if prev is not None:
-            prev["list_close"] += "</li>" + "</ul></li>" * (depth - 1) + "</ul>"
-        depth, prev = 0, None
+    def item(b: dict) -> bool:
+        return b["type"] == "paragraph" and b.get("list") is not None and b["id"] not in apart and bullet_runs(b) is not None
 
-    for b in out:
-        lv = b.get("list")
-        if b["type"] != "paragraph" or lv is None or b["id"] in apart or bullet_runs(b) is None:
-            close_run()
+    i = 0
+    while i < len(out):
+        if not item(out[i]):
+            i += 1
             continue
-        want = min(int(lv) + 1, depth + 1) if depth else 1
-        b["list_close"] = ""
-        if depth == 0:
-            b["list_open"] = '<ul class="doc-list">'
-        elif want > depth:
-            b["list_open"] = "<ul>"
-        else:
-            b["list_open"] = ""
-            prev["list_close"] += "</li>" + "</ul></li>" * (depth - want)
-        depth, prev = want, b
-    close_run()
+        j = i
+        while j < len(out) and item(out[j]):
+            j += 1
+        run = out[i:j]
+        cur = 0
+        for k, (b, d) in enumerate(zip(run, list_depths([int(b["list"]) for b in run]))):
+            b["list_close"] = ""
+            if k == 0:
+                b["list_open"] = '<ul class="doc-list">'
+            elif d > cur:
+                b["list_open"] = "<ul>"
+            else:
+                b["list_open"] = ""
+                run[k - 1]["list_close"] += "</li>" + "</ul></li>" * (cur - d)
+            cur = d
+        run[-1]["list_close"] += "</li>" + "</ul></li>" * cur + "</ul>"
+        i = j
     return out
 
 

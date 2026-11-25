@@ -253,6 +253,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 pc = _panel_at(e.bbox, panels)
                 if pc:
                     e.meta["panel"] = pc
+                    e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
     out.sort(key=lambda e: (round(e.bbox[1] / 6), e.bbox[0]))
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
@@ -293,11 +294,15 @@ def _wraps(a: Element, b: Element) -> bool:
     """b is the next wrapped line directly under a, in the same paragraph. Weight and face may
     differ (a paragraph can carry bold or differently-set phrases); size and colour must match,
     so a heading or a coloured label never merges into body text."""
-    if not (a.safe and b.safe) or is_bullet(a) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg"):
+    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg"):
         return False
     if abs(a.size - b.size) > 1.0 or a.color != b.color:
         return False
     size = max(a.size, b.size) or 10.0
+    # a bullet point's wrapped line hangs under its text, right of its mark ("▪ NY Cool Premium" /
+    # "Sleeks"); a line at the mark's own edge is a paragraph of its own
+    if is_bullet(a) and not (b.bbox[0] > a.bbox[0] + 0.3 * size and b.bbox[1] - a.bbox[3] <= 0.6 * size):
+        return False
     gap = b.bbox[1] - a.bbox[3]                         # b starts below a's bottom
     if not (-0.6 * size <= gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
         return False

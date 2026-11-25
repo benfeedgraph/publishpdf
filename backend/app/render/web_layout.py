@@ -544,6 +544,98 @@ def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
+PANEL_MATCH = 0.2        # boxes of one row start within, and are as tall as each other within, this share of their height
+
+
+def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
+    """Boxes set side by side in one row (coloured panels of the same height, each holding its
+    own heading and points: "Innovation" with its three brands beside "Portfolio Fortification"
+    with its six) as one row of cards, one card a box: the box's first line its title (when it
+    reads as one, not a bullet), everything else in it its text in reading order (column by
+    column inside the box), its picture (an icon) with it. Whatever the layout made of them —
+    one list across both boxes, the titles as a row of labels — gives way to this, at the place
+    the first box stood. Nothing is dropped."""
+    by_box: dict[tuple, list[Element]] = {}
+    for e in els:
+        if e.kind == "text" and e.meta.get("panel_box") and not e.meta.get("tile"):
+            by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
+    boxes = [b for b, ms in by_box.items() if len(ms) >= 2]
+    done: set[tuple] = set()
+    out = secs
+    for b in sorted(boxes, key=lambda b: (b[1], b[0])):
+        if b in done:
+            continue
+        h = b[3] - b[1]
+        row = sorted((c for c in boxes if c not in done and abs(c[1] - b[1]) <= PANEL_MATCH * h
+                      and abs((c[3] - c[1]) - h) <= PANEL_MATCH * h), key=lambda c: c[0])
+        # side by side: no two of them overlap across
+        if len(row) < 2 or any(min(a[2], c[2]) - max(a[0], c[0]) > 0 for a, c in zip(row, row[1:])):
+            continue
+        done.update(row)
+        # a box of the row shown as a picture of itself (its words in the artwork) keeps its place
+        # in the row, as a card holding that picture
+        inside = lambda e, box: box[0] - 2 <= (e.bbox[0] + e.bbox[2]) / 2 <= box[2] + 2 and box[1] - 2 <= (e.bbox[1] + e.bbox[3]) / 2 <= box[3] + 2
+        lone = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and not any(inside(e, c) for c in row)
+                and abs(e.bbox[1] - b[1]) <= PANEL_MATCH * h and abs((e.bbox[3] - e.bbox[1]) - h) <= PANEL_MATCH * h
+                and not any(min(e.bbox[2], c[2]) - max(e.bbox[0], c[0]) > 0 for c in row)]
+        cards = []
+        for box in sorted(row + [tuple(e.bbox) for e in lone], key=lambda c: c[0]):
+            pic_only = next((e for e in lone if tuple(e.bbox) == box), None)
+            if pic_only is not None:
+                cards.append({"title": [], "body": [], "picture": pic_only.id})
+                continue
+            ms = by_box[box]
+            pics = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and inside(e, box)]
+            first = min(ms, key=lambda e: (e.bbox[1], e.bbox[0]))
+            title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= 12 else []
+            rest = [e for e in ms if e.id not in title]
+            body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
+            cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
+        ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
+        new: list[dict] = []
+        placed = False
+        for sec in out:
+            hit = bool(ids & set(_section_ids(sec)))
+            rest_sec = _without(sec, ids) if hit else sec
+            if hit and not placed:
+                new.append({"type": "cards", "cards": cards})
+                placed = True
+            if rest_sec:
+                new.append(rest_sec)
+        if not placed:
+            new.append({"type": "cards", "cards": cards})
+        out = new
+    return out
+
+
+def join_lists(secs: list[dict], els: list[Element]) -> list[dict]:
+    """Bullet points one under another that a layout cut into separate one-item lists (each
+    row of the page its own piece) are one list again, so their nesting shows: two lists next
+    to each other join when the second starts right under the first (within two lines), in the
+    same box, and not left of where the first starts."""
+    by_id = {e.id: e for e in els}
+    out: list[dict] = []
+    for sec in secs:
+        prev = out[-1] if out else None
+        if prev is not None and prev["type"] == sec["type"] == "list" and prev.get("cols", 1) == sec.get("cols", 1) == 1:
+            a, b = by_id.get(prev["items"][-1][-1]), by_id.get(sec["items"][0][0])
+            first = by_id.get(prev["items"][0][0])
+            if a and b and first:
+                size = max(a.size, b.size, 1.0)
+                same_box = (a.meta.get("panel") or (None,))[0] == (b.meta.get("panel") or (None,))[0]
+                if same_box and -size <= b.bbox[1] - a.bbox[3] <= 2 * size and b.bbox[0] >= first.bbox[0] - 0.5 * size:
+                    out[-1] = {**prev, "items": prev["items"] + sec["items"]}
+                    continue
+        out.append(sec)
+    return out
+
+
+def structure(secs: list[dict], els: list[Element]) -> list[dict]:
+    """The page's own groups, whichever layout arranged it: tiles and side-by-side boxes as
+    cards, and a list cut into pieces joined again."""
+    return join_lists(panel_cards(tile_cards(secs, els), els), els)
+
+
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
     """(sections, elements to render with). Page numbers, stray characters and anything
     in the page's running header/footer band are left out; everything else is placed."""
@@ -556,4 +648,4 @@ def auto_layout(elements: list[Element], band: tuple[float, float] | None = None
         keep.append(e)
     b = _Builder(keep)
     sections = b.node(xy_cut(keep)) if keep else []
-    return tile_cards(sections, keep), elements + b.extra
+    return structure(sections, keep), elements + b.extra

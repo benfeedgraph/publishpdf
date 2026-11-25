@@ -231,8 +231,8 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
             sections.insert(at, {"type": "paragraph", "ids": [e.id]})
             used.add(e.id)
     # the PDF's coloured tiles are one card each, whatever the model made of them
-    from app.render.web_layout import tile_cards
-    return tile_cards(sections, elements)
+    from app.render.web_layout import structure
+    return structure(sections, elements)
 
 
 def _section_ids(sec: dict) -> list[str]:
@@ -402,19 +402,22 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         return ' class="ai-list"'          # bullet colour and face come from the theme
 
     def items(ids: list[str]) -> str:
-        """Blocks one after another: each its own paragraph; bullet points as a list."""
+        """Blocks one after another: each its own paragraph; bullet points as a list, with the
+        nesting their indents give."""
         out, bullets = [], []
+
+        def flush() -> None:
+            if bullets:
+                out.append(nested_list(f"<ul{bullets_style(bullets)}>", [(_unbullet(text([b])), by_id[b]) for b in bullets]))
+                bullets.clear()
         for i in ids:
             e = by_id[i]
             if is_bullet(e):
                 bullets.append(i)
                 continue
-            if bullets:
-                out.append(f"<ul{bullets_style(bullets)}>" + "".join(f"<li>{_unbullet(text([b]))}</li>" for b in bullets) + "</ul>")
-                bullets = []
+            flush()
             out.append(crop(e) if e.kind == "picture" else f"<p{attrs('', [i])}>{text([i])}</p>")
-        if bullets:
-            out.append(f"<ul{bullets_style(bullets)}>" + "".join(f"<li>{_unbullet(text([b]))}</li>" for b in bullets) + "</ul>")
+        flush()
         return "".join(out)
 
     def draw(secs: list[dict]) -> list[str]:
@@ -508,19 +511,16 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
 
 
 def list_levels(els: list[Element]) -> list[int]:
-    """Each list item's level from where it starts on the page: the rank of its left edge among
-    the list's indents (edges within 0.4 of a type size are one indent), never more than one
-    deeper than the item before it."""
+    """Each list item's depth from where it starts on the page: the rank of its left edge among
+    the list's indents (edges closer than layout.LIST_INDENT type sizes are one indent), drawn
+    by layout.list_depths."""
+    from app.extraction.layout import LIST_INDENT, list_depths
     xs: list[float] = []
     for e in els:
-        if not any(abs(e.bbox[0] - x) <= 0.4 * max(e.size, 1.0) for x in xs):
+        if not any(abs(e.bbox[0] - x) <= LIST_INDENT * max(e.size, 1.0) for x in xs):
             xs.append(e.bbox[0])
     xs.sort()
-    out: list[int] = []
-    for e in els:
-        lv = min(range(len(xs)), key=lambda i: abs(xs[i] - e.bbox[0])) if xs else 0
-        out.append(min(lv, (out[-1] + 1) if out else 0))
-    return out
+    return list_depths([min(range(len(xs)), key=lambda i: abs(xs[i] - e.bbox[0])) for e in els]) if xs else []
 
 
 def nested_list(open_tag: str, items: list[tuple[str, Element]], flat: bool = False) -> str:

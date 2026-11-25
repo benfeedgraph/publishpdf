@@ -513,6 +513,28 @@ def _leading(rows: list[Row], used: list[bool]) -> float | None:
     return None if best is None else max(0.0, best)
 
 
+LIST_INDENT = 0.9    # list items starting within this many type sizes of each other are at one level
+
+
+def list_depths(levels: list[int]) -> list[int]:
+    """How deep each item of a list is drawn (0 = the outer list), from its level (the rank of
+    its indent): a deeper indent opens a list inside the item before it, one step at a time; a
+    shallower one goes back to the list at that indent, or, when no list was opened at exactly
+    that indent, carries on the one it falls inside (levels 0, 2, 1 draw at depths 0, 1, 1)."""
+    stack: list[int] = []
+    out: list[int] = []
+    for lv in levels:
+        while stack and stack[-1] > lv:
+            if len(stack) >= 2 and stack[-2] < lv:
+                stack[-1] = lv
+                break
+            stack.pop()
+        if not stack or stack[-1] < lv:
+            stack.append(lv)
+        out.append(len(stack) - 1)
+    return out
+
+
 def _mark_lists(blocks: list[TextEl]) -> None:
     """Bullet points and the points nested under them, as list items with their level. A list
     starts at a paragraph that opens with a bullet mark. It goes on through the paragraphs right
@@ -553,7 +575,10 @@ def _mark_lists(blocks: list[TextEl]) -> None:
         xs: list[float] = []
         for b in run:
             x = _text_x(b.lines[0])
-            if not any(abs(x - v) <= 0.4 * b.size for v in xs):
+            # one indent: starts closer than a type size (a point set a little off its fellows,
+            # "▪ Fresh Food" a few points right of "▪ Paperboards", is at their level); a nested
+            # list is indented by more than that
+            if not any(abs(x - v) <= LIST_INDENT * b.size for v in xs):
                 xs.append(x)
         xs.sort()
         for b in run:
