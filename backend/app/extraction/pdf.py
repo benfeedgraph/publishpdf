@@ -27,6 +27,7 @@ class Word:
     # how most of its letters and digits are set (text layer only): bold, italic, fill colour as
     # 0xRRGGBB. ("kitchens;" is bold though its ";" is not.) Used to keep emphasis on the web page.
     style: tuple[bool, bool, int] = (False, False, 0)
+    turned: bool = False       # a whole line of text set running up or down the page (see text_layer_words)
 
     @property
     def source_bbox(self) -> tuple[float, float, float, float]:
@@ -207,10 +208,17 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
     m = upright(page)
     # a sign a font draws on another character's key ("`" drawn as "₹"): the words say what is drawn
     used: dict[str, set[str]] = {}
+    across = up = 0
     for block in raw["blocks"]:
         for line in block.get("lines", ()):
+            n = 0
             for span in line["spans"]:
                 used.setdefault(span["font"], set()).update(ch["c"] for ch in span["chars"])
+                n += len(span["chars"])
+            if abs(line["dir"][1]) <= 0.1:
+                across += n
+            elif abs(line["dir"][0]) < 0.1:
+                up += n
     rereads = glyphs.page_rereads(page, used)
     for block in raw["blocks"]:
         if block.get("type") != 0:
@@ -219,8 +227,18 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             dx, dy = line["dir"]
             if m is not None:                    # its direction as the page is shown
                 dx, dy = dx * m.a + dy * m.c, dx * m.b + dy * m.d
-            if abs(dy) > 0.1:                    # skip rotated text (watermarks, axis labels)
-                continue
+            # Text set at a slant (a watermark) is left out. A line set running up or down a page
+            # that otherwise reads across (a label along the side of its box, "Short-term impact
+            # horizon") is one word-run of its own, read along the line: the reader sees those
+            # words, so they are the page's text. Not its numbers yet: the checks re-read figures
+            # across the page (a turned bar value stays in its chart's picture); and not a page
+            # set mostly turned (a landscape table on a portrait page), which needs reading turned.
+            turned = abs(dy) > 0.1
+            if turned:
+                text = "".join(c["c"] for sp in line["spans"] for c in sp["chars"])
+                if abs(dx) >= 0.1 or up >= across or any(c.isdigit() for c in text) \
+                        or not any(c.isalpha() for c in text):
+                    continue
             cur: list[tuple[str, tuple]] = []
             cur_size, cur_bold, cur_font = 0.0, False, ""
             cur_styles: list[tuple[bool, bool, bool, int]] = []
@@ -229,7 +247,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             def flush() -> None:
                 nonlocal cur, cur_unseen
                 if cur:
-                    text = "".join(c for c, _ in cur)
+                    text = "".join(c for c, _ in cur).strip()
                     xs0 = min(b[0] for _, b in cur)
                     ys0 = min(b[1] for _, b in cur)
                     xs1 = max(b[2] for _, b in cur)
@@ -239,7 +257,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     style = (2 * sum(st[0] for st in styles) > len(styles), 2 * sum(st[1] for st in styles) > len(styles),
                              max(set(st[2] for st in styles), key=lambda c: sum(1 for st in styles if st[2] == c)))
                     w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
-                             style=style)
+                             style=style, turned=turned)
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)
@@ -264,8 +282,12 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     # an icon glyph set against a number ("✉19700") is not part of the word:
                     # it ends the word as a space would (it still counts as unreadable above)
                     # (a control character, "\x07", is never printed: it parts words as a space does)
-                    if c.isspace() or private_use(c) or unicodedata.category(c) == "Cc":
+                    if (c.isspace() and not turned) or private_use(c) or unicodedata.category(c) == "Cc":
                         flush()
+                        continue
+                    if c.isspace():                 # a turned line is one run: its spaces stay single
+                        if cur and cur[-1][0] != " ":
+                            cur.append((" ", tuple(ch["bbox"])))
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
                     cur_styles.append((c.isalnum(), bold, italic,

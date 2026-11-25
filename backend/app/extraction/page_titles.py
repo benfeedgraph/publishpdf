@@ -84,7 +84,7 @@ def _candidates(els: list, body: float, page_height: float, top_share: float = T
     """The text elements that could be the page's title (see `title_element`)."""
     if not body:
         return []
-    return [e for e in els if isinstance(e, TextEl) and e.lines
+    return [e for e in els if isinstance(e, TextEl) and e.lines and not any(w.turned for w in e.words)
             and e.size >= body * TITLE_SIZE and e.bbox[1] < top_share * page_height
             and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS
             and is_wordy(" ".join(w.text for w in e.words), e.words)

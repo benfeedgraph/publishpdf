@@ -349,6 +349,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                                 from_image=is_image))
         taken = {id(w) for w in inside}
         words = [w for w in words if id(w) not in taken]
+    # A line set running up or down beside its box (pdf.text_layer_words) is a label of its own
+    # where it stands, never merged into the lines read across the page.
+    elements += [TextEl("paragraph", [[w]], w.size) for w in words if w.turned]
+    words = [w for w in words if not w.turned]
     if not words:
         return _order(elements)
 
