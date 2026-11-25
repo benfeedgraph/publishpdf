@@ -158,7 +158,21 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     whole = {tuple(b["source"]["bbox"]) for sec in schema.get("sections") or [] for b in sec["blocks"]
              if b["type"] == "chart" and (b.get("source") or {}).get("page") == n and b["source"].get("bbox")
              and (b.get("from_table") or (b.get("extracted") and b.get("from_image")))}
+    pics = [tuple(b) for b in boxes]
+    marks, fills = _drawn(page)
+    drawn_boxes: set[tuple] = set()
+    shapes = None
     for bb in chart_boxes or []:
+        if tuple(bb) not in whole and not any(_overlap(tuple(bb), p) >= 0.8 * _area(bb) for p in pics):
+            # A chart drawn with shapes: the region the extractor read is wide (shapes within a
+            # few lines of each other, the slide's panels and footer bar with them). The chart is
+            # the cluster of its bars inside it, with the words set round them — never the
+            # whole region, nor its cards of words (those stay the page's text).
+            if shapes is None:
+                shapes = _filled_paths(page)
+            for g in _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H):
+                drawn_boxes.add(g)
+            continue
         keep = tuple(bb) in whole
         bb = _without_furniture(tuple(bb), drawn_furniture.get(page.number, []), text_blocks)
         if bb is None:
@@ -184,8 +198,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A row of product packs is drawn as many small images side by side; keep them as ONE
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures])
+    # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
+    # picture lying inside it (an icon on the chart) is part of it
+    for g in sorted(drawn_boxes):
+        pictures = [p for p in pictures if not _inside(p, g, pad=2.0)] + [g]
     pieces = pages_mod.page_pieces(page, schema, n)
-    marks, fills = _drawn(page)
     out: list[Element] = []
     on_picture: dict[int, list[Element]] = {}          # picture index -> the words set on it
     for blk in text_blocks:
@@ -240,10 +257,23 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         e.id = f"t{i}"
     out = texts
     n_text = len(out)
+    # A chart, map or picture with its own title — a short line set directly over it, across no
+    # other picture — is one unit with it: the title stays its heading, above it, wherever the
+    # web page puts the picture.
+    titles = _titles_over(pictures, texts)
+    taken = {id(t) for t in titles.values()}
+    texts = [e for e in texts if id(e) not in taken]
+    for i, e in enumerate(texts, start=1):
+        e.id = f"t{i}"
+    out = texts
+    n_text = len(out)
     for k, p in enumerate(pictures, start=1):
         labels = sorted(on_picture.get(k - 1, []), key=lambda e: (round(e.bbox[1] / 4), e.bbox[0]))
-        out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]),
-                           meta={"labels": labels} if labels else {}))
+        meta = {"labels": labels} if labels else {}
+        if k - 1 in titles:
+            meta["title"] = titles[k - 1]
+            titles[k - 1].id = f"p{k}t"
+        out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]), meta=meta))
     _mark_tiles(out, fills)
     # a coloured card/section behind a group of text: tag its text so the web page paints it
     panels = _panels(fills, text_blocks, W, H)
@@ -554,6 +584,136 @@ def _merge(boxes: list[list[float]]) -> list[tuple[float, float, float, float]]:
             if changed:
                 break
     return [tuple(b) for b in boxes]
+
+
+def _titles_over(pictures: list[tuple], texts: list[Element]) -> dict[int, Element]:
+    """{picture index: its title}: a text of one or two short lines (twelve words at most), set
+    directly over the picture — its bottom within a line and a half of the picture's top — and
+    within its width, not a label bar, not in the page's largest type (the page's own title),
+    and over no other picture."""
+    if not texts:
+        return {}
+    largest = max(e.size for e in texts)
+    out: dict[int, Element] = {}
+    for k, p in enumerate(pictures):
+        best = None
+        for t in texts:
+            tb = t.bbox
+            lh = (tb[3] - tb[1]) / max(1, t.lines)
+            if t.lines > 2 or len(t.text.split()) > 12 or t.meta.get("bg") or is_bullet(t) or t.size >= largest - 0.1 \
+                    or not t.safe:
+                continue
+            if not (p[1] - 1.5 * lh <= tb[3] <= p[1] + 0.5 * lh and p[0] - 2 <= tb[0] and tb[2] <= p[2] + 0.2 * (p[2] - p[0])):
+                continue
+            others = [q for j, q in enumerate(pictures) if j != k and min(tb[2], q[2]) - max(tb[0], q[0]) > 0
+                      and 0 <= q[1] - tb[3] <= 2 * lh]
+            if others or any(t is v for v in out.values()):
+                continue
+            if best is None or tb[3] > best.bbox[3]:
+                best = t
+        if best is not None:
+            out[k] = best
+    return out
+
+
+def _area(b) -> float:
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+def _filled_paths(page: pymupdf.Page) -> list[tuple]:
+    """(rect, #rrggbb fill, parts) of each filled vector path: `parts` is about how many shapes
+    the path draws (a chart's bars of one series are often one path of several rectangles or
+    four-sided outlines)."""
+    out: list[tuple] = []
+
+    def take(d):
+        fill = d.get("fill")
+        if not fill:
+            return
+        items = d.get("items") or []
+        rects = sum(1 for it in items if it[0] in ("re", "qu"))
+        sides = sum(1 for it in items if it[0] in ("l", "c"))
+        r = d["rect"]
+        out.append(((r[0], r[1], r[2], r[3]), _rgb_hex(fill), max(1, rects + sides // 4)))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - nothing found is a safe answer
+        return []
+    return out
+
+
+def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], text_blocks: list[dict],
+                  W: float, H: float) -> list[tuple]:
+    """The charts drawn with shapes inside an extractor's chart region: clusters of at least
+    three coloured shapes (bars, slices) that hold no words of their own (a bar may carry its
+    value), a bar's width or so apart, each taken with the words set directly round it — its
+    values, axis labels, legend and name. A shape behind a sentence or a label (a card, a
+    panel, a label bar), the page's background and its running header and footer are not
+    bars."""
+    def words_in(f) -> bool:
+        return any(_inside(t["bbox"], f, pad=2.0) and sum(ch.isalpha() for ln in t["lines"] for sp in ln["spans"]
+                                                          for ch in (sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])))) >= 2
+                   for t in text_blocks)
+    inner = [(f, colour, k) for f, colour, k in paths
+             if region[0] - 1 <= (f[0] + f[2]) / 2 <= region[2] + 1 and region[1] - 1 <= (f[1] + f[3]) / 2 <= region[3] + 1
+             and f[2] - f[0] >= 2 and f[3] - f[1] >= 2 and _lum(colour) <= 0.92 and _area(f) <= 0.25 * W * H
+             and not any(_overlap(f, r) > 0.5 * _area(f) for r in furniture)]
+    # cards of words, in any colour (a near-white card still holds its icon)
+    cards = [f for f, _c, _k in paths
+             if region[0] - 1 <= (f[0] + f[2]) / 2 <= region[2] + 1 and region[1] - 1 <= (f[1] + f[3]) / 2 <= region[3] + 1
+             and _area(f) <= 0.25 * W * H and words_in(f)]
+    # a shadow or outline drawn under a card is the card's, not a bar
+    # An icon drawn on a card is the card's: the shapes on a card of words that cover little of
+    # it (under a quarter). Shapes that fill much of a box of words are a chart's bars on its
+    # plot area.
+    def on(f, c):
+        return _overlap(f, c) > 0.5 * _area(f)
+    icons = set()
+    for c in cards:
+        mine = [f for f, _c, _k in inner if f != c and on(f, c)]
+        if mine and sum(_area(f) for f in mine) < 0.25 * _area(c):
+            icons.update(mine)
+    shapes = [(f, k) for f, _c, k in inner if f not in cards and f not in icons and _area(f) >= 30]
+    if sum(k for _f, k in shapes) < 3:
+        return []
+    widths = sorted(min(f[2] - f[0], f[3] - f[1]) / max(1, k ** 0.5) for f, k in shapes)
+    gap = max(6.0, 1.5 * widths[len(widths) // 2])      # bars stand about a bar's width apart
+    groups: list[list] = [[list(f), k] for f, k in shapes]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(groups)):
+            for j in range(i + 1, len(groups)):
+                a, b = groups[i][0], groups[j][0]
+                if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]:
+                    groups[i] = [[min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])], groups[i][1] + groups[j][1]]
+                    groups.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
+    out = []
+    for box, count in groups:
+        # three bars or more, over an area a chart takes (not an icon's few strokes)
+        if count < 3 or _area(box) < 0.01 * W * H:
+            continue
+        # the words set round the bars: inside them, or over/under them within a line and a half,
+        # across from them; a short block (a value, a label, a legend line, the chart's name)
+        grew = True
+        while grew:
+            grew = False
+            for t in text_blocks:
+                tb = t["bbox"]
+                lh = (tb[3] - tb[1]) / max(1, len(t["lines"]))
+                if len(t["lines"]) > 3 or tb[2] - tb[0] > 1.5 * (box[2] - box[0]) or _inside(tb, box, pad=0.5):
+                    continue
+                across = min(tb[2], box[2]) - max(tb[0], box[0]) > 0
+                near = box[1] - 1.5 * lh <= tb[3] and tb[1] <= box[3] + 1.5 * lh
+                if across and near:
+                    box = [min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3])]
+                    grew = True
+        out.append(tuple(box))
+    return out
 
 
 def _on_picture(bx, pic) -> bool:

@@ -270,6 +270,11 @@ def _flat(node: dict) -> list[Element]:
 # ------------------------------------------------------------------ sections
 
 
+def _charted(p: Element) -> bool:
+    """A chart, map or figure with its own title: never merged with other pictures."""
+    return p.meta.get("title") is not None or bool(p.meta.get("labels"))
+
+
 class _Builder:
     def __init__(self, els: list[Element]):
         self.body = _body_size(els)
@@ -329,6 +334,9 @@ class _Builder:
                         and nxt[0].bbox[1] - bottom <= CAPTION_GAP):
                     cap = [x.id for x in nxt]
                     i += 1
+                if sum(1 for p in pics if _charted(p)) >= 2:          # charts: each its own figure
+                    out.extend({"type": "picture", "picture": p.id, "caption": []} for p in pics[:-1])
+                    pics = pics[-1:]
                 out.append({"type": "picture", "picture": self.group(pics), "caption": cap})
             elif is_bullet(e):
                 items = [[x.id for x in run]]
@@ -366,9 +374,13 @@ class _Builder:
     def columns(self, cols: list[list[Element]], nodes: list[dict]) -> list[dict]:
         texts = [[e for e in c if e.kind == "text"] for c in cols]
         pics = [[e for e in c if e.kind == "picture"] for c in cols]
-        # pictures only, side by side: one picture (they were designed as a set)
+        # pictures only, side by side: one picture (they were designed as a set) — unless two or
+        # more are charts or titled figures, each its own (elements._titles_over)
         if not any(texts):
-            return [{"type": "picture", "picture": self.group([p for ps in pics for p in ps]), "caption": []}]
+            allp = sorted((p for ps in pics for p in ps), key=lambda p: (p.bbox[1], p.bbox[0]))
+            if sum(1 for p in allp if _charted(p)) >= 2:
+                return [{"type": "gallery", "items": [{"picture": p.id, "caption": []} for p in allp]}]
+            return [{"type": "picture", "picture": self.group(allp), "caption": []}]
         # bullet points set in two or three columns: one list (after any title over them)
         flat = sorted((e for ts in texts for e in ts), key=lambda e: (e.bbox[1], e.bbox[0]))
         lead = []
@@ -413,7 +425,7 @@ class _Builder:
             together = None
             if len(ps) > 1:
                 box = (min(p.bbox[0] for p in ps), min(p.bbox[1] for p in ps), max(p.bbox[2] for p in ps), max(p.bbox[3] for p in ps))
-                if not any(e.kind == "text" and _overlaps(e.bbox, box) for e in c):
+                if not any(e.kind == "text" and _overlaps(e.bbox, box) for e in c) and sum(1 for p in ps if _charted(p)) < 2:
                     together = self.group(ps)
                     c = [e for e in c if e.kind != "picture"] + [ps[0]]
             rs = self.runs(c)
