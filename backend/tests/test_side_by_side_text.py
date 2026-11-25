@@ -115,3 +115,12 @@ def test_a_captions_two_lines_on_a_picture_are_one_label():
     texts = [e.text for e in reading_order(_join_captions(labels))]
     assert "River Sub-basin Rejuvenation" in texts and "Maternal, Child Health & Nutrition" in texts
     assert "12.5" in texts and "13.1" in texts
+
+
+def test_a_region_no_cut_divides_reads_a_value_with_its_label():
+    from app.render.web_layout import xy_cut
+    value = _t("v", (924, 378, 1043, 408), "270 million", 26, True)
+    label = _t("l", (924, 407, 1062, 443), "Person-days Employment Generated through Social and Farm Forestry Initiatives")
+    other = _t("o", (660, 385, 752, 450), "61 Units with Zero On-site Lost Time Accident Performance")
+    leaf = xy_cut([other, label, value], depth=13)["leaf"]
+    assert [e.id for e in leaf] == ["v", "l", "o"]

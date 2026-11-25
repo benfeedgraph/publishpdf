@@ -20,7 +20,7 @@ from statistics import median
 
 from app.extraction.layout import not_a_title
 from app.extraction.numbers import has_digit
-from app.render.elements import Element, is_bullet
+from app.render.elements import Element, is_bullet, reading_order
 
 ROW_GAP = 5.0            # points of white space that separate two rows
 COL_GAP = 10.0           # points of white space that separate two columns
@@ -234,7 +234,7 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
     """{"rows": [...]} | {"cols": [...]} | {"leaf": [elements]} — rows first, the way a
     page is read; a leaf is one column of elements top to bottom."""
     if len(els) <= 1 or depth > 12:
-        return {"leaf": sorted(els, key=lambda e: (e.bbox[1], e.bbox[0]))}
+        return {"leaf": reading_order(els)}
     grid = _grid_cols(els)
     if grid:
         return {"cols": [xy_cut(c, depth + 1) for c in grid]}
@@ -254,7 +254,8 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
             return {"rows": [xy_cut(g, depth + 1) for g in groups]}
         if len(cols) > 1:
             return {"cols": [xy_cut(c, depth + 1) for c in cols]}
-    return {"leaf": sorted(els, key=lambda e: (e.bbox[1], e.bbox[0]))}
+    # a region no cut divides: top to bottom, a value read with the label stacked under it
+    return {"leaf": reading_order(els)}
 
 
 def _overlaps(a: tuple, b: tuple) -> bool:
@@ -430,7 +431,7 @@ class _Builder:
         # otherwise each column is a card: its title, its picture, its text
         cards = []
         for c in cols:
-            c = sorted(c, key=lambda e: (e.bbox[1], e.bbox[0]))
+            c = reading_order(c)
             # the card's pictures as one, when they sit together (a grid of food photos)
             ps = [e for e in c if e.kind == "picture"]
             together = None
