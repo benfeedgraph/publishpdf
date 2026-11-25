@@ -15,11 +15,12 @@ export interface ThemeT {
 /** What the picker would apply right now; `dirty` when it differs from `current`. */
 export interface DesignDraft { theme: ThemeT; makeDefault: boolean; mode: string; dirty: boolean }
 interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string }
-type Source = "website" | "palette" | "file" | "current";
+export type Source = "pdf" | "website" | "palette" | "file" | "current";
 
-// "Keep the current design" comes first and is the default: most reports should simply
-// reuse the workspace's saved look; the other sources are for changing it.
+// In a report, "Match this report's PDF" comes first: its colours and fonts are read from the
+// PDF that was uploaded. "Keep the current design" reuses the saved look; the others change it.
 const SOURCES: [Source, string, string, ReactNode][] = [
+  ["pdf", "Match this report's PDF", "Colours and fonts from the PDF you uploaded.", <IconDocument size={20} />],
   ["current", "Keep the current design", "Your workspace's saved colours, fonts and logo.", <IconCheckCircle size={20} />],
   ["website", "Match a website", "Paste a link — we take its colours, fonts and logo.", <IconGlobe size={20} />],
   ["palette", "Use a colour palette", "Enter brand colours; we build a theme around them.", <IconDesign size={20} />],
@@ -28,9 +29,13 @@ const SOURCES: [Source, string, string, ReactNode][] = [
 const FONTS = ["system", "serif", "Inter", "Roboto", "Open Sans", "Lato", "Montserrat", "Source Sans 3", "Noto Sans", "Nunito Sans", "Libre Franklin",
   "Mulish", "Raleway", "Merriweather", "Playfair Display", "Poppins", "IBM Plex Sans", "Work Sans", "DM Sans", "Manrope", "Lora", "PT Serif"];
 
-export default function DesignPicker({ tenantId, reportId, current, onApply, applyLabel = "Use this design", busy, hideApply = false, onDraftChange }: {
+export default function DesignPicker({ tenantId, reportId, versionId, initialSource, current, onApply, applyLabel = "Use this design", busy, hideApply = false, onDraftChange }: {
   tenantId: string;
   reportId?: string;
+  /** The report version whose own PDF "Match this report's PDF" reads (that source is offered only with it). */
+  versionId?: string;
+  /** The source picked when the picker opens (no unsaved draft to resume). */
+  initialSource?: Source;
   current: ThemeT;
   onApply: (theme: ThemeT, opts: { makeDefault: boolean; mode: string }) => void;
   applyLabel?: string;
@@ -44,7 +49,7 @@ export default function DesignPicker({ tenantId, reportId, current, onApply, app
   const draftKey = `ppdf-design-draft:${tenantId}:${reportId ?? "workspace"}`;
   const baseline = JSON.stringify(current);
   const restored = useMemo(() => readDraft(draftKey, baseline), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const [source, setSource] = useState<Source>(restored?.source ?? "current");
+  const [source, setSource] = useState<Source>(restored?.source ?? (initialSource === "pdf" && !(reportId && versionId) ? "current" : initialSource ?? "current"));
   const [url, setUrl] = useState(restored?.url ?? "");
   const [palette, setPalette] = useState<string[]>(restored?.palette ?? ["#1F4FD1", "#0F766E", "#FFFFFF", "#111827"]);
   const [files, setFiles] = useState<FileList | null>(null);
@@ -68,6 +73,13 @@ export default function DesignPicker({ tenantId, reportId, current, onApply, app
     setErr(null);
     if (k === "current") { setTheme(current); setProposal(null); }
   };
+  // The PDF needs no input: its design is read as soon as the source is chosen (once per version).
+  const pdfAsked = useRef<string | null>(restored?.source === "pdf" && restored.proposal ? versionId ?? null : null);
+  useEffect(() => {
+    if (source !== "pdf" || !versionId || pdfAsked.current === versionId) return;
+    pdfAsked.current = versionId;
+    propose();
+  }, [source, versionId]); // eslint-disable-line react-hooks/exhaustive-deps
   const mode = source === "website" ? "match_website" : source === "current" ? "custom" : source === "palette" ? "custom" : "reference";
   const themeChanged = JSON.stringify(theme) !== baseline;
   // Ticking "save for future reports" is itself a change to save, even with the same look.
@@ -84,7 +96,8 @@ export default function DesignPicker({ tenantId, reportId, current, onApply, app
     setLoading(true);
     try {
       let p: Proposal;
-      if (source === "website") p = await post<Proposal>(`/api/tenants/${tenantId}/theme/analyze-website`, { url });
+      if (source === "pdf") p = await post<Proposal>(`/api/tenants/${tenantId}/reports/${reportId}/versions/${versionId}/design/from-pdf`, {});
+      else if (source === "website") p = await post<Proposal>(`/api/tenants/${tenantId}/theme/analyze-website`, { url });
       else if (source === "palette") p = await post<Proposal>(`/api/tenants/${tenantId}/theme/from-palette`, { colors: palette });
       else {
         const f = new FormData();
@@ -107,7 +120,7 @@ export default function DesignPicker({ tenantId, reportId, current, onApply, app
     <div className="theme-layout">
       <div className="stack">
         <div className="design-sources" role="radiogroup" aria-label="Where should the design come from?">
-          {SOURCES.map(([k, title, desc, icon]) => (
+          {SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId)).map(([k, title, desc, icon]) => (
             <button key={k} type="button" role="radio" aria-checked={source === k}
               className={`source-card ${source === k ? "active" : ""} ${k === "current" ? "is-default" : ""}`} onClick={() => pick(k)}>
               <span className="source-top">
@@ -128,6 +141,11 @@ export default function DesignPicker({ tenantId, reportId, current, onApply, app
         </div>
 
         <div className="card flat">
+          {source === "pdf" && (
+            <div className="inline-form">
+              <Button className="secondary" type="button" busy={loading} busyLabel="Reading your PDF" onClick={() => propose()}>Read the PDF again</Button>
+            </div>
+          )}
           {source === "website" && (
             <form className="inline-form" onSubmit={(e) => { e.preventDefault(); propose(); }}>
               <input required placeholder="https://www.yourcompany.com" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Website address" />

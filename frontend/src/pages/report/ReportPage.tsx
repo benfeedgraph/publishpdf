@@ -144,7 +144,7 @@ export default function ReportPage() {
       {!v && version.isError && <p className="error">{version.error.message}</p>}
       {!v && !version.isError && <Loading label="Loading this version" />}
       {v && step === "verify" && <VerifyStep tenantId={tenantId!} report={r} version={v} onContinue={() => go("design")} />}
-      {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
+      {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} versionId={v.id} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
       {v && step === "review" && <ReviewStep tenantId={tenantId!} report={r} version={v} back={back} onContinue={() => go("publish")} />}
       {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} onGo={go} />}
     </>
@@ -165,7 +165,7 @@ function rememberStep(vid: string, at: number) {
 
 type Back = { label: string; onClick: () => void } | undefined;
 
-function DesignStep({ tenantId, report, isAdmin, back, onDone }: { tenantId: string; report: Report; isAdmin: boolean; back: Back; onDone: () => void }) {
+function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { tenantId: string; report: Report; versionId: string; isAdmin: boolean; back: Back; onDone: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [err, setErr] = useState<string | null>(null);
@@ -202,7 +202,8 @@ function DesignStep({ tenantId, report, isAdmin, back, onDone }: { tenantId: str
     <div className="stack">
       <p className="muted" style={{ margin: 0 }}>Choose where the look of this page should come from. Only colours, fonts and spacing change — the figures, tables and structure stay exactly the same.</p>
       {err && <p className="error">{err}</p>}
-      <DesignPicker tenantId={tenantId} reportId={report.id} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
+      <DesignPicker tenantId={tenantId} reportId={report.id} versionId={versionId}
+        initialSource={!report.theme_override || report.design_source === "pdf" ? "pdf" : "current"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
         applyLabel="Use this design and rebuild the page" onApply={(theme, opts) => apply.mutate({ theme, ...opts })} />
       <WizardFooter back={back}
         hint={changed ? "Your changes are applied when you continue — the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
