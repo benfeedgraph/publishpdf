@@ -295,6 +295,16 @@ def _image_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
         for r in (_shown(page, r) for r in page.get_image_rects(img[0])):
             if r.width * r.height > 0.03 * area:
                 out.append((r.x0, r.y0, r.x1, r.y1))
+    # images drawn inside a form (a placed artwork) aren't found by their reference: the page's
+    # list of drawn images has them all
+    try:
+        for info in page.get_image_info():
+            r = pymupdf.Rect(info["bbox"])
+            if r.width * r.height > 0.03 * area and not any(
+                    abs(r.x0 - o[0]) < 1 and abs(r.y0 - o[1]) < 1 and abs(r.x1 - o[2]) < 1 and abs(r.y1 - o[3]) < 1 for o in out):
+                out.append((r.x0, r.y0, r.x1, r.y1))
+    except Exception:  # noqa: BLE001 - the references found above are a safe answer
+        pass
     return out
 
 
