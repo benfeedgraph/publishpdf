@@ -537,3 +537,8 @@ button.link.is-busy:disabled { opacity: .8; }
 /* Stats from the previous run while a re-check is under way */
 .stat-row.is-stale .stat-n { opacity: .45; }
 .card.is-stale .consensus { opacity: .45; }
+
+/* a field the server refused: red border, so the error under it is seen */
+.field input[aria-invalid="true"], .field select[aria-invalid="true"] { border-color: var(--danger, #c0392b); box-shadow: 0 0 0 3px rgba(192, 57, 43, .12); }
+/* Delete report: a quiet text action, not a main button */
+button.link.danger-link { color: var(--danger, #b42318); }

@@ -188,7 +188,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         {error && <p className="error" role="alert">{error}</p>}
         <div className="btn-row" style={{ justifyContent: "flex-end" }}>
           <button type="button" className="secondary" onClick={onClose}>Cancel</button>
-          <Button className="primary" busy={busy} busyLabel="Starting processing">Start processing</Button>
+          <Button className="primary" busy={busy} busyLabel="Starting processing" disabled={!fy.trim() || !!fyCheck?.error}>Start processing</Button>
         </div>
       </form>
     </div>

@@ -108,7 +108,7 @@ export default function ReportPage() {
         </div>
         <div className="btn-row">
           {isAdmin && (
-            <Button className="secondary danger" type="button" busy={remove.isPending} busyLabel="Deleting" onClick={() => {
+            <Button className="link danger-link small" type="button" busy={remove.isPending} busyLabel="Deleting" onClick={() => {
               const name = `${r.period_label} ${REPORT_TYPE_LABEL[r.report_type]}`;
               const live = r.live_version_id ? " It will also come off your public site." : "";
               if (confirm(`Delete ${name}?${live} The audit log keeps a record of this.`)) remove.mutate();
