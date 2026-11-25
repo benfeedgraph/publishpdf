@@ -244,7 +244,7 @@ data.neg{color:var(--c-negative)}
 .doc-q{display:flex;gap:.55em;align-items:baseline;font-size:clamp(1.06em,1.6vw,1.18em);font-weight:750;line-height:1.38;letter-spacing:-.012em;margin:0 0 .85em}
 h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .q-mark{flex:none;color:var(--c-link);font-weight:850}
-.doc-sub{font-weight:650;color:var(--c-text)}
+.doc-sub{font-weight:650;color:var(--c-text);white-space:pre-line}
 .doc-body{font-size:1.04em;line-height:1.76;color:color-mix(in srgb,var(--c-text) 88%,var(--c-background))}
 .doc-body p{margin:0 0 .95em}
 .doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
@@ -1036,6 +1036,17 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
     order = {s["id"]: i for i, s in enumerate(sections)}
     starts = sorted(starts, key=lambda it: order.get(it[0], 10 ** 9))
     by_id = {s["id"]: s for s in sections}
+
+    def opens(sid: str) -> int:
+        """Where a chapter starting at `sid` begins: a heading lower on a page whose top has no
+        heading takes that untitled top with it, so the page's content (and its #pN anchor)
+        stays on one web page, under the chapter its heading opens."""
+        i = order[sid]
+        pg = (by_id[sid].get("source") or {}).get("page")
+        while i > 0 and not sections[i - 1].get("heading") and pg and \
+                (sections[i - 1].get("source") or {}).get("page") == pg:
+            i -= 1
+        return i
     chapters = []
     for k, (sid, title) in enumerate(starts):
         title = _verified_title(title, by_id[sid])
@@ -1043,8 +1054,8 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         # kept off the chapter starts (``skip_ids``: the intro lead, the cover's title section):
         # they're never a chapter of their own, but their text — the cover section often runs on
         # to page 2 (a safe-harbour notice) — must still be on a page.
-        lo = order[sid] if k else 0
-        hi = order[starts[k + 1][0]] if k + 1 < len(starts) else len(sections)
+        lo = opens(sid) if k else 0
+        hi = opens(starts[k + 1][0]) if k + 1 < len(starts) else len(sections)
         members = [s["id"] for s in sections if lo <= order[s["id"]] < hi]
         chapters.append({"slug": by_id[sid]["slug"], "title": title or SECTION_TYPE_LABEL.get(by_id[sid]["type"], "Section"),
                          "type": by_id[sid]["type"], "section_ids": members, "start_id": sid})
@@ -1221,7 +1232,11 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             frags = [b for b in paras if 0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS]
             # (a table shown as it looks in the PDF is a table area, not part of a graphic: its
             # page keeps its text, the table cut out on its own)
-            if charts and not any(c.get("from_table") for c in charts) and len(frags) >= 4 and len(frags) * 2 >= len(paras):
+            # (or: the page's only text is a few labels between two or more diagrams. Separator
+            # marks such as "| |" are no longer paragraphs, so they no longer count as labels)
+            if charts and not any(c.get("from_table") for c in charts) and \
+                    ((len(frags) >= 4 and len(frags) * 2 >= len(paras))
+                     or (len(charts) >= 2 and len(frags) >= 2 and len(frags) == len(paras))):
                 members = charts + frags
                 box = [min(b["source"]["bbox"][0] for b in members), min(b["source"]["bbox"][1] for b in members),
                        max(b["source"]["bbox"][2] for b in members), max(b["source"]["bbox"][3] for b in members)]
