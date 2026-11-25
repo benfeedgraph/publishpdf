@@ -247,3 +247,49 @@ def test_a_charts_own_title_stays_over_it_and_two_charts_never_share_a_card():
                                                                   {"type": "picture", "picture": "p2", "caption": []}]}]}])
     assert html.index('class="ai-chart-t"') < html.index("<img") and 'alt="Heightened Uncertainty"' in html
     assert html.count('class="ai-card"') == 2
+
+
+# ------------------------------------------------------------------ round 3: furniture, captions, words on pictures
+
+from app.render.elements import _furniture, _titles_over, corner_mark  # noqa: E402
+
+
+def test_a_logo_in_a_corner_of_the_margin_band_is_the_templates_mark():
+    assert corner_mark((30, 40, 90, 100), 595, 842)              # top-left, even on a one-page document
+    assert corner_mark((505, 60, 560, 115), 595, 842)            # top-right
+    assert not corner_mark((26, 82, 122, 130), W, H)             # a brand logo in the slide's content
+    assert not corner_mark((250, 30, 350, 90), 595, 842)         # centred: a cover's own logo
+
+
+def test_a_slide_frame_or_a_logo_panel_repeated_at_one_place_is_page_furniture():
+    doc = pymupdf.open()
+    frame = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 4, 64), 0)
+    frame.set_rect(frame.irect, (120, 70, 20))
+    photo = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+    photo.set_rect(photo.irect, (10, 200, 30))
+    panel = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+    panel.set_rect(panel.irect, (0, 21, 62))
+    for k in range(3):
+        p = doc.new_page(width=W, height=H)
+        p.insert_image(pymupdf.Rect(0, 0, 20, H), pixmap=frame)                       # the left frame strip
+        p.insert_image(pymupdf.Rect(300 + 40 * k, 200, 500 + 40 * k, 350), pixmap=photo)  # a photo, placed anew
+        p.insert_image(pymupdf.Rect(80, 39, 226, 205), pixmap=panel)                  # a divider's logo panel
+    digests, _drawn_f = _furniture(doc)
+    frame_d, photo_d, panel_d = [i["digest"].hex() for i in doc[0].get_image_info(hashes=True)]
+    assert frame_d in digests and panel_d in digests and photo_d not in digests
+
+
+def test_a_caption_between_two_photos_is_the_upper_ones_not_the_lower_ones_title():
+    cap = _label("t1", (559, 292, 776, 322), "30 Platinum rated Green Buildings", 11)
+    cap.lines = 2
+    upper, lower = (476, 115, 857, 274), (490, 339, 844, 467)
+    assert _titles_over([upper, lower], [cap]) == {}
+
+
+def test_a_picture_with_its_words_is_drawn_without_them_and_the_words_laid_over_it():
+    caps = [_label("l1", (220, 188, 322, 202), "Sunfeast Farmlite"), _label("l2", (470, 190, 515, 204), "Sunrise")]
+    pic = Element("p1", "picture", (178, 78, 600, 221), meta={"labels": caps})
+    html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic], crop_url=lambda e: f"crop/{e.id}",
+                            W=W, H=H, overlay=lambda e: ("clean/p1", '<span class="w">Sunfeast Farmlite</span>', e.bbox))
+    assert 'src="clean/p1"' in html and 'class="rf-vis-t"><span class="w">Sunfeast Farmlite</span>' in html
+    assert "ai-pic-words" not in html and "crop/p1" not in html

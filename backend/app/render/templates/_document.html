@@ -47,17 +47,9 @@
 {%- endmacro -%}
 
 {#- Highlight figures set on a picture (schema_builder.kpi_tiles): real tiles — label, value,
-    change — over the picture's artwork, which stays as decoration (its printed words are the
-    tiles now, so the artwork is drawn without them). -#}
+    change. -#}
 {%- macro kpi_stats(b, figures) -%}
 <div class="kpi-tiles">{% for t in b.stats %}<div class="stat-tile"><span class="stat-label">{{ runs(t.label, figures) }}</span><span class="stat-value">{{ runs(t.value, figures) }}</span>{% if t.change %}<span class="stat-change">{{ runs(t.change, figures) }}</span>{% endif %}</div>{% endfor %}</div>
-{%- endmacro -%}
-
-{%- macro kpi_photo(c, b, figures) -%}
-<figure class="web-vis kpi-photo" style="--vw:{{ (c.w * 1.6)|round|int }}px">
-  <div class="rf-vis kpi-bg" aria-hidden="true" style="aspect-ratio:{{ c.w }}/{{ c.h }}"><img src="{{ base_path }}{{ c.bg }}" alt="" loading="lazy" decoding="async" style="width:{{ c.img_w }}%;left:-{{ c.left }}%;top:-{{ c.top }}%"></div>
-  {{ kpi_stats(b, figures) }}
-</figure>
 {%- endmacro -%}
 
 {%- macro doc_block(b, figures, section) -%}
@@ -72,7 +64,8 @@
   {%- elif li is not none -%}<p class="li">{{ runs(li, figures) }}</p>
   {%- elif ll -%}<p><strong class="lead-label">{{ ll[0] }}</strong> {{ runs(ll[1], figures) }}</p>
   {%- else -%}<p>{{ runs(b.runs, figures) }}</p>{%- endif -%}
-{%- elif b.type == 'chart' and b.stats and crops is defined and crops.get(b.id) -%}{{ kpi_photo(crops[b.id], b, figures) }}
+{#- (no photo behind them: cut from the page, it brings the slide's bars and the marks drawn
+    over it, which the tiles now say) -#}
 {%- elif b.type == 'chart' and b.stats -%}{{ kpi_stats(b, figures) }}
 {%- elif b.type == 'chart' and crops is defined and crops.get(b.id) -%}
 {{ vis_crop(crops[b.id]) }}
