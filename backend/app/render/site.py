@@ -178,7 +178,7 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focu
 .site-header nav a{padding:8px 12px;border-radius:999px;font-weight:550;font-size:.95em;opacity:.85}
 .site-header nav a:hover{opacity:1;background:color-mix(in srgb,var(--c-header-text) 7%,transparent)}
 .site-header nav a.nav-cta{background:var(--c-primary);color:var(--c-on-primary);opacity:1;padding:8px 16px;box-shadow:var(--shadow-1)}
-.site-header nav a.nav-cta:hover{background:color-mix(in srgb,var(--c-primary) 88%,#000)}
+.site-header nav a.nav-cta:hover{background:var(--c-primary-hover)}
 .header-solid .site-header{background:var(--c-primary);border-bottom:0}
 .header-solid .site-header a{color:var(--c-on-primary)}.header-solid .site-header nav a.nav-cta{background:var(--c-background);color:var(--c-link)}
 .header-minimal .site-header{border-bottom:0;position:static;background:transparent;backdrop-filter:none}
@@ -187,7 +187,7 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focu
 .btn{display:inline-flex;align-items:center;gap:8px;padding:.8em 1.25em;border-radius:12px;border:1px solid var(--c-border);text-decoration:none;font-weight:650;color:var(--c-text);background:var(--c-background);box-shadow:var(--shadow-1);transition:transform .15s,box-shadow .15s,border-color .15s}
 .btn:hover{transform:translateY(-1px);box-shadow:var(--shadow-2);border-color:var(--c-primary-line)}
 .btn-primary{background:var(--c-primary);border-color:var(--c-primary);color:var(--c-on-primary)}
-.btn-primary:hover{background:color-mix(in srgb,var(--c-primary) 88%,#000);border-color:transparent}
+.btn-primary:hover{background:var(--c-primary-hover);border-color:transparent}
 .btn .arr{transition:transform .15s}.btn:hover .arr{transform:translateX(3px)}
 .toc-title{font-weight:700;text-transform:uppercase;letter-spacing:.1em;font-size:.76em;color:var(--c-muted);margin:0 0 10px 12px}
 .table-wrap{position:relative;overflow-x:auto;margin:1.4em 0;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1)}

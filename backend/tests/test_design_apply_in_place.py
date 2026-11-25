@@ -133,20 +133,20 @@ def test_applying_the_design_the_page_already_has_rebuilds_nothing(admin_client)
     v = _version(client, t, rid, vid)
     assert (_jobs(vid), v["bundle_sha256"]) == before and v["status"] in ("needs_review", "validation_issues")
 
-    # a colour the contrast fix turns into one already on the page: the page wouldn't change
-    typed = _with(new, colors__primary="#E23744")
-    used = theming.fix_contrast("#E23744", theming.validate(typed)["colors"]["background"])
-    assert used != "#E23744"
+    # a text colour the contrast fix turns into one already on the page: the page wouldn't change
+    typed = _with(new, colors__muted="#B4B4B4")
+    used = theming.enforce(theming.validate(typed))[0]["colors"]["muted"]
+    assert used != "#B4B4B4"
     seen = _check(client, t, rid, typed)
-    assert seen["applied"] is False and {"token": "primary", "from": "#E23744", "to": used} in [
+    assert seen["applied"] is False and {"token": "muted", "from": "#B4B4B4", "to": used} in [
         {k: a[k] for k in ("token", "from", "to")} for a in seen["adjustments"]]
     assert _apply(client, t, rid, typed)["rebuilt"] is True
     drain()
-    assert f"--c-primary: {used}" in _page(client, t, rid, vid)
-    as_used = _with(new, colors__primary=used)
+    assert f"--c-muted: {used}" in _page(client, t, rid, vid)
+    as_used = _with(new, colors__muted=used)
     assert _check(client, t, rid, as_used)["applied"] is True
     same = _apply(client, t, rid, as_used)
-    assert same["rebuilt"] is False and client.get(_R(t, rid)).json()["theme_override"]["colors"]["primary"] == used
+    assert same["rebuilt"] is False and client.get(_R(t, rid)).json()["theme_override"]["colors"]["muted"] == used
 
 
 def test_a_live_page_gets_a_new_draft_only_for_a_new_design(admin_client):

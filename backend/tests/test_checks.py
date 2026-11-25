@@ -381,7 +381,10 @@ def test_contrast_is_enforced_and_suggestions_are_given():
     bad = [r for r in report if not r["ok"]]
     assert bad and all("suggestion" in r for r in bad)
     used, changes = theming.enforce(t)
-    assert all(r["ok"] for r in theming.contrast_report(used)) and changes
+    # the text colours are fixed in place; the primary stays the accent and links get a readable shade
+    assert all(r["ok"] for r in theming.contrast_report(used) if r["pair"][0] != "primary") and changes
+    assert used["colors"]["primary"] == "#FFFF66" and any(c["token"] == "link" for c in changes)
+    assert all(p["ok"] for p in theming.page_contrast(used))
 
 
 def test_theme_rejects_css_injection():

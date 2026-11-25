@@ -244,16 +244,18 @@ def page_colors(theme: dict) -> dict[str, tuple[str, str, str]]:
     c = theme["colors"]
     pages = page_surfaces(c)
     primary = c["primary"]
-    hover = _mix(primary, BLACK, 0.12)                     # .btn-primary:hover, .nav-cta:hover
     start = WHITE if contrast(WHITE, primary) >= contrast(c["text"], primary) else c["text"]
+    on_primary = readable(start, [primary], NORMAL, NAV_OPACITY)
+    # hovered buttons shift 12% away from their text colour, so the hover never reads worse
+    hover = _mix(primary, BLACK if luminance(on_primary) > luminance(primary) else WHITE, 0.12)
     deep = _mix(primary, BLACK, 0.18)                      # .doc thead th
     hero_a = _mix(c["secondary"], HERO_DARK, 0.22)         # the hero's gradient, as the CSS mixed it
     hero_b = _mix(primary, HERO_DARK, 0.40)
     out = {
         "link": (readable(primary, pages), primary, "Links and primary-coloured text on the page"),
         "focus": (readable(primary, pages, LARGE_OR_UI), primary, "Keyboard focus ring on the page"),
-        "on-primary": (readable(start, [primary, hover], NORMAL, NAV_OPACITY), start,
-                       "Text on primary-coloured buttons, label bars and the solid header"),
+        "on-primary": (on_primary, start, "Text on primary-coloured buttons, label bars and the solid header"),
+        "primary-hover": (hover, hover, "Hovered primary button"),
         "primary-deep": (deep, deep, "Table header band"),
         "on-primary-deep": (readable(WHITE, [deep]), WHITE, "Table header text on its band"),
         "secondary-ink": (readable(c["secondary"], [WHITE, _mix(WHITE, BLACK, 0.05)]), c["secondary"],
@@ -304,7 +306,7 @@ def page_contrast(theme: dict) -> list[dict]:
             ("Header links", c["header_text"], [c["header_bg"]], NAV_OPACITY, NORMAL),
             ("Links", d["link"], pages, 1.0, NORMAL),
             ("Focus ring", d["focus"], pages, 1.0, LARGE_OR_UI),
-            ("Primary button / label bar text", d["on-primary"], [c["primary"], _mix(c["primary"], BLACK, 0.12)], NAV_OPACITY, NORMAL),
+            ("Primary button / label bar text", d["on-primary"], [c["primary"], d["primary-hover"]], NAV_OPACITY, NORMAL),
             ("Table header text", d["on-primary-deep"], [d["primary-deep"]], 1.0, NORMAL),
             ("Hero button text", d["secondary-ink"], [WHITE], 1.0, NORMAL),
             ("Negative figures", d["negative"], pages, 1.0, NORMAL),
