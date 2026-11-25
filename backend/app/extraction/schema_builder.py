@@ -726,9 +726,12 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
     """The page's small pictures (logos, badges, packs) that nothing else on the page took:
     each run of them set together — side by side or stacked, about a picture's height apart —
     is one picture block, so the web page shows it (a row of brand logos is content). The slide
-    template's own logo, and a small picture with words on it, are left alone."""
+    template's own logo, a small picture with words on it, and a scanned page's regions are left
+    alone."""
     def near(a, b, pad=2.0):
         return a[0] - pad <= b[2] and b[0] - pad <= a[2] and a[1] - pad <= b[3] and b[1] - pad <= a[3]
+    if p.method == "ocr":
+        return []            # a scanned page is one picture; its small regions only guide the OCR
     taken = [e.bbox for e in els]
     boxes = [list(r) for r in p.logo_regions
              if not any(near(r, b, 0.0) for b in taken)
@@ -748,8 +751,18 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
                     break
             if merged:
                 break
-    return [_LogoEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True) for b in boxes
-            if not any(near(b, t, 0.0) for t in taken)]
+    out = []
+    for b in boxes:
+        hit = [e for e in els if near(b, e.bbox, 0.0)]
+        if not hit:
+            out.append(_LogoEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True))
+        elif len(hit) == 1 and isinstance(hit[0], layout.ChartEl) and not hit[0].extracted \
+                and not hit[0].labels and not hit[0].axis and not hit[0].title:
+            # set together with a bigger picture of the same kind (a grid of brand logos, one of
+            # them larger): one picture
+            e = hit[0]
+            e.bbox = (min(e.bbox[0], b[0]), min(e.bbox[1], b[1]), max(e.bbox[2], b[2]), max(e.bbox[3], b[3]))
+    return out
 
 
 class _LogoEl(layout.ChartEl):
