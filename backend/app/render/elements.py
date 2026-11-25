@@ -274,6 +274,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # other picture — is one unit with it: the title stays its heading, above it, wherever the
     # web page puts the picture.
     titles = _titles_over(pictures, texts)
+    # a line in another full-width strip than the picture (the caption under the strip's last
+    # item, just over the next strip's picture) is no title of it
+    strips = _band_boxes(fills, W, H)
+
+    def strip_of(b) -> int | None:
+        cy = (b[1] + b[3]) / 2
+        return next((k for k, s in enumerate(strips) if s[1] - 1 <= cy <= s[3] + 1), None)
+    titles = {k: t for k, t in titles.items() if strip_of(t.bbox) == strip_of(pictures[k])}
     taken = {id(t) for t in titles.values()}
     texts = [e for e in texts if id(e) not in taken]
     for i, e in enumerate(texts, start=1):
@@ -812,12 +820,8 @@ BAND_MIN_WIDTH = 0.9          # a band runs (nearly) the page's full width
 BAND_HEIGHT = (0.1, 0.5)      # and is a strip: between a tenth and half of the page high
 
 
-def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> None:
-    """Full-width strips stacked one under another, each holding its own row of pictures and
-    words ("Fortifying the Core" with its four launches, then "Addressing Adjacencies" with its
-    four, …): each element is tagged meta["band"] = (band number, from the top), so the web page
-    keeps every band's items together, band after band (web_layout.band_groups). Two strips or
-    more, each holding a picture; strips that overlap are one."""
+def _band_boxes(fills: list[tuple], W: float, H: float) -> list[tuple]:
+    """The full-width strips drawn on the page, top to bottom (strips that overlap are one)."""
     cand = sorted((f for f, _c in fills if (f[2] - f[0]) >= BAND_MIN_WIDTH * W
                    and BAND_HEIGHT[0] * H <= (f[3] - f[1]) <= BAND_HEIGHT[1] * H), key=lambda f: f[1])
     bands: list[tuple] = []
@@ -825,6 +829,16 @@ def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> N
         if bands and min(bands[-1][3], f[3]) - max(bands[-1][1], f[1]) > 0.5 * min(bands[-1][3] - bands[-1][1], f[3] - f[1]):
             continue                                   # the same strip drawn twice
         bands.append(f)
+    return bands
+
+
+def _mark_bands(els: list[Element], fills: list[tuple], W: float, H: float) -> None:
+    """Full-width strips stacked one under another, each holding its own row of pictures and
+    words ("Fortifying the Core" with its four launches, then "Addressing Adjacencies" with its
+    four, …): each element is tagged meta["band"] = (band number, from the top), so the web page
+    keeps every band's items together, band after band (web_layout.band_groups). Two strips or
+    more, each holding a picture; strips that overlap are one."""
+    bands = _band_boxes(fills, W, H)
 
     def band_of(e: Element) -> int | None:
         cy = (e.bbox[1] + e.bbox[3]) / 2
