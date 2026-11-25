@@ -14,7 +14,7 @@ export interface ThemeT {
 }
 /** What the picker would apply right now; `dirty` when it differs from `current`. */
 export interface DesignDraft { theme: ThemeT; makeDefault: boolean; mode: string; dirty: boolean }
-interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string }
+interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string; same?: boolean }
 export type Source = "pdf" | "website" | "palette" | "file" | "current";
 
 // In a report, "Match this report's PDF" comes first: its colours and fonts are read from the
@@ -59,7 +59,13 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   const [theme, setTheme] = useState<ThemeT>(restored?.theme ?? current);
   const [makeDefault, setMakeDefault] = useState(restored?.makeDefault ?? !reportId);
   const [err, setErr] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  // Which source is being read right now (only that source's button shows as busy).
+  const [loading, setLoadingFor] = useState<Source | null>(null);
+  // Only the latest request may change the design: a slower earlier one (this report's PDF read
+  // when the page opened, a website still loading) must not overwrite a newer choice.
+  const asked = useRef(0);
+  const sourceNow = useRef(source);
+  sourceNow.current = source;
 
   // The saved design changed underneath (just applied, or saved in another tab): follow it,
   // unless there are unsaved edits here — those are never thrown away by a refresh.
@@ -71,8 +77,14 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
     if (untouched) setTheme(current);
   }, [baseline]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (k: Source) => {
+    if (k === source) return;
+    // Leaving a source drops what it was still reading (its button no longer spins elsewhere).
+    asked.current += 1;
+    setLoadingFor(null);
+    if (source === "pdf" && loading === "pdf") pdfAsked.current = null;
     setSource(k);
     setErr(null);
+    if (k !== "file") setFiles(null);
     if (k === "current") { setTheme(current); setProposal(null); }
   };
   // The PDF needs no input: its design is read as soon as the source is chosen (once per version).
@@ -94,8 +106,11 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   }, [draftKey, baseline, dirty, source, url, palette, proposal, theme, makeDefault]);
 
   async function propose() {
+    const n = ++asked.current;
+    const from = source;
+    const still = () => n === asked.current && sourceNow.current === from;
     setErr(null);
-    setLoading(true);
+    setLoadingFor(from);
     try {
       let p: Proposal;
       if (source === "pdf") p = await post<Proposal>(`/api/tenants/${tenantId}/reports/${reportId}/versions/${versionId}/design/from-pdf`, {});
@@ -106,14 +121,17 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
         Array.from(files ?? []).forEach((x) => f.append("images", x));
         p = await upload<Proposal>(`/api/tenants/${tenantId}/theme/analyze-references`, f);
       }
-      setProposal(p);
+      if (!still()) return;
       // A proposal brings colours and fonts; the logo, header and footer choices (e.g.
       // "Powered by PublishPDF") stay as they were set here.
-      setTheme((t) => ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer }));
+      const next = (t: ThemeT): ThemeT => ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer });
+      const names = from === "file" ? Array.from(files ?? []).map((x) => x.name).join(", ") : "";
+      setProposal({ ...p, source: names || p.source, same: JSON.stringify(next(theme)) === JSON.stringify(theme) });
+      setTheme(next);
     } catch (e) {
-      setErr((e as Error).message);
+      if (still()) setErr((e as Error).message);
     } finally {
-      setLoading(false);
+      if (n === asked.current) setLoadingFor(null);
     }
   }
   const set = (fn: (t: ThemeT) => void) => setTheme((t) => { const c = structuredClone(t); fn(c); return c; });
@@ -145,13 +163,13 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
         <div className="card flat">
           {source === "pdf" && (
             <div className="inline-form">
-              <Button className="secondary" type="button" busy={loading} busyLabel="Reading your PDF" onClick={() => propose()}>Read the PDF again</Button>
+              <Button className="secondary" type="button" busy={loading === "pdf"} busyLabel="Reading your PDF" onClick={() => propose()}>Read the PDF again</Button>
             </div>
           )}
           {source === "website" && (
             <form className="inline-form" onSubmit={(e) => { e.preventDefault(); propose(); }}>
               <input required placeholder="https://www.yourcompany.com" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Website address" />
-              <Button className="primary" type="submit" busy={loading} busyLabel="Reading the website">Get design</Button>
+              <Button className="primary" type="submit" busy={loading === "website"} busyLabel="Reading the website">Get design</Button>
             </form>
           )}
           {source === "palette" && (
@@ -167,14 +185,14 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
                 ))}
                 {palette.length < 8 && <button type="button" className="secondary" onClick={() => setPalette((p) => [...p, "#888888"])}>+ Add</button>}
               </div>
-              <div style={{ marginTop: 12 }}><Button className="primary" busy={loading} busyLabel="Building the theme">Build theme</Button></div>
+              <div style={{ marginTop: 12 }}><Button className="primary" busy={loading === "palette"} busyLabel="Building the theme">Build theme</Button></div>
             </form>
           )}
           {source === "file" && (
             <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
               <label className="field"><span className="label">Brand PDF, or up to 5 images (PNG/JPEG)</span>
                 <input type="file" multiple accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFiles(e.target.files)} /></label>
-              <Button className="primary" disabled={!files?.length} busy={loading} busyLabel="Analysing your files">Get design</Button>
+              <Button className="primary" disabled={!files?.length} busy={loading === "file"} busyLabel="Analysing your files">Get design</Button>
             </form>
           )}
           {source === "current" && (
@@ -190,7 +208,7 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
             </div>
           )}
           {err && <p className="error" role="alert" style={{ marginTop: 10 }}>{err}</p>}
-          {proposal && <p className="small ok-text" style={{ marginTop: 10, marginBottom: 0 }}>Design taken from {proposal.source}{proposal.fonts_seen?.length ? ` · fonts seen: ${proposal.fonts_seen.slice(0, 3).join(", ")}` : ""}.</p>}
+          {proposal && <p className="small ok-text" role="status" style={{ marginTop: 10, marginBottom: 0 }}>Design taken from {proposal.source}{proposal.fonts_seen?.length ? ` · fonts seen: ${proposal.fonts_seen.slice(0, 3).join(", ")}` : ""}.{proposal.same ? " It has the same colours and fonts as the design shown now." : " It's in the preview."}</p>}
         </div>
 
         <div className="card flat">
