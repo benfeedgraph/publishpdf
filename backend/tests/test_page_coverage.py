@@ -197,7 +197,8 @@ def test_every_page_is_mapped_anchored_and_under_its_own_heading():
     assert [e["page"] for e in pm] == [1, 2, 3]
     assert all(e["own_section"] for e in pm), pm
     assert pm[1]["heading"] == "Scaling up presence in Value Added Agriculture"
-    assert set(re.findall(r'class="pa" id="p(\d+)"', html)) == {"1", "2", "3"}
+    # every page has its anchor (a cover's sits on the cover band that shows it)
+    assert set(re.findall(r'\bid="p(\d+)"', html)) == {"1", "2", "3"}
     assert validation.check_page_coverage(schema, artifact, pm) == []
 
 
