@@ -1196,13 +1196,13 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             return sorted(es, key=key)
         merged: list[list] = [bands[0]]
         for band in bands[1:]:
-            if any(cut(merged[-1] + band, g) for g in gutters) and any(cut(merged[-1], g) for g in gutters):
+            if any(cut(merged[-1] + band, g) for g in gutters):
                 merged[-1] = merged[-1] + band
             else:
                 merged.append(band)
-        if len(merged) == 1 and len(merged[0]) == len(es) and not any(cut(es, g) for g in gutters):
+        if len(merged) == 1:
             return sorted(es, key=key)
-        return [e for band in merged for e in xy(band)] if len(merged) > 1 else sorted(es, key=key)
+        return [e for band in merged for e in xy(band)]
 
     return xy(elements)
 

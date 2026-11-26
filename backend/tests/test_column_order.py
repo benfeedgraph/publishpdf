@@ -142,3 +142,16 @@ def test_short_labels_with_values_far_right_are_no_columns():
         y = 100 + i * LINE
         words += _line(40, y, n, f"K{i}") + _line(300, y, 4, f"V{i}")
     assert layout.column_gutters(words) == []
+
+
+def test_items_paired_line_by_line_are_read_across():
+    # a name and its role on each row, every one a line of its own beside its partner: even when
+    # a gutter runs between them, the rows are read across
+    left, right = [], []
+    for i in range(6):
+        y = 100 + i * 2 * LINE
+        left.append(layout.TextEl("paragraph", [_line(COLS[0], y, 4, f"L{i}")], SIZE))
+        right.append(layout.TextEl("paragraph", [_line(COLS[1], y, 4, f"R{i}")], SIZE))
+    gutter = (COLS[0] + 4 * (WORD + SPACE), 100, COLS[1], 100 + 12 * LINE)
+    out = layout._column_order(left + right, [gutter], lambda e: (round(e.bbox[1] / 6), e.bbox[0]))
+    assert [_first_tag(layout._text(e)) for e in out][:4] == ["L0", "R0", "L1", "R1"]
