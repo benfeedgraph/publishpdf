@@ -1152,13 +1152,15 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
         left, right = [], []
         for e in es:
             ex0, ey0, ex1, ey1 = e.bbox
-            # an element above or below the gutter's height isn't in its columns
-            tol = 0.5 * max(1.0, min(ey1 - ey0, 12.0))
-            if ey0 < gy0 - tol or ey1 > gy1 + tol:
+            # an element wholly above or below the gutter isn't in its columns (a picture at the
+            # head of a column, starting a little higher than the column's text, is)
+            if ey1 <= gy0 or ey0 >= gy1:
                 return None
-            if ex1 <= gx0 + 1:
+            # (a box drawn round a column's text may run on into the gutter: it is that column's
+            # as long as it doesn't reach the text on the other side)
+            if ex1 <= gx1 - 1:
                 left.append(e)
-            elif ex0 >= gx1 - 1:
+            elif ex0 >= gx0 + 1:
                 right.append(e)
             else:
                 return None
