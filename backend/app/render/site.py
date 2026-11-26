@@ -781,7 +781,8 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     over "29"), else the words on its line. Words on the value's line just after it, when the value
     has a label over or under it as well, finish the value as printed ("29" "hotels in 24 months").
     A value with no label of its own takes the words in its own line after the number ("150+
-    Hotels"); one with no words naming it at all is left out."""
+    Hotels"); one with no words naming it at all is left out. A label and its value set in one
+    piece of text (_named_in_line: "Gross Revenue: +78%") are one key figure as they stand."""
     from app.render.elements import reading_order
     pool = []
     for e in els:                       # the page's text, and the words set on its pictures
