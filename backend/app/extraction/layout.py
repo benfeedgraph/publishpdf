@@ -990,8 +990,12 @@ def _order(elements: list[Element]) -> list[Element]:
 # the gutters reports set between columns.
 GUTTER_MIN = 0.8
 # A gutter has text on both sides in at least this many lines: a column pair, not a chance gap
-# between words lined up in two lines.
-GUTTER_LINES = 3
+# between words lined up in a few lines, nor a few names set beside their roles.
+GUTTER_LINES = 5
+# A column of running text fills its lines up to about the gutter (ragged by a word or two):
+# the median line on the left ends within this many text heights of it. A list of short labels
+# with their values set well to the right ends its labels far short of them.
+GUTTER_RAGGED = 3.0
 # Columns of running text hold words a line on both sides (median count of words with letters):
 # at least two on each side (a narrow column of long words) and more on one of them. Label/value
 # lists and tables (a name, then a figure; a name, then a role) are read row by row as before.
@@ -1071,19 +1075,22 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
                 left = [p for p in pieces if p[1] <= x0 + 0.5]
                 right = [p for p in pieces if p[0] >= x1 - 0.5]
                 if left and right:
-                    g["both"].append((left[-1][2], right[0][2]))
+                    g["both"].append((left[-1][2], right[0][2], left[-1][1]))
             alive.append(g)
         active = alive
         if is_text:
             for a, b in zip(pieces, pieces[1:]):
                 if not any(g["x0"] < b[0] and a[1] < g["x1"] for g in active):
                     active.append({"x0": a[1], "x1": b[0], "y0": y0, "y1": y1, "last": y1,
-                                   "both": [(a[2], b[2])]})
+                                   "both": [(a[2], b[2], a[1])]})
     out = []
     for g in done + active:
         both = g["both"]
-        sides = (statistics.median(n for n, _ in both), statistics.median(n for _, n in both)) if both else (0, 0)
-        if len(both) >= GUTTER_LINES and min(sides) >= GUTTER_WORDS and max(sides) > GUTTER_WORDS:
+        if len(both) < GUTTER_LINES:
+            continue
+        sides = (statistics.median(b[0] for b in both), statistics.median(b[1] for b in both))
+        ragged = statistics.median(g["x0"] - b[2] for b in both)
+        if min(sides) >= GUTTER_WORDS and max(sides) > GUTTER_WORDS and ragged <= GUTTER_RAGGED * med_h:
             out.append(_extend(g, rows, min_w, med_h))
     return out
 
