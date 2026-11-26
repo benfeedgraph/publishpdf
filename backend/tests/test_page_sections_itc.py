@@ -481,7 +481,11 @@ def test_a_photo_page_titled_in_its_title_bar_is_not_a_divider_and_a_quarter_is_
     by_id = {x["id"]: x for x in [sec(1, 1, "Home", 20, [para]), sec(2, 20, "Impactful Brand Integration", 21),
                                    sec(3, 21, "Clutter-breaking Communication", 21, [para])]}
     chapters = [{"slug": sid, "title": by_id[sid]["heading_text"], "start_id": sid, "section_ids": [sid]} for sid in by_id]
-    assert len(site.fold_dividers(chapters, by_id, {1: 540, 20: 540, 21: 540})) == 3
+    heights = {1: 540, 20: 540, 21: 540}
+    assert len(site.fold_dividers(chapters, by_id, heights=heights)) == 3
+    # the same page with its name set low (below the title part of the page) is a divider
+    by_id["s2"]["source"]["bbox"] = [20, 300, 300, 324]
+    assert [c["section_ids"] for c in site.fold_dividers(chapters, by_id, heights=heights)] == [["s1"], ["s2", "s3"]]
     schema = {"figures": {}}
     assert story.question_parts(schema, {"heading": [{"t": "Q2 FY27 Results"}]}) is None
     assert story.question_parts(schema, {"heading": [{"t": "Q1. What is ITC's Vision?"}]}) is not None
