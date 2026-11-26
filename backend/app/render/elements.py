@@ -150,6 +150,8 @@ _SPLIT: dict[tuple, float | None] = {}
 def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
     key = (id(doc), xref)
     if key not in _DETAIL:
+        if len(_DETAIL) >= 4096:         # a cache: emptied before storing, so this answer is kept
+            _DETAIL.clear()
         try:
             import io
 
@@ -161,9 +163,7 @@ def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
             _DETAIL[key] = dx + dy
         except Exception:  # noqa: BLE001 - an image we can't read is not taken for a photo
             _DETAIL[key] = None
-        if len(_DETAIL) > 4096:
-            _DETAIL.clear()
-    return _DETAIL.get(key)
+    return _DETAIL[key]
 
 
 def _photo_split(doc: pymupdf.Document) -> float | None:
@@ -185,9 +185,9 @@ def _photo_split(doc: pymupdf.Document) -> float | None:
                 continue
         logs = sorted(math.log(v + 1) for v in vals)
         best = max(((b - a, (a + b) / 2) for a, b in zip(logs, logs[1:])), default=(0.0, 0.0))
-        _SPLIT[key] = math.exp(best[1]) - 1 if best[0] >= math.log(2) else None
-        if len(_SPLIT) > 32:
+        if len(_SPLIT) >= 32:            # a small cache: emptied before it grows, never after storing
             _SPLIT.clear()
+        _SPLIT[key] = math.exp(best[1]) - 1 if best[0] >= math.log(2) else None
     return _SPLIT[key]
 
 
