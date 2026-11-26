@@ -903,8 +903,14 @@ def key_figures(schema: dict, pdf, skip: set[int] = frozenset()) -> list[dict]:
         shown = (_visible(k.get("value") or ""), _visible(k.get("label") or ""))
         if not (set(k["figs"]) & seen) and shown not in seen:
             seen |= set(k["figs"]) | ({shown} if shown != ("", "") else set())
-            ranked.append(k)
+            ranked.append({**k, "value": _mark_with_number(k["value"])} if k.get("value") else k)
     return ranked
+
+
+def _mark_with_number(h: str) -> str:
+    """A direction mark stays on the line of the number it points at ("▲ 35.9%" never wraps after
+    the ▲): the space after it doesn't break."""
+    return re.sub(r'(<span class="dir"[^>]*>[^<]*</span>)\s+', "\\1&nbsp;", h)
 
 
 def linked_key_figures(ranked: list[dict], shown_at: dict[int, str], sections: list[dict]) -> list[dict]:

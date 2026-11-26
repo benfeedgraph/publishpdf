@@ -88,6 +88,11 @@ def test_a_label_and_its_value_in_one_line_of_text():
     assert picked(els) == [("+78%", "Gross Revenue")]
 
 
+def test_a_direction_mark_stays_with_its_number():
+    h = '<data value="3016" data-fig="f1">3016</data> cr. <span class="dir" style="color:#00b050">▲</span> <strong>35.9%</strong>'
+    assert site._mark_with_number(h).endswith('▲</span>&nbsp;<strong>35.9%</strong>')
+
+
 def test_at_most_two_a_page_largest_first():
     els = []
     for k, (fid, size) in enumerate([("f3", 20), ("f1", 40), ("f2", 30)]):
