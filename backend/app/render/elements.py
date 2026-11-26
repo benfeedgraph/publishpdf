@@ -143,15 +143,27 @@ def corner_mark(b: tuple, W: float, H: float) -> bool:
 # as an image to hold text — a plain or graded fill — hardly steps at all. Where the line falls is
 # read from the document itself (_photo_split): its pictures' detail values, split at their
 # widest gap.
-_DETAIL: dict[tuple, float] = {}
-_SPLIT: dict[tuple, float | None] = {}
+# Each document's answers (its pictures' detail, its photo split) are kept with the document
+# itself, so a later document that happens to get the same id() never reads another's answers;
+# a few documents at most (a closed one goes as soon as another is read, then the oldest).
+_DOCS: dict[int, tuple[pymupdf.Document, dict]] = {}
+
+
+def _answers(doc: pymupdf.Document) -> dict:
+    hit = _DOCS.get(id(doc))
+    if hit is not None and hit[0] is doc:
+        return hit[1]
+    for k in [k for k, (d, _) in _DOCS.items() if getattr(d, "is_closed", False)]:
+        del _DOCS[k]
+    while len(_DOCS) >= 4:
+        del _DOCS[next(iter(_DOCS))]
+    _DOCS[id(doc)] = (doc, {})
+    return _DOCS[id(doc)][1]
 
 
 def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
-    key = (id(doc), xref)
-    if key not in _DETAIL:
-        if len(_DETAIL) >= 4096:         # a cache: emptied before storing, so this answer is kept
-            _DETAIL.clear()
+    seen = _answers(doc)
+    if xref not in seen:
         try:
             import io
 
@@ -160,10 +172,10 @@ def picture_detail(doc: pymupdf.Document, xref: int) -> float | None:
             px = im.tobytes()
             dx = sum(abs(px[i] - px[i + 1]) for i in range(len(px) - 1) if (i + 1) % 64) / (63 * 64)
             dy = sum(abs(px[i] - px[i + 64]) for i in range(len(px) - 64)) / (63 * 64)
-            _DETAIL[key] = dx + dy
+            seen[xref] = dx + dy
         except Exception:  # noqa: BLE001 - an image we can't read is not taken for a photo
-            _DETAIL[key] = None
-    return _DETAIL[key]
+            seen[xref] = None
+    return seen[xref]
 
 
 def _photo_split(doc: pymupdf.Document) -> float | None:
@@ -171,8 +183,8 @@ def _photo_split(doc: pymupdf.Document) -> float | None:
     gap between its pictures' detail values (on a log scale), when one value there is at least
     twice the other — two kinds of picture, plain boxes and photos. None when the document's
     pictures don't fall into two such groups: then none is taken for a photo."""
-    key = (id(doc), doc.page_count)
-    if key not in _SPLIT:
+    seen, key = _answers(doc), ("split", doc.page_count)
+    if key not in seen:
         import math
         vals = set()
         for page in doc:
@@ -185,10 +197,8 @@ def _photo_split(doc: pymupdf.Document) -> float | None:
                 continue
         logs = sorted(math.log(v + 1) for v in vals)
         best = max(((b - a, (a + b) / 2) for a, b in zip(logs, logs[1:])), default=(0.0, 0.0))
-        if len(_SPLIT) >= 32:            # a small cache: emptied before it grows, never after storing
-            _SPLIT.clear()
-        _SPLIT[key] = math.exp(best[1]) - 1 if best[0] >= math.log(2) else None
-    return _SPLIT[key]
+        seen[key] = math.exp(best[1]) - 1 if best[0] >= math.log(2) else None
+    return seen[key]
 
 
 def photo_boxes(page: pymupdf.Page) -> list[tuple]:
