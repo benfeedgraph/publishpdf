@@ -992,9 +992,10 @@ GUTTER_MIN = 0.8
 # A gutter has text on both sides in at least this many lines: a column pair, not a chance gap
 # between words lined up in two lines.
 GUTTER_LINES = 3
-# Columns of running text hold several words a line on both sides (median). Label/value
-# lists and tables (a name, then one or two figures) are read row by row as before.
-GUTTER_WORDS = 3
+# Columns of running text hold words a line on both sides (median count of words with letters):
+# at least two on each side (a narrow column of long words) and more on one of them. Label/value
+# lists and tables (a name, then a figure; a name, then a role) are read row by row as before.
+GUTTER_WORDS = 2
 # A gutter ends where the text stops for longer than this many text heights: a column's
 # paragraphs are set closer than that, separate panels of a slide further apart.
 GUTTER_BREAK = 3.0
@@ -1015,16 +1016,16 @@ def _obstacles(elements: list, words: list[Word]) -> list[tuple[float, float, fl
     return out
 
 
-def _pieces(xs: list[tuple[float, float]], min_w: float) -> list[tuple[float, float, int]]:
-    """One row's words (x-intervals, left to right) as runs set less than min_w apart:
-    (left, right, number of words)."""
+def _pieces(xs: list[tuple[float, float, int]], min_w: float) -> list[tuple[float, float, int]]:
+    """One row's words (x-intervals, left to right, and 1 for a word with a letter in it) as runs
+    set less than min_w apart: (left, right, number of words with letters)."""
     out: list[list] = []
-    for a, b in sorted(xs):
+    for a, b, n in sorted(xs):
         if out and a - out[-1][1] < min_w:
             out[-1][1] = max(out[-1][1], b)
-            out[-1][2] += 1
+            out[-1][2] += n
         else:
-            out.append([a, b, 1])
+            out.append([a, b, n])
     return [tuple(p) for p in out]
 
 
@@ -1042,9 +1043,10 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
         return []
     med_h = statistics.median(w.h for w in words)
     min_w = GUTTER_MIN * med_h
-    rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln), [(w.bbox[0], w.bbox[2]) for w in ln], True)
+    rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln),
+             [(w.bbox[0], w.bbox[2], int(any(ch.isalpha() for ch in w.text))) for w in ln], True)
             for ln in group_lines(words)]
-    rows += [(b[1], b[3], [(b[0], b[2])], False) for b in (obstacles or [])]
+    rows += [(b[1], b[3], [(b[0], b[2], 0)], False) for b in (obstacles or [])]
     rows.sort(key=lambda r: (r[0], r[1]))
     active: list[dict] = []
     done: list[dict] = []
@@ -1080,8 +1082,8 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
     out = []
     for g in done + active:
         both = g["both"]
-        if len(both) >= GUTTER_LINES and statistics.median(n for n, _ in both) >= GUTTER_WORDS \
-                and statistics.median(n for _, n in both) >= GUTTER_WORDS:
+        sides = (statistics.median(n for n, _ in both), statistics.median(n for _, n in both)) if both else (0, 0)
+        if len(both) >= GUTTER_LINES and min(sides) >= GUTTER_WORDS and max(sides) > GUTTER_WORDS:
             out.append(_extend(g, rows, min_w, med_h))
     return out
 
