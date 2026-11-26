@@ -142,7 +142,8 @@ def test_a_tab_is_spacing_not_an_unreadable_character():
     assert not _bad_char("\t") and not _bad_char(" ")
     assert _bad_char("\x07") and _bad_char("\ufffd") and _bad_char("\ue001")
     # tabbed line items ("(a)<tab>Property, Plant and Equipment"): words split at the tab, and the
-    # tabs don't count towards the "text layer unusable" share that sends a page to OCR
+    # tabs don't count towards the "text layer unusable" share that sends a page to OCR; a control
+    # character ("\x08") does count, and is never printed, so it is no word (test_statement_tables)
     words, total, bad = text_layer_words(_Page("(a)\tProperty, Plant\t\x08"))
-    assert [w.text for w in words] == ["(a)", "Property,", "Plant", "\x08"]
+    assert [w.text for w in words] == ["(a)", "Property,", "Plant"]
     assert total == 21 and bad == 1

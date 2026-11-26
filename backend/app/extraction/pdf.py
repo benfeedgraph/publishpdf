@@ -168,8 +168,12 @@ def declared_styles(page: pymupdf.Page) -> dict[str, tuple[bool, bool]]:
     FontWeight of 600 or more or the ForceBold flag; a slanted ItalicAngle or the Italic flag.
     Keyed by the font's name as spans carry it (with and without a subset tag "ABCDEF+"). Spans'
     own flags come from the font program; this answers for a font whose program doesn't say."""
-    doc, out = page.parent, {}
-    for f in page.get_fonts(full=True):
+    out: dict[str, tuple[bool, bool]] = {}
+    try:
+        doc, fonts = page.parent, page.get_fonts(full=True)
+    except Exception:  # noqa: BLE001 - no font table to read (not a real page, or a broken one): nothing declared
+        return out
+    for f in fonts:
         xref, base = f[0], f[3]
         try:
             kind, val = doc.xref_get_key(xref, "FontDescriptor")
@@ -206,27 +210,31 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
     words: list[Word] = []
     total = bad = 0
     m = upright(page)
+
+    def shown_dir(line: dict) -> tuple[float, float]:
+        dx, dy = line["dir"]                     # its direction as the page is shown (a /Rotate page)
+        return (dx, dy) if m is None else (dx * m.a + dy * m.c, dx * m.b + dy * m.d)
+
     # a sign a font draws on another character's key ("`" drawn as "₹"): the words say what is drawn
     used: dict[str, set[str]] = {}
-    across = up = 0
+    across = up = 0                              # characters read across the page as shown, and up or down it
     for block in raw["blocks"]:
         for line in block.get("lines", ()):
             n = 0
             for span in line["spans"]:
                 used.setdefault(span["font"], set()).update(ch["c"] for ch in span["chars"])
                 n += len(span["chars"])
-            if abs(line["dir"][1]) <= 0.1:
+            dx, dy = shown_dir(line)
+            if abs(dy) <= 0.1:
                 across += n
-            elif abs(line["dir"][0]) < 0.1:
+            elif abs(dx) < 0.1:
                 up += n
     rereads = glyphs.page_rereads(page, used)
     for block in raw["blocks"]:
         if block.get("type") != 0:
             continue
         for line in block["lines"]:
-            dx, dy = line["dir"]
-            if m is not None:                    # its direction as the page is shown
-                dx, dy = dx * m.a + dy * m.c, dx * m.b + dy * m.d
+            dx, dy = shown_dir(line)
             # Text set at a slant (a watermark) is left out. A line set running up or down a page
             # that otherwise reads across (a label along the side of its box, "Short-term impact
             # horizon") is one word-run of its own, read along the line: the reader sees those
@@ -279,15 +287,20 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     total += 1
                     if _bad_char(c):
                         bad += 1
+                    box = tuple(ch["bbox"]) if m is None else tuple(pymupdf.Rect(ch["bbox"]) * m)
+                    # white space (a tab too) parts words; a turned line is one run, so there its
+                    # spaces stay, single
+                    if c.isspace():
+                        if not turned:
+                            flush()
+                        elif cur and cur[-1][0] != " ":
+                            cur.append((" ", box))
+                        continue
                     # an icon glyph set against a number ("✉19700") is not part of the word:
                     # it ends the word as a space would (it still counts as unreadable above)
                     # (a control character, "\x07", is never printed: it parts words as a space does)
-                    if (c.isspace() and not turned) or private_use(c) or unicodedata.category(c) == "Cc":
+                    if private_use(c) or unicodedata.category(c) == "Cc":
                         flush()
-                        continue
-                    if c.isspace():                 # a turned line is one run: its spaces stay single
-                        if cur and cur[-1][0] != " ":
-                            cur.append((" ", tuple(ch["bbox"])))
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
                     cur_styles.append((c.isalnum(), bold, italic,
@@ -297,7 +310,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     # so the value is a number and the bullet a bullet (a mark after a word, "®",
                     # stays with it)
                     lone = not cur and lead_mark(c)
-                    cur.append((c, tuple(ch["bbox"]) if m is None else tuple(pymupdf.Rect(ch["bbox"]) * m)))
+                    cur.append((c, box))
                     if lone:
                         flush()
             flush()

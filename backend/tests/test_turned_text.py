@@ -85,6 +85,24 @@ def test_a_real_turned_line_is_read_along_it_and_its_number_is_left_in_the_artwo
     assert "37972" not in " ".join(w.text for w in words)
 
 
+def test_on_a_page_the_pdf_turns_a_label_turned_as_shown_is_still_read():
+    # a landscape slide set on a portrait sheet with /Rotate 90: its lines run up the sheet but
+    # read across the page as shown, and a line set across the sheet runs down it as shown, a
+    # turned label. Whether the page reads across is judged as it is shown, like the lines.
+    import pymupdf
+
+    doc = pymupdf.open()
+    page = doc.new_page(width=800, height=600)
+    for i in range(8):
+        page.insert_text((100 + 20 * i, 560), "Water Stewardship and Social Forestry programmes reach districts",
+                         fontsize=11, rotate=90)
+    page.insert_text((300, 40), "Short-term impact horizon", fontsize=14)
+    page.set_rotation(90)
+    words, *_ = text_layer_words(pymupdf.open("pdf", doc.tobytes())[0])
+    assert [w.text for w in words if w.turned] == ["Short-term impact horizon"]
+    assert sum(w.text == "Stewardship" and not w.turned for w in words) == 8
+
+
 def test_a_designed_page_shows_a_turned_label_as_text_not_a_picture():
     from app.render.elements import page_elements
 
