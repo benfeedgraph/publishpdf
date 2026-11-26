@@ -450,6 +450,15 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             else:
                 k += 1
 
+    # Text set in columns: a line piece that runs across a column gutter is cut at it, so each
+    # column's lines make that column's paragraphs.
+    left_words = [w for i, r in enumerate(rows) if not used[i] for sg in r.segments for w in sg.words]
+    gutters = column_gutters(left_words, _obstacles(elements, left_words))
+    if gutters:
+        for i, r in enumerate(rows):
+            if not used[i]:
+                r.segments[:] = [piece for sg in r.segments for piece in _split_at_gutters(sg, gutters)]
+
     # Remaining rows -> headings and paragraphs, per column.
     blocks: list[TextEl] = []
     open_blocks: list[TextEl] = []
@@ -953,7 +962,9 @@ def table_problems(t: TableEl) -> list[str]:
 
 def _order(elements: list[Element]) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
-    Multi-column text is emitted column by column because each column is its own block.
+    Text set in columns (column_gutters) is read column by column: each column top to bottom
+    before the next, so neighbouring columns' paragraphs never interleave; what sits above or
+    below the columns (a full-width title, a picture across them) stays where it is.
     A chart's axis that runs on under its drawn area (a line of periods, "FY20 FY21 …", right
     under it and within its width) is read with the chart, right after it — not after text that
     starts beside the chart in another column."""
@@ -965,7 +976,224 @@ def _order(elements: list[Element]) -> list[Element]:
         if isinstance(e, TextEl) and _axis_under(e, charts):
             c = _axis_under(e, charts)
             keys[id(e)] = (*key(c), 1)
-    return sorted(elements, key=lambda e: keys[id(e)])
+    words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
+    gutters = column_gutters(words, _obstacles(elements, words))
+    if not gutters:
+        return sorted(elements, key=lambda e: keys[id(e)])
+    return _column_order(elements, gutters, lambda e: keys[id(e)], _reads_right_to_left(words))
+
+
+# ------------------------------------------------------------------ columns
+
+# A column gutter is at least this many text heights wide: wider than any space between words
+# (a word space is a quarter to half of the type size, even in justified lines), as narrow as
+# the gutters reports set between columns.
+GUTTER_MIN = 0.8
+# A gutter has text on both sides in at least this many lines: a column pair, not a chance gap
+# between words lined up in two lines.
+GUTTER_LINES = 3
+# Columns of running text hold several words a line on both sides (median). Label/value
+# lists and tables (a name, then one or two figures) are read row by row as before.
+GUTTER_WORDS = 3
+# A gutter ends where the text stops for longer than this many text heights: a column's
+# paragraphs are set closer than that, separate panels of a slide further apart.
+GUTTER_BREAK = 3.0
+
+
+def _obstacles(elements: list, words: list[Word]) -> list[tuple[float, float, float, float]]:
+    """Boxes of the page's pictures, charts and tables that a gutter can't run through: every
+    element that isn't text, except one with text set over it (a backdrop, a photo behind a
+    caption), which is behind the text, not between it."""
+    out = []
+    for e in elements:
+        if isinstance(e, TextEl):
+            continue
+        b = e.bbox
+        if any(b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3] for w in words):
+            continue
+        out.append(tuple(b))
+    return out
+
+
+def _pieces(xs: list[tuple[float, float]], min_w: float) -> list[tuple[float, float, int]]:
+    """One row's words (x-intervals, left to right) as runs set less than min_w apart:
+    (left, right, number of words)."""
+    out: list[list] = []
+    for a, b in sorted(xs):
+        if out and a - out[-1][1] < min_w:
+            out[-1][1] = max(out[-1][1], b)
+            out[-1][2] += 1
+        else:
+            out.append([a, b, 1])
+    return [tuple(p) for p in out]
+
+
+def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tuple[float, float, float, float]]:
+    """The page's column gutters as (x0, y0, x1, y1): vertical bands of white space between
+    columns of running text. Lines are swept top to bottom; a band starts at a gap between two
+    runs of words in one line at least GUTTER_MIN text heights wide and lives on while every
+    line below leaves it empty (a line set in one column only leaves it empty too). A line or a
+    picture/table that crosses the band ends it (a full-width title under or over the columns, a
+    picture across them): so the columns above and below it are separate column sets. Only a band
+    with GUTTER_LINES lines of text on both sides, each side holding running text (GUTTER_WORDS),
+    is a gutter. All lengths are measured in the text's own height."""
+    words = [w for w in words if w.text.strip()]
+    if len(words) < 2 * GUTTER_LINES:
+        return []
+    med_h = statistics.median(w.h for w in words)
+    min_w = GUTTER_MIN * med_h
+    rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln), [(w.bbox[0], w.bbox[2]) for w in ln], True)
+            for ln in group_lines(words)]
+    rows += [(b[1], b[3], [(b[0], b[2])], False) for b in (obstacles or [])]
+    rows.sort(key=lambda r: (r[0], r[1]))
+    active: list[dict] = []
+    done: list[dict] = []
+    for y0, y1, xs, is_text in rows:
+        pieces = _pieces(xs, min_w)
+        alive = []
+        for g in active:
+            if is_text and y0 - g["last"] > GUTTER_BREAK * med_h:
+                done.append(g)
+                continue
+            # the free stretch of this row the band falls in
+            free = [(-1e9, pieces[0][0])] + [(a[1], b[0]) for a, b in zip(pieces, pieces[1:])] + [(pieces[-1][1], 1e9)]
+            best = max(free, key=lambda f: min(f[1], g["x1"]) - max(f[0], g["x0"]))
+            x0, x1 = max(best[0], g["x0"]), min(best[1], g["x1"])
+            if x1 - x0 < min_w:
+                done.append(g)
+                continue
+            g["x0"], g["x1"] = x0, x1
+            if is_text:
+                g["last"] = y1
+                g["y1"] = max(g["y1"], y1)
+                left = [p for p in pieces if p[1] <= x0 + 0.5]
+                right = [p for p in pieces if p[0] >= x1 - 0.5]
+                if left and right:
+                    g["both"].append((left[-1][2], right[0][2]))
+            alive.append(g)
+        active = alive
+        if is_text:
+            for a, b in zip(pieces, pieces[1:]):
+                if not any(g["x0"] < b[0] and a[1] < g["x1"] for g in active):
+                    active.append({"x0": a[1], "x1": b[0], "y0": y0, "y1": y1, "last": y1,
+                                   "both": [(a[2], b[2])]})
+    out = []
+    for g in done + active:
+        both = g["both"]
+        if len(both) >= GUTTER_LINES and statistics.median(n for n, _ in both) >= GUTTER_WORDS \
+                and statistics.median(n for _, n in both) >= GUTTER_WORDS:
+            out.append(_extend(g, rows, min_w, med_h))
+    return out
+
+
+def _extend(g: dict, rows: list, min_w: float, med_h: float) -> tuple[float, float, float, float]:
+    """A gutter's full height: from where its band first has text on both sides, up and down
+    through the lines that leave the band empty (a column that starts higher or runs on lower
+    than its neighbour), to a line or picture across it or a break in the text."""
+    def free(r):
+        return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 for a, b, _ in _pieces(r[2], min_w))
+    y0, y1 = g["y0"], g["y1"]
+    for r in sorted((r for r in rows if r[1] <= y0), key=lambda r: -r[1]):
+        if not free(r):
+            break
+        if r[3]:
+            if y0 - r[1] > GUTTER_BREAK * med_h:
+                break
+            y0 = r[0]
+    for r in sorted((r for r in rows if r[0] >= y1), key=lambda r: r[0]):
+        if not free(r):
+            break
+        if r[3]:
+            if r[0] - y1 > GUTTER_BREAK * med_h:
+                break
+            y1 = r[1]
+    return (g["x0"], y0, g["x1"], y1)
+
+
+def _reads_right_to_left(words: list[Word]) -> bool:
+    """The page's script reads right to left: most of its letters are right-to-left ones
+    (Unicode bidirectional class R or AL: Hebrew, Arabic, …)."""
+    rtl = ltr = 0
+    for w in words:
+        for ch in w.text:
+            d = unicodedata.bidirectional(ch)
+            if d in ("R", "AL"):
+                rtl += 1
+            elif d == "L":
+                ltr += 1
+    return rtl > ltr
+
+
+def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list:
+    """Elements in reading order by a recursive X-Y cut. A set is cut down a gutter when every
+    element lies wholly on one side of it (and the gutter runs beside elements on both sides):
+    the left column is read first, then the right (right first in a right-to-left script). A set
+    no gutter cuts cleanly (a full-width title or a picture runs across its columns) is cut across
+    into bands at the white space between its elements, top to bottom; bands that one gutter
+    cuts the same way are kept together (the columns' paragraphs breaking at the same height are
+    still one set of columns). Cuts are made only at gutters between running text: a table or a
+    list of labels and figures keeps its row-by-row order."""
+    def cut(es, g):
+        gx0, gy0, gx1, gy1 = g
+        left, right = [], []
+        for e in es:
+            ex0, ey0, ex1, ey1 = e.bbox
+            # an element above or below the gutter's height isn't in its columns
+            tol = 0.5 * max(1.0, min(ey1 - ey0, 12.0))
+            if ey0 < gy0 - tol or ey1 > gy1 + tol:
+                return None
+            if ex1 <= gx0 + 1:
+                left.append(e)
+            elif ex0 >= gx1 - 1:
+                right.append(e)
+            else:
+                return None
+        return (left, right) if left and right else None
+
+    def xy(es):
+        if len(es) <= 1:
+            return list(es)
+        for g in sorted(gutters, key=lambda g: g[1] - g[3]):
+            sides = cut(es, g)
+            if sides:
+                first, second = (sides[1], sides[0]) if rtl else sides
+                return xy(first) + xy(second)
+        # bands across the set, at the white space between its elements
+        bands: list[list] = []
+        bottom = None
+        for e in sorted(es, key=lambda e: (e.bbox[1], e.bbox[3])):
+            if bands and e.bbox[1] < bottom:
+                bands[-1].append(e)
+                bottom = max(bottom, e.bbox[3])
+            else:
+                bands.append([e])
+                bottom = e.bbox[3]
+        if len(bands) == 1:
+            return sorted(es, key=key)
+        merged: list[list] = [bands[0]]
+        for band in bands[1:]:
+            if any(cut(merged[-1] + band, g) for g in gutters) and any(cut(merged[-1], g) for g in gutters):
+                merged[-1] = merged[-1] + band
+            else:
+                merged.append(band)
+        if len(merged) == 1 and len(merged[0]) == len(es) and not any(cut(es, g) for g in gutters):
+            return sorted(es, key=key)
+        return [e for band in merged for e in xy(band)] if len(merged) > 1 else sorted(es, key=key)
+
+    return xy(elements)
+
+
+def _split_at_gutters(seg: Segment, gutters: list) -> list[Segment]:
+    """A segment that runs across a column gutter (two columns' lines set closer than the gap
+    that splits a line's pieces) is two pieces, one per column."""
+    out = [[seg.words[0]]]
+    for w in seg.words[1:]:
+        prev = out[-1][-1]
+        if any(prev.bbox[2] <= g[0] + 0.5 and w.bbox[0] >= g[2] - 0.5 and g[1] - 1 <= w.yc <= g[3] + 1 for g in gutters):
+            out.append([w])
+        else:
+            out[-1].append(w)
+    return [Segment(ws) for ws in out]
 
 
 def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":
