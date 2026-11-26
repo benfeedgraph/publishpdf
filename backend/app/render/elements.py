@@ -55,6 +55,38 @@ def is_bullet(e: "Element") -> bool:
 
 
 
+_BODY_COLOUR: dict[tuple[int, int], int] = {}
+
+
+def body_colour(doc: pymupdf.Document) -> int:
+    """The colour of the document's running text: the colour most of its letters are set in
+    (computed once per open document)."""
+    key = (id(doc), doc.page_count)
+    if key not in _BODY_COLOUR:
+        tally: dict[int, int] = {}
+        for page in doc:
+            for b in page.get_text("dict", flags=pymupdf.TEXT_MEDIABOX_CLIP)["blocks"]:
+                for ln in b.get("lines", ()):
+                    for sp in ln["spans"]:
+                        n = sum(1 for ch in sp["text"] if ch.isalnum())
+                        tally[sp["color"]] = tally.get(sp["color"], 0) + n
+        if len(_BODY_COLOUR) > 32:
+            _BODY_COLOUR.clear()
+        _BODY_COLOUR[key] = max(tally.items(), key=lambda kv: kv[1])[0] if tally else 0
+    return _BODY_COLOUR[key]
+
+
+def own_colour(color: int, body: int) -> bool:
+    """A colour of its own against the running text ("19%" in blue in black text, a title line in
+    yellow): clearly another colour (summed RGB distance over 90 of 765, past anti-aliasing and
+    near-black vs black) and not a neutral black, grey or white (channels within 32 of each
+    other): the site draws its own neutral text shades, and white text is set on a fill the web
+    page doesn't carry. (The same rule as schema_builder's runs.)"""
+    rgb = [(color >> k) & 0xFF for k in (16, 8, 0)]
+    ref = [(body >> k) & 0xFF for k in (16, 8, 0)]
+    return max(rgb) - min(rgb) > 32 and sum(abs(a - b) for a, b in zip(rgb, ref)) > 90
+
+
 def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]:
     """Page furniture, computed once per open document: digests of images, and (per page) the
     boxes of vector drawings, that sit in the top or bottom margin band — or, for an image,
@@ -253,6 +285,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
     marks, fills = _drawn(page)
     text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
+    body = body_colour(page.parent)
+    # the page's running text is plain when most of its letters are not bold: a block set wholly
+    # bold on it is then emphasis, as the PDF sets it
+    chars = [(len(sp["text"].strip()), bool(sp["flags"] & 16)) for b in text_blocks for ln in b.get("lines", ())
+             for sp in ln["spans"]]
+    page_plain = 2 * sum(k for k, b in chars if b) < sum(k for k, _ in chars)
     across_up = [0, 0]                 # characters set across the page, and running up or down it
     for b in text_blocks:
         for ln in b.get("lines", ()):
@@ -374,7 +412,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
         mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
         mine += mark_of.get(bi, [])
-        html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit)
+        html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit, body=body)
+        if bold and not mixed and page_plain and html_ and not html_.startswith("<strong>"):
+            html_ = f"<strong>{html_}</strong>"
         # every number printed in the block must have reached the HTML as a figure
         shown_digits = sum(len(_DIGIT.findall(figures[p.fid]["raw"])) for p in mine if p.fid)
         safe = len(_DIGIT.findall(text)) <= shown_digits and bool(mine)
@@ -1405,10 +1445,13 @@ def _turned_label(blk: dict, text: str, across_up: list[int]) -> bool:
         and across_up[1] < across_up[0] and not _DIGIT.search(text) and any(c.isalpha() for c in text)
 
 
-def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None = None, italic: bool = False) -> str:
+def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None = None, italic: bool = False,
+          body: int | None = None) -> str:
     """Pieces as inline HTML in reading order: lines joined with spaces. Words set apart from the
-    block's own type — bold in plain text, italic in upright, a colour of their own ("up 19%" in
-    blue) — keep that emphasis, as <strong> and <em>."""
+    block's own type — bold in plain text, italic in upright, another shade ("up 19%" in grey) —
+    keep that emphasis, as <strong> and <em>; words in a colour of their own against the
+    document's running text (`body`: "19%" in blue, a title line in yellow) are a "pc" span the
+    site colours in a readable shade of that colour (site.emphasis_css)."""
     rows: list[list] = []
     for p in sorted(pieces, key=lambda p: (round(p.baseline), p.x0)):
         if rows and abs(rows[-1][0].baseline - p.baseline) < p.size * 0.5:
@@ -1421,17 +1464,31 @@ def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None 
         line = ""
         for k, p in enumerate(row):
             gap = p.x0 - row[k - 1].x1 if k else 0
-            line += (" " if k and gap > p.size * 0.08 else "") + _emphasis(p, pages_mod._inline(p, figures), bold, color, italic)
+            line += (" " if k and gap > p.size * 0.08 else "") + _emphasis(p, pages_mod._inline(p, figures), bold, color,
+                                                                             italic, body)
         parts.append(line)
-    return " ".join(parts).replace("</strong> <strong>", " ").replace("</em> <em>", " ")
+    out = " ".join(parts).replace("</strong> <strong>", " ").replace("</em> <em>", " ")
+    return _join_pc(out)
 
 
-def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool) -> str:
+def _join_pc(html_: str) -> str:
+    """Two words in one colour next to each other are one span of it."""
+    pat = re.compile(r'(<span class="pc" data-pc="#[0-9a-f]{6}">)((?:(?!</span>).)*)</span> \1')
+    while (joined := pat.sub(lambda m_: f"{m_.group(1)}{m_.group(2)} ", html_)) != html_:
+        html_ = joined
+    return html_
+
+
+def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool, body: int | None = None) -> str:
     if p.text.strip() and all(direction_mark(ch) or ch.isspace() for ch in p.text) and p.color not in (0, 0xFFFFFF):
         return f'<span class="dir" style="color:#{p.color:06x}">{html_}</span>'   # ▲ green, ▼ red: as printed
     if not any(ch.isalnum() for ch in p.text):
         return html_                                   # a mark or a bracket carries no emphasis
-    strong = (p.weight >= 600 and not bold) or (color is not None and p.color != color and p.color not in (0, 0xFFFFFF))
+    pc = body is not None and own_colour(p.color, body)
+    strong = (p.weight >= 600 and not bold) or \
+        (not pc and color is not None and p.color != color and p.color not in (0, 0xFFFFFF))
     if p.italic and not italic:
         html_ = f"<em>{html_}</em>"
-    return f"<strong>{html_}</strong>" if strong else html_
+    if strong:
+        html_ = f"<strong>{html_}</strong>"
+    return f'<span class="pc" data-pc="#{p.color:06x}">{html_}</span>' if pc else html_

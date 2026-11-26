@@ -268,6 +268,19 @@ def page_colors(theme: dict) -> dict[str, tuple[str, str, str]]:
     return out
 
 
+def emphasis_colors(theme: dict, colours) -> dict[str, tuple[str, str, str]]:
+    """{PDF colour: (shade on the page and its cards, shade on primary-coloured bars, shade on the
+    table header band)} for words the PDF sets in a colour of their own ("19%" in blue): the
+    closest shade of that colour that reads on every background it is drawn on, as body text
+    must (4.5:1). Pure function of the theme's colours."""
+    c = theme["colors"]
+    d = {k: v[0] for k, v in page_colors(theme).items()}
+    pages = page_surfaces(c)
+    bars = [c["primary"], d["primary-hover"]]
+    return {col: (readable(col, pages), readable(col, bars, NORMAL, NAV_OPACITY), readable(col, [d["primary-deep"]]))
+            for col in colours}
+
+
 def enforce(theme: dict) -> tuple[dict, list[dict]]:
     """Apply contrast fixes (the rendered page is always accessible). Returns the theme
     actually used and the list of adjustments made: text tokens moved to a readable shade,

@@ -17,11 +17,13 @@
 
 {#- Web addresses printed in the PDF are links (see story.linkify); nothing else changes. -#}
 {#- Words the PDF sets apart (bold, italic, a colour of their own: run flags b, i, em) keep that
-    emphasis as <strong> and <em>; a direction mark keeps the colour it is printed in (c). -#}
+    emphasis as <strong> and <em>; words in a colour of their own (em with c) are a "pc" span the
+    site colours in a readable shade of that colour (site.emphasis_css); a direction mark keeps the
+    colour it is printed in (c). -#}
 {%- macro runs(rs, figures) -%}
-{%- for r in linkify(rs, figures) -%}{%- if r.c %}<span class="dir" style="color:{{ r.c }}">{% endif %}{% if r.b or r.em %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
+{%- for r in linkify(rs, figures) -%}{%- if r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" style="color:{{ r.c }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
 {%- if r.a is defined -%}<a class="ext" href="{{ r.a }}" rel="noopener">{{ plain_runs(r.runs, figures) }}</a>{%- elif r.f is defined -%}{{ fig(figures[r.f]) }}{%- else -%}{{ r.t }}{%- endif -%}
-{%- if r.i %}</em>{% endif %}{% if r.b or r.em %}</strong>{% endif %}{% if r.c %}</span>{% endif -%}{%- endfor -%}
+{%- if r.i %}</em>{% endif %}{% if r.b or (r.em and not r.c) %}</strong>{% endif %}{% if r.c %}</span>{% endif -%}{%- endfor -%}
 {%- endmacro -%}
 
 {%- macro meta(key, value) -%}<span data-meta="{{ key }}">{{ value }}</span>{%- endmacro -%}

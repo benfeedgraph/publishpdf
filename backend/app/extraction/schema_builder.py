@@ -56,6 +56,11 @@ class Builder:
         n = sum(len(w.text) for w in styled)
         self.body_style = (2 * sum(len(w.text) for w in styled if w.style[0]) > n,
                            2 * sum(len(w.text) for w in styled if w.style[1]) > n) if n else None
+        # the colour of the running text: the colour most of the document's letters are set in
+        tally: dict[int, int] = {}
+        for w in styled:
+            tally[w.style[2]] = tally.get(w.style[2], 0) + len(w.text)
+        self.body_color = max(tally.items(), key=lambda kv: kv[1])[0] if tally else 0
 
     # ------------------------------------------------------------------ figures
 
@@ -153,7 +158,8 @@ class Builder:
         sentence; a bold point on a page of plain points), "em" for a colour of its own against the
         passage ("up 19%" in blue in black text). The text is the same as unmarked runs give: only
         cut where the type changes. A direction mark (▲ ▼ →) printed in a colour of its own keeps
-        that colour ("c", as #rrggbb): green up, red down, as the PDF says it. `emphasis=False`
+        that colour ("c", as #rrggbb): green up, red down, as the PDF says it; so do words set in a
+        colour of their own against the document's running text ("em" with "c"). `emphasis=False`
         marks only those (table cells); `tok` is passed on to the tokeniser."""
         tok = tok or {}
 
@@ -171,6 +177,16 @@ class Builder:
         own_italic = doc_italic and max(weight(lambda w: w.style[1]).items(), key=lambda kv: kv[1])[0]
         own_color = max(weight(lambda w: w.style[2]).items(), key=lambda kv: kv[1])[0]
 
+        def own_colour(color: int) -> bool:
+            # a colour of its own against the document's running text ("19%" in blue in black
+            # text, a title line in yellow): clearly another colour (summed RGB distance over 90
+            # of 765, past anti-aliasing and near-black vs black) and not a neutral black, grey or
+            # white (channels within 32 of each other): the site draws its own neutral text
+            # shades, and white text is set on a fill the web page doesn't carry
+            rgb = [(color >> k) & 0xFF for k in (16, 8, 0)]
+            body = [(self.body_color >> k) & 0xFF for k in (16, 8, 0)]
+            return max(rgb) - min(rgb) > 32 and sum(abs(a - b) for a, b in zip(rgb, body)) > 90
+
         def marks(w: Word) -> dict:
             bold, italic, color = w.style
             if w.text and all(direction_mark(ch) for ch in w.text):
@@ -182,14 +198,18 @@ class Builder:
                 m["b"] = True
             if italic and not own_italic:
                 m["i"] = True
-            if color != own_color and color not in (0, 0xFFFFFF):
+            if color != own_color and color not in (0, 0xFFFFFF) or own_colour(color):
                 m["em"] = True
+                if own_colour(color):
+                    m["c"] = f"#{color:06x}"       # the site shows it in a readable shade of it
             return m
         groups: list[tuple[dict, list[Word]]] = []
         for w in words:
             m = marks(w)
             if not any(ch.isalnum() for ch in w.text) and "c" not in m and groups:
-                m = {k: v for k, v in groups[-1][0].items() if k != "c"}   # punctuation stays with the word before it
+                # punctuation stays with the word before it (in its colour, but not a direction mark's)
+                m = {k: v for k, v in groups[-1][0].items()
+                     if k not in ("c", "em") or ("em" in groups[-1][0] and own_colour(w.style[2]))}
             if groups and groups[-1][0] == m:
                 groups[-1][1].append(w)
             else:

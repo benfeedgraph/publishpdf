@@ -732,14 +732,23 @@ def _label_gap(v, lab, vsize: float = 0.0) -> tuple[str, float] | None:
     return None
 
 
-_LAST_FIG = re.compile(r'^(.*(?:</data>|</span>|</time>)(?:\s*</(?:strong|em)>)*)(.*)$', re.S)
+_LAST_FIG = re.compile(r'^(.*(?:</data>|</span>|</time>)(?:\s*</(?:strong|em|span)>)*)(.*)$', re.S)
+# emphasis around words (bold, italic, a colour of their own) is no other markup
+_EMPH_TAGS = re.compile(r'</?(?:strong|em)>|<span class="pc" data-pc="#[0-9a-f]{6}">|</span>')
+
+
+def _bare(h: str) -> str:
+    """A text box's HTML without the <strong> round all of it (a box set wholly bold): its label
+    and value are split as they read."""
+    m = re.fullmatch(r"<strong>(.*)</strong>", h, re.S)
+    return m.group(1) if m and "<strong>" not in m.group(1) else h
 
 
 def _own_words(v) -> tuple[str, str] | None:
     """A value set with its name in the same line of text ("150+ Hotels"): the number part and the
     words after it, when those read as a name (three letters or more) rather than a unit ("cr.")."""
-    m = _LAST_FIG.match(v.html)
-    if not m or "<" in re.sub(r"</?(strong|em)>", "", m.group(2)):
+    m = _LAST_FIG.match(_bare(v.html))
+    if not m or "<" in _EMPH_TAGS.sub("", m.group(2)):
         return None
     rest = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
     if sum(ch.isalpha() for ch in rest) < 3:
@@ -747,7 +756,7 @@ def _own_words(v) -> tuple[str, str] | None:
     return m.group(1), m.group(2).strip()
 
 
-_FIRST_FIG = re.compile(r'(?:<(?:strong|em)>)*<(?:data|span data-fig|span class="dir"|time)')
+_FIRST_FIG = re.compile(r'(?:<(?:strong|em)>|<span class="pc" data-pc="#[0-9a-f]{6}">)*<(?:data|span data-fig|span class="dir"|time)')
 
 
 def _named_in_line(e, figures: dict, size: float) -> tuple[str, str] | None:
@@ -757,12 +766,13 @@ def _named_in_line(e, figures: dict, size: float) -> tuple[str, str] | None:
     from app.render.elements import kpi_line
     if e.kind != "text" or not e.safe or e.meta.get("unseen"):
         return None
-    m = _FIRST_FIG.search(e.html)
+    h = _bare(e.html)
+    m = _FIRST_FIG.search(h)
     if not m or m.start() == 0:
         return None
-    label, value = e.html[:m.start()].strip(), e.html[m.start():]
+    label, value = h[:m.start()].strip(), h[m.start():]
     words = html.unescape(re.sub(r"<[^>]+>", "", label)).strip(" :–-")
-    if _DIGIT_RE.search(words) or sum(ch.isalpha() for ch in words) < 3 or "<" in re.sub(r"</?(strong|em)>", "", label):
+    if _DIGIT_RE.search(words) or sum(ch.isalpha() for ch in words) < 3 or "<" in _EMPH_TAGS.sub("", label):
         return None
     tail = html.unescape(re.sub(r"<[^>]+>", " ", value))
     tail_ok = not any(sum(ch.isalpha() for ch in t) >= 2 for t in tail.split()[:1]) \
@@ -1224,6 +1234,31 @@ def powered_by_html(theme: dict) -> Markup:
 
 def page_css(theme: dict) -> str:
     return theming.css_variables(theme) + BASE_CSS
+
+
+_PC = re.compile(rb'data-pc="(#[0-9a-f]{6})"')
+# where text sits on the primary colour (label bars, chips, buttons) or on the table header band
+_ON_PRIMARY = ".ai-lbl,.ai-bar,.ai-chips li.ai-lbl,.btn-primary,.header-solid .site-header"
+
+
+def emphasis_css(theme: dict, colours) -> str:
+    """CSS for words the PDF sets in a colour of their own (<span class="pc" data-pc="#0000ff">):
+    each colour as the theme's readable shade of it on the page and its cards, on primary bars
+    and on the table header band (theme.emphasis_colors) — never the PDF's colour unchecked."""
+    out = []
+    for col, (page, bar, deep) in sorted(theming.emphasis_colors(theme, colours).items()):
+        sel = f'.pc[data-pc="{col}"]'
+        out.append(f"{sel}{{color:{page}}}:is({_ON_PRIMARY}) {sel}{{color:{bar}}}.doc thead th {sel}{{color:{deep}}}")
+    return "".join(out)
+
+
+def _with_emphasis_css(page: bytes, theme: dict) -> bytes:
+    """A page with colour spans gets their readable shades, in a stylesheet of their own after the
+    page's (so no block left open at the end of the page's stylesheet can swallow them)."""
+    cols = sorted({m.decode() for m in _PC.findall(page)})
+    if not cols:
+        return page
+    return page.replace(b"</style>", b"</style><style>" + emphasis_css(theme, cols).encode() + b"</style>", 1)
 
 
 # ------------------------------------------------------------------ report bundle
@@ -2144,6 +2179,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             first_q=next((s for s in sections if qparts[s["id"]]), None),
             doclayout=doclayout, doc_order=story.document_order(schema, doclayout),
             heading_ids=story.heading_like(schema), index_links=story.index_links(schema, page_count)).encode()
+    for k in [k for k in files if k.endswith(".html")]:
+        files[k] = _with_emphasis_css(files[k], theme)
     files[base.lstrip("/") + "report.md"] = render_markdown(schema, base).encode()
     js, cs = figures_exports(schema, base)
     files[base.lstrip("/") + "figures.json"] = js.encode()
