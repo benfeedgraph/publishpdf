@@ -994,8 +994,11 @@ GUTTER_MIN = 0.8
 GUTTER_LINES = 5
 # A column of running text fills its lines up to about the gutter (ragged by a word or two):
 # the median line on the left ends within this many text heights of it. A list of short labels
-# with their values set well to the right ends its labels far short of them.
+# with their values set well to the right ends its labels far short of them. Lines that hold
+# GUTTER_LONG words or more are running text however they are aligned (centred in a box, a
+# spread's facing page): no label list holds such lines.
 GUTTER_RAGGED = 3.0
+GUTTER_LONG = 6
 # Columns of running text hold words a line on both sides (median count of words with letters):
 # at least two on each side (a narrow column of long words) and more on one of them. Label/value
 # lists and tables (a name, then a figure; a name, then a role) are read row by row as before.
@@ -1040,8 +1043,9 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
     line below leaves it empty (a line set in one column only leaves it empty too). A line or a
     picture/table that crosses the band ends it (a full-width title under or over the columns, a
     picture across them): so the columns above and below it are separate column sets. Only a band
-    with GUTTER_LINES lines of text on both sides, each side holding running text (GUTTER_WORDS),
-    is a gutter. All lengths are measured in the text's own height."""
+    with GUTTER_LINES lines of text on both sides, each side holding running text (GUTTER_WORDS
+    words with letters a line, counted over all that side's words in the line; filled up to the
+    gutter, or GUTTER_LONG words), is a gutter. All lengths are measured in the text's own height."""
     words = [w for w in words if w.text.strip()]
     if len(words) < 2 * GUTTER_LINES:
         return []
@@ -1075,7 +1079,7 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
                 left = [p for p in pieces if p[1] <= x0 + 0.5]
                 right = [p for p in pieces if p[0] >= x1 - 0.5]
                 if left and right:
-                    g["both"].append((left[-1][2], right[0][2], left[-1][1]))
+                    g["both"].append((sum(p[2] for p in left), sum(p[2] for p in right), left[-1][1]))
             alive.append(g)
         active = alive
         if is_text:
@@ -1090,7 +1094,8 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
             continue
         sides = (statistics.median(b[0] for b in both), statistics.median(b[1] for b in both))
         ragged = statistics.median(g["x0"] - b[2] for b in both)
-        if min(sides) >= GUTTER_WORDS and max(sides) > GUTTER_WORDS and ragged <= GUTTER_RAGGED * med_h:
+        if min(sides) >= GUTTER_WORDS and max(sides) > GUTTER_WORDS and \
+                (ragged <= GUTTER_RAGGED * med_h or sides[0] >= GUTTER_LONG):
             out.append(_extend(g, rows, min_w, med_h))
     return out
 
@@ -1157,7 +1162,17 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                 right.append(e)
             else:
                 return None
-        return (left, right) if left and right else None
+        if not (left and right):
+            return None
+        # Rows of a list or a table (an item and its value, a name and its role) set as one line
+        # each, side by side at the same height, are read across, row by row: not columns.
+        def pairs(e):
+            return isinstance(e, TextEl) and len(e.lines) == 1 and any(
+                isinstance(o, TextEl) and len(o.lines) == 1 and abs(o.bbox[1] - e.bbox[1]) < 0.5 * (e.bbox[3] - e.bbox[1])
+                for o in right)
+        if sum(1 for e in left if pairs(e)) * 2 > len(left):
+            return None
+        return left, right
 
     def xy(es):
         if len(es) <= 1:
