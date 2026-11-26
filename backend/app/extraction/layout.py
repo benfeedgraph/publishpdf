@@ -1094,7 +1094,10 @@ def _name_only_run(rows: list[Row], core: list, start: int, members: list[int], 
             return []
         if row.numeric or any(sg.is_nil for sg in row.segments[1:]):
             return run if run and _row_is_tabular(row) else []
-        refs = [sg for sg in row.segments if sg.x1 >= left - 2]
+        # a piece reaches the value columns when it ends past where the values start; a long name
+        # that ends just short of them ("(B) total outstanding dues of creditors other" against the
+        # Note column) is still the row's name, set in the row-name column
+        refs = [sg for sg in row.segments if sg.x1 > left]
         if not row.segments or len(refs) == len(row.segments) or \
                 any(len(sg.words) > 3 or not any(abs(sg.x1 - e) <= 7 for e in edges) for sg in refs):
             return []

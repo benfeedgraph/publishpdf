@@ -247,3 +247,54 @@ def test_rows_set_apart_start_a_group():
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
     names = [" ".join(w.text for w in lab) for lab, _ in t.rows]
     assert [names[k] for k in t.group_starts] == ["Exceptional Item", "PBT"]
+
+
+def test_wrapped_name_ending_just_short_of_the_note_column_stays_in_the_table():
+    """A long row name wrapped with no values on its first line, that line ending right before the
+    Note column ("(B) total outstanding dues of creditors other" / "than micro and small enterprises
+    4925.93"), is still a row name: the table runs on to its last row instead of ending there."""
+    ws = line("As at 2026", 0, 100, right=420) + line("As at 2025", 0, 100, right=520)
+    ws += row(112, "(iii) Trade Payables", "19", None, None)
+    ws += row(122, "(A) total dues of micro and small enterprises", None, "345.97", "178.26")
+    note_left = min(w.bbox[0] for w in row(0, None, "15", None, None))
+    ws += line("(B) total outstanding dues of creditors other", 0, 132, right=note_left - 1)
+    ws += row(142, "than micro and small enterprises", None, "4925.93", "4311.67", x=72)
+    ws += row(152, "(iv) Other financial liabilities", "15", "1598.79", "1391.41")
+    ws += row(162, "TOTAL EQUITY AND LIABILITIES", None, "88915.86", "84004.71")
+    els = layout.analyse_page(page(ws), set(), S)
+    ts = tables(els)
+    assert len(ts) == 1 and not any(isinstance(e, layout.ChartEl) for e in els), [type(e).__name__ for e in els]
+    names = [" ".join(w.text for w in lab) for lab, _ in ts[0].rows]
+    assert "(B) total outstanding dues of creditors other" in " ".join(names)
+    assert names[-1] == "TOTAL EQUITY AND LIABILITIES"
+
+
+def _render(src: str, **ctx) -> str:
+    from app.render import site
+    return site._ENV.from_string(src).render(**ctx)
+
+
+def test_heading_line_in_the_front_section_is_h2_and_in_a_section_h3():
+    """A heading-like line in the front section (no heading of its own, right under the page's
+    h1) is an h2, so the outline skips no level; inside a headed section it stays one level below."""
+    b = {"id": "b1", "type": "paragraph", "runs": [{"t": "KEY RATIOS (STANDALONE)"}], "source": {"page": 1}}
+    src = '{% from "_document.html" import doc_block with context %}'
+    ctx = dict(b=b, figures={}, sec={"id": "s1", "heading": None, "type": "other"}, heading_ids={"b1"},
+               index_links={}, qparts={})
+    front = _render(src + "{{ doc_block(b, figures, sec, 'h2') }}", **ctx)
+    inner = _render(src + "{{ doc_block(b, figures, sec) }}", **ctx)
+    assert front.startswith('<h2 class="doc-h">') and "KEY RATIOS (STANDALONE)</h2>" in front
+    assert inner.startswith('<h3 class="doc-h">')
+
+
+def test_table_in_a_section_with_no_heading_gets_no_invented_caption():
+    """A table's caption is its section's heading or its own caption, never a section-type label
+    ("Overview") the page doesn't print."""
+    b = {"id": "b2", "type": "table", "rows": [{"label": [{"t": "Equity"}], "label_text": "Equity",
+                                                 "cells": [{"runs": [{"t": "378"}]}]}],
+         "header_rows": [], "columns": [{"label": "2009"}], "unit": None, "caption": None, "corner": None}
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    bare = _render(src, b=b, figures={}, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert "<caption" not in bare and "Overview" not in bare and "aria-labelledby" not in bare
+    headed = _render(src, b=b, figures={}, sec={"id": "s1", "heading": [{"t": "Key Ratios"}], "type": "other"}, m={})
+    assert '<caption id="b2-cap" class="cap-sr">' in headed and "Key Ratios" in headed and 'aria-labelledby="b2-cap"' in headed
