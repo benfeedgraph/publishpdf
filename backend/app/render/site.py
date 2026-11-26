@@ -967,12 +967,12 @@ WEB_CSS = """
 .web-keyfigs{background:var(--c-background);border-bottom:1px solid var(--c-border)}
 .web-keyfigs-in{max-width:1120px;margin:0 auto;padding:clamp(24px,4vw,40px) 24px}
 .web-keyfigs h2{margin:0 0 16px;font-size:.82em;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--c-link)}
-.web-keyfigs ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}
+.web-keyfigs ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:clamp(10px,1.6vw,14px)}
 .web-keyfigs li{min-width:0}
-.web-keyfigs a{display:flex;flex-direction:column;gap:8px;height:100%;box-sizing:border-box;padding:16px 18px;border:1px solid var(--c-border);border-top:3px solid var(--c-primary);border-radius:var(--radius);background:var(--c-surface);color:var(--c-text);text-decoration:none;box-shadow:var(--shadow-1);transition:transform .15s,box-shadow .15s}
-.web-keyfigs a:hover{transform:translateY(-1px);box-shadow:var(--shadow-2)}
+.web-keyfigs a{display:flex;flex-direction:column;gap:8px;height:100%;box-sizing:border-box;padding:clamp(12px,1.6vw,16px) clamp(14px,1.8vw,18px);border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-surface);color:var(--c-text);text-decoration:none;box-shadow:inset 0 3px 0 var(--c-primary),var(--shadow-1);transition:transform .15s,box-shadow .15s}
+.web-keyfigs a:hover{transform:translateY(-1px);box-shadow:inset 0 3px 0 var(--c-primary),var(--shadow-2)}
 .web-keyfigs a:focus-visible{outline:2px solid var(--c-focus);outline-offset:2px}
-.kf-value{font-family:var(--font-heading);font-weight:800;font-size:clamp(1.4em,2.4vw,1.8em);line-height:1.15;color:var(--c-link);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kf-value{font-family:var(--font-heading);font-weight:800;font-size:clamp(1.25em,2.4vw,1.8em);line-height:1.15;color:var(--c-link);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .kf-label{font-size:.95em;line-height:1.4;color:var(--c-text);font-weight:650;overflow-wrap:anywhere}
 .kf-page{order:-1;font-size:.74em;line-height:1.3;color:var(--c-muted);font-weight:700;letter-spacing:.06em;text-transform:uppercase;overflow-wrap:anywhere}
 /* ---- long report split into one page per section: sidebar + section pages ---- */
