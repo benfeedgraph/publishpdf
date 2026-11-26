@@ -246,7 +246,7 @@ data.neg{color:var(--c-negative)}
 .cover-actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:28px 0 0}
 .doc-sec{display:flow-root;padding:30px 0;border-top:1px solid var(--c-border);scroll-margin-top:92px}
 .sheet>.doc-sec:first-child{border-top:0;padding-top:4px}
-.doc-q{display:flex;gap:.55em;align-items:baseline;font-size:clamp(1.06em,1.6vw,1.18em);font-weight:750;line-height:1.38;letter-spacing:-.012em;margin:0 0 .85em}
+.doc-q{font-size:clamp(1.06em,1.6vw,1.18em);font-weight:750;line-height:1.38;letter-spacing:-.012em;margin:0 0 .85em}
 h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .q-mark{flex:none;color:var(--c-link);font-weight:850}
 .doc-sub{font-weight:650;color:var(--c-text);white-space:pre-line}
@@ -285,6 +285,9 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointer;font-weight:650;color:var(--c-link);font-size:.9em}
 .doc-sec.is-q .doc-body{margin-left:var(--qm)}
 .doc{--qm:3.1em}
+/* a question's mark and text side by side; any other heading is one line of text (its runs, a
+   date or figure, flow inline: as flex items they split into columns) */
+.is-q>.doc-q{display:flex;gap:.55em;align-items:baseline}
 .doc-sec.is-q>.doc-q{display:grid;grid-template-columns:var(--qm) minmax(0,1fr);gap:0}
 .lead-label{display:block;margin-bottom:.15em}
 @media (max-width:640px){.doc{--qm:2.6em}}
