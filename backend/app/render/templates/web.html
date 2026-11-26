@@ -59,6 +59,20 @@
       {%- if cover %}{{ designed_page(cover, 'web-cover') }}{% endif %}
     </div>
   </header>
+  {#- The report's headline numbers (site.key_figures), each the PDF's own value and the words
+      set next to it, linking to the page that shows it. "Key figures" is the site's word, not the PDF's. -#}
+  {%- if key_figures %}
+  <section class="web-keyfigs" aria-labelledby="web-keyfigs-h">
+    <div class="web-keyfigs-in">
+      <h2 id="web-keyfigs-h" data-nocheck="nav">Key figures</h2>
+      <ul>
+      {%- for k in key_figures %}
+        <li><a href="{{ k.href }}"><span class="kf-value">{% if k.value_runs %}{{ runs(k.value_runs, figures) }}{% else %}{{ k.value|safe }}{% endif %}</span><span class="kf-label">{% if k.label_runs %}{{ runs(k.label_runs, figures) }}{% else %}{{ k.label|safe }}{% endif %}</span>{% if k.page_runs %}<span class="kf-page">{{ runs(k.page_runs, figures) }}</span>{% endif %}</a></li>
+      {%- endfor %}
+      </ul>
+    </div>
+  </section>
+  {%- endif %}
   {%- endif %}
 
   {%- if mode == 'section' %}

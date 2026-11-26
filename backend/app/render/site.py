@@ -398,14 +398,15 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                titled: set[int] | None = None,
                title_only: set[int] | None = None,
                subtitles: dict[int, str] | None = None,
-               tops: dict[int, float] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               tops: dict[int, float] | None = None, doc=None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
 
     Each picture and each kept line is cut from the page's printed artwork into its own small
     webp file, so the reader sees images appear one by one instead of waiting on the whole
-    page to download. Returns (page HTML, the crop files to add to the bundle)."""
+    page to download. Returns (page HTML, the crop files to add to the bundle). `doc`, when
+    given, is the PDF already open (its page furniture, elements._furniture, is read once)."""
     if not numbers:
         return {}, {}
     import io
@@ -416,7 +417,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
     from app.render import ai_layout, elements, web_layout
     out: dict[int, Markup] = {}
     crop_files: dict[str, bytes] = {}
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    own = doc is None
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf") if own else doc
     try:
         bands = pages_mod.running_bands(doc, range(1, doc.page_count + 1))
         for n in sorted(set(numbers)):
@@ -500,7 +502,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
 
             out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
     finally:
-        doc.close()
+        if own:
+            doc.close()
     return out, crop_files
 
 
@@ -626,7 +629,309 @@ def _words(b: dict) -> int:
     return sum(len(r.get("t", "").split()) + ("f" in r) for r in b.get("runs") or [])
 
 
-REFLOW_MIN_WORDS = 40     # below this a page is mostly pictures: it is shown as designed, not as text
+# ---- key figures: the report's own headline numbers, in a strip on its front page ----------
+# Chosen from the PDF's structure only: a number the PDF sets far larger than its body text, with
+# a short label set right over, under or beside it (a KPI tile, "Segment Revenue" over "4452 cr.
+# ▲12.0%"), and the extractor's KPI tiles (schema "stat" blocks). The value and its label are the
+# page's own text as the web page shows it (elements.page_elements: every number a verified
+# figure, its direction mark and colour kept), never typed.
+KEY_FIGURE_SIZE = 1.5        # a headline number is set at least half again as large as the body
+                             # text (a heading starts at 1.3×, web_layout.heading_level): what the
+                             # eye reads first on its page
+KEY_TILE_SIZE = 1.2          # a KPI tile the extractor found (a label over its value) needs only
+                             # its value set visibly larger than the body text
+KEY_VALUE_WORDS = 2          # a value is its number(s) with at most this many words (a unit: "cr.")
+KEY_FIGURES_PER_PAGE = 2     # a page's own one or two headline numbers, not its whole grid of them
+KEY_FIGURES_MAX = 8          # a strip to start from, not a second copy of the report
+_FIG_ID = re.compile(r'data-fig="([^"]+)"')
+_DIGIT_RE = re.compile(r"\d")
+_NUMERIC_KINDS = ("number", "percent", "bps", "multiple")
+
+
+def _doc_body_size(doc) -> float:
+    """The type size the document's running text is set in: the median size, weighted by
+    characters, of every visible span on every page."""
+    from app.extraction.pdf import MIN_VISIBLE_PT
+    sizes: dict[float, int] = {}
+    for page in doc:
+        for blk in page.get_text("dict")["blocks"]:
+            for ln in blk.get("lines", ()):
+                for s in ln["spans"]:
+                    n = len(s["text"].strip())
+                    if n and s["size"] >= MIN_VISIBLE_PT:
+                        sizes[round(s["size"], 1)] = sizes.get(round(s["size"], 1), 0) + n
+    total, acc = sum(sizes.values()), 0
+    for size in sorted(sizes):
+        acc += sizes[size]
+        if 2 * acc >= total:
+            return size
+    return 10.0
+
+
+def _plain_words(text: str) -> list[str]:
+    return [w for w in text.split() if not any(ch.isdigit() for ch in w)]
+
+
+def _value_like(e, figures: dict) -> bool:
+    """A piece of text that is a number as printed: it starts with a verified figure (with a value;
+    a sign or a direction mark may come first), followed by at most a unit or a couple of words —
+    every digit in it a figure (Element.safe). "Onboarding 4,000 FPOs" is a sentence, not a value."""
+    if e.kind != "text" or not e.safe or e.lines > 2 or e.meta.get("unseen"):
+        return False
+    numeric = any(_amount(figures.get(fid) or {}) for fid in _FIG_ID.findall(e.html))
+    toks = e.text.split()
+    lead = next((i for i, t in enumerate(toks) if any(ch.isdigit() for ch in t)), None)
+    return numeric and lead is not None and not any(sum(ch.isalpha() for ch in t) >= 2 for t in toks[:lead]) \
+        and len([w for w in _plain_words(e.text) if any(ch.isalpha() for ch in w)]) <= KEY_VALUE_WORDS
+
+
+def _amount(f: dict) -> bool:
+    """A figure that is an amount: a number, percentage, bps or multiple with a value, or a count
+    printed with a mark the extractor keeps as written ("150+", "80+")."""
+    return (f.get("kind") in _NUMERIC_KINDS and f.get("value") not in (None, "")) \
+        or (f.get("kind") == "identifier" and (f.get("raw") or "")[:1].isdigit())
+
+
+def _label_html(e) -> str:
+    """A label's HTML: as the page shows it, or — words with no number in them that the page's
+    pieces didn't reach (set under a large figure's box) — its own words, escaped."""
+    return e.html or html.escape(e.text)
+
+
+def _label_like(e, figures: dict) -> bool:
+    """A short phrase that can name a value: a few words (a title's length at most), not itself a
+    number, every digit in it a verified figure (a label with no digits is only words)."""
+    from app.render.elements import TITLE_MAX_WORDS, is_bullet
+    return e.kind == "text" and (e.safe or not _DIGIT_RE.search(e.text)) and not e.meta.get("unseen") and not is_bullet(e) \
+        and len(e.text.split()) <= TITLE_MAX_WORDS and e.lines <= 3 and not _value_like(e, figures) \
+        and sum(ch.isalpha() for w in _plain_words(e.text) for ch in w) >= 3
+
+
+def _label_gap(v, lab, vsize: float = 0.0) -> tuple[str, float] | None:
+    """Where a label sits right next to a value, and how far (in the smaller type's size): "stack"
+    (over or under it — the same reach as elements.reading_order's stacked pieces), "after" (on its
+    line, just to its right) or "before" (just to its left), within one size of the value's type.
+    None when it isn't next to it. A large number's box runs well above and below its digits (its
+    type's ascent and descent), so a label may reach into it by up to half the number's size."""
+    from app.render.elements import STACK_GAP_EM
+    a, b = v.bbox, lab.bbox
+    s = min(v.size, lab.size) or 10.0
+    reach = 0.5 * max(vsize, v.size, lab.size)
+    if min(a[2], b[2]) - max(a[0], b[0]) >= 0.5 * min(a[2] - a[0], b[2] - b[0]):
+        gap = b[1] - a[3] if (b[1] + b[3]) >= (a[1] + a[3]) else a[1] - b[3]
+        if -reach <= gap <= STACK_GAP_EM * s:
+            return "stack", max(gap, 0.0) / s
+    if min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1]):
+        after = b[0] >= a[0]
+        gap = b[0] - a[2] if after else a[0] - b[2]
+        if -0.5 * s <= gap <= v.size:
+            return ("after" if after else "before"), max(gap, 0.0) / s
+    return None
+
+
+_LAST_FIG = re.compile(r'^(.*(?:</data>|</span>|</time>)(?:\s*</(?:strong|em)>)*)(.*)$', re.S)
+
+
+def _own_words(v) -> tuple[str, str] | None:
+    """A value set with its name in the same line of text ("150+ Hotels"): the number part and the
+    words after it, when those read as a name (three letters or more) rather than a unit ("cr.")."""
+    m = _LAST_FIG.match(v.html)
+    if not m or "<" in re.sub(r"</?(strong|em)>", "", m.group(2)):
+        return None
+    rest = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+    if sum(ch.isalpha() for ch in rest) < 3:
+        return None
+    return m.group(1), m.group(2).strip()
+
+
+_FIRST_FIG = re.compile(r'(?:<(?:strong|em)>)*<(?:data|span data-fig|span class="dir"|time)')
+
+
+def _named_in_line(e, figures: dict, size: float) -> tuple[str, str] | None:
+    """A label and its value set in one piece of text: a highlight line ("Gross Revenue: +78%", the
+    label then the number, elements.kpi_line), or a label line over a value line set larger than it
+    ("Segment Revenue" / "4452 cr." in one text box). Returns (value HTML, label HTML)."""
+    from app.render.elements import kpi_line
+    if e.kind != "text" or not e.safe or e.meta.get("unseen"):
+        return None
+    m = _FIRST_FIG.search(e.html)
+    if not m or m.start() == 0:
+        return None
+    label, value = e.html[:m.start()].strip(), e.html[m.start():]
+    words = html.unescape(re.sub(r"<[^>]+>", "", label)).strip(" :–-")
+    if _DIGIT_RE.search(words) or sum(ch.isalpha() for ch in words) < 3 or "<" in re.sub(r"</?(strong|em)>", "", label):
+        return None
+    tail = html.unescape(re.sub(r"<[^>]+>", " ", value))
+    tail_ok = not any(sum(ch.isalpha() for ch in t) >= 2 for t in tail.split()[:1]) \
+        and len([w for w in _plain_words(tail) if any(ch.isalpha() for ch in w)]) <= KEY_VALUE_WORDS \
+        and any(_amount(figures.get(fid) or {}) for fid in _FIG_ID.findall(value))
+    if not tail_ok:
+        return None
+    if (e.lines == 1 and kpi_line(e.text)) or (e.lines == 2 and size > e.size):
+        return value, re.sub(r"\s*:\s*$", "", label)
+    return None
+
+
+def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], n: int,
+                      digit_spans: list[tuple] = ()) -> list[dict]:
+    """One page's headline numbers: each value set KEY_FIGURE_SIZE times the body size or more
+    with its label, and each KPI tile (stat block) whose value is set KEY_TILE_SIZE times it.
+
+    A label goes to the value it is set closest to: the words over or under the value ("Openings"
+    over "29"), else the words on its line. Words on the value's line just after it, when the value
+    has a label over or under it as well, finish the value as printed ("29" "hotels in 24 months").
+    A value with no label of its own takes the words in its own line after the number ("150+
+    Hotels"); one with no words naming it at all is left out."""
+    from app.render.elements import reading_order
+    pool = []
+    for e in els:                       # the page's text, and the words set on its pictures
+        if e.kind == "text":
+            pool.append(e)
+        else:
+            pool += [x for x in (e.meta.get("labels") or []) if x.kind == "text"]
+            if e.meta.get("title") is not None:
+                pool.append(e.meta["title"])
+    pool = reading_order(pool)
+
+    def size_of(e) -> float:
+        """A value's type size: that of its number (a "150+" set large over a small "Hotels" in one
+        block is set large), else the block's own."""
+        return max((sz for bb, sz in digit_spans if e.bbox[0] - 1 <= (bb[0] + bb[2]) / 2 <= e.bbox[2] + 1
+                    and e.bbox[1] - 1 <= (bb[1] + bb[3]) / 2 <= e.bbox[3] + 1), default=e.size)
+    sizes = {i: size_of(e) for i, e in enumerate(pool)}
+    values = [i for i, e in enumerate(pool) if _value_like(e, figures) and sizes[i] >= KEY_TILE_SIZE * body]
+    labels = [i for i, e in enumerate(pool) if _label_like(e, figures)]
+    pairs = sorted((g, kind != "stack", vi, li, kind) for vi in values for li in labels
+                   if pool[li].size <= sizes[vi] and (k := _label_gap(pool[vi], pool[li], sizes[vi])) is not None
+                   for kind, g in [k])
+    stacked: dict[int, object] = {}
+    beside: dict[int, tuple[str, object]] = {}
+    taken: set[int] = set()
+    for _g, _b, vi, li, kind in pairs:
+        if li in taken:
+            continue
+        if kind == "stack" and vi not in stacked:
+            stacked[vi] = pool[li]
+            taken.add(li)
+        elif kind != "stack" and vi not in beside:
+            beside[vi] = (kind, pool[li])
+            taken.add(li)
+    out = []
+    shown: set[str] = set()
+    for i, e in enumerate(pool):
+        if i in values or sizes[i] < KEY_FIGURE_SIZE * body or (both := _named_in_line(e, figures, sizes[i])) is None:
+            continue
+        shown |= set(_FIG_ID.findall(e.html))
+        out.append({"page": n, "ratio": round(sizes[i] / body, 3), "order": i, "value": both[0], "label": both[1],
+                    "figs": sorted(set(_FIG_ID.findall(e.html)))})
+    for vi in values:
+        v = pool[vi]
+        fids = set(_FIG_ID.findall(v.html))
+        stat = next((s for s in stats if fids & {r["f"] for r in s.get("value") or [] if "f" in r}), None)
+        # a free-standing number must be set large; a KPI tile the extractor found, visibly larger
+        if sizes[vi] < KEY_FIGURE_SIZE * body and stat is None:
+            continue
+        value, side = v.html, beside.get(vi)
+        if vi in stacked:
+            label = _label_html(stacked[vi])
+            if side and side[0] == "after":
+                value = f"{v.html} {_label_html(side[1])}"
+        elif side:
+            label = _label_html(side[1])
+        elif (own := _own_words(v)) is not None:
+            value, label = own
+        else:
+            continue
+        shown |= fids
+        out.append({"page": n, "ratio": round(sizes[vi] / body, 3), "order": vi, "value": value, "label": label,
+                    "figs": sorted(fids)})
+    # a stat block whose value wasn't read as a piece of text of its own (its label and value in
+    # one block): its runs, rendered like the report's (runs())
+    for s in stats:
+        vf = {r["f"] for r in s.get("value") or [] if "f" in r}
+        if not vf or vf & shown or not s.get("label"):
+            continue
+        size = max((sizes[i] for i, e in enumerate(pool) if set(_FIG_ID.findall(e.html)) & vf), default=0.0)
+        if size >= KEY_TILE_SIZE * body:
+            out.append({"page": n, "ratio": round(size / body, 3), "order": len(pool), "value_runs": s["value"],
+                        "label_runs": s["label"], "figs": sorted(vf)})
+    out.sort(key=lambda k: (-k["ratio"], k["order"]))
+    return out[:KEY_FIGURES_PER_PAGE]
+
+
+def key_figures(schema: dict, pdf, skip: set[int] = frozenset()) -> list[dict]:
+    """The report's headline numbers, ranked by how large the PDF sets them against its body text,
+    then in the PDF's order: at most KEY_FIGURES_PER_PAGE a page. Each is {page, ratio, value (HTML),
+    label (HTML)} — or value_runs/label_runs for a KPI tile — with no link yet (render_report adds
+    the page's web address). A report with no such numbers (a table, a text-only report) has none.
+    `pdf` is the PDF's bytes, or the PDF already open (shared with _web_pages: its page furniture,
+    elements._furniture, is then read once)."""
+    import pymupdf
+
+    from app.render import elements
+    figures = schema["figures"]
+    stats: dict[int, list[dict]] = {}
+    for sec in schema["sections"]:
+        for b in sec["blocks"]:
+            if b["type"] == "stat" and (b.get("source") or {}).get("page"):
+                stats.setdefault(b["source"]["page"], []).append(b)
+    own = not isinstance(pdf, pymupdf.Document)
+    doc = pymupdf.open(stream=pdf, filetype="pdf") if own else pdf
+    try:
+        body = _doc_body_size(doc)
+        out: list[dict] = []
+        for n in range(1, doc.page_count + 1):
+            if n in skip:
+                continue
+            page = doc[n - 1]
+            # only a page with a number set at a headline size (or a KPI tile) is read closely
+            floor = (KEY_TILE_SIZE if n in stats else KEY_FIGURE_SIZE) * body
+            digit_spans = [(s["bbox"], s["size"]) for blk in page.get_text("dict")["blocks"] for ln in blk.get("lines", ())
+                           for s in ln["spans"] if _DIGIT_RE.search(s["text"])]
+            if not any(sz >= floor for _bb, sz in digit_spans):
+                continue
+            els = elements.page_elements(page, schema, n, chart_boxes(schema, n))
+            out += _page_key_figures(els, figures, body, stats.get(n, []), n, digit_spans)
+    finally:
+        if own:
+            doc.close()
+    # the same number under the same words on two pages (a summary page, then its own page) once
+    seen: set = set()
+    ranked = []
+    for k in sorted(out, key=lambda k: (-k["ratio"], k["page"], k["order"])):
+        shown = (_visible(k.get("value") or ""), _visible(k.get("label") or ""))
+        if not (set(k["figs"]) & seen) and shown not in seen:
+            seen |= set(k["figs"]) | ({shown} if shown != ("", "") else set())
+            ranked.append(k)
+    return ranked
+
+
+def linked_key_figures(ranked: list[dict], shown_at: dict[int, str], sections: list[dict]) -> list[dict]:
+    """The strip's items: the ranked key figures whose page the web edition shows (a link to where
+    it does), up to KEY_FIGURES_MAX, each with the title of the section that page opens or belongs
+    to (the PDF's own heading, so two "Segment Revenue" tiles say whose revenue they are)."""
+    title: dict[int, list] = {}
+    for x in sections:
+        n = (x.get("source") or {}).get("page")
+        if n and x.get("heading") and n not in title:
+            title[n] = x["heading"]
+    out = []
+    for k in ranked:
+        n = k["page"]
+        if n not in shown_at:
+            continue
+        head = title.get(n) or next((title[m] for m in sorted(title, reverse=True) if m < n), None)
+        out.append({**k, "href": shown_at[n], "page_runs": head})
+        if len(out) >= KEY_FIGURES_MAX:
+            break
+    return out
+
+
+def _visible(h: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", h)).split())
+
+
+REFLOW_MIN_WORDS = 40    # below this a page is mostly pictures: it is shown as designed, not as text
 
 WEB_CSS = """
 /* ---- web edition: the report as a web page ---- */
@@ -658,6 +963,18 @@ WEB_CSS = """
   box-shadow:0 0 0 1px rgba(255,255,255,.14),0 44px 84px -26px rgba(0,0,0,.62),0 16px 32px -18px rgba(0,0,0,.5);
   transform:perspective(1200px) rotateY(-7deg) rotate(.8deg);transition:transform .3s ease}
 .web-cover:hover{transform:perspective(1200px) rotateY(-3deg) rotate(.4deg) translateY(-3px)}
+/* ---- key figures: the report's headline numbers, under the cover band, as cards that wrap ---- */
+.web-keyfigs{background:var(--c-background);border-bottom:1px solid var(--c-border)}
+.web-keyfigs-in{max-width:1120px;margin:0 auto;padding:clamp(24px,4vw,40px) 24px}
+.web-keyfigs h2{margin:0 0 16px;font-size:.82em;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--c-link)}
+.web-keyfigs ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:14px}
+.web-keyfigs li{min-width:0}
+.web-keyfigs a{display:flex;flex-direction:column;gap:8px;height:100%;box-sizing:border-box;padding:16px 18px;border:1px solid var(--c-border);border-top:3px solid var(--c-primary);border-radius:var(--radius);background:var(--c-surface);color:var(--c-text);text-decoration:none;box-shadow:var(--shadow-1);transition:transform .15s,box-shadow .15s}
+.web-keyfigs a:hover{transform:translateY(-1px);box-shadow:var(--shadow-2)}
+.web-keyfigs a:focus-visible{outline:2px solid var(--c-focus);outline-offset:2px}
+.kf-value{font-family:var(--font-heading);font-weight:800;font-size:clamp(1.4em,2.4vw,1.8em);line-height:1.15;color:var(--c-link);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kf-label{font-size:.95em;line-height:1.4;color:var(--c-text);font-weight:650;overflow-wrap:anywhere}
+.kf-page{order:-1;font-size:.74em;line-height:1.3;color:var(--c-muted);font-weight:700;letter-spacing:.06em;text-transform:uppercase;overflow-wrap:anywhere}
 /* ---- long report split into one page per section: sidebar + section pages ---- */
 .web-shell{max-width:1320px;margin:0 auto;padding:clamp(20px,3vw,36px) 24px 0;display:grid;grid-template-columns:248px minmax(0,1fr);gap:clamp(28px,4vw,56px);align-items:start}
 .web-rail{position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow:auto;font-size:.92em}
@@ -1540,6 +1857,13 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                                                        skip_pages=set(range(1, total_pages + 1)) - wanted,
                                                        keep_printed=rebuilt)
             drawn = {"parts": deepcopy(page_list), "art": dict(art)}
+        # the report's headline numbers depend on the PDF and its figures only, like its drawn pages
+        import pymupdf
+        open_pdf = None if reuse else pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        key_figs = deepcopy(reuse["key_figures"]) if reuse and "key_figures" in reuse \
+            else key_figures(schema, open_pdf or pdf_bytes, skip)
+        if not reuse:
+            drawn["key_figures"] = deepcopy(key_figs)
         files.update({base.lstrip("/") + k: v for k, v in art.items()})
         files.update({base.lstrip("/") + k: v for k, v in pages_mod.font_files().items()})
         # Charts and graphics: cut from their page's artwork, labels as real text on top.
@@ -1642,10 +1966,12 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
                                             titles=opening_title, titled=ai_titled, title_only=title_only,
                                             subtitles=opening_sub,
-                                            tops={p["n"]: p["c0"] for p in page_list if "c0" in p})
+                                            tops={p["n"]: p["c0"] for p in page_list if "c0" in p}, doc=open_pdf)
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
                                          "ai_titled": sorted(ai_titled), "title_only": sorted(title_only)})
+        if open_pdf is not None:
+            open_pdf.close()
         files.update({base.lstrip("/") + k: v for k, v in ai_crops.items()})
         for n in ai_pages:
             # the page's pictures now ship as their own per-element crops, so the whole-page
@@ -1757,6 +2083,19 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # a contents-table entry (any member section's slug) links to the chapter page holding it
             sec_href = {sections_by_id[sid]["slug"]: c_href[c["slug"]]
                         for c in chapters for sid in c["section_ids"] if sid in sections_by_id}
+            # each key figure links to the chapter page that shows its PDF page, at that page's anchor
+            shown_at: dict[int, str] = {}
+            for c in chapters:
+                ca = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                for sid in c["section_ids"]:
+                    for n in ca.get(sid, []):
+                        shown_at.setdefault(n, f"{c_href[c['slug']]}#p{n}")
+                    for p in pictures.get(sid, []):
+                        if p["n"] in picture_anchors:
+                            shown_at.setdefault(p["n"], f"{c_href[c['slug']]}#p{p['n']}")
+            if cover:
+                shown_at[cover["n"]] = f"{c_href[first_c['slug']]}#p{cover['n']}"
+            web_ctx["key_figures"] = linked_key_figures(key_figs, shown_at, sections)
             ctx = dict(**web_ctx, sections_by_id=sections_by_id)
             for i, c in enumerate(chapters):
                 c_anchors = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
@@ -1775,6 +2114,11 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     description=(desc if is_first else sdesc),
                     jsonld=(Markup(_jsonld(schema, base)) if is_first else None)).encode()
         else:
+            shown_at = {n: f"#p{n}" for ns in anchors.values() for n in ns}
+            shown_at |= {p["n"]: f"#p{p['n']}" for ps in pictures.values() for p in ps if p["n"] in picture_anchors}
+            if cover:
+                shown_at[cover["n"]] = f"#p{cover['n']}"
+            web_ctx["key_figures"] = linked_key_figures(key_figs, shown_at, sections)
             files[base.lstrip("/") + "index.html"] = tmpl.render(
                 **web_ctx, mode="full", nav=None, current=None, sec_href=None, start_href=None,
                 prev=None, next=None, page_title=title, canonical_path=base, description=desc,
