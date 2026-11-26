@@ -15,14 +15,14 @@
       <p class="cover-eyebrow">{{ meta("company", m.company) }}</p>
       <h1>{{ meta("period_label", m.period_label) }} <span>{{ report_type_label }}</span></h1>
       {%- for b in cover_blocks %}
-      {{ doc_block(b, figures, front) }}
+      {{ doc_block(b, figures, front, 'h2') }}
       {%- endfor %}
       <p class="cover-actions"><a class="btn btn-primary" href="{{ pdf_href }}">Download the PDF</a>{% if first_q %}<a class="btn" href="#{{ first_q.slug }}">Start reading <span class="arr" aria-hidden="true">↓</span></a>{% endif %}</p>
     </header>
     <div class="sheet">
       {%- if front %}
       {%- set rest = front.blocks|rejectattr("source.page", "equalto", 1)|list %}
-      {%- if rest %}<section id="{{ front.slug }}" class="doc-sec sec front" data-section="{{ front.id }}"><div class="doc-body">{% for b in rest %}{{ doc_block(b, figures, front) }}{% endfor %}</div></section>{% endif %}
+      {%- if rest %}<section id="{{ front.slug }}" class="doc-sec sec front" data-section="{{ front.id }}"><div class="doc-body">{% for b in rest %}{{ doc_block(b, figures, front, 'h2') }}{% endfor %}</div></section>{% endif %}
       {%- endif %}
       {%- for s in sections if not (front and s.id == front.id) %}
       {{ doc_section(s, figures) }}

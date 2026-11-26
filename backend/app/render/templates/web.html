@@ -29,7 +29,7 @@
 {%- if front %}
 {%- for n in anchors.get(front.id, []) %}{% if not (cover and n == cover.n and (mode != 'section' or is_home)) %}<span class="pa" id="p{{ n }}"></span>{% endif %}{% endfor %}
 {%- if front_blocks %}
-<section id="{{ front.slug }}" class="doc-sec sec front" data-section="{{ front.id }}"><div class="doc-body">{% for b in front_blocks %}{{ doc_block(b, figures, front) }}{% endfor %}</div></section>
+<section id="{{ front.slug }}" class="doc-sec sec front" data-section="{{ front.id }}"><div class="doc-body">{% for b in front_blocks %}{{ doc_block(b, figures, front, 'h2') }}{% endfor %}</div></section>
 {%- endif %}
 {%- for p in pictures.get(front.id, []) %}{% if p.n in picture_anchors and not (cover and p.n == cover.n and (mode != 'section' or is_home)) %}<span class="pa" id="p{{ p.n }}"></span>{% endif %}{% if ai_pages.get(p.n) %}{{ ai_pages[p.n] }}{% else %}{{ designed_page(p, 'web-page') }}{% endif %}{% for b in page_series.get(p.n, []) %}{{ series_values(b, figures) }}{% endfor %}{% endfor %}
 {%- endif %}

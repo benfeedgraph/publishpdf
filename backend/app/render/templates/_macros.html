@@ -29,7 +29,11 @@
 {%- macro table(b, figures, section, m) -%}
 {%- set long = b.rows|length > 12 %}
 {%- if long %}<input type="checkbox" class="rows-toggle" id="{{ b.id }}-all"><label class="rows-toggle-label" for="{{ b.id }}-all"><span class="show">Show all rows</span><span class="hide">Show fewer rows</span></label>{% endif %}
-<div class="table-wrap{% if long %} is-long{% endif %}" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
+{#- The caption names the table with the PDF's own words: its section's heading, its caption. A
+    table in a section with no heading and no caption gets no caption: a section-type label
+    ("Overview") is not text the page prints. -#}
+{%- set named = section.heading or b.caption %}
+<div class="table-wrap{% if long %} is-long{% endif %}" role="region"{% if named %} aria-labelledby="{{ b.id }}-cap"{% endif %} tabindex="0">
 {#- The table's unit, currency and periods are machine-readable (data attributes here, and the
     schema / figures JSON), never a line of text the PDF doesn't print: the PDF's own unit text
     ("Rs. Cr.", "(₹ in Crores)") stays where the PDF sets it. "Periods" names the columns only
@@ -37,10 +41,12 @@
 {%- set cols = b.columns or [] %}
 {%- set periods_ok = cols and (cols|selectattr('period')|list) and not (cols|rejectattr('period')|rejectattr('change')|list) %}
 <table id="{{ b.id }}" data-unit="{{ unit_label(b.unit) }}"{% if b.currency %} data-currency="{{ b.currency }}"{% endif %}{% if periods_ok %} data-periods="{% for c in cols %}{{ c.label }}{% if not loop.last %}|{% endif %}{% endfor %}"{% endif %}>
+{%- if named %}
 <caption id="{{ b.id }}-cap"{% if not b.caption and section.heading %} class="cap-sr"{% endif %}>
-  <span class="cap-title{% if section.heading %} sr-only{% endif %}">{{ runs(section.heading, figures) or section_type_label(section.type) }}</span>
+  {%- if section.heading %}<span class="cap-title sr-only">{{ runs(section.heading, figures) }}</span>{% endif %}
   {%- if b.caption %}<span class="cap-note">{{ runs(b.caption, figures) }}</span>{% endif %}
 </caption>
+{%- endif %}
 <thead>
 {%- for row in b.header_rows %}
 <tr>{% if loop.first %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% endif %}{% for c in row %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
