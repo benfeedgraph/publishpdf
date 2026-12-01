@@ -491,7 +491,13 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             t = sec["type"]
             if t == "heading":
                 tag = {1: "h2", 2: "h3", 3: "h4"}[sec["level"]]
-                parts.append(f'<{tag}{attrs("ai-h ai-h-" + "abc"[sec["level"] - 1], sec["ids"], True)}>{text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))}</{tag}>')
+                # a heading is emphasis already: a <strong> round all of its words (a block set
+                # wholly bold) is dropped, so it reads as the heading it is
+                h_html = text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))
+                m_ = re.fullmatch(r"<strong>(.*)</strong>", h_html, re.S)
+                if m_ and "<strong>" not in m_.group(1):
+                    h_html = m_.group(1)
+                parts.append(f'<{tag}{attrs("ai-h ai-h-" + "abc"[sec["level"] - 1], sec["ids"], True)}>{h_html}</{tag}>')
             elif t == "paragraph":
                 k = kpis(sec["ids"])
                 parts.append(k if k else f'<p{attrs("ai-p", sec["ids"])}>{text(sec["ids"])}</p>')
