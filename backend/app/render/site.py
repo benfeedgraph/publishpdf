@@ -338,29 +338,37 @@ def _holds(sec: dict, eid: str) -> bool:
     return json.dumps(eid) in json.dumps(sec)
 
 
-def _title_line(els: list, title: str | None):
+def _title_line(els: list, title: str | None, sub: str | None = None):
     """The page element holding the page's title: the same words, or (a title on two lines)
-    the first line of them."""
+    the first line of them, or the title with the phrase set beside it in the title bar when
+    that phrase opens the page's subheading ("Strategy Refresh c.2018   Pivot to Asset Right")."""
     from app.extraction.page_titles import key
     tk = key(title or "")
     if not tk:
         return None
     return next((e for e in els if e.kind == "text" and key(e.text) and (
-        key(e.text) == tk or (tk.startswith(key(e.text) + " ") and len(key(e.text)) >= 0.5 * len(tk)))), None)
+        key(e.text) == tk or (tk.startswith(key(e.text) + " ") and len(key(e.text)) >= 0.5 * len(tk))
+        or _title_then_sub(key(e.text), tk, key(sub or "")))), None)
 
 
-def has_title_heading(secs: list[dict], els: list, title: str | None) -> bool:
+def _title_then_sub(k: str, tk: str, sk: str) -> bool:
+    """`k` is the title `tk` followed by the opening words of the subheading `sk`."""
+    rest = k[len(tk) + 1:] if k.startswith(tk + " ") else ""
+    return bool(rest and sk) and (sk == rest or sk.startswith(rest + " "))
+
+
+def has_title_heading(secs: list[dict], els: list, title: str | None, sub: str | None = None) -> bool:
     """The page's own title is one of this layout's headings."""
-    el = _title_line(els, title)
+    el = _title_line(els, title, sub)
     return el is not None and any(x["type"] == "heading" and el.id in x["ids"] for x in secs)
 
 
-def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
+def title_first(secs: list[dict], els: list, title: str | None, sub: str | None = None) -> list[dict]:
     """A page rebuilt as web sections keeps its own title as its heading: when the layout set
     the line holding the page's title as something else (a row of labels, a card title, a
     paragraph), it becomes the heading where it stood."""
-    el = _title_line(els, title)
-    if el is None or has_title_heading(secs, els, title):
+    el = _title_line(els, title, sub)
+    if el is None or has_title_heading(secs, els, title, sub):
         return secs
     out, placed = [], False
     for x in secs:
@@ -379,11 +387,11 @@ def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
     return out
 
 
-def title_apart(secs: list[dict], els: list, title: str | None) -> list[dict]:
+def title_apart(secs: list[dict], els: list, title: str | None, sub: str | None = None) -> list[dict]:
     """The page's title is a heading of its own: other lines a layout set in the same heading
     (the slide's tagline, "India Remains Resilient" beside "Global Growth moderating …") follow
     it as a line of their own, so the two never run together."""
-    el = _title_line(els, title)
+    el = _title_line(els, title, sub)
     if el is None:
         return secs
     out = []
@@ -468,9 +476,10 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             if not secs:
                 continue
             # one heading rule for both layouts; the page's own title then stays its heading
-            secs = title_apart(title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n)),
-                               drawn, (titles or {}).get(n))
-            if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n)):
+            sub = (subtitles or {}).get(n)
+            secs = title_apart(title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n), sub),
+                               drawn, (titles or {}).get(n), sub)
+            if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n), sub):
                 titled.add(n)
             # nothing but the page's title and its subheading (a divider slide's name on a plain
             # page, "Q2 FY27 Results" over "Headline Financials & Business Highlights")
@@ -1534,7 +1543,10 @@ def _without_title(page_html, title: str, sub: str):
     from app.extraction.page_titles import key as _key
     want = {_key(title), _key(f"{title} {sub}")} - {""}
     for m in re.finditer(r'<h([1-6]) class="ai-h[^"]*"[^>]*>(.*?)</h\1>', str(page_html), flags=re.S):
-        if _key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(2)))) in want:
+        k = _key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(2))))
+        # (or the title with the subheading's opening phrase beside it: the rest of that
+        # subheading shows under the <h1> with it)
+        if k in want or (want and _title_then_sub(k, _key(title), _key(sub))):
             out = str(page_html)[:m.start()] + str(page_html)[m.end():]
             out = re.sub(r'<div class="ai-panel">\s*</div>', "", out)
             return Markup(out)

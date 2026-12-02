@@ -338,3 +338,21 @@ def test_a_title_already_a_heading_is_left_alone():
     secs = [{"type": "heading", "level": 2, "ids": ["t1"]}, {"type": "paragraph", "ids": ["t2"]}]
     assert site.title_first(secs, els, "Outlook") == secs
     assert site.title_first(secs, els, None) == secs
+
+
+def test_a_title_bar_line_holding_the_title_and_the_phrase_beside_it_is_the_title():
+    """The title bar's one line holds the page's title and the phrase set beside it, which opens
+    the subheading: that line is the title's heading (shown once, as the chapter's h1), never
+    a second copy of the title on the rebuilt page. A paragraph that only starts with the
+    title's words, or a line with other words after it, is not the title."""
+    els = [El("t1", "ITC Hotels"), El("t2", "Strategy Refresh c.2018   Pivot to Asset Right"), El("t3", "Asset right")]
+    secs = [{"type": "cards", "cards": [{"ids": ["t1"]}, {"ids": ["t2"]}]}, {"type": "paragraph", "ids": ["t3"]}]
+    sub = "Pivot to Asset Right\nITC Hotels"
+    assert site._title_line(els, "Strategy Refresh c.2018", sub).id == "t2"
+    assert site._title_line(els, "Strategy Refresh c.2018", None) is None
+    assert site._title_line([El("t9", "Strategy Refresh c.2018 and what came after")], "Strategy Refresh c.2018", sub) is None
+    page = ('<section class="ai-page"><div class="ai-panel"><h1 class="ai-h">Strategy Refresh c.2018 Pivot to Asset Right'
+            '</h1></div><p>ITC Hotels</p></section>')
+    out = str(site._without_title(page, "Strategy Refresh c.2018", sub))
+    assert "Strategy Refresh" not in out and "ITC Hotels" in out
+    assert site._without_title(page, "Strategy Refresh c.2018", "Another phrase") is None
