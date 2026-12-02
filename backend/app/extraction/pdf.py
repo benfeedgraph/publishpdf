@@ -63,6 +63,9 @@ class PageData:
     rules: list[tuple[float, float, float]] = field(default_factory=list)
     # vertical dividers drawn between columns, (x0, y0, x1, y1): thin, tall strokes
     dividers: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # every drawn box (a filled or outlined shape, a placed image) smaller than a quarter of the
+    # page: what a table drawn as boxes is made of (layout.box_tables)
+    boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 class PdfError(Exception):
@@ -474,6 +477,30 @@ def _dividers(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
             if r.width <= DIVIDER_MAX_PT and r.height >= DIVIDER_MIN_SHARE * H]
 
 
+BOX_MAX_SHARE = 0.25   # a shape or image larger than this share of the page is a backdrop or panel, not one box
+BOX_MIN_PT = 8.0       # ... and one narrower or lower than this is a rule, a tick or a speck
+BOX_MAX_PATHS = 3000   # a page of vector artwork (thousands of paths) is a drawing, not boxes: none read
+
+
+def _boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+    """Drawn boxes on the page: filled or outlined shapes (rectangles, rounded boxes, arrows) and
+    placed images, each between a rule and a quarter of the page in size."""
+    area = page.rect.width * page.rect.height
+    out: list[tuple[float, float, float, float]] = []
+    paths = vector_paths(page)
+    if len(paths) > BOX_MAX_PATHS:
+        return []
+    rects = [r for r, _fill in paths]
+    try:
+        rects += [_shown(page, info["bbox"]) for info in page.get_image_info()]
+    except Exception:  # noqa: BLE001 - the shapes alone are a safe answer
+        pass
+    for r in rects:
+        if r.width >= BOX_MIN_PT and r.height >= BOX_MIN_PT and r.width * r.height <= BOX_MAX_SHARE * area:
+            out.append((r.x0, r.y0, r.x1, r.y1))
+    return out
+
+
 def _filled_marks(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple]]:
     """(rect, fill) of every filled shape, a path drawn as several separate rectangles (the bars
     of one series, filled in one go) counted rectangle by rectangle. Streamed (see vector_paths)."""
@@ -642,7 +669,7 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
                                       logo_regions=_logo_regions(page), rules=_rules(page),
-                                      dividers=_dividers(page))
+                                      dividers=_dividers(page), boxes=_boxes(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():

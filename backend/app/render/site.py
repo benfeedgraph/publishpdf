@@ -199,7 +199,7 @@ caption{text-align:left;padding:16px 18px;background:var(--c-surface);border-bot
 caption>span{display:block}.cap-title{font-weight:750;font-size:1.05em;font-family:var(--font-heading)}.cap-note,.cap-meta{color:var(--c-muted);font-size:.86em}
 caption.cap-sr{padding:0;border:0;height:0}
 th.corner{text-align:left;text-transform:none;letter-spacing:0}
-tr.grp th{font-weight:700;padding-top:.9em}tr.sep>*{border-top:2px solid var(--c-border)}
+tr.grp th{font-weight:700;padding-top:.9em}tbody th.rgroup{font-weight:700;vertical-align:middle;background:var(--c-surface);border-right:1px solid var(--c-border)}tr.sep>*{border-top:2px solid var(--c-border)}
 th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-border);vertical-align:top}
 thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
 tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}
@@ -2306,14 +2306,21 @@ def render_markdown(schema: dict, base: str) -> str:
                 ncols = len(b["columns"])
                 head = [""] + ([_md_runs(c["runs"], f) for c in _expand(b["header_rows"][-1])] if b["header_rows"] else [""] * ncols)
                 head = (head + [""] * (ncols + 1))[: ncols + 1]
+                grouped = bool(b.get("row_groups"))       # a column of row groups before the row names
+                if grouped:
+                    head, ncols = [""] + head, ncols + 1
                 if b.get("caption"):
                     out += [f"_{_md_runs(b['caption'], f)}_", ""]
                 out += [f"Unit: {UNIT_LABEL.get(b['unit'], b['unit'])}" + (f" · Currency: {b['currency']}" if b.get("currency") else ""), ""]
                 out.append("| " + " | ".join(head) + " |")
                 out.append("|" + "---|" * (ncols + 1))
+                group = ""
                 for r in b["rows"]:
                     cells = [_md_runs(c["runs"], f) for c in r["cells"]]
-                    out.append("| " + " | ".join([_md_runs(r["label"], f)] + cells) + " |")
+                    if r.get("group"):
+                        group = _md_runs(r["group"]["runs"], f)
+                    lead = ([group if r.get("group") or r.get("in_group") else ""] if grouped else [])
+                    out.append("| " + " | ".join(lead + [_md_runs(r["label"], f)] + cells) + " |")
                 out.append("")
             elif b["type"] == "stat":
                 out += [f"**{_md_runs(b['label'], f)}:** {_md_runs(b['value'], f)}", ""]

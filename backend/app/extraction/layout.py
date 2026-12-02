@@ -9,7 +9,7 @@ import re
 import unicodedata
 import statistics
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as _replace
 
 from app.extraction.dates import parse_date, parse_period
 from app.extraction.numbers import try_parse_number
@@ -218,6 +218,10 @@ class TableEl:
     stray_rows: list[int] = field(default_factory=list)   # rows whose name took a value (see _build_table)
     side_rows: list = field(default_factory=list)          # notes set beside the table (see _find_tables): text
     group_starts: list[int] = field(default_factory=list)  # rows set apart from the row above: a new group (_group_starts)
+    # a table drawn as boxes (box_tables): its rows grouped under a box set beside them, as
+    # (first row, number of rows, the box's words); its values may carry their unit's words
+    row_groups: list[tuple[int, int, list[Word]]] = field(default_factory=list)
+    boxed: bool = False
 
 
 @dataclass
@@ -331,6 +335,20 @@ def _real_chart_regions(regions: list, words: list[Word]) -> list:
 def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Element]:
     words = [w for w in p.words if id(w) not in exclude]
     elements: list[Element] = []
+
+    # A table drawn as boxes, one short text in each, read first: its arrows and coloured bands
+    # would otherwise be taken for a chart, its boxes drawn as images for pictures.
+    boxed: set[int] = set()
+    for tbl, ids in box_tables(words, p.boxes):
+        elements.append(tbl)
+        boxed |= ids
+    if boxed:
+        def mostly_table(r) -> bool:
+            over = [w for w in words if _inside(w, r)]
+            return bool(over) and 2 * sum(1 for w in over if id(w) in boxed) > len(over)
+        p = _replace(p, chart_regions=[r for r in p.chart_regions if not mostly_table(r)],
+                     image_regions=[r for r in p.image_regions if not mostly_table(r)])
+        words = [w for w in words if id(w) not in boxed]
 
     # Charts first: words inside chart/image regions belong to the chart. A picture that holds
     # running text is a text box drawn as an image: its text is the page's text, not a label.
@@ -964,7 +982,9 @@ def table_problems(t: TableEl) -> list[str]:
     # names set over two lines, read as values). One such row in a long table is a slip; more is
     # not a table.
     def mixed_up(i: int, lab: list[Word], cells: list[list[Word] | None]) -> bool:
-        return i in t.stray_rows or any(c and _phrase(c) for c in cells) or \
+        # (in a table drawn as boxes each value has a box of its own: a number followed by its
+        # unit's words, "0.4 Mn sqft", is one value, not a phrase)
+        return i in t.stray_rows or any(c and _phrase(c) and not (t.boxed and _box_value(c)) for c in cells) or \
             (not lab and sum(1 for c in cells if c and _looks_like_header(Row([Segment(c)]))) >= 2)
     mixed = sum(1 for i, (lab, cells) in enumerate(t.rows) if mixed_up(i, lab, cells))
     if mixed > TABLE_MAX_MIXED * nrows:
@@ -1798,3 +1818,128 @@ def _looks_like_header(row: Row) -> bool:
 
 def _overlap(a: tuple[float, float], b: tuple[float, float]) -> float:
     return max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
+
+
+# ------------------------------------------------------------------ tables drawn as boxes
+
+BOX_TEXT_MAX_WORDS = 8      # one short text in a box: a name or a value, not a passage
+BOX_TEXT_MAX_LINES = 3
+BOX_SPAN = 1.5              # a box this many times taller than the grid's boxes spans several rows
+BOX_MIN_ROWS = 3            # boxes whose centres line up in this many rows ...
+BOX_MIN_COLS = 3            # ... and this many columns (a row group's column counts) make a table
+
+
+def _box_value(ws: list[Word]) -> bool:
+    """A value: its first word carries a digit ("0.75 Mn", "<100", "1,800+", "~2 Mn MT")."""
+    return bool(ws) and any(ch.isdigit() for ch in ws[0].text)
+
+
+def _box_period(ws: list[Word]) -> bool:
+    t = " ".join(w.text for w in ws)
+    # (a year, or a fiscal year written as a range of years: "2018-19", "2001–2002")
+    return bool(parse_period(t) or parse_date(t) or re.fullmatch(r"(19|20)\d\d([-–/]((19|20)?\d\d))?", t.strip()))
+
+
+def _chain(items: list, centre, lo, hi) -> list[list]:
+    """Items in runs along one axis: next to each other when each one's centre falls within the
+    other's extent (two boxes in one row, or in one column)."""
+    runs: list[list] = []
+    for it in sorted(items, key=centre):
+        last = runs[-1][-1] if runs else None
+        if last is not None and lo(last) <= centre(it) <= hi(last) and lo(it) <= centre(last) <= hi(it):
+            runs[-1].append(it)
+        else:
+            runs.append([it])
+    return runs
+
+
+def box_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]:
+    """Tables drawn as boxes: drawn shapes (boxes, rounded boxes, arrows) or images of boxes,
+    each holding one short text, whose centres line up in rows and columns. A box beside the
+    grid as tall as several of its rows names those rows (a row group); a row of boxes over the
+    first row, holding names or periods, is the header. The column of boxes that hold words
+    while the others hold values names the rows. Decided from the boxes' geometry alone.
+
+    A photo grid (no values), a row of KPI tiles (one row; a label and its value in one box) and
+    a flow of boxes that don't line up in rows and columns are none."""
+    if not boxes or not words:
+        return []
+
+    def area(b):
+        return (b[2] - b[0]) * (b[3] - b[1])
+    # each word belongs to the smallest box round it; a box's words must lie wholly inside it
+    held: dict[tuple, list[Word]] = {}
+    for w in words:
+        round_it = [b for b in boxes if b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3]]
+        if round_it:
+            held.setdefault(tuple(min(round_it, key=area)), []).append(w)
+    cells = []
+    for b, ws in held.items():
+        lines = group_lines(ws)
+        if len(ws) > BOX_TEXT_MAX_WORDS or len(lines) > BOX_TEXT_MAX_LINES:
+            continue
+        pad = 2.0
+        if not all(b[0] - pad <= w.bbox[0] and w.bbox[2] <= b[2] + pad and b[1] - pad <= w.bbox[1] and w.bbox[3] <= b[3] + pad
+                   for w in ws):
+            continue
+        cells.append((b, [w for ln in lines for w in ln]))
+    if len(cells) < BOX_MIN_ROWS * 2:
+        return []
+    med_h = statistics.median(b[3] - b[1] for b, _ in cells)
+    line_cells = [c for c in cells if c[0][3] - c[0][1] <= BOX_SPAN * med_h]
+    tall = [c for c in cells if c[0][3] - c[0][1] > BOX_SPAN * med_h]
+    cols = [col for col in _chain(line_cells, lambda c: (c[0][0] + c[0][2]) / 2, lambda c: c[0][0], lambda c: c[0][2])
+            if len(col) >= BOX_MIN_ROWS]
+    col_of = {id(c): k for k, col in enumerate(cols) for c in col}
+    rows = [[c for c in row if id(c) in col_of]
+            for row in _chain(line_cells, lambda c: (c[0][1] + c[0][3]) / 2, lambda c: c[0][1], lambda c: c[0][3])]
+    # a row: boxes in two of the grid's columns or more, one box a column
+    rows = [r for r in rows if len(r) >= 2 and len({col_of[id(c)] for c in r}) == len(r)]
+    if len(rows) < BOX_MIN_ROWS or len(cols) < 2:
+        return []
+    used_cols = sorted({col_of[id(c)] for r in rows for c in r}, key=lambda k: min(c[0][0] for c in cols[k]))
+    # the header: the top row, holding names or periods only, over rows that hold values
+    header = None
+    if not any(_box_value(ws) and not _box_period(ws) for _b, ws in rows[0]) and \
+            any(_box_value(ws) and not _box_period(ws) for r in rows[1:] for _b, ws in r):
+        header, rows = rows[0], rows[1:]
+    if len(rows) < BOX_MIN_ROWS - (header is not None):
+        return []
+    # row groups: tall boxes left of the grid, each beside two of its rows or more
+    left = min(c[0][0] for r in rows for c in r)
+    centres = [statistics.median((c[0][1] + c[0][3]) / 2 for c in r) for r in rows]
+    groups = []
+    for b, ws in sorted(tall, key=lambda c: c[0][1]):
+        inside = [i for i, y in enumerate(centres) if b[1] <= y <= b[3]]
+        if b[2] <= left + 2 and len(inside) >= 2 and inside == list(range(inside[0], inside[-1] + 1)) \
+                and not any(set(inside) & set(range(g[0], g[0] + g[1])) for g in groups):
+            groups.append((inside[0], len(inside), ws, b))
+    if len(used_cols) + bool(groups) < BOX_MIN_COLS:
+        return []
+    # the column that names the rows: the first whose boxes all hold words, not values
+    def wordy(k):
+        return all(not _box_value(c[1]) for r in rows for c in r if col_of[id(c)] == k)
+    label_col = next((k for k in used_cols if wordy(k)), used_cols[0])
+    value_cols = [k for k in used_cols if k != label_col]
+    # the table's values must be values: most of its value boxes hold a number
+    vals = [c for r in rows for c in r if col_of[id(c)] in value_cols]
+    if not vals or 2 * sum(1 for c in vals if _box_value(c[1])) <= len(vals):
+        return []
+    body = []
+    for r in rows:
+        by = {col_of[id(c)]: c[1] for c in r}
+        body.append((by.get(label_col, []), [by.get(k) for k in value_cols]))
+    hdr = {col_of[id(c)]: c[1] for c in header} if header else {}
+    header_rows = [[TableCell(hdr.get(k, [])) for k in value_cols]] if header else []
+    all_boxes = [c[0] for r in rows for c in r] + [c[0] for c in header or []] + [g[3] for g in groups]
+    bbox = (min(b[0] for b in all_boxes), min(b[1] for b in all_boxes),
+            max(b[2] for b in all_boxes), max(b[3] for b in all_boxes))
+    anchors = [max(w.bbox[2] for r in rows for c in r if col_of[id(c)] == k for w in c[1]) for k in value_cols]
+    t = TableEl(bbox, anchors, header_rows, [hdr.get(k, []) for k in value_cols], body,
+                corner_words=hdr.get(label_col, []), boxed=True,
+                row_groups=[(g[0], g[1], g[2]) for g in groups])
+    if table_problems(t):
+        return []
+    ids = {id(w) for r in rows for c in r for w in c[1]} | {id(w) for c in header or [] for w in c[1]} | \
+        {id(w) for g in groups for w in g[2]}
+    return [(t, ids)]

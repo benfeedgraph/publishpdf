@@ -298,6 +298,14 @@ class Builder:
                 out_cells.append({"runs": runs})
             rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells,
                          **({"group_start": True} if i in el.group_starts else {})})
+        # rows named together by a box set beside them (a table drawn as boxes): the group's name,
+        # on its first row, spans its rows; the rows under it are marked as covered
+        for start, span, gw in el.row_groups:
+            gtext = " ".join(w.text for w in gw)
+            rows[start]["group"] = {"runs": self.runs(tokenize(gw), page, section_id=section_id, table_id=bid,
+                                                       role="row_label"), "rowspan": span, "text": gtext}
+            for k in range(start + 1, start + span):
+                rows[k]["in_group"] = True
         # With no unit line of its own, a table takes the report's unit and currency only when it
         # holds money amounts. Its values all percentages, basis points or multiples ("▲ 16%"):
         # its unit is theirs, and no currency.
@@ -311,6 +319,7 @@ class Builder:
             "currency": currency, "columns": [{"label": col_labels[c], "period": col_periods[c].as_json() if col_periods[c] else None,
                                                 "change": _change_kind(col_labels[c])} for c in range(ncols)],
             "header_rows": header_rows, "rows": rows, **({"corner": corner} if corner else {}),
+            **({"row_groups": True} if el.row_groups else {}),
             "source": {"page": page, "bbox": _bbox(el.bbox)},
         }
 
