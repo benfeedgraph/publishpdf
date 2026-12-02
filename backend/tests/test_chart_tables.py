@@ -72,9 +72,10 @@ def test_small_charts_sharing_an_axis_become_one_table():
         {"id": "b3", "type": "chart", "extracted": True, "points": [{"label": [], "label_text": "", "value": []}]}
     _combine_small_charts([a, b, lone])
     st = a["series_table"]
-    assert [c[0]["t"] for c in st["columns"]] == ["2020", "2025", "2030"]
+    # more axis labels than charts: a row per axis label, a column per chart
+    assert [c[0]["t"] for c in st["columns"]] == ["Snacks", "Spices"]
     assert [(r["label"][0]["t"], [c[0]["t"] for c in r["cells"]]) for r in st["rows"]] == \
-        [("Snacks", ["32", "56", "100"]), ("Spices", ["22", "39", "70"])]
+        [("2020", ["32", "22"]), ("2025", ["56", "39"]), ("2030", ["100", "70"])]
     assert b["series_of"] == "b1" and "series_table" not in lone
 
 
