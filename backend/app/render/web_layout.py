@@ -319,7 +319,6 @@ class _Builder:
                max(p.bbox[2] for p in pics), max(p.bbox[3] for p in pics))
         labels = [lb for p in pics for lb in p.meta.get("labels") or []]      # the words set on them
         g = Element(f"g{len(self.extra) + 1}", "picture", box, meta={"labels": labels} if labels else {})
-        g.meta["members"] = [p.id for p in pics]           # (caption_grid takes them out again)
         self.extra.append(g)
         return g.id
 
@@ -773,53 +772,11 @@ def pair_grid(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
-def caption_grid(secs: list[dict], els: list[Element], extra: list[Element] = ()) -> list[dict]:
-    """Two or more pictures each over its own caption (elements._caption_line) are one gallery,
-    whatever a layout made of them: each picture a figure over its caption, row by row as the
-    PDF sets them (one gallery per row, as many columns as the row holds), placed where the
-    first of them was. Pictures over one shared caption keep it once, under the first of them.
-    A picture the layout made of several (`extra`, _Builder.group) gives way to them."""
-    pics = [e for e in els if e.kind == "picture" and e.meta.get("caption") and not e.meta.get("band")]
-    if len(pics) < 2:
-        return secs
-    rows: list[list[Element]] = []
-    for e in sorted(pics, key=lambda e: e.bbox[1]):
-        # (one row: its top within half the row's first item's height)
-        if rows and e.bbox[1] - rows[-1][0].bbox[1] <= 0.5 * (rows[-1][0].bbox[3] - rows[-1][0].bbox[1]):
-            rows[-1].append(e)
-        else:
-            rows.append([e])
-    seen: set[str] = set()
-    grids = []
-    for r in rows:
-        items = []
-        for e in sorted(r, key=lambda e: e.bbox[0]):
-            cap = e.meta["caption"]
-            items.append({"picture": e.id, "caption": [] if cap in seen else [cap]})
-            seen.add(cap)
-        grids.append({"type": "gallery", "cols": len(items), "items": items})
-    ids = {e.id for e in pics} | seen
-    ids |= {g.id for g in extra if set(g.meta.get("members") or ()) & ids}
-    out: list[dict] = []
-    placed = False
-    for sec in secs:
-        hit = bool(ids & set(_section_ids(sec)))
-        rest = _without(sec, ids) if hit else sec
-        if hit and not placed:
-            out.extend(grids)
-            placed = True
-        if rest:
-            out.append(rest)
-    if not placed:
-        out.extend(grids)
-    return out
-
-
-def structure(secs: list[dict], els: list[Element], extra: list[Element] = ()) -> list[dict]:
+def structure(secs: list[dict], els: list[Element]) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
     side-by-side boxes as groups, pictures with their labels as one grid, and a list cut into
     pieces joined again."""
-    return join_lists(caption_grid(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els, extra), els)
+    return join_lists(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
@@ -834,4 +791,4 @@ def auto_layout(elements: list[Element], band: tuple[float, float] | None = None
         keep.append(e)
     b = _Builder(keep)
     sections = b.node(xy_cut(keep)) if keep else []
-    return structure(sections, keep, b.extra), elements + b.extra
+    return structure(sections, keep), elements + b.extra

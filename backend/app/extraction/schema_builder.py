@@ -876,12 +876,10 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
     def caption(b) -> frozenset:
         """The first line of words set directly under the picture, within its width, with no
         other picture between (a product photo's name), as the ids of its words (empty: none).
-        'Directly' is closer than the picture is tall (or than half its width, for a wide, flat
-        picture): a caption belongs to the picture it sits under. The line is read as its whole
-        phrase (words a space apart, about a word's height or less), so two pictures over one
-        name ("Sunfeast YiPPee!") share it."""
-        reach = max(b[3] - b[1], (b[2] - b[0]) / 2)
-        under = [w for w in p.words if b[0] <= w.xc <= b[2] and b[3] - 2 <= w.bbox[1] <= b[3] + reach]
+        'Directly' is closer than the picture is tall: a caption belongs to the picture it
+        sits under. The line is read as its whole phrase (words a space apart, about a word's
+        height or less), so two pictures over one name ("Sunfeast YiPPee!") share it."""
+        under = [w for w in p.words if b[0] <= w.xc <= b[2] and b[3] - 2 <= w.bbox[1] <= b[3] + (b[3] - b[1])]
         if not under:
             return frozenset()
         top = min(under, key=lambda w: w.bbox[1])
