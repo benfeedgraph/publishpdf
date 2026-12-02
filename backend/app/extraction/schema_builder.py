@@ -873,6 +873,28 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
              if not any(near(r, b, 0.0) for b in taken) and not corner_mark(r, p.width, p.height)
              and not any(abs(r[0] - q[0]) <= 3 and abs(r[1] - q[1]) <= 3 for q in running)
              and not any(r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3] for w in p.words)]
+    def caption(b) -> frozenset:
+        """The first line of words set directly under the picture, within its width, with no
+        other picture between (a product photo's name), as the ids of its words (empty: none).
+        'Directly' is closer than the picture is tall: a caption belongs to the picture it
+        sits under. The line is read as its whole phrase (words a space apart, about a word's
+        height or less), so two pictures over one name ("Sunfeast YiPPee!") share it."""
+        under = [w for w in p.words if b[0] <= w.xc <= b[2] and b[3] - 2 <= w.bbox[1] <= b[3] + (b[3] - b[1])]
+        if not under:
+            return frozenset()
+        top = min(under, key=lambda w: w.bbox[1])
+        if any(o is not b and o[0] < b[2] and b[0] < o[2] and b[3] - 2 <= o[1] and o[3] <= top.bbox[1] + 2
+               for o in boxes):
+            return frozenset()
+        line = sorted((w for w in p.words if abs(w.yc - top.yc) <= 0.5 * top.h), key=lambda w: w.bbox[0])
+        k = next(i for i, w in enumerate(line) if w is top)
+        lo = hi = k
+        while lo > 0 and line[lo].bbox[0] - line[lo - 1].bbox[2] <= top.h:
+            lo -= 1
+        while hi + 1 < len(line) and line[hi + 1].bbox[0] - line[hi].bbox[2] <= top.h:
+            hi += 1
+        return frozenset(id(w) for w in line[lo:hi + 1])
+    caps = [caption(b) for b in boxes]
     merged = True
     while merged:
         merged = False
@@ -880,17 +902,24 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
             for j in range(i + 1, len(boxes)):
                 a, b = boxes[i], boxes[j]
                 h = max(min(a[3] - a[1], b[3] - b[1]), 1.0)
+                # pictures each over a caption of their own are items of a grid, never one strip
+                if caps[i] and caps[j] and not caps[i] & caps[j]:
+                    continue
                 if near(a, b, h):
                     boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
                     boxes.pop(j)
+                    caps[i] = caps[i] | caps.pop(j)
                     merged = True
                     break
             if merged:
                 break
     out = []
-    for b in boxes:
+    for b, cap in zip(boxes, caps):
         hit = [e for e in els if near(b, e.bbox, 0.0)]
-        if not hit:
+        if not hit and cap:
+            # a picture with its own caption under it is a figure (a product photo), not a logo
+            out.append(layout.ChartEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True))
+        elif not hit:
             out.append(_LogoEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True))
         elif len(hit) == 1 and isinstance(hit[0], layout.ChartEl) and not hit[0].extracted \
                 and not hit[0].labels and not hit[0].axis and not hit[0].title:

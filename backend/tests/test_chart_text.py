@@ -212,6 +212,29 @@ def test_a_row_of_small_logos_is_one_picture_and_the_template_logo_is_not():
     assert pic.bbox == (315, 407, 610, 483)
 
 
+def test_photos_each_over_their_own_caption_are_figures_in_their_rows_not_a_logo_strip():
+    from app.extraction.schema_builder import _LogoEl
+    # two rows of product photos, a photo's width apart, each with its name right under it;
+    # the first item is two photos over one name
+    photos = [(40, 120, 100, 200), (105, 120, 160, 200), (220, 120, 300, 200), (360, 120, 440, 200),
+              (40, 300, 120, 380), (220, 300, 300, 380)]
+    ws = (line("Choco Fills", 60, 210, 10) + line("Juice Pack", 230, 210, 10) + line("Noodles", 370, 210, 10)
+          + line("Ruby Bar", 50, 390, 10) + line("Soap Duo", 230, 390, 10))
+    p = PageData(1, W, H, "text_layer", ws, "t", logo_regions=photos)
+    pics = _logo_pictures(p, [], [])
+    assert not any(isinstance(e, _LogoEl) for e in pics)
+    assert sorted(e.bbox for e in pics) == sorted([(40, 120, 160, 200), (220, 120, 300, 200), (360, 120, 440, 200),
+                                                   (40, 300, 120, 380), (220, 300, 300, 380)])
+
+
+def test_a_row_of_logos_without_captions_stays_one_logo_strip():
+    from app.extraction.schema_builder import _LogoEl
+    row = [(315, 407, 412, 480), (423, 411, 521, 483), (529, 413, 610, 474)]
+    p = PageData(1, W, H, "text_layer", line("Our brands", 300, 100, 20), "t", logo_regions=row)
+    (pic,) = _logo_pictures(p, [], [])
+    assert isinstance(pic, _LogoEl) and pic.bbox == (315, 407, 610, 483)
+
+
 def _shapes_page():
     doc = pymupdf.open()
     p = doc.new_page(width=W, height=H)
