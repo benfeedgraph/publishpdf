@@ -370,6 +370,15 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     for g in sorted(drawn_boxes):
         pictures = [p for p in pictures if not _inside(p, g, pad=2.0)] + [g]
     pictures = _keys_under(pictures, drawn_boxes | backdrops)
+    # photos packed together with no words among them (a collage of product shots) are one
+    # picture of the whole region; figures with their own title or read as charts stay apart
+    apart = set(drawn_boxes | backdrops) | {tuple(p) for p in pictures
+                                           if _own_title(p, text_blocks, pictures)
+                                           or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
+                                           or _area(p) >= PAGE_SIZED * W * H}
+    before = set(map(tuple, pictures))
+    pictures = _collages(pictures, [t["bbox"] for t in text_blocks], apart)
+    collages = {p for p in pictures if p not in before}     # (photos, never a chart with an axis)
     pieces = pages_mod.page_pieces(page, schema, n)
     # a drawn direction mark goes with the text block it touches on its line (it sits just
     # outside that block's box: "▲" | "12.0%")
@@ -471,7 +480,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         for k, p in enumerate(pictures):
             if 0 <= t.bbox[1] - p[3] <= 1.5 * lh and p[0] - 2 <= t.bbox[0] and t.bbox[2] <= p[2] + 2 \
-                    and tuple(p) not in backdrops:
+                    and tuple(p) not in backdrops and tuple(p) not in collages:
                 on_picture.setdefault(k, []).append(t)
                 pictures[k] = (p[0], p[1], p[2], max(p[3], t.bbox[3]))
                 texts.remove(t)
@@ -1392,6 +1401,69 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tu
             if changed:
                 break
     return [tuple(b) for b in rows]
+
+
+COLLAGE_MIN = 3        # a collage is many photos: three or more set together
+COLLAGE_GAP = 0.25     # two photos this close (a share of the smaller one's shorter side) are packed together
+
+
+def _collages(pictures: list[tuple], texts: list[tuple], keep_apart: set) -> list[tuple]:
+    """Photos packed edge to edge, or nearly so (a gap under COLLAGE_GAP of the smaller one's
+    shorter side), with no words anywhere among them — a page of product shots — are ONE
+    picture: the whole region, as the PDF shows it. Cut into its photos, the web page reflows
+    them into columns that reorder them, and an edge pulled back from a neighbouring photo
+    cuts through a photo. COLLAGE_MIN photos or more; a picture in `keep_apart` (a figure with
+    its own title, a chart, a photo behind text) never joins one, and a region that would hold
+    any text, or reach into a picture kept apart, stays as it is."""
+    boxes = [tuple(p) for p in pictures]
+    free = [k for k, b in enumerate(boxes) if b not in keep_apart]
+
+    def side(b) -> float:
+        return min(b[2] - b[0], b[3] - b[1])
+
+    def near(a, b) -> bool:
+        gap = max(max(a[0], b[0]) - min(a[2], b[2]), max(a[1], b[1]) - min(a[3], b[3]), 0.0)
+        return gap <= COLLAGE_GAP * min(side(a), side(b))
+    group = {k: k for k in free}
+
+    def root(k: int) -> int:
+        while group[k] != k:
+            k = group[k]
+        return k
+    for i in free:
+        for j in free:
+            if i < j and near(boxes[i], boxes[j]):
+                group[root(j)] = root(i)
+    sets: dict[int, set[int]] = {}
+    for k in free:
+        sets.setdefault(root(k), set()).add(k)
+    out = list(boxes)
+    gone: set[int] = set()
+    for members in sets.values():
+        if len(members) < COLLAGE_MIN:
+            continue
+        while True:                    # a photo lying in the region's gaps is one of its photos
+            u = (min(boxes[k][0] for k in members), min(boxes[k][1] for k in members),
+                 max(boxes[k][2] for k in members), max(boxes[k][3] for k in members))
+            more = {k for k in free if k not in members and _overlap(u, boxes[k]) > 0.02 * _area(boxes[k])}
+            if not more:
+                break
+            members |= more
+        if any(_overlap(t, u) > 0.25 * _area(t) for t in texts if _area(t) > 0):
+            continue
+        # photos each with its own caption set right under it are a gallery of items, not a
+        # collage (a caption: a line starting within a line's height under one of the photos,
+        # centred on it, and on no picture)
+        if any(not any(_on_picture(t, p) for p in boxes) and
+               any(-1 <= t[1] - boxes[k][3] <= t[3] - t[1] and boxes[k][0] <= (t[0] + t[2]) / 2 <= boxes[k][2]
+                   for k in members) for t in texts):
+            continue
+        if any(b in keep_apart and _overlap(u, b) > 0.02 * _area(b) for b in boxes):
+            continue
+        first = min(members)
+        out[first] = u
+        gone |= members - {first}
+    return [b for k, b in enumerate(out) if k not in gone]
 
 
 BAND_MIN_WIDTH = 0.9          # a band runs (nearly) the page's full width
