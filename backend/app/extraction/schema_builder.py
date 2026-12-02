@@ -402,9 +402,28 @@ class Builder:
             if el.from_image:
                 out["from_image"] = True
             return out
+        def beside(w: Word) -> list[Word]:
+            """The name on a horizontal bar's row: the words left of value `w` on its line, the
+            phrase nearest it (words a word's height apart or closer), never a name further left."""
+            row = sorted((a for a in el.axis if a.bbox[2] <= w.bbox[0] + 1 and a.bbox[1] < w.yc < a.bbox[3]),
+                         key=lambda a: -a.bbox[2])
+            out = row[:1]
+            for a in row[1:]:
+                if out[-1].bbox[0] - a.bbox[2] > out[-1].h:
+                    break
+                out.append(a)
+            return out
+
+        def under(w: Word) -> list[Word]:
+            return [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
+
+        # Bars run across the page when each value has a name on its own row to its left and
+        # not every value stands over a name: each value is then named by its row, read top to
+        # bottom as the PDF sets them; otherwise by the label under it, left to right.
+        across = bool(el.labels) and all(beside(w) for w in el.labels) and not all(under(w) for w in el.labels)
         points = []
-        for w in sorted(el.labels, key=lambda w: w.xc):
-            axis = [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
+        for w in sorted(el.labels, key=lambda w: (w.yc, w.xc) if across else w.xc):
+            axis = beside(w) if across else under(w)
             axis_words = sorted(axis, key=lambda a: (round(a.yc), a.bbox[0]))
             axis_label = " ".join(a.text for a in axis_words)
             period = parse_period(axis_label) if axis_label else None
@@ -899,7 +918,8 @@ class _LogoEl(layout.ChartEl):
 
 def _combine_small_charts(charts: list[dict]) -> None:
     """Small charts on one page that share the same axis ("Snacks", "Spices", … each over
-    2020 2025 2030 2035) read as one table: a row per chart (its name), a column per axis label.
+    2020 2025 2030 2035) read as one table: a row per chart (its name), a column per axis label
+    — or, when the axis is the longer list, a row per axis label and a column per chart.
     The first chart carries it as `series_table`; the others point to it (`series_of`). Nothing
     is re-read: the cells are the charts' own value runs. Charts without a name, or whose
     values don't each sit over one distinct axis label, are left as they are."""
@@ -916,10 +936,19 @@ def _combine_small_charts(charts: list[dict]) -> None:
         if len(members) < 2:
             continue
         first = members[0]
-        first["series_table"] = {
-            "columns": [p["label"] for p in first["points"]],
-            "rows": [{"label": c["title"], "cells": [p["value"] for p in c["points"]]} for c in members],
-        }
+        if len(axis) > len(members):
+            # More categories than charts ("PBT", "PAT", "Market Cap." over eleven years): a row
+            # per category and a column per chart, so the table runs down the page, not across it.
+            first["series_table"] = {
+                "columns": [c["title"] for c in members],
+                "rows": [{"label": p["label"], "cells": [c["points"][k]["value"] for c in members]}
+                         for k, p in enumerate(first["points"])],
+            }
+        else:
+            first["series_table"] = {
+                "columns": [p["label"] for p in first["points"]],
+                "rows": [{"label": c["title"], "cells": [p["value"] for p in c["points"]]} for c in members],
+            }
         for c in members[1:]:
             c["series_of"] = first["id"]
 

@@ -396,6 +396,41 @@ def _names_beside(region: tuple, words: list[Word], gap: float) -> tuple:
     return (min(w.bbox[0] for ws in names for w in ws) - 2, region[1], region[2], region[3])
 
 
+def _bar_names(inside: list[Word], outside: list[Word], region) -> list[Word]:
+    """The names of bars that run across the page, set in a column just left of the chart's
+    drawn area, each on the line of one of its values ("Facewash" ... "24"): the words left of
+    the area on a value's line, the nearest within a word's height of the area's edge and the
+    rest of the name running on leftwards as closely. Taken only when two or more lines have
+    one and they end on one right edge (a column of names set flush against the bars); a
+    passage beside a chart is ragged, wider, or kept a gutter away, and stays the page's text.
+    The chart's top line (its name) carries on leftwards the same way when cut by the edge."""
+    edge = region[0]
+    named: list[list[Word]] = []
+    lines = group_lines(inside)
+    for k, ln in enumerate(lines):
+        valued = any(_is_label(w) for w in ln)
+        if not valued and k:
+            continue
+        top, bot = min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln)
+        row = sorted((w for w in outside if w.xc < edge and top <= w.yc <= bot), key=lambda w: -w.bbox[2])
+        reach = edge if valued else min(w.bbox[0] for w in ln)
+        took: list[Word] = []
+        for w in row:
+            if reach - w.bbox[2] > w.h or not _letters(w.text) and valued:
+                break
+            took.append(w)
+            reach = w.bbox[0]
+        if took and valued:
+            named.append(took)
+        elif took and not any(_is_label(w) for w in took):
+            named.append([None] + took)          # the chart's name, cut by the edge
+    title = [ws[1:] for ws in named if ws[0] is None]
+    rows = [ws for ws in named if ws[0] is not None]
+    if len(rows) < 2 or max(ws[0].bbox[2] for ws in rows) - min(ws[0].bbox[2] for ws in rows) > min(ws[0].h for ws in rows):
+        rows = []
+    return [w for ws in title + rows for w in ws] if rows else []
+
+
 def _real_chart_regions(regions: list, words: list[Word]) -> list:
     """Coloured shapes also shade table headers and banded rows. A vector region is table
     shading, not a chart, when a table found on the whole page runs through it and most of
@@ -483,6 +518,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 inside += more
                 region = (min([region[0]] + [w.bbox[0] for w in more]), region[1],
                           max([region[2]] + [w.bbox[2] for w in more]), max([region[3]] + [w.bbox[3] + 2 for w in more]))
+        if not is_image:
+            more = _bar_names(inside, [w for w in words if not _inside(w, region)], region)
+            if more:
+                inside += more
+                region = (min([region[0]] + [w.bbox[0] for w in more]), region[1], region[2], region[3])
         if chart_picture:
             # A chart drawn as a picture: its name, the value over its tallest bar and its axis
             # sit just outside the image. Take them in with the margin a vector chart's region
@@ -521,6 +561,24 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                                 from_image=is_image))
         taken = {id(w) for w in inside}
         words = [w for w in words if id(w) not in taken]
+    # A small chart's name set beside it on its left ("PBT", "Market Cap." in a box left of each
+    # of three stacked charts): the only words left of the chart within the height of its
+    # values and axis, one or two short lines with letters and no number, nearer the chart than
+    # the page's edge. A column of text beside a chart is more than that, and stays the page's.
+    for c in elements:
+        if not isinstance(c, ChartEl) or c.title or not c.labels or c.from_table:
+            continue
+        own = c.labels + c.axis
+        top, bottom = min(w.bbox[1] for w in own), max(w.bbox[3] for w in own)
+        side = [w for w in words if w.bbox[2] <= c.bbox[0] and top <= w.yc <= bottom]
+        if side and len(side) <= 4 and len(group_lines(side)) <= 2 and _letters(" ".join(w.text for w in side)) \
+                and not any(ch.isdigit() for w in side for ch in w.text) \
+                and c.bbox[0] - max(w.bbox[2] for w in side) < min(w.bbox[0] for w in side):
+            c.title = [w for ln in group_lines(side) for w in ln]
+            c.bbox = (min(w.bbox[0] for w in side), min(c.bbox[1], min(w.bbox[1] for w in side)),
+                      c.bbox[2], max(c.bbox[3], max(w.bbox[3] for w in side)))
+            named = {id(w) for w in side}
+            words = [w for w in words if id(w) not in named]
     # A line set running up or down beside its box (pdf.text_layer_words) is a label of its own
     # where it stands, never merged into the lines read across the page.
     elements += [TextEl("paragraph", [[w]], w.size) for w in words if w.turned]
@@ -947,11 +1005,22 @@ def _period_word(t: str) -> bool:
 
 
 def _axis_ticks(labels: list[Word]) -> list[Word]:
-    """A chart's axis: a line of two or more years/periods ("2020 2025 2030") under its values."""
+    """A chart's axis: a line of two or more years/periods ("2020 2025 2030") under its values,
+    or its category row however numeric it looks ("08-09 09-10 10-11"): the lowest line of the
+    chart's numbers, two or more set on one shared baseline, with every other number standing
+    over one of them (within its width) — the values printed at the bars' ends sit at the
+    heights of the bars, the category names along one line under them."""
     out: list[Word] = []
-    for ln in group_lines(labels):
+    lines = group_lines(labels)
+    for ln in lines:
         if len(ln) >= 2 and all(_period_word(w.text) for w in ln):
             out.extend(ln)
+    if not out and len(lines) >= 2:
+        low = lines[-1]
+        rest = [w for w in labels if w not in low]
+        if len(low) >= 2 and not any("%" in w.text for w in low) and max(w.bbox[3] for w in low) - min(w.bbox[3] for w in low) <= 0.25 * min(w.h for w in low) and \
+                all(w.bbox[3] <= min(a.bbox[1] for a in low) and any(a.bbox[0] <= w.xc <= a.bbox[2] for a in low) for w in rest):
+            out = list(low)
     return out if len(out) < len(labels) else []
 
 
