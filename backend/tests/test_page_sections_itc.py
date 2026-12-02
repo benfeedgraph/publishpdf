@@ -464,12 +464,30 @@ def test_a_marked_footnote_set_inside_a_slide_picture_is_kept_as_a_note():
     from app.extraction import layout
     from app.extraction.pdf import Word
     w = lambda t, x, y, size: Word(t, (x, y, x + 6 * len(t), y + size), 1.0, size)  # noqa: E731
-    axis = [w("Innovation", 40, 100, 16), w("*Owned", 10, 520, 12), w("by", 60, 520, 12), w("ITC", 80, 520, 12),
+    # the page refers to the note with the same mark after a word ("Classic*")
+    axis = [w("Classic*", 40, 100, 16), w("*Owned", 10, 520, 12), w("by", 60, 520, 12), w("ITC", 80, 520, 12),
             w("Q2", 300, 470, 12), w("FY27", 320, 470, 12)]
     chart = layout.ChartEl((0, 0, 960, 540), extracted=False, labels=[], axis=list(axis))
     notes = schema_builder._marked_notes_off_charts([chart], 16.0, 540)
     assert [" ".join(x.text for x in n.words) for n in notes] == ["*Owned by ITC"]
-    assert [x.text for x in chart.axis] == ["Innovation", "Q2", "FY27"]
+    assert [x.text for x in chart.axis] == ["Classic*", "Q2", "FY27"]
+
+
+def test_a_foot_line_whose_mark_the_page_never_refers_to_is_not_a_footnote():
+    """A footnote's mark is one the page also sets right after a word ("VAAP*", "ARR^"), decided by
+    the page itself, not a list of marks: a small foot line led by a bullet the page never uses
+    as a reference stays the chart's text, and a mark of any kind the page does refer to
+    ("‡", "#", a symbol) is a footnote's."""
+    from app.extraction import layout
+    from app.extraction.pdf import Word
+    w = lambda t, x, y, size: Word(t, (x, y, x + 6 * len(t), y + size), 1.0, size)  # noqa: E731
+    axis = [w("Brands", 40, 100, 16), w("•", 10, 520, 12), w("Market", 30, 520, 12), w("share", 80, 520, 12)]
+    chart = layout.ChartEl((0, 0, 960, 540), extracted=False, labels=[], axis=list(axis))
+    assert schema_builder._marked_notes_off_charts([chart], 16.0, 540) == []
+    axis = [w("Revenue‡", 40, 100, 16), w("‡Excluding", 10, 520, 12), w("excise", 90, 520, 12)]
+    chart = layout.ChartEl((0, 0, 960, 540), extracted=False, labels=[], axis=list(axis))
+    notes = schema_builder._marked_notes_off_charts([chart], 16.0, 540)
+    assert [" ".join(x.text for x in n.words) for n in notes] == ["‡Excluding excise"]
 
 
 def test_a_photo_page_titled_in_its_title_bar_is_not_a_divider_and_a_quarter_is_not_a_question():

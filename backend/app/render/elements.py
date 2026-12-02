@@ -16,7 +16,8 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from app.extraction import layout
-from app.extraction.pdf import MIN_VISIBLE_PT, PAGE_SIZED, direction_mark, lead_list_mark, unseen_span, vector_paths
+from app.extraction.pdf import (MIN_VISIBLE_PT, PAGE_SIZED, declared_styles, direction_mark, lead_list_mark,
+                               unseen_span, vector_paths)
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -283,6 +284,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if page_sized and len(page_sized) < len(boxes):
         boxes = [b for b in boxes if b not in page_sized]
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    # weight from the font itself (span flags, then its descriptor), never from its name
+    styles = declared_styles(page)
+
+    def is_bold(sp: dict) -> bool:
+        return bool(sp["flags"] & 16) or styles.get(sp["font"], (False, False))[0]
     marks, fills = _drawn(page)
     text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
     # a grid of icons (one-ink line art, each beside its own text) says nothing the text doesn't:
@@ -424,8 +430,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         text = " ".join(" ".join(s["text"] for s in ln["spans"]).strip() for ln in blk["lines"]).strip()
         weight = {}
         for s in spans:
-            weight[(round(s["size"], 1), bool(s["flags"] & 16) or "bold" in s["font"].lower(), s["color"])] = \
-                weight.get((round(s["size"], 1), bool(s["flags"] & 16) or "bold" in s["font"].lower(), s["color"]), 0) + len(s["text"])
+            key = (round(s["size"], 1), is_bold(s), s["color"])
+            weight[key] = weight.get(key, 0) + len(s["text"])
         (size, bold, color), _ = max(weight.items(), key=lambda kv: kv[1])
         # some words bold, some not ("Invest in cutting-edge **product development**"): emphasis
         # inside a sentence, not a heading set in bold

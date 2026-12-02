@@ -178,7 +178,12 @@ def is_numeric_cell(text: str) -> bool:
     t = _without_mark(text)
     if try_parse_number(t) is not None:
         return True
-    t2 = t.rstrip("*#^")                    # footnote markers
+    # a reference mark after the value ("75309*", "12.4^"): trailing punctuation or symbols, by
+    # their Unicode category, not a list of marks
+    t2 = t
+    # (a closing bracket, category Pe, ends a negative value "(12.4)": it stays)
+    while t2 and not t2[-1].isalnum() and unicodedata.category(t2[-1])[0] in "PS" and unicodedata.category(t2[-1]) != "Pe":
+        t2 = t2[:-1]
     if t2 != t and try_parse_number(t2) is not None:
         return True
     return bool(_NUMERIC_LIKE.match(t)) and sum(ch.isdigit() for ch in t) >= 2

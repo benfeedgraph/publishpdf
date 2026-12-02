@@ -1018,7 +1018,25 @@ def _footnotes(els: list, body: float, page_height: float) -> set[int]:
     return out
 
 
-FOOTNOTE_MARKS = "*^†‡#§¶"   # the typographic footnote marks
+def _reference_marks(els: list) -> set[str]:
+    """The marks a page uses to refer to a footnote: a punctuation mark or symbol (by its Unicode
+    category, not from a list of marks) set right after a word's letters or digits somewhere on
+    the page ("VAAP*", "ARR^"). A list's bullet only ever starts a line; brackets and dashes are
+    no references. The footnote that mark refers to is the foot line starting with it."""
+    words: list[str] = []
+    for e in els:
+        for ln in getattr(e, "lines", None) or []:
+            words += [w.text for w in ln]
+        for attr in ("labels", "axis", "title", "caption_words", "corner_words"):
+            words += [w.text for w in getattr(e, attr, None) or []]
+    out: set[str] = set()
+    for t in words:
+        for i in range(1, len(t)):
+            c = t[i]
+            if t[i - 1].isalnum() and not c.isalnum() and unicodedata.category(c)[0] in "PS" \
+                    and unicodedata.category(c) not in ("Ps", "Pe", "Pd"):
+                out.add(c)
+    return out
 
 
 def _marked_notes_off_charts(els: list, body: float, page_height: float) -> list:
@@ -1029,6 +1047,9 @@ def _marked_notes_off_charts(els: list, body: float, page_height: float) -> list
     if not body:
         return []
     out = []
+    marks = _reference_marks(els)
+    if not marks:
+        return []
     for e in els:
         if not isinstance(e, layout.ChartEl) or not e.axis:
             continue
@@ -1036,7 +1057,7 @@ def _marked_notes_off_charts(els: list, body: float, page_height: float) -> list
         foot = [w for w in e.axis if w.bbox[1] >= (1 - FOOT) * page_height and w.size <= NOTE_SIZE * body]
         for ln in layout.group_lines(foot):
             for seg in layout.split_segments(ln, max(14.0, 2.2 * statistics.median(w.h for w in ln))):
-                if seg.words and seg.words[0].text[:1] in FOOTNOTE_MARKS and any(c.isalpha() for w in seg.words for c in w.text):
+                if seg.words and seg.words[0].text[:1] in marks and any(c.isalpha() for w in seg.words for c in w.text):
                     out.append(layout.TextEl("paragraph", [list(seg.words)], max(w.size for w in seg.words)))
                     taken |= {id(w) for w in seg.words}
         if taken:
