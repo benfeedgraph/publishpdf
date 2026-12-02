@@ -470,6 +470,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                     taken_near += ln
                     name_taken = True
             inside = [w for w in _whole_lines(own, words, False, seg_gap)[1] if not any(_inside(w, o) for o in others)] + taken_near
+        if not is_image and inside:
+            # a chart drawn with shapes holds the words it took whole (its name, a value past
+            # its last bar): its cut-out never clips them
+            region = (min([region[0]] + [w.bbox[0] for w in inside]), min([region[1]] + [w.bbox[1] for w in inside]),
+                      max([region[2]] + [w.bbox[2] for w in inside]), max([region[3]] + [w.bbox[3] for w in inside]))
         labels = [w for w in inside if _is_label(w)]
         ticks = _axis_ticks(labels)                  # "2020 2025 2030" under the bars name them
         labels = [w for w in labels if w not in ticks]
