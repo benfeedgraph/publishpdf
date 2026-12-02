@@ -454,3 +454,23 @@ def test_the_names_of_bars_drawn_across_the_page_stay_with_the_chart():
     tb = _split_columns([b for b in raw["blocks"] if b.get("type") == 0])
     (box,) = _drawn_charts((300, 250, 960, 540), _filled_paths(p), [], tb, W, H)
     assert box[0] <= 536 - pymupdf.get_text_length("Facewash", "helv", 9) + 1 and box[0] > 300   # names, not the passage
+
+
+def _row_block(words, x0, y, step, h=14.0, w=28.0):
+    """A block of lines set side by side on one row (a line per label), as design tools store
+    a chart's category row: rawdict-shaped."""
+    lines = [{"bbox": (x0 + k * step, y, x0 + k * step + w, y + h), "spans": [{"text": t}]} for k, t in enumerate(words)]
+    return {"bbox": (x0, y, x0 + (len(words) - 1) * step + w, y + h), "lines": lines}
+
+
+def test_a_drawn_column_chart_takes_its_row_of_categories_but_not_the_caption_bar_under_it():
+    # six bars, the years under them stored as one block of six lines on one row, the names of
+    # the categories likewise; a caption set on its own label bar under the chart is page text
+    bars = [((150 + 45 * k, 260 - 20 * k, 180 + 45 * k, 360), "#4f81bd", 1) for k in range(6)]
+    caption_bar = ((120, 394, 420, 413), "#dce6f2", 1)
+    years = _row_block(["2000", "2010", "2020", "2030", "2040", "2050"], 151, 372, 45)
+    names = _row_block(["India", "Indonesia", "China", "Philippines"], 145, 372, 60, w=40)
+    caption = {"bbox": (187, 397, 365, 411), "lines": [{"bbox": (187, 397, 365, 411), "spans": [{"text": "Rapidly urbanising population"}]}]}
+    for row in (years, names):
+        (box,) = _drawn_charts((100, 150, 500, 420), bars + [caption_bar], [], [row, caption], W, H)
+        assert box[3] >= row["bbox"][3] - 0.5 and box[3] < caption["bbox"][1]   # the row is the chart's; the caption is not

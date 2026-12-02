@@ -416,6 +416,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
         bullet = _mark_for(bx, (first[1], first[3]), marks)
         panel = _panel_for(bx, fills)
+        # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
+        # chart's words, not a label bar: it stays with the chart
+        if panel and any(_inside(bx, g, pad=1.0) and _inside(panel[0], g, pad=2.0) for g in drawn_boxes):
+            panel = None
         label = panel[1] if panel else None
         # a label bar or a bullet point is text, even where it overlaps a picture's box; a label
         # on a picture stays in the picture, and is kept as the picture's own words (its
@@ -1317,18 +1321,28 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
         # stored as one block, a line per label: no running text). Beside the bars, within a
         # line's height of them, a block whose every line sits on the row of a bar: the names of
         # bars drawn across the page ("Facewash" ... its bar).
+        # A block's line height is the height of one of its lines: a row of labels stored as one
+        # block (the years under the bars, a line each, side by side) is one line high, however
+        # many lines it holds. A block set on a label bar that is none of the chart's shapes (a
+        # caption bar under it, another figure's caption over it) is the page's text, not the
+        # chart's words. A row of names set side by side, a line each, under or over the bars
+        # (the categories under a column chart) is the chart's labels, however many they are.
         bars0 = list(bars)
+        others = [(f, c) for f, c, _k in paths if f not in bars0]
         grew = True
         while grew:
             grew = False
             for t in text_blocks:
                 tb = t["bbox"]
-                lh = (tb[3] - tb[1]) / max(1, len(t["lines"]))
-                if tb[2] - tb[0] > 1.5 * (box[2] - box[0]) or _inside(tb, box, pad=0.5):
-                    continue
                 lines = [ln for ln in t["lines"] if _line_text(ln).strip()]
-                labels = len(lines) <= 3 or all(all(layout._period_word(w) or layout.is_numeric_cell(w.rstrip("%"))
-                                                    for w in _line_text(ln).split()) for ln in lines)
+                hs = sorted(ln["bbox"][3] - ln["bbox"][1] for ln in lines) or [0.0]
+                lh = max((tb[3] - tb[1]) / max(1, len(t["lines"])), hs[len(hs) // 2])
+                if tb[2] - tb[0] > 1.5 * (box[2] - box[0]) or _inside(tb, box, pad=0.5) or _panel_for(tuple(tb), others):
+                    continue
+                mids = [(ln["bbox"][1] + ln["bbox"][3]) / 2 for ln in lines]
+                row = len(lines) >= 2 and max(mids) - min(mids) <= 0.5 * lh
+                labels = len(lines) <= 3 or row or all(all(layout._period_word(w) or layout.is_numeric_cell(w.rstrip("%"))
+                                                           for w in _line_text(ln).split()) for ln in lines)
                 across = min(tb[2], box[2]) - max(tb[0], box[0]) > 0
                 near = box[1] - 1.5 * lh <= tb[3] and tb[1] <= box[3] + 1.5 * lh
                 beside = (0 <= box[0] - tb[2] <= lh or 0 <= tb[0] - box[2] <= lh) and lines and all(
