@@ -560,6 +560,27 @@ def whole_pages(schema: dict) -> set[int]:
     return design_led_pages(schema) | sparse
 
 
+def _cover_title(sections: list[dict], cover: dict | None, owner_of, m: dict) -> dict | None:
+    """The title the cover prints, when it has one of its own: the heading of the section that
+    page opens, found as that page's title (its top line in its largest type, page_titles), and
+    more than the company's name. {"runs": its runs, "kind_shown": whether the report's period and
+    kind add words the title doesn't already say}. None: the hero names the report by its period
+    and kind, as before."""
+    from app.extraction.page_titles import key
+    if not cover:
+        return None
+    sid = owner_of(cover["n"])
+    sec = next((x for x in sections if x["id"] == sid), None)
+    if not sec or not sec.get("page_title") or not sec.get("heading") or \
+            (sec.get("source") or {}).get("page") != cover["n"]:
+        return None
+    text = key(sec.get("heading_text") or "")
+    if not text or text == key(m.get("company") or ""):
+        return None
+    kind = key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}")
+    return {"runs": sec["heading"], "kind_shown": not set(kind.split()) <= set(text.split())}
+
+
 def page1_is_cover(schema: dict) -> bool:
     """Page 1 is shown whole as the hero's cover ONLY when it is a true title/picture cover —
     little text, no table — with nothing to read. A content-rich first page (a product
@@ -971,6 +992,8 @@ WEB_CSS = """
 .web-eyebrow::before{content:"";width:30px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--c-primary) 30%, #fff)}
 .web-hero h1{margin:0;color:#fff;font-size:clamp(2.5em,5.8vw,4.3em);line-height:1.02;letter-spacing:-.022em;text-wrap:balance}
 .web-cover-line{margin:18px 0 0;color:rgba(255,255,255,.86);font-size:1.05em;line-height:1.5}
+.web-hero h1.web-hero-title{font-size:clamp(1.9em,3.8vw,3em);line-height:1.12;letter-spacing:-.015em}
+.web-hero-kind{margin:.7em 0 0;font-weight:500;color:rgba(255,255,255,.74);font-size:1.15em;line-height:1.3}
 .web-hero h1>span:not([data-meta]){display:block;margin-top:.4em;font-weight:500;color:rgba(255,255,255,.74);font-size:.4em;letter-spacing:.005em;line-height:1.3}
 .web-actions{display:flex;gap:12px;flex-wrap:wrap;margin:clamp(28px,4vw,40px) 0 0}
 .web-hero .btn{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.28);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
@@ -2046,6 +2069,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # the cover picture alone would carry them only in its artwork
             cover_text=[b for x in sections for b in x["blocks"] if cover and b["type"] == "paragraph"
                         and (b.get("source") or {}).get("page") == cover["n"]],
+            # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
+            # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
+            cover_title=_cover_title(sections, cover, owner_of, m),
             ai_pages=ai_pages, pictures=pictures, anchors=anchors, og_cover=og, picture_anchors=picture_anchors,
             # a page shown as a picture carries its small charts' combined values under it
             page_series={pg: [b for b in bl if b.get("series_table")] for pg, bl in page_blocks.items()

@@ -581,6 +581,16 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         # a title set over two lines the page reader kept apart ("… Enterprise" / "for a Viksit
         # Bharat"): one heading
         if p.number in titles and p.method == "text_layer":
+            # ...and one whose first line, set above it as one block, stops mid-phrase
+            # ("Announcing Strategic Acquisition of" / "Century Pulp & Paper Undertaking (CPP)")
+            lead = page_titles.title_lead(els, titles[p.number])
+            if lead:
+                t = titles[p.number]
+                whole = layout.TextEl(t.kind, [ln for e in lead for ln in e.lines] + t.lines, t.size)
+                pos = min(i for i, e in enumerate(els) if e is t or any(e is m for m in lead))
+                rest = [e for e in els if e is not t and not any(e is m for m in lead)]
+                els = rest[:pos] + [whole] + rest[pos:]
+                titles[p.number] = whole
             more = page_titles.title_continuation(els, titles[p.number])
             if more:
                 whole = layout.TextEl(titles[p.number].kind, titles[p.number].lines + [ln for e in more for ln in e.lines],

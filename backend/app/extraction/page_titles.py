@@ -386,13 +386,52 @@ def bar_title(els: list, body: float, page_height: float) -> TextEl | None:
     return t if t is not None and t.kind == "heading" else None
 
 
+def title_lead(els: list, title: TextEl) -> list[TextEl]:
+    """The lines a title starts on, set right above it as one block with it: in the same type
+    (size and weight), no more than a line apart, aligned with it (the same left edge, or centred
+    on the same axis), and unable to stand as a title alone (a line that stops mid-phrase,
+    "Announcing Strategic Acquisition of" over "Century Pulp & Paper Undertaking (CPP)"). The
+    title picker skips such a line, so the title it finds is the block's second line; these are
+    its first. Top to bottom; up to MAX_LINES lines in all. Colour may differ (a title's second
+    line set in a brand colour)."""
+    size = max(w.size for w in title.words)
+    bold = sum(w.bold for w in title.words) * 2 >= len(title.words)
+    out: list[TextEl] = []
+    first = title
+    while len(title.lines) + sum(len(o.lines) for o in out) < MAX_LINES:
+        fx0, fy0, fx1, _ = first.bbox
+        above = []
+        for e in els:
+            if not isinstance(e, TextEl) or e is title or any(e is o for o in out) or not e.lines or len(e.lines) != 1:
+                continue
+            x0, y0, x1, y1 = e.bbox
+            text = " ".join(w.text for w in e.words)
+            same_type = abs(max(w.size for w in e.words) - size) <= 0.5 and \
+                (sum(w.bold for w in e.words) * 2 >= len(e.words)) == bold
+            stacked = y1 <= fy0 + 0.25 * size and fy0 - y1 <= size
+            aligned = abs(x0 - fx0) <= 0.5 * size or abs((x0 + x1) / 2 - (fx0 + fx1) / 2) <= 0.5 * size
+            if same_type and stacked and aligned and not any(w.turned for w in e.words) and \
+                    not is_wordy(text, e.words) and any(c.isalpha() for c in text):
+                above.append(e)
+        if len(above) != 1:            # none, or not one clear line: the title starts where it is
+            break
+        out.insert(0, above[0])
+        first = above[0]
+    return out
+
+
 def title_continuation(els: list, title: TextEl) -> list[TextEl]:
     """The lines that carry the page's title on, set right under it in the same type: the next
     line starts in lower case or the title stops unfinished ("ITC: Building a Future-Forward
-    Enterprise" / "for a Viksit Bharat"). Top to bottom; up to MAX_LINES lines in all."""
+    Enterprise" / "for a Viksit Bharat"), or the title is a centred block its lines are set in
+    one after the other — the same type and weight, centred on one axis, closer than half a
+    line ("ITC : Leading ESG" / "Performance" on a cover). Top to bottom; up to MAX_LINES lines
+    in all. (Lines set flush left, one under the other, may be separate items: those join only
+    when the title runs on.)"""
     out: list[TextEl] = []
     last = title
     size = max(w.size for w in title.words)
+    bold = sum(w.bold for w in title.words) * 2 >= len(title.words)
     for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines), key=lambda e: e.bbox[1]):
         if len(title.lines) + sum(len(o.lines) for o in out) + len(e.lines) > MAX_LINES:
             break
@@ -402,8 +441,21 @@ def title_continuation(els: list, title: TextEl) -> list[TextEl]:
             continue
         text = " ".join(w.text for w in e.words)
         last_text = " ".join(w.text for w in last.words)
+        same_type = abs(max(w.size for w in e.words) - size) <= 0.5 and \
+            (sum(w.bold for w in e.words) * 2 >= len(e.words)) == bold
+        # centred: every line of the block on one centre axis, and its lines starting at different
+        # left edges (lines as wide as each other could as well be set flush left)
+        block = [(min(w.bbox[0] for w in ln), max(w.bbox[2] for w in ln))
+                 for ln in title.lines + [ln for o in out for ln in o.lines] + e.lines if ln]
+        centres = [(a + b) / 2 for a, b in block]
+        # ...in one colour: a line set in a colour of its own under a centred title is its tagline
+        # ("RESPONSIBLE COMPETITIVENESS" over a yellow "CHAMPIONING TRIPLE BOTTOM LINE PERFORMANCE")
+        colour = Counter(w.style[2] for w in last.words).most_common(1)[0][0]
+        centred_block = same_type and y0 - ly1 <= 0.5 * size and \
+            all(w.style[2] == colour for w in e.words) and \
+            max(centres) - min(centres) <= size and max(a for a, _ in block) - min(a for a, _ in block) > 0.5 * size
         if abs(max(w.size for w in e.words) - size) <= 0.5 and x0 < lx1 and x1 > lx0 and \
-                (text[:1].islower() or unfinished(last_text)):
+                (text[:1].islower() or unfinished(last_text) or centred_block):
             out.append(e)
             last = e
         else:

@@ -49,7 +49,12 @@
     <div class="web-hero-in{% if cover %} has-cover{% endif %}">
       <div class="web-hero-text">
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+        {%- if cover_title %}
+        <h1 class="web-hero-title">{{ runs(cover_title.runs, figures) }}</h1>
+        <p class="web-hero-kind{% if not cover_title.kind_shown %} sr-only{% endif %}">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
+        {%- else %}
         <h1>{{ meta("period_label", m.period_label) }} <span>{{ report_type_label }}</span></h1>
+        {%- endif %}
         {%- for b in cover_text|default([]) %}<p class="web-cover-line">{{ runs(b.runs, figures) }}</p>{% endfor %}
         <p class="web-actions">
           {%- if start_href or first_q %}<a class="btn btn-primary" href="{{ start_href or ('#' + first_q.slug) }}">{{ 'Start reading' if mode == 'full' else 'Read the report' }} <span class="arr" aria-hidden="true">{{ '↓' if mode == 'full' else '→' }}</span></a>{% endif %}
