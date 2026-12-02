@@ -739,10 +739,44 @@ def band_groups(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
+def pair_grid(secs: list[dict], els: list[Element]) -> list[dict]:
+    """Two or more picture-and-label pairs (elements._label_pairs) are one grid, whatever a layout
+    made of them: read row by row as the PDF sets them, in as many columns as the PDF's busiest
+    row holds, placed where the first of them was."""
+    pairs = [e for e in els if e.kind == "picture" and e.meta.get("pair")]
+    if len(pairs) < 2:
+        return secs
+    rows: list[list[Element]] = []
+    for e in sorted(pairs, key=lambda e: e.bbox[1]):
+        # (one row: its top within half the row's first item's height)
+        if rows and e.bbox[1] - rows[-1][0].bbox[1] <= 0.5 * (rows[-1][0].bbox[3] - rows[-1][0].bbox[1]):
+            rows[-1].append(e)
+        else:
+            rows.append([e])
+    order = [e for r in rows for e in sorted(r, key=lambda e: e.bbox[0])]
+    grid = {"type": "gallery", "cols": max(len(r) for r in rows),
+            "items": [{"picture": e.id, "caption": []} for e in order]}
+    ids = {e.id for e in pairs}
+    out: list[dict] = []
+    placed = False
+    for sec in secs:
+        hit = bool(ids & set(_section_ids(sec)))
+        rest = _without(sec, ids) if hit else sec
+        if hit and not placed:
+            out.append(grid)
+            placed = True
+        if rest:
+            out.append(rest)
+    if not placed:
+        out.append(grid)
+    return out
+
+
 def structure(secs: list[dict], els: list[Element]) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
-    side-by-side boxes as groups, and a list cut into pieces joined again."""
-    return join_lists(panel_cards(band_groups(tile_cards(secs, els), els), els), els)
+    side-by-side boxes as groups, pictures with their labels as one grid, and a list cut into
+    pieces joined again."""
+    return join_lists(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:

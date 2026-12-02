@@ -289,6 +289,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # the web page shows the text alone
     icons = _icon_grid(page, boxes, text_blocks)
     boxes = [b for b in boxes if tuple(b) not in icons]
+    # a picture and the short label set right beside it (a brand's logo and its ranking pill) are
+    # one item, kept apart from every other merge so neither is ever shown without the other
+    pairs = _label_pairs(boxes, text_blocks)
+    paired = {tuple(x) for lg, lb, _u in pairs for x in (lg, lb)}
+    boxes = [b for b in boxes if tuple(b) not in paired]
     body = body_colour(page.parent)
     # the page's running text is plain when most of its letters are not bold: a block set wholly
     # bold on it is then emphasis, as the PDF sets it
@@ -312,6 +317,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     drawn_boxes: set[tuple] = set()
     shapes = None
     for bb in chart_boxes or []:
+        # a region read round a pair's label (a pill read as a one-value chart) is the pair's
+        if any(_overlap(tuple(bb), lb) >= 0.9 * _area(lb) or _overlap(tuple(bb), u) >= 0.5 * _area(bb)
+               for _lg, lb, u in pairs):
+            continue
         if tuple(bb) not in whole and not any(_overlap(tuple(bb), p) >= 0.8 * _area(bb) for p in pics):
             # A chart drawn with shapes: the region the extractor read is wide (shapes within a
             # few lines of each other, the slide's panels and footer bar with them). The chart is
@@ -379,6 +388,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     before = set(map(tuple, pictures))
     pictures = _collages(pictures, [t["bbox"] for t in text_blocks], apart)
     collages = {p for p in pictures if p not in before}     # (photos, never a chart with an axis)
+    pair_boxes = {u for _lg, _lb, u in pairs}
+    pictures += sorted(pair_boxes)
     pieces = pages_mod.page_pieces(page, schema, n)
     # a drawn direction mark goes with the text block it touches on its line (it sits just
     # outside that block's box: "▲" | "12.0%")
@@ -511,6 +522,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             meta["backdrop"] = True                 # its words are the page's text, set apart
             out.append(Element(f"p{k}", "picture", tuple(p), meta=meta))
             continue
+        if tuple(p) in pair_boxes:
+            meta["pair"] = True                     # a picture and its label: one item
         out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]), meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
@@ -1346,6 +1359,56 @@ def _boxed_words(pic, text_blocks: list[dict], shapes: list[tuple]) -> bool:
         if s[3] - s[1] > wb[3] - wb[1] + 3 * lh or s[2] - s[0] > wb[2] - wb[0] + 6 * lh:
             return False
     return True
+
+
+PAIR_OVERLAP = 0.6      # the two share most of the smaller one's height: one row
+PAIR_GAP = 0.5          # at most half the label's height apart (or touching): set right beside it
+PAIR_LABEL_LINES = 3    # a label is short: a few lines of a few words
+PAIR_LABEL_WORDS = 8
+
+
+def _label_pairs(boxes: list, text_blocks: list[dict]) -> list[tuple]:
+    """[(picture, label, their union box)]: a picture with no words on it and, set right beside it
+    on its right on the same row, a picture holding only a short label (a ranking pill beside a
+    brand's logo). Both stand on their own (each overlaps no other picture but the other: an arrow
+    on a pyramid's tier is part of the tier) and nothing lies between them. A picture taller than
+    one and a half labels is no logo of a label (a photo beside a caption box)."""
+    def words_on(b) -> list[dict]:
+        return [t for t in text_blocks if _on_picture(tuple(t["bbox"]), tuple(b))]
+
+    def short(ts: list[dict]) -> bool:
+        lines = [ln for t in ts for ln in t.get("lines", ())]
+        return bool(lines) and len(lines) <= PAIR_LABEL_LINES and \
+            all(len(_line_text(ln).split()) <= PAIR_LABEL_WORDS for ln in lines)
+
+    def alone(k: int, other: int) -> bool:
+        return not any(m not in (k, other) and _overlap(boxes[k], boxes[m]) > 0 for m in range(len(boxes)))
+
+    on = [words_on(b) for b in boxes]
+    out, used = [], set()
+    for j, lb in enumerate(boxes):
+        if not short(on[j]):
+            continue
+        lh = lb[3] - lb[1]
+        best = None
+        for i, lg in enumerate(boxes):
+            if i == j or i in used or on[i] or not alone(i, j) or not alone(j, i):
+                continue
+            lo = min(lg[3] - lg[1], lh)
+            gap = lb[0] - lg[2]
+            if lg[3] - lg[1] > 1.5 * lh or min(lg[3], lb[3]) - max(lg[1], lb[1]) < PAIR_OVERLAP * lo \
+                    or not -0.25 * lo <= gap <= PAIR_GAP * lh or lg[0] >= lb[0]:
+                continue
+            lane = (min(lg[2], lb[0]), max(lg[1], lb[1]), max(lg[2], lb[0]), min(lg[3], lb[3]))
+            if gap > 0 and any(_overlap(lane, tuple(t["bbox"])) > 0 for t in text_blocks):
+                continue
+            if best is None or gap < lb[0] - boxes[best][2]:
+                best = i
+        if best is not None:
+            used |= {best, j}
+            lg = boxes[best]
+            out.append((tuple(lg), tuple(lb), (min(lg[0], lb[0]), min(lg[1], lb[1]), max(lg[2], lb[2]), max(lg[3], lb[3]))))
+    return out
 
 
 def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:

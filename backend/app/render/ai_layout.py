@@ -277,7 +277,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         # (a word holding a number that isn't a verified figure stays in the picture only)
         every = [lb for lb in e.meta.get("labels") or [] if any(ch.isalnum() for ch in lb.text)]   # not a lone "(%)"
         labels = [lb for lb in every if lb.safe]
-        if e.kind == "picture" and labels:
+        if e.kind == "picture" and labels and e.meta.get("pair"):
+            # a picture and its label (elements._label_pairs): the label is the item's words, laid
+            # over the pair as printed, or under it where that can't be cut
+            form = ("words", "".join(f'<p class="ai-pic-words">{lb.html}</p>' for lb in labels))
+        elif e.kind == "picture" and labels:
             form = picture_text(e, labels)
             if form[0] in ("callout", "stats") and len(labels) < len(every):
                 form = ("words", form[1]) if form[0] == "stats" else ("words", "".join(
@@ -302,8 +306,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             form = ("", "")
         # what the picture shows, for screen readers: its own title (the line set over it), else
         # the words set on it — never a number (an attribute never carries one)
-        alt = title_over(e) if e.kind == "picture" else ""
-        if e.kind == "picture" and not alt and every:
+        alt = title_over(e) if e.kind == "picture" and not e.meta.get("pair") else ""
+        # (a pair's label carries its meaning as text: its picture's alt says nothing more)
+        if e.kind == "picture" and not alt and every and not e.meta.get("pair"):
             alt = " ".join(t for lb in every for t in lb.text.split() if not has_digit(t))[:240].strip()
         # a chart or map (a picture with its own title, or with words set on it) is never squeezed
         # into a narrow card: its labels must stay readable (see .ai-chart in site.WEB_CSS)
@@ -537,7 +542,10 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     pic = crop(by_id[it["picture"]]) if it["picture"] else ""
                     cap = f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else ""
                     tiles.append(f'<figure class="ai-tile">{pic}{cap}</figure>')
-                parts.append(f'<div class="ai-gallery" style="--cols:{min(4, max(1, len(tiles)))}">' + "".join(tiles) + "</div>")
+                # (a grid of pairs keeps the PDF's column count: web_layout.pair_grid)
+                cols = sec.get("cols") or min(4, max(1, len(tiles)))
+                parts.append(f'<div class="ai-gallery{" ai-pairs" if sec.get("cols") else ""}" style="--cols:{cols}">'
+                             + "".join(tiles) + "</div>")
             elif t == "picture":
                 k = kpis(sec["caption"]) if sec["caption"] else None
                 cap = k if k else (f'<figcaption>{text(sec["caption"])}</figcaption>' if sec["caption"] else "")
