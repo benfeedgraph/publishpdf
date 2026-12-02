@@ -157,7 +157,32 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
     """The model's sections, made safe: known ids only, each at most once, every text
     element present (left-outs are added back as paragraphs where they fall)."""
     by_id = {e.id: e for e in elements}
-    used: set[str] = set()
+
+    # The words a placed picture draws itself — its labels (laid over it, or listed with it) and
+    # its title (set over it) — are that picture's: they count as used, so a section naming them
+    # again (or a text element printed at the very same place with the very same words) would
+    # show them twice and is left out.
+    def key(s: str) -> str:
+        return " ".join(s.split()).casefold()
+
+    def named(x) -> set[str]:
+        if isinstance(x, str):
+            return {x}
+        if isinstance(x, dict):
+            return set().union(*(named(v) for v in x.values())) if x else set()
+        if isinstance(x, list):
+            return set().union(*(named(v) for v in x)) if x else set()
+        return set()
+    placed = named(layout.get("sections", []))
+    pictured = [w for e in elements if e.kind == "picture" and e.id in placed
+                for w in [*(e.meta.get("labels") or []), *([e.meta["title"]] if e.meta.get("title") is not None else [])]
+                if w.kind == "text" and w.text.strip()]
+
+    def same_place(e: Element) -> bool:
+        cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+        return e.kind == "text" and any(key(w.text) == key(e.text) and w.bbox[0] - 1 <= cx <= w.bbox[2] + 1
+                                        and w.bbox[1] - 1 <= cy <= w.bbox[3] + 1 for w in pictured)
+    used: set[str] = {w.id for w in pictured} | {e.id for e in elements if same_place(e)}
 
     def take(ids, kind: str | None = None) -> list[str]:
         out = []
@@ -231,6 +256,23 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
                     break
             sections.insert(at, {"type": "paragraph", "ids": [e.id]})
             used.add(e.id)
+    # A heading with nothing under it — no content before the next heading of its level or higher,
+    # or before the page's end — heads nothing. On a page with content of its own it is not drawn
+    # as a heading: left out when its words are a placed picture's own (shown with the picture
+    # already), else kept as a line of text, so no word is lost. (A page of headings only, a
+    # divider, and the page's level-1 title keep theirs.)
+    shown = {key(w.text) for w in pictured}
+    if any(s["type"] != "heading" for s in sections):
+        out: list[dict] = []
+        for k, s in enumerate(sections):
+            if s["type"] == "heading" and s["level"] > 1:
+                nxt = next((x for x in sections[k + 1:] if x["type"] != "heading" or x["level"] <= s["level"]), None)
+                if nxt is None or nxt["type"] == "heading":
+                    if key(" ".join(by_id[i].text for i in s["ids"])) in shown:
+                        continue
+                    s = {"type": "paragraph", "ids": s["ids"]}
+            out.append(s)
+        sections = out
     # the PDF's coloured tiles are one card each, whatever the model made of them
     from app.render.web_layout import structure
     return structure(sections, elements)
