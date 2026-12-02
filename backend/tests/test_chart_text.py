@@ -352,3 +352,45 @@ def test_a_line_of_periods_under_a_chart_picture_is_its_axis():
     els = page_elements(p, {"figures": {}, "sections": []}, 1, [])
     (pic,) = [e for e in els if e.kind == "picture"]
     assert not [e for e in els if e.kind == "text"] and "FY22" in " ".join(lb.text for lb in pic.meta["labels"])
+
+
+def test_a_diagram_on_a_photo_whose_words_sit_in_boxes_drawn_for_them_keeps_its_words_on_it():
+    """Boxes round a hub, set over a photo collage: the words are the diagram's own (its
+    labels, laid over its text-free artwork in place), not a passage on a backdrop."""
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    p.insert_image(pymupdf.Rect(80, 60, 870, 520), pixmap=_photo_pix())                # the photo collage
+    box = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+    box.set_rect(box.irect, (210, 230, 250))
+    nodes = [((400, 260, 560, 350), "Centre of the whole programme", 20),
+             ((420, 70, 560, 160), "Brand building capability for every category", 13),
+             ((620, 290, 760, 380), "Sourcing expertise from the farms we work with", 13),
+             ((420, 420, 560, 510), "Packaging knowhow built over many long years", 13),
+             ((220, 290, 360, 380), "Consumer engagement of a high quality everywhere", 13)]
+    for (x0, y0, x1, y1), text, size in nodes:
+        p.insert_image(pymupdf.Rect(x0, y0, x1, y1), pixmap=box)
+        p.insert_textbox(pymupdf.Rect(x0 + 8, y0 + 8, x1 - 8, y1 - 8), text, fontname="helv", fontsize=size)
+    els = page_elements(p, {"figures": {}, "sections": []}, 1, [])
+    pics = [e for e in els if e.kind == "picture"]
+    assert len(pics) == 1 and not pics[0].meta.get("backdrop")
+    assert not [e for e in els if e.kind == "text"]
+    words = " ".join(lb.text for lb in pics[0].meta["labels"])
+    assert all(t.split()[0] in words for _b, t, _s in nodes)
+
+
+def test_a_hub_diagrams_words_are_its_heading_and_a_list_each_word_once():
+    from types import SimpleNamespace as NS
+
+    from app.render.site import hub_html
+    hub = _label("l1", (440, 290, 520, 325), "Foods", 26)
+    rest = [_label("l2", (440, 88, 510, 139), "Brand", 13), _label("l3", (250, 316, 340, 367), "Consumer", 13),
+            _label("l4", (615, 315, 710, 349), "Sourcing", 13), _label("l5", (360, 450, 430, 486), "Cuisine", 13)]
+    labels = [rest[0], rest[1], hub, rest[2], rest[3]]
+    pieces = [NS(text=lb.text, x0=lb.bbox[0], x1=lb.bbox[2], baseline=lb.bbox[3] - 2, size=lb.size) for lb in labels]
+    out = hub_html(pieces, labels, lambda ps: " ".join(f'<span class="w">{q.text}</span>' for q in ps))
+    assert out.startswith('<h4><span class="w">Foods</span></h4>')
+    assert "<ul><li>" in out and out.count("<li>") == 4
+    assert all(out.count(f">{lb.text}<") == 1 for lb in labels)
+    # no hub (all the same size): the words as they are, no structure invented
+    flat = [_label(lb.id, lb.bbox, lb.text, 13) for lb in labels]
+    assert "<h4>" not in hub_html(pieces, flat, lambda ps: " ".join(q.text for q in ps))

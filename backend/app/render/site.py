@@ -396,6 +396,33 @@ def title_apart(secs: list[dict], els: list, title: str | None) -> list[dict]:
     return out
 
 
+def hub_html(pieces: list, labels: list, words) -> str:
+    """The words laid over a picture (`words(pieces)` is their positioned HTML). When the
+    picture is a hub-and-spoke diagram — one block of its words set larger than every other,
+    with the others round it on both sides across and down — the hub is the diagram's heading
+    and the blocks round it a list under it, in reading order, so screen readers and crawlers
+    get its structure. Each word is still laid over the picture once, where it is printed (the
+    heading and list wrap the positioned words and take no room: .rf-vis-t h4/ul/li)."""
+    if len(labels) < 3:
+        return words(pieces)
+    hub = max(labels, key=lambda lb: lb.size or 0)
+    rest = [lb for lb in labels if lb is not hub]
+    mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)                      # noqa: E731
+    hx, hy = mid(hub.bbox)
+    cs = [mid(lb.bbox) for lb in rest]
+    if not (all((hub.size or 0) > (lb.size or 0) for lb in rest)
+            and min(c[0] for c in cs) < hx < max(c[0] for c in cs) and min(c[1] for c in cs) < hy < max(c[1] for c in cs)):
+        return words(pieces)
+
+    def of(lb) -> list:
+        x0, y0, x1, y1 = lb.bbox
+        return [q for q in pieces if x0 - 1 <= (q.x0 + q.x1) / 2 <= x1 + 1 and y0 - 1 <= q.baseline - q.size * 0.3 <= y1 + 1]
+    taken = {id(q) for lb in labels for q in of(lb)}
+    loose = [q for q in pieces if id(q) not in taken]
+    return (f'<h4>{words(of(hub))}</h4> <ul>' + "".join(f"<li>{words(of(lb))}</li>" for lb in rest if of(lb))
+            + "</ul>" + (" " + words(loose) if loose else ""))
+
+
 def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict[int, dict], base: str,
                art: dict, titles: dict[int, str] | None = None,
                titled: set[int] | None = None,
@@ -500,7 +527,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                         q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1 and y0 - 1 <= q.baseline - q.size
                         and q.baseline <= y1 + 1]
                     inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
-                    html_ = pages_mod.pieces_html(inside, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0))
+                    html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
+                        ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
                     return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
 
             out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
@@ -1090,6 +1118,7 @@ WEB_CSS = """
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
 .rf-vis-t{position:absolute;inset:0}
+.rf-vis-t h4,.rf-vis-t ul,.rf-vis-t li{all:unset}
 .rf-vis .w,.part .w{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);font-size:calc(var(--s)*1cqw);line-height:1;white-space:pre;
   word-spacing:calc(var(--ws,0)*1em);transform-origin:0 0;transform:scaleX(var(--k,1));color:#000;font-kerning:normal}
 .part{position:relative;width:100%;aspect-ratio:var(--pw)/var(--ph);container-type:inline-size;overflow:hidden;background:#fff}

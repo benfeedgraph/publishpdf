@@ -355,7 +355,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         elif layout.reads_as_prose(lines):
             if photo:
                 kept.append(b)
-                backdrops.add(tuple(b))
+                # ...unless its words sit in boxes drawn for them (a diagram's nodes round a hub,
+                # a callout box): then they are the picture's own words, laid over it in place
+                if not _boxed_words(b, text_blocks, _word_box_shapes(page, fills)):
+                    backdrops.add(tuple(b))
         else:
             kept.append(b)
     pictures = kept
@@ -1299,6 +1302,41 @@ def _on_picture(bx, pic) -> bool:
     area = (bx[2] - bx[0]) * (bx[3] - bx[1])
     return bool(area) and pic[0] <= (bx[0] + bx[2]) / 2 <= pic[2] and pic[1] <= (bx[1] + bx[3]) / 2 <= pic[3] \
         and _overlap(bx, pic) >= 0.9 * area
+
+
+def _word_box_shapes(page: pymupdf.Page, fills: list[tuple]) -> list[tuple]:
+    """Every box the page draws that words could sit in: its images and its filled shapes."""
+    try:
+        imgs = [tuple(i["bbox"]) for i in page.get_image_info()]
+    except Exception:  # noqa: BLE001 - no images read: the filled shapes alone
+        imgs = []
+    return imgs + [tuple(f) for f, _c in fills]
+
+
+def _boxed_words(pic, text_blocks: list[dict], shapes: list[tuple]) -> bool:
+    """Every block of words on the picture sits in a box drawn for it — a shape inside the
+    picture that hugs the block (at most about three line heights taller and six wider than
+    its words, as ai_layout's callout test): the nodes of a diagram, or a callout box. Words
+    over a photo (a passage on a backdrop) have no such box of their own."""
+    blocks = [t for t in text_blocks if _on_picture(tuple(t["bbox"]), pic)
+              and any(s["text"].strip() for ln in t.get("lines", ()) for s in ln["spans"])]
+    if not blocks:
+        return False
+    inner = [s for s in shapes if _inside(s, pic, pad=2.0)]
+    held: dict[tuple, list[dict]] = {}
+    for t in blocks:
+        # the smallest shape round the block (a box holds all the lines of its words)
+        s = min((s for s in inner if _inside(tuple(t["bbox"]), s, pad=2.0)), key=_area, default=None)
+        if s is None:
+            return False
+        held.setdefault(s, []).append(t)
+    for s, ts in held.items():
+        wb = (min(t["bbox"][0] for t in ts), min(t["bbox"][1] for t in ts),
+              max(t["bbox"][2] for t in ts), max(t["bbox"][3] for t in ts))
+        lh = (wb[3] - wb[1]) / max(1, sum(len(t.get("lines") or ()) for t in ts))
+        if s[3] - s[1] > wb[3] - wb[1] + 3 * lh or s[2] - s[0] > wb[2] - wb[0] + 6 * lh:
+            return False
+    return True
 
 
 def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:
