@@ -271,6 +271,31 @@ def _inside(w: Word, r: tuple[float, float, float, float]) -> bool:
     return r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3]
 
 
+def _label_continuations(inside: list[Word], outside: list[Word]) -> list[Word]:
+    """Lines set right under a chart's own category labels that go on with them: a label set on
+    two lines ("Global" over "Average") whose second line falls just past the chart's region.
+    A line is taken only when every word of it stands under one of the chart's worded labels
+    (its centre within the label's width), within half a line of it: a caption or a passage
+    under the chart is wider than its labels, and stays the page's text."""
+    out: list[Word] = []
+    above = [w for w in inside if any(c.isalpha() for c in w.text)]
+    rest = list(outside)
+    while above and rest:
+        took = []
+        for ln in group_lines(rest):
+            def under(w: Word) -> bool:
+                # (lines set tight may overlap a little: a quarter of a line)
+                return any(a.bbox[0] <= w.xc <= a.bbox[2] and -0.25 * a.h <= w.bbox[1] - a.bbox[3] <= 0.5 * a.h for a in above)
+            if all(any(c.isalpha() for c in w.text) and under(w) for w in ln):
+                took += ln
+        if not took:
+            break
+        out += took
+        above = took
+        rest = [w for w in rest if w not in took]
+    return out
+
+
 def _real_chart_regions(regions: list, words: list[Word]) -> list:
     """Coloured shapes also shade table headers and banded rows. A vector region is table
     shading, not a chart, when a table found on the whole page runs through it and most of
@@ -316,6 +341,13 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         [(r, True) for r in p.image_regions if not any(_inside_box(r, g) for g in prose)]
     for region, is_image in regions:
         inside = [w for w in words if _inside(w, region)]
+        if not is_image:
+            more = _label_continuations(inside, [w for w in words if not _inside(w, region)])
+            if more:
+                # the chart's area holds its labels whole (its picture is cut from this area)
+                inside += more
+                region = (min([region[0]] + [w.bbox[0] for w in more]), region[1],
+                          max([region[2]] + [w.bbox[2] for w in more]), max([region[3]] + [w.bbox[3] + 2 for w in more]))
         if is_image and any(_is_label(w) for w in inside):
             # A chart drawn as a picture: its name, the value over its tallest bar and its axis
             # sit just outside the image. Take them in with the margin a vector chart's region
@@ -354,7 +386,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     elements += [TextEl("paragraph", [[w]], w.size) for w in words if w.turned]
     words = [w for w in words if not w.turned]
     if not words:
-        return _order(elements)
+        return _order(elements, p.dividers)
 
     heights = [w.h for w in words]
     med_h = statistics.median(heights)
@@ -517,7 +549,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _mark_lists(blocks)
     _demote_labels(blocks, elements)
     elements.extend(blocks)
-    return _order(elements)
+    return _order(elements, p.dividers)
 
 
 WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
@@ -960,7 +992,7 @@ def table_problems(t: TableEl) -> list[str]:
     return out
 
 
-def _order(elements: list[Element]) -> list[Element]:
+def _order(elements: list[Element], dividers: list | None = None) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
     Text set in columns (column_gutters) is read column by column: each column top to bottom
     before the next, so neighbouring columns' paragraphs never interleave; what sits above or
@@ -978,12 +1010,20 @@ def _order(elements: list[Element]) -> list[Element]:
             keys[id(e)] = (*key(c), 1)
     words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
     gutters = column_gutters(words, _obstacles(elements, words))
+    # a line drawn down the page between columns, with no text across it, divides them too
+    for x0, y0, x1, y1 in dividers or []:
+        if not any(w.bbox[0] < x1 and w.bbox[2] > x0 and w.bbox[1] < y1 and w.bbox[3] > y0 for w in words):
+            gutters.append(_Drawn((x0 - 1, y0, x1 + 1, y1)))
     if not gutters:
         return sorted(elements, key=lambda e: keys[id(e)])
     return _column_order(elements, gutters, lambda e: keys[id(e)], _reads_right_to_left(words))
 
 
 # ------------------------------------------------------------------ columns
+class _Drawn(tuple):
+    """A column gutter the PDF draws: a line down the page between the columns."""
+
+
 
 # A column gutter is at least this many text heights wide: wider than any space between words
 # (a word space is a quarter to half of the type size, even in justified lines), as narrow as
@@ -1172,7 +1212,9 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             return isinstance(e, TextEl) and len(e.lines) == 1 and any(
                 isinstance(o, TextEl) and len(o.lines) == 1 and abs(o.bbox[1] - e.bbox[1]) < 0.5 * (e.bbox[3] - e.bbox[1])
                 for o in right)
-        if sum(1 for e in left if pairs(e)) * 2 > len(left):
+        # (not across a line drawn between the columns: the PDF itself says they are columns, and
+        # two columns' headings side by side are no row of a table)
+        if not isinstance(g, _Drawn) and sum(1 for e in left if pairs(e)) * 2 > len(left):
             return None
         return left, right
 

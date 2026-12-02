@@ -61,6 +61,8 @@ class PageData:
     logo_regions: list[tuple[float, float, float, float]] = field(default_factory=list)
     # horizontal rules drawn on the page, (x0, y, x1): thin, long strokes (table rules)
     rules: list[tuple[float, float, float]] = field(default_factory=list)
+    # vertical dividers drawn between columns, (x0, y0, x1, y1): thin, tall strokes
+    dividers: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 class PdfError(Exception):
@@ -458,15 +460,67 @@ def _rules(page: pymupdf.Page) -> list[tuple[float, float, float]]:
     return [(r.x0, (r.y0 + r.y1) / 2, r.x1) for r, _fill in vector_paths(page) if r.height <= 1.5 and r.width >= 20]
 
 
+# A divider is a stroke at most this thick, running at least this share of the page's height: a
+# line drawn down between two columns, not a table's or a box's short edge.
+DIVIDER_MAX_PT = 2.5
+DIVIDER_MIN_SHARE = 0.25
+
+
+def _dividers(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+    """Vertical lines drawn down the page between columns (layout reads each side as a column
+    when no text crosses the line)."""
+    H = page.rect.height
+    return [(r.x0, r.y0, r.x1, r.y1) for r, _fill in vector_paths(page)
+            if r.width <= DIVIDER_MAX_PT and r.height >= DIVIDER_MIN_SHARE * H]
+
+
+def _filled_marks(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple]]:
+    """(rect, fill) of every filled shape, a path drawn as several separate rectangles (the bars
+    of one series, filled in one go) counted rectangle by rectangle. Streamed (see vector_paths)."""
+    out: list[tuple[pymupdf.Rect, tuple]] = []
+    m = upright(page)
+
+    def take(d: dict) -> None:
+        fill = d.get("fill")
+        if not fill:
+            return
+        items = d.get("items") or []
+        boxes = [pymupdf.Rect(it[1]) for it in items if it[0] == "re"] if len(items) > 1 and all(it[0] == "re" for it in items) \
+            else [pymupdf.Rect(d["rect"])]
+        out.extend((b if m is None else b * m, fill) for b in boxes)
+    page.get_cdrawings(callback=take)
+    return out
+
+
+def _word_lines(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, bool]]:
+    """Each text line's box, and whether it holds a word (two letters or more)."""
+    lines: dict[tuple, list] = {}
+    for w in page.get_text("words"):
+        lines.setdefault((w[5], w[6]), []).append(w)
+    out = []
+    for ws in lines.values():
+        box = pymupdf.Rect(min(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), max(w[3] for w in ws))
+        out.append((box, any(sum(c.isalpha() for c in w[4]) >= 2 for w in ws)))
+    return out
+
+
 def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
-    """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart."""
+    """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart.
+
+    A filled band that holds a line of words of its own, set at most of its height (a slide's
+    title bar, a section's heading bar), is the ground of that text, not a mark of a chart: a
+    chart's bars hold at most their values, or a label small against the bar."""
+    lines = _word_lines(page)
     shapes = []
-    for r, fill in vector_paths(page):
-        if not fill or r.width * r.height < 40:
+    for r, fill in _filled_marks(page):
+        if r.width * r.height < 40:
             continue
         if all(abs(c - fill[0]) < 0.05 for c in fill) and fill[0] > 0.85:   # white/near-white
             continue
         if r.height < 2 or r.width < 2:                                     # rules / lines
+            continue
+        if any(worded and box.x0 >= r.x0 - 1 and box.x1 <= r.x1 + 1 and box.y0 >= r.y0 - 1 and box.y1 <= r.y1 + 1
+               and box.height >= 0.4 * r.height for box, worded in lines):
             continue
         shapes.append(r)
     # Transitive clustering: shapes within GAP of each other belong to one chart.
@@ -587,7 +641,8 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                                  for m, b, c in drawn_marks(page, values)]
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
-                                      logo_regions=_logo_regions(page), rules=_rules(page))
+                                      logo_regions=_logo_regions(page), rules=_rules(page),
+                                      dividers=_dividers(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():

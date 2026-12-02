@@ -555,7 +555,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
         els = layout.analyse_page(p, exclude[p.number], page_body)
         els = els + _logo_pictures(p, els, running.get(p.number, []))
-        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]))))
+        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]), p.dividers)))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
