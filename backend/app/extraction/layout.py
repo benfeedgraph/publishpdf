@@ -216,9 +216,14 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         # and two numeric tokens side by side are always separate cells. Nor does a value (with
         # digits: a list dash "- Biscuits" is none) run on into words set more than a type size
         # away from it ("-17.0%     ITC Infotech, …": a note beside a table), a gap no word space is.
-        size = max(w.size or w.h, prev.size or prev.h, 1.0)
+        # (Only between words set in one type size: a figure set at twice the size of the words
+        # after it, "1  › ADR Delisting", is a numbered point or a key figure, not a table's cell,
+        # and the column gap above decides it. Half again as large is no longer one size.)
+        sa, sb = prev.size or prev.h, w.size or w.h
+        size = max(sa, sb, 1.0)
+        alike = max(sa, sb) < 1.5 * max(min(sa, sb), 1.0)
         if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)) \
-                or (g > size and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
+                or (alike and g > size and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
             segs.append([w])
         else:
             segs[-1].append(w)
