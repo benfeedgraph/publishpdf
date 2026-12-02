@@ -275,7 +275,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             t = e.meta["title"]
             head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
         # (a word holding a number that isn't a verified figure stays in the picture only)
-        every = [lb for lb in e.meta.get("labels") or [] if any(ch.isalnum() for ch in lb.text)]   # not a lone "(%)"
+        # (a word of a chart the extractor read stays in its picture and "Chart values" table: elements.in_chart)
+        every = [lb for lb in e.meta.get("labels") or [] if any(ch.isalnum() for ch in lb.text)   # not a lone "(%)"
+                 and not lb.meta.get("in_chart")]
         labels = [lb for lb in every if lb.safe]
         if e.kind == "picture" and labels and e.meta.get("pair"):
             # a picture and its label (elements._label_pairs): the label is the item's words, laid

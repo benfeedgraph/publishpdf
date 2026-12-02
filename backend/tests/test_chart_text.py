@@ -418,3 +418,22 @@ def test_a_hub_diagrams_words_are_its_heading_and_a_list_each_word_once():
     # no hub (all the same size): the words as they are, no structure invented
     flat = [_label(lb.id, lb.bbox, lb.text, 13) for lb in labels]
     assert "<h4>" not in hub_html(pieces, flat, lambda ps: " ".join(q.text for q in ps))
+
+
+def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():
+    # the chart's name, axis and values were read into its "Chart values" table: they stay in the
+    # picture and that table, never also as loose lines; a line outside the chart still shows
+    labels = [_label("l1", (40, 60, 60, 70), "11.4"), _label("l3", (35, 150, 70, 160), "Sep-25"),
+              _label("l5", (30, 20, 140, 32), "PBT")]
+    for lb in labels:
+        lb.meta["in_chart"] = True
+    pic = Element("p1", "picture", (20, 10, 200, 170), meta={"labels": labels})
+    html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
+                            crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
+    assert "crop/p1" in html and "ai-pic-text" not in html
+    assert "11.4" not in html and "Sep-25" not in html
+    outside = _label("l9", (30, 0, 190, 9), "Ranking amongst listed companies")
+    pic.meta["labels"] = [outside] + labels
+    html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
+                            crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
+    assert "Ranking amongst listed companies" in html and "11.4" not in html

@@ -520,6 +520,13 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     for k, p in enumerate(pictures, start=1):
         # a caption set on two lines is one label; each caption is read whole, lines in order
         labels = reading_order(_join_captions(on_picture.get(k - 1, [])))
+        # a word set inside a chart the extractor read (its name, axis, values) is the chart's:
+        # shown once, in the chart's picture and its "Chart values" table, never also listed
+        # under the picture as loose text
+        for lb in labels:
+            cx, cy = (lb.bbox[0] + lb.bbox[2]) / 2, (lb.bbox[1] + lb.bbox[3]) / 2
+            if any(w[0] <= cx <= w[2] and w[1] <= cy <= w[3] for w in whole):
+                lb.meta["in_chart"] = True
         meta = {"labels": labels} if labels else {}
         if k - 1 in titles:
             meta["title"] = titles[k - 1]
