@@ -112,6 +112,23 @@ def _w(t, x0, y0, x1, y1, size=12.0):
     return pdf.Word(t, (x0, y0, x1, y1), 1.0, size=size)
 
 
+def test_photos_laid_round_a_title_are_judged_one_by_one():
+    # two overlapping photos whose merged box spans the gap where the cover's title is set:
+    # the title stays the page's heading, the photos stay pictures of their own
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_image(pymupdf.Rect(20, 20, 450, 200), pixmap=_pixmap(60, 30, 120))
+    page.insert_image(pymupdf.Rect(300, 20, 600, 360), pixmap=_pixmap(40, 50, 160))
+    page.insert_text((40, 300), "Investor Presentation", fontsize=30)
+    page.insert_text((40, 330), "Quarterly results for the period", fontsize=14)
+    p = pdf.read_pages(doc, [0])[0]
+    els = layout.analyse_page(p, set(), 12.0)
+    pictures = [e for e in els if isinstance(e, layout.ChartEl)]
+    assert len(pictures) == 2, [e.bbox for e in pictures]
+    heads = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl) and e.kind == "heading"]
+    assert "Investor Presentation" in heads, heads
+
+
 def test_running_text_beside_a_drawing_under_the_page_names_no_bar():
     # a passage set left of a drawing that runs under the page: each line runs on into the
     # drawing in words, so none of it is a bar's name

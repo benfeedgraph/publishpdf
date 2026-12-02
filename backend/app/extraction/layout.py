@@ -506,7 +506,15 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
     # own shadow or frame): one region, judged and shown once — the rule the web page builder
     # uses for pictures (render/elements._merge), so no part of the page is shown twice.
-    pictures = merge_overlapping(p.image_regions)
+    # (Not when the merged box holds words no picture of it holds: photos laid round a title set
+    # in the gaps between them are a collage around the page's text, each photo judged alone.)
+    pictures = []
+    for g in merge_overlapping(p.image_regions):
+        parts = [r for r in p.image_regions if _inside_box(r, g)]
+        if len(parts) > 1 and any(_inside(w, g) and not any(_inside(w, r) for r in parts) for w in words):
+            pictures += [r for r in parts if r not in pictures]
+        else:
+            pictures.append(g)
     # A picture that overlaps a chart drawn with shapes (the chart's plot set as an image under
     # its drawn bars, or the drawing over its picture) is that chart: one region, the two together.
     def _ov(a, b) -> float:
