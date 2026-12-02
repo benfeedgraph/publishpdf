@@ -107,6 +107,11 @@ td, th, .stat-n, .count, .fig, table.schema-table { font-variant-numeric: tabula
 input, select, textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 7px 10px; min-width: 0; transition: border-color .12s, box-shadow .12s; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select { min-height: var(--control-h); }
+/* Dropdowns: one chevron of their own, with room for it, so a long choice never runs under the
+   arrow (the browser's own arrow sits on the text when the padding is tight). */
+select:not([multiple]) { appearance: none; -webkit-appearance: none; padding-right: 34px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%236B6F7B' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat; background-position: right 12px center; text-overflow: ellipsis; }
 textarea { width: 100%; }
 button { font: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -315,7 +320,7 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .sticky { position: sticky; top: 16px; max-height: calc(100vh - 32px - var(--wizard-footer-space, 0px)); overflow: auto; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .filters .seg { margin-left: auto; }
-.filters select { padding: 7px 10px; }
+.filters select { padding: 7px 34px 7px 10px; }
 .issue-list { list-style: none; padding: 0; margin: 0; max-height: 72vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .issue { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 12px 14px; color: inherit; font: inherit; }
 .issue:hover { background: var(--surface-2); }
@@ -600,3 +605,11 @@ button.link.danger-link { color: var(--danger, #b42318); }
 .shell.collapsed .nav svg { width: 18px; height: 18px; }
 .shell.collapsed .sidebar-foot { flex-direction: column; margin: auto 8px 0; padding: 10px 0 2px; }
 @media (max-width: 860px) { .sidebar-toggle { display: none; } .shell.collapsed { grid-template-columns: 1fr; } .shell.collapsed .nav-text { display: inline; } }
+
+/* Confirming several notes at once: a box before each row, and the bar that acts on them. */
+.issue-list li.pickable { display: flex; gap: 10px; align-items: flex-start; }
+.issue-list li.pickable > .issue { flex: 1; min-width: 0; }
+.pick-box { margin-top: 14px; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.bulk-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 14px; }
+.bulk-bar label.row { display: inline-flex; gap: 8px; align-items: center; }
+.bulk-bar input[type="text"] { flex: 1 1 220px; }

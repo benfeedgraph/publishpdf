@@ -116,16 +116,26 @@ function alikeSummary(message: string, n: number, page: number | null | undefine
 }
 
 /** The review list's rows (and the notes under the tiles), with alike rows as one. */
-function IssueRows({ groups, label, selectedKey, showResolution, onPick }: {
+function IssueRows({ groups, label, selectedKey, showResolution, onPick, picked, canPick, onPickBox }: {
   groups: IssueGroup[]; label: string; selectedKey?: string; showResolution?: boolean; onPick: (issueId: string) => void;
+  /** Checkboxes for confirming several items at once: the keys ticked, which items may be ticked, and a toggle. */
+  picked?: Set<string>; canPick?: (g: IssueGroup) => boolean; onPickBox?: (keys: string[], on: boolean) => void;
 }) {
   const rows = useMemo(() => groupAlike(groups), [groups]);
   const [open, setOpen] = useState<Set<string>>(new Set());
   // The item on the right is in a combined row: open that row, so the item is seen in the list.
   const holder = rows.find((r) => r.groups.length > 1 && r.groups.some((g) => g.key === selectedKey))?.key;
   useEffect(() => { if (holder) setOpen((o) => (o.has(holder) ? o : new Set([...o, holder]))); }, [holder, selectedKey]);
+  const box = (gs: IssueGroup[], name: string) => {
+    const ok = gs.filter((g) => canPick?.(g));
+    if (!picked || !onPickBox || ok.length === 0) return null;
+    const on = ok.every((g) => picked.has(g.key));
+    return <input type="checkbox" className="pick-box" aria-label={`Select ${name}`} checked={on}
+      onChange={() => onPickBox(ok.map((g) => g.key), !on)} />;
+  };
   const row = ({ key, lead: i, all: dup }: IssueGroup) => (
-    <li key={key}>
+    <li key={key} className={picked ? "pickable" : undefined}>
+      {box([{ key, lead: i, all: dup }], i.message)}
       <button className={`issue ${selectedKey === key ? "sel" : ""} ${i.status}`} onClick={() => onPick(i.id)}>
         <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
         <span className="small muted">{checkNames({ key, lead: i, all: dup })}{i.page ? ` · p${i.page}` : ""}</span>
@@ -142,7 +152,8 @@ function IssueRows({ groups, label, selectedKey, showResolution, onPick }: {
         const shown = open.has(r.key);
         const toggle = () => setOpen((o) => { const n = new Set(o); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; });
         return (
-          <li key={r.key} className="issue-alike">
+          <li key={r.key} className={`issue-alike${picked ? " pickable" : ""}`}>
+            {box(r.groups, `all ${r.groups.length} like this`)}
             <button className={`issue ${!shown && holder === r.key ? "sel" : ""} ${i.status}`} aria-expanded={shown} onClick={toggle}>
               <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
               <span className="small muted">{checkNames(g)}{i.page ? ` · p${i.page}` : ""}</span>
@@ -251,6 +262,45 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
   };
   const starting = () => setNotice(null);
 
+  // Confirming several at once: tick the notes (or "Select all"), then confirm them together.
+  // Only what a person may decide: open, not a page-build fault, not a colleague's flag (those
+  // need their own answer, and the server refuses them in bulk too).
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [bulkNote, setBulkNote] = useState("");
+  const [bulkErr, setBulkErr] = useState<string | null>(null);
+  useEffect(() => { setPicked(new Set()); setBulkErr(null); }, [severity, status, check, page, section, version.id]);
+  const canPick = (g: IssueGroup) => isAdmin && version.published_at === null && !decisionsLocked(version)
+    && g.all.some((i) => i.status === "open" && !["rendered_page", "schema", "reviewer_flag"].includes(i.check));
+  const pickBox = (keys: string[], on: boolean) => setPicked((p) => {
+    const n = new Set(p); keys.forEach((k) => (on ? n.add(k) : n.delete(k))); return n; });
+  const bulk = useMutation({
+    mutationFn: (ids: string[]) => post(`${base}/issues/resolve-bulk`, { issue_ids: ids, action: "confirm", note: bulkNote || undefined }),
+    onMutate: () => { setBulkErr(null); starting(); },
+    onSuccess: (_r, ids) => { const n = picked.size; setPicked(new Set()); setBulkNote("");
+      return refresh(`Confirmed ${n} item${n === 1 ? "" : "s"}.`, ids); },
+    onError: (e: Error) => setBulkErr(e.message),
+  });
+  const bulkBar = (list: IssueGroup[]) => {
+    const able = list.filter(canPick);
+    if (able.length === 0) return null;
+    const chosen = able.filter((g) => picked.has(g.key));
+    const all = chosen.length === able.length;
+    const ids = chosen.flatMap((g) => g.all.filter((i) => i.status === "open" && !["rendered_page", "schema", "reviewer_flag"].includes(i.check)).map((i) => i.id));
+    return (
+      <div className="card bulk-bar" role="group" aria-label="Confirm several items">
+        <label className="row"><input type="checkbox" className="pick-box" style={{ marginTop: 0 }} checked={all}
+          onChange={() => pickBox(able.map((g) => g.key), !all)} /> <span>Select all ({able.length})</span></label>
+        <span className="muted small">{chosen.length} selected</span>
+        <input type="text" aria-label="Note for the selected items (optional, saved in the audit trail)" placeholder="Note (optional)"
+          value={bulkNote} onChange={(e) => setBulkNote(e.target.value)} disabled={chosen.length === 0} />
+        <Button className="primary" busy={bulk.isPending} busyLabel="Confirming" disabled={chosen.length === 0 || bulk.isPending || ids.length > 500}
+          onClick={() => bulk.mutate(ids)}>Confirm selected ({chosen.length})</Button>
+        {ids.length > 500 && <span className="small error">Up to 500 at a time.</span>}
+        {bulkErr && <span className="small error" role="alert">{bulkErr}</span>}
+      </div>
+    );
+  };
+
   if (processing && !q.data?.totals?.all_rows) return <Loading label="Checks are running">Checks are running — this page updates automatically.</Loading>;
   if (q.isPending) return <SkeletonRows label="Loading issues" />;
   if (!q.data) return <p className="error">{q.error?.message ?? "The issues couldn't be loaded."}</p>;
@@ -299,7 +349,11 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
             canDecide={isAdmin && version.published_at === null} onDone={refresh} onStart={starting}
             onOpen={(id) => { select(id); setView("list"); }} />
           {notes.length > 0 && (
-            <IssueRows groups={notes} label="Notes" onPick={(id) => { select(id); setView("list"); }} />
+            <>
+              {bulkBar(notes)}
+              <IssueRows groups={notes} label="Notes" onPick={(id) => { select(id); setView("list"); }}
+                picked={picked} canPick={canPick} onPickBox={pickBox} />
+            </>
           )}
         </>
       ) : groups.length === 0 ? (
@@ -308,10 +362,14 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
         processing ? <Loading label="Checks are running">Checks are running — this page updates automatically.</Loading>
           : <p className="muted">No issues match these filters.</p>
       ) : (
+        <>
+        {bulkBar(groups)}
         <div className="split issues-split">
-          <IssueRows groups={groups} label="Issues" selectedKey={selected?.key} showResolution onPick={select} />
+          <IssueRows groups={groups} label="Issues" selectedKey={selected?.key} showResolution onPick={select}
+            picked={picked} canPick={canPick} onPickBox={pickBox} />
           {selected && <IssueDetail key={selected.key} issue={selected.lead} also={selected.all.filter((x) => x.id !== selected.lead.id)} base={base} version={version} isAdmin={isAdmin} onDone={refresh} onStart={starting} />}
         </div>
+        </>
       )}
     </div>
   );
