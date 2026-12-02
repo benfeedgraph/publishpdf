@@ -767,7 +767,12 @@ def _trim(pic: tuple, texts: list[tuple]) -> tuple:
     """A picture's crop never shows words that are also set as text: an edge that runs
     into a text block is pulled back to clear it — the
     side that keeps more of the picture. A trim that would leave less than a third of the
-    picture is not made."""
+    picture is not made.
+
+    Only a line at the picture's edge is trimmed away. A line set inside the picture with more
+    of the picture beyond it (a number on a badge in a banner whose drawn captions run on under
+    it) is no edge: a cut there would slice through the picture's own drawing and words, so the
+    picture is kept whole and the line is shown on it."""
     x0, y0, x1, y1 = pic
     for t in texts:
         if _overlap(t, (x0, y0, x1, y1)) <= 0:
@@ -777,6 +782,12 @@ def _trim(pic: tuple, texts: list[tuple]) -> tuple:
         if min(t[2], x1) - max(t[0], x0) >= 0.9 * (t[2] - t[0]):
             options = options[:1]                  # text lying across the picture: trim top or bottom
         best = max(options, key=lambda o: max(0.0, o[2] - o[0]) * max(0.0, o[3] - o[1]))
+        # how much of the picture lies past the line on the side the cut drops: more than two of
+        # the line's heights (room for a margin, not for more drawing) means the line sits inside
+        past = max(best[1] - y0 - (t[3] - t[1]), y1 - best[3] - (t[3] - t[1]),
+                   best[0] - x0 - (t[2] - t[0]), x1 - best[2] - (t[2] - t[0]))
+        if past > 2 * (t[3] - t[1]):
+            continue
         if (best[2] - best[0]) * (best[3] - best[1]) >= (pic[2] - pic[0]) * (pic[3] - pic[1]) / 3 and best[2] > best[0] and best[3] > best[1]:
             x0, y0, x1, y1 = best
     return (x0, y0, x1, y1)

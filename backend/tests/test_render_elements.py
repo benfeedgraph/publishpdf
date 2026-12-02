@@ -179,3 +179,22 @@ def test_page1_with_real_content_reflows():
 
 def test_page1_with_a_table_reflows():
     assert site.page1_is_cover(_schema([{"type": "table", "source": {"page": 1}}])) is False
+
+
+# ------------------------------------------------------------------ _trim
+
+def test_a_line_inside_a_picture_never_cuts_it_in_two():
+    # A banner (one picture) with a number set as text on a badge in its middle and the drawn
+    # captions running on under it: the picture is kept whole, never cut off at the number.
+    from app.render.elements import _trim
+    banner = (93, 310, 827, 492)
+    assert _trim(banner, [(117, 394, 133, 410)]) == banner
+
+
+def test_a_line_at_a_pictures_edge_is_still_trimmed_away():
+    # A paragraph caught at the bottom edge of a chart's box is set as text: the crop stops above it.
+    from app.render.elements import _trim
+    chart = (50, 100, 450, 400)
+    assert _trim(chart, [(60, 380, 440, 396)]) == (50, 100, 450, 379)
+    # ...and so is a line caught at its top edge
+    assert _trim(chart, [(60, 102, 300, 116)]) == (50, 117, 450, 400)
