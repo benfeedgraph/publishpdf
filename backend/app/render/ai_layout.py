@@ -530,7 +530,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     cards.append(f'{tag}{title}{pic}{body}</div>' if above else f'{tag}{pic}{title}{body}</div>')
                 parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}">' + "".join(cards) + "</div>")
             elif t == "stats":
-                parts.append('<div class="ai-stats">' + "".join(f'<div class="ai-stat">{text(it)}</div>' for it in sec["items"]) + "</div>")
+                # (a grid read from the page keeps its column count: web_layout.tile_grid)
+                cols = sec.get("cols")
+                style = f' style="--cols:{int(cols)}"' if isinstance(cols, int) and 1 < cols <= 6 else ""
+                parts.append(f'<div class="ai-stats{" ai-stats-grid" if style else ""}"{style}>' +
+                             "".join(f'<div class="ai-stat">{text(it)}</div>' for it in sec["items"]) + "</div>")
             elif t == "gallery":
                 tiles = []
                 for it in sec["items"]:

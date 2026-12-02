@@ -755,6 +755,67 @@ def auto_layout(elements: list[Element], band: tuple[float, float] | None = None
         if band and (e.bbox[3] <= band[0] + 0.5 or e.bbox[1] >= band[1] - 0.5):
             continue
         keep.append(e)
+    grid = tile_grid(keep)
+    if grid:
+        # a grid of tiles reads row by row, as the PDF lays it out (a cut at its widest gutter
+        # would read one column, then the other columns run together)
+        head, rows = grid
+        b = _Builder(head)
+        sections = b.node(xy_cut(head)) if head else []
+        sections.append({"type": "stats", "items": [[e.id] for r in rows for e in r], "cols": max(len(r) for r in rows)})
+        return sections, elements + b.extra
     b = _Builder(keep)
     sections = b.node(xy_cut(keep)) if keep else []
     return structure(sections, keep), elements + b.extra
+
+
+# A tile grid: text blocks set in rows (tops within a line of each other) and columns (left edges
+# within a line of each other), at least GRID_MIN_ROWS rows and GRID_MIN_COLS columns, no two in
+# one cell, filling at least GRID_FILL of the cells — every text block of the page under any lines
+# set alone above it (the title bar's tagline).
+GRID_MIN_ROWS = 2
+GRID_MIN_COLS = 2
+GRID_FILL = 0.75
+# a tile takes at most this share of the distance from its row's top to the next row's top
+TILE_SHARE = 0.6
+
+
+def tile_grid(els: list[Element]) -> tuple[list[Element], list[list[Element]]] | None:
+    """(the lines set above the grid, the grid's rows left to right) when a page's content is a
+    grid of text tiles and nothing else (no picture, no table); else None."""
+    if not els or any(e.kind != "text" for e in els):
+        return None
+    lines = sorted((e.bbox[3] - e.bbox[1]) / max(1, e.lines) for e in els)
+    lh = lines[len(lines) // 2]
+    rows: list[list[Element]] = []
+    for e in sorted(els, key=lambda e: e.bbox[1]):
+        if rows and e.bbox[1] - rows[-1][0].bbox[1] <= lh:
+            rows[-1].append(e)
+        else:
+            rows.append([e])
+    head: list[Element] = []
+    while rows and len(rows[0]) == 1:
+        head += rows.pop(0)
+    if len(rows) < GRID_MIN_ROWS:
+        return None
+    cols: list[float] = []
+    for e in sorted((e for r in rows for e in r), key=lambda e: e.bbox[0]):
+        if not cols or e.bbox[0] - cols[-1] > lh:
+            cols.append(e.bbox[0])
+    if len(cols) < GRID_MIN_COLS:
+        return None
+
+    def col(e: Element) -> int:
+        return min(range(len(cols)), key=lambda k: abs(cols[k] - e.bbox[0]))
+    for r in rows:
+        if len({col(e) for e in r}) != len(r):
+            return None                       # two blocks in one cell: not a grid of tiles
+    if sum(len(r) for r in rows) < GRID_FILL * len(rows) * len(cols):
+        return None
+    # tiles stand apart: each ends well before the next row starts (no more than TILE_SHARE of the
+    # row pitch); columns of running text fill their rows and run on into the next
+    for r, nxt in zip(rows, rows[1:]):
+        pitch = min(e.bbox[1] for e in nxt) - min(e.bbox[1] for e in r)
+        if any(e.bbox[3] - e.bbox[1] > TILE_SHARE * pitch for e in r):
+            return None
+    return head, [sorted(r, key=lambda e: e.bbox[0]) for r in rows]

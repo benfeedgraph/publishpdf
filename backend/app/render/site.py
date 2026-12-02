@@ -434,6 +434,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 continue
             lay = layouts.get(n)
             by_ai = bool(lay and ai_layout.fingerprint(els) == lay.get("fingerprint"))
+            # a grid of text tiles is read row by row by the built-in layout, whatever an AI arranged
+            by_ai = by_ai and web_layout.tile_grid(els) is None
             if by_ai:
                 secs, drawn = ai_layout.validate({"sections": lay.get("sections") or []}, els), els
             else:
@@ -1143,6 +1145,9 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-card .ai-p,.ai-card li{font-size:.95em;line-height:1.55}.ai-card .ai-p{margin:0 0 .7em}
 .ai-card .ai-h{font-size:1em;margin:.8em 0 .4em}
 .ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:14px 0 26px}
+/* a grid of tiles read from the page keeps the PDF's columns, and wraps on a narrow screen */
+.ai-stats-grid{grid-template-columns:repeat(var(--cols),minmax(0,1fr))}
+@media (max-width:720px){.ai-stats-grid{grid-template-columns:repeat(auto-fit,minmax(min(160px,100%),1fr))}}
 .ai-stat{background:var(--c-primary-soft);border:1px solid var(--c-primary-line);border-left:4px solid var(--c-primary);
   border-radius:12px;padding:14px 16px;line-height:1.5;font-weight:550}
 /* the figure inside a KPI tile is the headline — make it stand out */
