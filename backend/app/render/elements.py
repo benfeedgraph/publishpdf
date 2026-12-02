@@ -420,10 +420,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         if split:
             # a value set over its label ("69,446 cr." over "FY24 Gross Revenue"): the two stay
             # one block, the value set larger above the label, as the PDF stacks them
-            top, rest, ratio = split
-            html_ = (f'<span class="tv" style="font-size:{ratio:.2f}em">'
+            # (each part in its own size against the block's, which is the size most of its
+            # letters are set in: the web page sizes the block by that)
+            top, rest, _ratio = split
+            big, small = min(p.size for p in top), max(p.size for p in rest)
+            html_ = (f'<span class="tv" style="font-size:{big / size:.2f}em">'
                      f'{_join(top, figures, bold=bold and not mixed, color=color, italic=fit, body=body)}</span> '
-                     f'<span class="tl">{_join(rest, figures, bold=bold and not mixed, color=color, italic=fit, body=body)}</span>')
+                     f'<span class="tl" style="font-size:{small / size:.2f}em">'
+                     f'{_join(rest, figures, bold=bold and not mixed, color=color, italic=fit, body=body)}</span>')
         else:
             html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit, body=body)
         if bold and not mixed and page_plain and html_ and not html_.startswith("<strong>"):
