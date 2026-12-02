@@ -552,7 +552,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             region = (min([region[0]] + [w.bbox[0] for w in inside]), min([region[1]] + [w.bbox[1] for w in inside]),
                       max([region[2]] + [w.bbox[2] for w in inside]), max([region[3]] + [w.bbox[3] for w in inside]))
         labels = [w for w in inside if _is_label(w)]
-        ticks = _axis_ticks(labels)                  # "2020 2025 2030" under the bars name them
+        ticks = _axis_ticks(labels, inside)          # "2020 2025 2030" under the bars name them
         labels = [w for w in labels if w not in ticks]
         axis = [w for w in inside if w not in labels]
         title = _chart_title(axis, labels)
@@ -1004,12 +1004,14 @@ def _period_word(t: str) -> bool:
     return bool(re.fullmatch(r"(19|20)\d\d[A-Z]?", t) or parse_period(t) or parse_date(t))
 
 
-def _axis_ticks(labels: list[Word]) -> list[Word]:
+def _axis_ticks(labels: list[Word], chart: list[Word] = ()) -> list[Word]:
     """A chart's axis: a line of two or more years/periods ("2020 2025 2030") under its values,
     or its category row however numeric it looks ("08-09 09-10 10-11"): the lowest line of the
     chart's numbers, two or more set on one shared baseline, with every other number standing
-    over one of them (within its width) — the values printed at the bars' ends sit at the
-    heights of the bars, the category names along one line under them."""
+    over one of them (within its width) and nothing of the chart (`chart`, all its words) set
+    under them — the values printed at the bars' ends sit at the heights of the bars, the
+    category names along one line under them. Values set along the bars' foot ("265 688" over
+    "FY17 FY19") have the names under them, and stay values."""
     out: list[Word] = []
     lines = group_lines(labels)
     for ln in lines:
@@ -1020,7 +1022,8 @@ def _axis_ticks(labels: list[Word]) -> list[Word]:
         rest = [w for w in labels if w not in low]
         if len(low) >= 2 and not any("%" in w.text for w in low) and max(w.bbox[3] for w in low) - min(w.bbox[3] for w in low) <= 0.25 * min(w.h for w in low) and \
                 all(w.bbox[3] <= min(a.bbox[1] for a in low) and any(a.bbox[0] <= w.xc <= a.bbox[2] for a in low) for w in rest):
-            out = list(low)
+            if not any(w.bbox[1] >= max(a.bbox[3] for a in low) - 1 for w in chart if w not in low):
+                out = list(low)
     return out if len(out) < len(labels) else []
 
 

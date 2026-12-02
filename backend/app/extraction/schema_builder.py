@@ -421,8 +421,20 @@ class Builder:
         # not every value stands over a name: each value is then named by its row, read top to
         # bottom as the PDF sets them; otherwise by the label under it, left to right.
         across = bool(el.labels) and all(beside(w) for w in el.labels) and not all(under(w) for w in el.labels)
+
+        # A number set over a bar that already has its value, in another form than the chart's
+        # values ("1.24x*" over the bar of "12505" with the trend arrow): the chart's note, not
+        # a value of the bar. It stays one of the chart's texts. Form: what follows the last
+        # digit ("x*", "%", nothing); the chart's values share the form most of them have.
+        def form(w: Word) -> str:
+            return w.text[max(i for i, ch in enumerate(w.text) if ch.isdigit()) + 1:] if has_digit(w.text) else w.text
+        forms = [form(w) for w in el.labels]
+        common = max(set(forms), key=forms.count) if forms else ""
+        name_of = (lambda w: tuple(id(a) for a in (beside(w) if across else under(w))))
+        named = {name_of(w) for w in el.labels if form(w) == common and name_of(w)}
+        values = [w for w in el.labels if form(w) == common or name_of(w) not in named]
         points = []
-        for w in sorted(el.labels, key=lambda w: (w.yc, w.xc) if across else w.xc):
+        for w in sorted(values, key=lambda w: (w.yc, w.xc) if across else w.xc):
             axis = beside(w) if across else under(w)
             axis_words = sorted(axis, key=lambda a: (round(a.yc), a.bbox[0]))
             axis_label = " ".join(a.text for a in axis_words)
