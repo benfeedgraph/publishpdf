@@ -1903,7 +1903,15 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             boxes = sorted(([b["id"], list(b["source"]["bbox"])] for b in charts), key=lambda x: x[1][1])
             for (_, a), (_, nxt) in zip(boxes, boxes[1:]):
                 if a[3] > nxt[1] and a[0] < nxt[2] and nxt[0] < a[2]:
-                    a[3] = max(a[1] + 20, nxt[1] - 2)
+                    # side by side (they overlap less across than down: two pictures in one row,
+                    # their shadows touching): trimmed at the side where they meet, never cut
+                    # down to a strip of its top
+                    if min(a[2], nxt[2]) - max(a[0], nxt[0]) < a[3] - nxt[1] and a[0] < nxt[0] and nxt[0] - 2 - a[0] >= 20:
+                        a[2] = nxt[0] - 2
+                    elif min(a[2], nxt[2]) - max(a[0], nxt[0]) < a[3] - nxt[1] and nxt[2] < a[2] and a[2] - nxt[2] - 2 >= 20:
+                        a[0] = nxt[2] + 2
+                    else:
+                        a[3] = max(a[1] + 20, nxt[1] - 2)
             vis_boxes[pg] = [(bid, tuple(bb)) for bid, bb in boxes]
         # Only pages the web page shows as pictures need artwork: a picture-led cover, pages
         # with charts or graphics to cut out, and picture pages. Text pages are web text.
