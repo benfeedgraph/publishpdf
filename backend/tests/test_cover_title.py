@@ -47,20 +47,19 @@ META = {"company": "ITC", "period_label": "Q2 FY24", "report_type": "investor_pr
 
 def test_the_hero_heading_is_the_title_the_cover_prints():
     secs = _sections("Announcing Strategic Acquisition of Century Pulp & Paper Undertaking (CPP)")
-    got = site._cover_title(secs, {"n": 1}, lambda n: "s1", META)
+    got = site._cover_title(secs, {"n": 1}, META)
     assert got and got["runs"][0]["t"].startswith("Announcing") and got["kind_shown"] is True
 
 
 def test_no_cover_title_when_the_cover_has_none_or_only_the_company_name():
-    owner = lambda n: "s1"  # noqa: E731
-    assert site._cover_title(_sections("ITC"), {"n": 1}, owner, META) is None                   # the company
-    assert site._cover_title(_sections("A heading", page_title=False), {"n": 1}, owner, META) is None
-    assert site._cover_title(_sections("Anything"), None, owner, META) is None                  # no cover
+    assert site._cover_title(_sections("ITC"), {"n": 1}, META) is None                   # the company
+    assert site._cover_title(_sections("A heading", page_title=False), {"n": 1}, META) is None
+    assert site._cover_title(_sections("Anything"), None, META) is None                  # no cover
 
 
 def test_the_period_and_kind_line_is_hidden_when_the_title_already_says_it():
     meta = {"company": "ITC", "period_label": "Q2 FY27", "report_type": "quarterly_results"}
-    got = site._cover_title(_sections("Q2 FY27 Results"), {"n": 1}, lambda n: "s1", meta)
+    got = site._cover_title(_sections("Q2 FY27 Results"), {"n": 1}, meta)
     assert got and got["kind_shown"] is False
 
 
@@ -89,3 +88,11 @@ def test_a_centred_line_in_a_colour_of_its_own_is_the_titles_tagline_not_part_of
     tag = _line("paragraph", "CHAMPIONING TRIPLE BOTTOM LINE PERFORMANCE", 53, size=23)
     tag = layout.TextEl(tag.kind, [[replace(w, style=(True, False, 0xFFFF00)) for w in tag.lines[0]]], tag.size)
     assert title_continuation([title, tag], title) == []
+
+
+def test_the_cover_title_is_the_section_the_covers_title_opens_not_a_later_line():
+    secs = _sections("ITC : Leading ESG Performance") + [
+        {"id": "s2", "heading": [{"t": "ESG Conference"}], "heading_text": "ESG Conference", "source": {"page": 1},
+         "blocks": [{"type": "paragraph", "source": {"page": 1}, "runs": [{"t": "24th August 2021"}]}]}]
+    got = site._cover_title(secs, {"n": 1}, META)
+    assert got and got["runs"][0]["t"] == "ITC : Leading ESG Performance"

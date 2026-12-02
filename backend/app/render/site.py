@@ -560,7 +560,7 @@ def whole_pages(schema: dict) -> set[int]:
     return design_led_pages(schema) | sparse
 
 
-def _cover_title(sections: list[dict], cover: dict | None, owner_of, m: dict) -> dict | None:
+def _cover_title(sections: list[dict], cover: dict | None, m: dict) -> dict | None:
     """The title the cover prints, when it has one of its own: the heading of the section that
     page opens, found as that page's title (its top line in its largest type, page_titles), and
     more than the company's name. {"runs": its runs, "kind_shown": whether the report's period and
@@ -569,10 +569,10 @@ def _cover_title(sections: list[dict], cover: dict | None, owner_of, m: dict) ->
     from app.extraction.page_titles import key
     if not cover:
         return None
-    sid = owner_of(cover["n"])
-    sec = next((x for x in sections if x["id"] == sid), None)
-    if not sec or not sec.get("page_title") or not sec.get("heading") or \
-            (sec.get("source") or {}).get("page") != cover["n"]:
+    # the section the cover's own title opens (other lines on the cover open sections after it)
+    sec = next((x for x in sections if x.get("page_title") and x.get("heading")
+                and (x.get("source") or {}).get("page") == cover["n"]), None)
+    if not sec:
         return None
     text = key(sec.get("heading_text") or "")
     if not text or text == key(m.get("company") or ""):
@@ -2071,7 +2071,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                         and (b.get("source") or {}).get("page") == cover["n"]],
             # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
             # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
-            cover_title=_cover_title(sections, cover, owner_of, m),
+            cover_title=_cover_title(sections, cover, m),
             ai_pages=ai_pages, pictures=pictures, anchors=anchors, og_cover=og, picture_anchors=picture_anchors,
             # a page shown as a picture carries its small charts' combined values under it
             page_series={pg: [b for b in bl if b.get("series_table")] for pg, bl in page_blocks.items()
