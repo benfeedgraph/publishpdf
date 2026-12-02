@@ -46,3 +46,12 @@ def test_a_value_with_a_reference_mark_after_it_is_still_a_table_value():
     for v in ("75309*", "12.4^", "8.6‡", "1,800#", "(12.4)*"):
         assert is_numeric_cell(v), v
     assert not is_numeric_cell("Total*")
+
+
+def test_a_row_number_or_a_written_out_value_is_no_value_with_a_reference_mark():
+    """A statement numbers its rows "1.", "2." and writes a face value "1/-": the point is part of
+    how a number is written and the dash of how a value is written, so neither is a reference mark
+    to strip; "1." stays a row number (a label), and the table round it keeps its label column."""
+    from app.extraction.layout import is_numeric_cell
+    for v in ("1.", "2.", "9.", "1/-", "10/-"):
+        assert not is_numeric_cell(v), v

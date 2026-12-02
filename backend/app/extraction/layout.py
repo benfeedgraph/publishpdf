@@ -170,6 +170,17 @@ def _without_mark(text: str) -> str:
     return t[k:] if k and k < len(t) else t
 
 
+def _reference_mark(ch: str) -> bool:
+    """A mark set after a value to refer to a note ("75309*", "12.4^"): punctuation or a symbol by
+    its Unicode category. Not a closing bracket (Pe ends a negative "(12.4)"), not a dash (Pd: "1/-"
+    is how a value is written, not a reference), and not a character a number is written with
+    (the number parser itself reads "1.000" / "1,000"): "1." numbers a row, it is no value."""
+    cat = unicodedata.category(ch)
+    if ch.isalnum() or cat[0] not in "PS" or cat in ("Pe", "Pd"):
+        return False
+    return try_parse_number("1" + ch + "000") is None
+
+
 def is_numeric_cell(text: str) -> bool:
     """Structural test: does this look like a table value? True also for OCR misreads
     such as '55-00' so a table isn't split; those still become figures that fail
@@ -181,8 +192,7 @@ def is_numeric_cell(text: str) -> bool:
     # a reference mark after the value ("75309*", "12.4^"): trailing punctuation or symbols, by
     # their Unicode category, not a list of marks
     t2 = t
-    # (a closing bracket, category Pe, ends a negative value "(12.4)": it stays)
-    while t2 and not t2[-1].isalnum() and unicodedata.category(t2[-1])[0] in "PS" and unicodedata.category(t2[-1]) != "Pe":
+    while t2 and _reference_mark(t2[-1]):
         t2 = t2[:-1]
     if t2 != t and try_parse_number(t2) is not None:
         return True
