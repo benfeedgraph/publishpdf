@@ -71,3 +71,38 @@ def test_whole_lines_keeps_a_line_inside_the_region():
     words[2] = w("growth", 84, 10, 130, 24)
     _r, inside = layout._whole_lines(region, words, False, 14.0)
     assert inside == []
+
+
+def _bars_page() -> pymupdf.Document:
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    # a caption bar (a band holding its words) just over the bars
+    page.draw_rect(pymupdf.Rect(100, 60, 500, 84), color=None, fill=(0.86, 0.9, 0.95))
+    page.insert_text((120, 78), "Low penetration and per capita usage", fontsize=12)
+    # four bars drawn as ONE path of outlines (lines, not rectangles)
+    sh = page.new_shape()
+    for x0, y0 in ((150, 200), (220, 170), (290, 140), (360, 120)):
+        sh.draw_polyline([(x0, 260), (x0, y0), (x0 + 24, y0), (x0 + 24, 260), (x0, 260)])
+    sh.finish(color=None, fill=(0.68, 0.73, 0.79), closePath=True)
+    sh.commit()
+    for x, v in ((155, "X"), (225, "2X"), (295, "4X"), (365, "5x")):
+        page.insert_text((x, (200, 170, 140, 120)[(x - 155) // 70] - 4), v, fontsize=11)
+    return doc
+
+
+def test_a_path_of_bar_outlines_is_a_chart_whose_margin_stops_at_a_caption_bar():
+    regions = pdf._chart_regions(_bars_page()[0])
+    assert len(regions) == 1, regions
+    x0, y0, x1, y1 = regions[0]
+    assert x0 <= 150 and x1 >= 384
+    assert y0 >= 84, regions                       # never a slice of the caption bar emptied of its words
+
+
+def test_each_caption_reads_right_after_its_picture_in_a_row():
+    w = lambda t, x0, y0, x1, y1: pdf.Word(t, (x0, y0, x1, y1), 1.0, size=12)  # noqa: E731
+    a = layout.ChartEl((0, 40, 300, 270), False, [], [])
+    b = layout.ChartEl((320, 40, 640, 270), False, [], [])
+    ca = layout.TextEl("paragraph", [[w("Median", 40, 272, 90, 286), w("age", 94, 272, 120, 286)]], 12)
+    cb = layout.TextEl("paragraph", [[w("Increasing", 420, 273, 490, 287), w("affluence", 494, 273, 560, 287)]], 12)
+    order = layout._order([cb, b, ca, a])
+    assert [id(e) for e in order] == [id(a), id(ca), id(b), id(cb)]
