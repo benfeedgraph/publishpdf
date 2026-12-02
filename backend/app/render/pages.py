@@ -668,10 +668,12 @@ def _build_page(n: int) -> dict:
             continue
         rw, rh = x1 - x0, y1 - y0
         # Only labels wholly inside the crop: a heading that merely touches it would be cut.
+        # A line's top is its letters' top (0.8 of its size over the baseline, as `inside` above):
+        # the crop's own edge is set by its words' outlines, so a line at that edge is inside.
         # (in reading order, row by row: a cut-out of a diagram reads as it is laid out, not in
         # the order its words were written into the file)
         ov = pieces_html(sorted([p for p in inside if x0 - 1 <= p.x0 and p.x1 <= x1 + 1
-                                 and y0 - 1 <= p.baseline - p.size and p.baseline <= y1 + 1],
+                                 and y0 - 1 <= p.baseline - p.size * 0.8 and p.baseline <= y1 + 1],
                                 key=lambda p: (round(p.baseline / 4), p.x0)),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
