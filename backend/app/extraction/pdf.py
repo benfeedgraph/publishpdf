@@ -123,7 +123,14 @@ def list_mark(ch: str) -> bool:
     (Po) that stays itself under compatibility normalisation and is not ASCII (• ‣ ·, but not
     "…", which is "...", nor "*" or "#", a footnote's marks)."""
     cat = unicodedata.category(ch)
-    return lead_mark(ch) or cat == "Pd" or (cat == "Po" and not unicodedata.normalize("NFKC", ch).isascii())
+    return lead_mark(ch) or (cat == "Pd" and not _em_dash(ch)) or (cat == "Po" and not unicodedata.normalize("NFKC", ch).isascii())
+
+
+def _em_dash(ch: str) -> bool:
+    """The em dash (and its double/triple-width forms) opens a title or an attribution, not a list
+    item: reports set it before their titles ("— Auf einen Blick"). Told by the Unicode name of the
+    dash, as main's list rule did, not by a list of words."""
+    return "EM DASH" in unicodedata.name(ch, "")
 
 
 def lead_list_mark(text: str, *, space: bool = False) -> int:
