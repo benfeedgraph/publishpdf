@@ -420,11 +420,18 @@ class Builder:
         # Bars run across the page when each value has a name on its own row to its left and
         # not every value stands over a name: each value is then named by its row, read top to
         # bottom as the PDF sets them; otherwise by the label under it, left to right.
-        across = bool(el.labels) and all(beside(w) for w in el.labels) and not all(under(w) for w in el.labels)
+        def ends_row(w: Word) -> bool:
+            """Nothing of the chart set on `w`'s line to its right: the value ends its bar's row
+            (a number inside a sentence, "Anchored on 25 Mother Brands", has words after it)."""
+            return not any(a.bbox[0] >= w.bbox[2] - 1 and a.bbox[1] < w.yc < a.bbox[3] for a in el.title + el.axis + el.labels)
 
-        # A number set over a bar that already has its value, in another form than the chart's
-        # values ("1.24x*" over the bar of "12505" with the trend arrow): the chart's note, not
-        # a value of the bar. It stays one of the chart's texts. Form: what follows the last
+        rows = layout.group_lines(el.labels)
+        across = len(rows) >= 2 and all(len(r) == 1 for r in rows) and \
+            all(beside(w) and ends_row(w) for w in el.labels) and not all(under(w) for w in el.labels)
+
+        # A number set over a bar that already has its value, in a form no other number of the
+        # chart has ("1.24x*" over the bar of "12505" with the trend arrow): the chart's note,
+        # not a value of the bar. It stays one of the chart's texts. Form: what follows the last
         # digit ("x*", "%", nothing); the chart's values share the form most of them have.
         def form(w: Word) -> str:
             return w.text[max(i for i, ch in enumerate(w.text) if ch.isdigit()) + 1:] if has_digit(w.text) else w.text
@@ -432,7 +439,8 @@ class Builder:
         common = max(set(forms), key=forms.count) if forms else ""
         name_of = (lambda w: tuple(id(a) for a in (beside(w) if across else under(w))))
         named = {name_of(w) for w in el.labels if form(w) == common and name_of(w)}
-        values = [w for w in el.labels if form(w) == common or name_of(w) not in named]
+        # (a form that comes back is a second series of values, a margin line's "%" over bars)
+        values = [w for w in el.labels if form(w) == common or forms.count(form(w)) > 1 or name_of(w) not in named]
         points = []
         for w in sorted(values, key=lambda w: (w.yc, w.xc) if across else w.xc):
             axis = beside(w) if across else under(w)
