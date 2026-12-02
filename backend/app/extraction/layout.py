@@ -398,7 +398,11 @@ def _names_beside(region: tuple, words: list[Word], gap: float) -> tuple:
     column of at least two such names (one line beside a chart may be the page's text)."""
     names = []
     for ln in group_lines(words):
-        if not any(_inside(w, region) and any(ch.isdigit() for ch in w.text) for w in ln):
+        # the bar's value is the first thing on the line inside the chart (a bar holds no words
+        # before its value): a line whose part inside opens with words is running text beside
+        # it, a column of a passage set across a drawing that runs under the page
+        ins = sorted((w for w in ln if _inside(w, region)), key=lambda w: w.bbox[0])
+        if not ins or not any(ch.isdigit() for ch in ins[0].text):
             continue
         out = [w for w in ln if w.xc < region[0]]
         if not out:

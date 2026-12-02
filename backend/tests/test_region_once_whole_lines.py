@@ -106,3 +106,30 @@ def test_each_caption_reads_right_after_its_picture_in_a_row():
     cb = layout.TextEl("paragraph", [[w("Increasing", 420, 273, 490, 287), w("affluence", 494, 273, 560, 287)]], 12)
     order = layout._order([cb, b, ca, a])
     assert [id(e) for e in order] == [id(a), id(ca), id(b), id(cb)]
+
+
+def _w(t, x0, y0, x1, y1, size=12.0):
+    return pdf.Word(t, (x0, y0, x1, y1), 1.0, size=size)
+
+
+def test_running_text_beside_a_drawing_under_the_page_names_no_bar():
+    # a passage set left of a drawing that runs under the page: each line runs on into the
+    # drawing in words, so none of it is a bar's name
+    region = (210, 0, 1191, 842)
+    words = []
+    for k, (left, right) in enumerate((("profit along with lower", "capital spend of 2025"),
+                                       ("In India, the first", "International Debt 10"))):
+        y = 100 + 16 * k
+        x = 51
+        for t in left.split():
+            words.append(_w(t, x, y, x + 6 * len(t), y + 12))
+            x += 6 * len(t) + 4
+        x = 214
+        for t in right.split():
+            words.append(_w(t, x, y, x + 6 * len(t), y + 12))
+            x += 6 * len(t) + 4
+    assert layout._names_beside(region, words, 26.0) == region
+    # names set left of the bars, each on its value's line, still widen the chart
+    bars = [_w("Facewash", 150, 300, 200, 312), _w("24", 214, 300, 226, 312),
+            _w("Soap", 170, 320, 200, 332), _w("31", 214, 320, 226, 332)]
+    assert layout._names_beside(region, bars, 26.0)[0] < 160
