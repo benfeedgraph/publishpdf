@@ -392,7 +392,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     pictures = kept
     # A row of product packs is drawn as many small images side by side; keep them as ONE
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
-    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures])
+    # ...but pictures each over a caption of their own (a grid of product photos, each named
+    # under it) are items of a gallery: never joined to each other
+    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
+                           [_caption_line(b, text_blocks, pictures, fills) for b in pictures])
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -534,6 +537,19 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         e.id = f"t{i}"
     out = texts
     n_text = len(out)
+    # a picture's own caption (the line set right under it, _caption_line): the text holding
+    # that line, so the web page shows each picture over its caption (web_layout.caption_grid)
+    captions: dict[int, Element] = {}
+    for k, p in enumerate(pictures):
+        if tuple(p) in backdrops:
+            continue
+        cl = _caption_line(p, text_blocks, pictures, fills)
+        if cl is None:
+            continue
+        cx, cy = (cl[0] + cl[2]) / 2, (cl[1] + cl[3]) / 2
+        t = next((e for e in texts if e.bbox[0] - 1 <= cx <= e.bbox[2] + 1 and e.bbox[1] - 1 <= cy <= e.bbox[3] + 1), None)
+        if t is not None:
+            captions[k] = t
     for k, p in enumerate(pictures, start=1):
         # a caption set on two lines is one label; each caption is read whole, lines in order
         labels = reading_order(_join_captions(on_picture.get(k - 1, [])))
@@ -554,6 +570,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         if tuple(p) in pair_boxes:
             meta["pair"] = True                     # a picture and its label: one item
+        if k - 1 in captions:
+            meta["caption"] = captions[k - 1].id    # the text set right under it: its caption
         # a drawing of pieces is kept whole: its pieces are what it draws (a wheel's round rim
         # under a callout's words beside it is no edge to pull back), its own words are on it
         out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else _trim(p, [e.bbox for e in texts]), meta=meta))
@@ -1545,14 +1563,52 @@ def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:
     return False
 
 
-def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tuple]:
+def _caption_line(pic, text_blocks: list[dict], pictures: list, fills: list[tuple] = ()) -> tuple | None:
+    """The box of the text set directly under this picture — the picture's own caption (a
+    product photo's name and its line of description) — or None. Its first line starts at most
+    the picture's height (or half its width, for a wide, flat picture) below it, runs across at
+    least half the picture's width or is centred on it, lies on no picture, and has no other
+    picture between it and this one. A line on a label bar, or with another picture set right
+    under it, heads what follows instead (a group's name over its logos): no caption. Two
+    pictures over one text ("Sunfeast YiPPee!" under its two photos) share it."""
+    h, w = pic[3] - pic[1], pic[2] - pic[0]
+    best = None
+    for t in text_blocks:
+        for ln in t.get("lines", ()):
+            lb = tuple(ln["bbox"])
+            if not _line_text(ln).strip() or not pic[3] - 2 <= lb[1] <= pic[3] + max(h, w / 2):
+                continue
+            across = min(lb[2], pic[2]) - max(lb[0], pic[0])
+            if not (across >= 0.5 * w or pic[0] <= (lb[0] + lb[2]) / 2 <= pic[2]) or across <= 0:
+                continue
+            if any(_on_picture(lb, p) for p in pictures):
+                continue
+            if best is None or lb[1] < best[0][1]:
+                best = (lb, tuple(t["bbox"]))
+    if best is None:
+        return None
+    lb, block = best
+    lh = lb[3] - lb[1]
+    if any(tuple(o) != tuple(pic) and o[0] < pic[2] and pic[0] < o[2] and pic[3] - 2 <= o[1] and o[3] <= lb[1] + 2
+           for o in pictures):
+        return None
+    if _panel_for(lb, fills) or any(tuple(o) != tuple(pic) and o[0] < lb[2] and lb[0] < o[2]
+                                    and lb[1] <= o[1] <= lb[3] + lh for o in pictures):
+        return None
+    return block
+
+
+def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
+                captions: list[tuple | None] | None = None) -> list[tuple]:
     """Join pictures that sit in one horizontal row — similar height, same vertical band, a
     small gap between them — into a single strip, the way a row of product packs reads as one
     image in the PDF. Conservative: only near-equal-height neighbours that nearly touch. Two
     pictures that each carry their own title (`titled`, _own_title) are separate figures — a
-    map and a chart side by side — and are never joined."""
+    map and a chart side by side — and are never joined; nor are two pictures over different
+    captions of their own (`captions`, _caption_line): each is an item of a gallery."""
     rows = [list(b) for b in boxes]
     named = list(titled) if titled else [False] * len(rows)
+    caps = list(captions) if captions else [None] * len(rows)
     changed = True
     while changed:
         changed = False
@@ -1560,6 +1616,8 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tu
             for j in range(i + 1, len(rows)):
                 a, b = rows[i], rows[j]
                 if named[i] and named[j]:
+                    continue
+                if caps[i] and caps[j] and caps[i] != caps[j]:
                     continue
                 ha, hb = a[3] - a[1], b[3] - b[1]
                 lo, hi = min(ha, hb), max(ha, hb)
@@ -1579,6 +1637,8 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None) -> list[tu
                     rows.pop(j)
                     nj = named.pop(j)
                     named[i] = named[i] or nj
+                    cj = caps.pop(j)
+                    caps[i] = caps[i] or cj
                     changed = True
                     break
             if changed:
