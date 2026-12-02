@@ -554,8 +554,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
 
     def _area(a) -> float:
         return (a[2] - a[0]) * (a[3] - a[1])
+    # (A picture holding running text is a text box drawn as an image, not a chart's plot: a small
+    # drawing set on it, such as a rule or an icon, never makes its text a chart's labels.)
     for k, v in enumerate(vector):
-        mine = [g for g in pictures if _ov(g, v) >= 0.3 * min(_area(g), _area(v))]
+        mine = [g for g in pictures if _ov(g, v) >= 0.3 * min(_area(g), _area(v))
+                and not _holds_prose([w for w in words if _inside(w, g)])]
         if mine:
             pictures = [g for g in pictures if g not in mine]
             vector[k] = (min([v[0]] + [g[0] for g in mine]), min([v[1]] + [g[1] for g in mine]),
