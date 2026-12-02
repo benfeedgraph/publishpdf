@@ -340,6 +340,26 @@ def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) ->
     return region, [w for w in inside if id(w) not in out_ids]
 
 
+def _names_beside(region: tuple, words: list[Word], gap: float) -> tuple:
+    """A chart's region taken out to the names set just left of its bars (a bar chart drawn
+    across, its categories on the left, each on the line of its bar's value): a run of words
+    ending within a column gap of the region, on a line whose value is inside the region, in a
+    column of at least two such names (one line beside a chart may be the page's text)."""
+    names = []
+    for ln in group_lines(words):
+        if not any(_inside(w, region) and any(ch.isdigit() for ch in w.text) for w in ln):
+            continue
+        out = [w for w in ln if w.xc < region[0]]
+        if not out:
+            continue
+        sg = split_segments(sorted(out, key=lambda w: w.bbox[0]), gap)[-1]
+        if region[0] - gap <= sg.words[-1].bbox[2] and all(any(ch.isalpha() for ch in w.text) for w in sg.words):
+            names.append(sg.words)
+    if len(names) < 2:
+        return region
+    return (min(w.bbox[0] for ws in names for w in ws) - 2, region[1], region[2], region[3])
+
+
 def _real_chart_regions(regions: list, words: list[Word]) -> list:
     """Coloured shapes also shade table headers and banded rows. A vector region is table
     shading, not a chart, when a table found on the whole page runs through it and most of
@@ -397,6 +417,19 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # own shadow or frame): one region, judged and shown once — the rule the web page builder
     # uses for pictures (render/elements._merge), so no part of the page is shown twice.
     pictures = merge_overlapping(p.image_regions)
+    # A picture that overlaps a chart drawn with shapes (the chart's plot set as an image under
+    # its drawn bars, or the drawing over its picture) is that chart: one region, the two together.
+    def _ov(a, b) -> float:
+        return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+    def _area(a) -> float:
+        return (a[2] - a[0]) * (a[3] - a[1])
+    for k, v in enumerate(vector):
+        mine = [g for g in pictures if _ov(g, v) >= 0.3 * min(_area(g), _area(v))]
+        if mine:
+            pictures = [g for g in pictures if g not in mine]
+            vector[k] = (min([v[0]] + [g[0] for g in mine]), min([v[1]] + [g[1] for g in mine]),
+                         max([v[2]] + [g[2] for g in mine]), max([v[3]] + [g[3] for g in mine]))
     prose = [g for g in pictures if _holds_prose([w for w in words if _inside(w, g)])]
     regions = [(r, False) for r in vector] + [(r, True) for r in pictures if r not in prose]
     seg_gap = max(14.0, 2.2 * statistics.median(w.h for w in words)) if words else 14.0
@@ -404,6 +437,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         # (a chart drawn as a picture has its values and axis set over its edge: its own, gathered
         # with it below, so its edge is not pulled back from them)
         chart_picture = is_image and any(_is_label(w) for w in words if _inside(w, region))
+        if not is_image:
+            region = _names_beside(region, words, seg_gap)
         region, inside = _whole_lines(region, words, is_image and not chart_picture, seg_gap)
         if not is_image:
             more = _label_continuations(inside, [w for w in words if not _inside(w, region)])
@@ -1070,10 +1105,70 @@ def _order(elements: list[Element], dividers: list | None = None) -> list[Elemen
         return (round(e.bbox[1] / 6), e.bbox[0])
     keys = {id(e): (*key(e), 0) for e in elements}
     charts = [e for e in elements if isinstance(e, ChartEl)]
+    captions: dict[int, ChartEl] = {}
+    titles: dict[int, ChartEl] = {}
     for e in elements:
         if isinstance(e, TextEl) and _axis_under(e, charts):
             c = _axis_under(e, charts)
             keys[id(e)] = (*key(c), 1)
+        elif isinstance(e, TextEl) and _caption_under(e, charts):
+            captions[id(e)] = _caption_under(e, charts)
+        elif isinstance(e, TextEl) and _title_over(e, charts):
+            titles[id(e)] = _title_over(e, charts)
+    return _titles_before(_captions_after(_read_order(elements, dividers, keys, key), captions), titles)
+
+
+def _titles_before(order: list, titles: dict) -> list:
+    """Each picture's title tab (one line set right over it, within its width) read right before
+    it, not with the other tabs of the row the pictures stand in."""
+    if not titles:
+        return order
+    out = [e for e in order if id(e) not in titles]
+    for e in order:
+        c = titles.get(id(e))
+        if c is None:
+            continue
+        i = next((k for k, x in enumerate(out) if x is c), None)
+        out.insert(len(out) if i is None else i, e)
+    return out
+
+
+def _title_over(e: "TextEl", charts: list) -> "ChartEl | None":
+    """The picture or chart whose title `e` is: one line over the picture's top, its middle within
+    the picture's width, nearer to it than half the picture's height (a title tab set on the
+    panel the picture stands in, its padding between them)."""
+    if len(e.lines) != 1 or not e.words:
+        return None
+    x0, _, x1, y1 = e.bbox
+    h = max(w.h for w in e.words)
+    over = [c for c in charts if c.bbox[0] <= (x0 + x1) / 2 <= c.bbox[2]
+            and c.bbox[1] - max(h, 0.5 * (c.bbox[3] - c.bbox[1])) <= y1 <= c.bbox[1] + h]
+    return min(over, key=lambda c: abs(y1 - c.bbox[1]), default=None)
+
+
+def _captions_after(order: list, captions: dict) -> list:
+    """Each caption read right after its picture (and the picture's axis line), wherever the
+    reading order put it (a row of pictures with their captions in a row under them: picture,
+    caption, picture, caption — never three pictures and then three captions)."""
+    if not captions:
+        return order
+    out = [e for e in order if id(e) not in captions]
+    for e in order:
+        c = captions.get(id(e))
+        if c is None:
+            continue
+        i = next((k for k, x in enumerate(out) if x is c), None)
+        if i is None:
+            out.append(e)
+            continue
+        i += 1
+        while i < len(out) and isinstance(out[i], TextEl) and (_axis_under(out[i], [c]) or captions.get(id(out[i])) is c):
+            i += 1
+        out.insert(i, e)
+    return out
+
+
+def _read_order(elements: list, dividers, keys: dict, key) -> list:
     words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
     gutters = column_gutters(words, _obstacles(elements, words))
     # a line drawn down the page between columns, with no text across it, divides them too
@@ -1328,6 +1423,18 @@ def _split_at_gutters(seg: Segment, gutters: list) -> list[Segment]:
         else:
             out[-1].append(w)
     return [Segment(ws) for ws in out]
+
+
+def _caption_under(e: "TextEl", charts: list) -> "ChartEl | None":
+    """The picture or chart whose caption `e` is: one line, its top within a line's height under
+    the picture's area, its middle within the picture's width. It reads right after the picture,
+    not after the other pictures of the row the picture stands in."""
+    if len(e.lines) != 1 or not e.words:
+        return None
+    x0, y0, x1, _ = e.bbox
+    h = max(w.h for w in e.words)
+    under = [c for c in charts if c.bbox[0] <= (x0 + x1) / 2 <= c.bbox[2] and c.bbox[3] - h <= y0 <= c.bbox[3] + h]
+    return min(under, key=lambda c: abs(y0 - c.bbox[3]), default=None)
 
 
 def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":

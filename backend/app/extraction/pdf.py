@@ -501,9 +501,39 @@ def _boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     return out
 
 
+def _subpath_boxes(items: list) -> list[pymupdf.Rect]:
+    """The boxes of a path's separate shapes: a rectangle each, and each run of lines and curves
+    that carries on from the point the last one ended at."""
+    boxes: list[pymupdf.Rect] = []
+    end = None
+    for it in items:
+        if it[0] == "re":
+            boxes.append(pymupdf.Rect(it[1]))
+            end = None
+            continue
+        if it[0] == "qu":
+            boxes.append(pymupdf.Quad(it[1]).rect)
+            end = None
+            continue
+        pts = [pymupdf.Point(q) for q in it[1:] if isinstance(q, (tuple, list, pymupdf.Point)) and len(q) == 2]
+        if not pts:
+            continue
+        if end is not None and boxes and abs(pts[0].x - end.x) < 0.01 and abs(pts[0].y - end.y) < 0.01:
+            for q in pts:
+                boxes[-1] |= q
+        else:
+            r = pymupdf.Rect(pts[0], pts[0])
+            for q in pts[1:]:
+                r |= q
+            boxes.append(r)
+        end = pts[-1]
+    return boxes
+
+
 def _filled_marks(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple]]:
-    """(rect, fill) of every filled shape, a path drawn as several separate rectangles (the bars
-    of one series, filled in one go) counted rectangle by rectangle. Streamed (see vector_paths)."""
+    """(rect, fill) of every filled shape, a path drawn as several separate shapes (the bars of
+    one series, filled in one go, as rectangles or as outlines of lines) counted shape by shape —
+    when the shapes stand apart (no two overlap). Streamed (see vector_paths)."""
     out: list[tuple[pymupdf.Rect, tuple]] = []
     m = upright(page)
 
@@ -511,9 +541,12 @@ def _filled_marks(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple]]:
         fill = d.get("fill")
         if not fill:
             return
-        items = d.get("items") or []
-        boxes = [pymupdf.Rect(it[1]) for it in items if it[0] == "re"] if len(items) > 1 and all(it[0] == "re" for it in items) \
-            else [pymupdf.Rect(d["rect"])]
+        boxes = _subpath_boxes(d.get("items") or [])
+
+        def overlap(a: pymupdf.Rect, b: pymupdf.Rect) -> float:
+            return max(0.0, min(a.x1, b.x1) - max(a.x0, b.x0)) * max(0.0, min(a.y1, b.y1) - max(a.y0, b.y0))
+        if len(boxes) < 2 or any(overlap(a, b) > 0 for i, a in enumerate(boxes) for b in boxes[i + 1:]):
+            boxes = [pymupdf.Rect(d["rect"])]
         out.extend((b if m is None else b * m, fill) for b in boxes)
     page.get_cdrawings(callback=take)
     return out
@@ -539,6 +572,7 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
     chart's bars hold at most their values, or a label small against the bar."""
     lines = _word_lines(page)
     shapes = []
+    bands: list[pymupdf.Rect] = []
     for r, fill in _filled_marks(page):
         if r.width * r.height < 40:
             continue
@@ -548,6 +582,7 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
             continue
         if any(worded and box.x0 >= r.x0 - 1 and box.x1 <= r.x1 + 1 and box.y0 >= r.y0 - 1 and box.y1 <= r.y1 + 1
                and box.height >= 0.4 * r.height for box, worded in lines):
+            bands.append(r)
             continue
         shapes.append(r)
     # Transitive clustering: shapes within GAP of each other belong to one chart.
@@ -574,6 +609,20 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
     for g, n in zip(groups, counts):
         if n >= 3:
             e = (g + (-10, -30, 10, 30)) & page.rect
+            # The margin taken round the marks (for their values, axis and name) stops at a band
+            # of words beside them (a caption bar, a heading bar): the band is the page's, and a
+            # cut-out never shows a slice of it emptied of its words.
+            for b in bands:
+                if not b.intersects(e) or b.intersects(g):
+                    continue
+                if b.y1 <= g.y0:
+                    e.y0 = max(e.y0, b.y1)
+                elif b.y0 >= g.y1:
+                    e.y1 = min(e.y1, b.y0)
+                elif b.x1 <= g.x0:
+                    e.x0 = max(e.x0, b.x1)
+                elif b.x0 >= g.x1:
+                    e.x1 = min(e.x1, b.x0)
             out.append((e.x0, e.y0, e.x1, e.y1))
     return out
 
