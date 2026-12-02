@@ -2217,7 +2217,12 @@ def box_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]
     all_boxes = [c[0] for r in rows for c in r] + [c[0] for c in header or []] + [g[3] for g in groups]
     bbox = (min(b[0] for b in all_boxes), min(b[1] for b in all_boxes),
             max(b[2] for b in all_boxes), max(b[3] for b in all_boxes))
-    anchors = [max(w.bbox[2] for r in rows for c in r if col_of[id(c)] == k for w in c[1]) for k in value_cols]
+    # a column of boxes with no words in any of them (empty frames lined up with the values) is
+    # no column of values: the boxes are no table, and the page is read as it was
+    anchors = [max((w.bbox[2] for r in rows for c in r if col_of[id(c)] == k for w in c[1]), default=None)
+               for k in value_cols]
+    if any(a is None for a in anchors):
+        return []
     t = TableEl(bbox, anchors, header_rows, [hdr.get(k, []) for k in value_cols], body,
                 corner_words=hdr.get(label_col, []), boxed=True,
                 row_groups=[(g[0], g[1], g[2]) for g in groups])
