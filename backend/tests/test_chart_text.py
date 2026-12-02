@@ -474,3 +474,23 @@ def test_a_drawn_column_chart_takes_its_row_of_categories_but_not_the_caption_ba
     for row in (years, names):
         (box,) = _drawn_charts((100, 150, 500, 420), bars + [caption_bar], [], [row, caption], W, H)
         assert box[3] >= row["bbox"][3] - 0.5 and box[3] < caption["bbox"][1]   # the row is the chart's; the caption is not
+
+
+def test_pieces_of_one_drawing_meeting_edge_to_edge_are_one_picture():
+    """A wheel cut into four quadrant images (seams of a point or three) is one picture, so no
+    column cut or row of pictures can split it down the middle; callout boxes that only overlap
+    its rim, and a small picture touching a large one, stay pictures of their own."""
+    from app.render.elements import _abutting, _merge
+
+    quads = [[265, 107, 424, 262], [425, 105, 584, 262], [427, 264, 586, 420], [265, 263, 424, 419]]
+    callouts = [[56, 88, 299, 224], [562, 76, 825, 249], [56, 331, 321, 440], [537, 334, 826, 422]]
+    words = [[q[0] + 40, q[1] + 60, q[2] - 40, q[3] - 60] for q in quads + callouts]
+    out = _merge(_abutting(_merge(quads + callouts), words))
+    # the same tiles with no words on them (photos packed edge to edge) are left to _collages
+    assert len(_abutting(quads)) == 4
+    assert (265, 105, 586, 420) in out
+    assert len(out) == 5 and all(tuple(c) in out for c in callouts)
+    # a small picture set against a large one shares no whole side with it: kept apart
+    assert len(_abutting([[0, 0, 100, 100], [101, 40, 130, 60]], [[40, 40, 60, 60], [110, 45, 120, 55]])) == 2
+    # two photos side by side with a gutter between them are two photos
+    assert len(_abutting([[0, 0, 100, 100], [112, 0, 212, 100]], [[40, 40, 60, 60], [150, 40, 170, 60]])) == 2

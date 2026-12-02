@@ -353,7 +353,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             boxes.append(list(bb))
         elif inner <= 2:
             boxes.append(list(bb))
-    pictures = [b for b in _merge(boxes) if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H]
+    pictures = [b for b in _merge(_abutting(_merge(boxes), [t["bbox"] for t in text_blocks])) if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H]
     # A text box drawn as an image (running text on a plain shape) is not a picture: its text is
     # the page's text, as the extractor reads it (layout.reads_as_prose). Page-sized images
     # (a background, a full-page photo) are left as they are.
@@ -1110,6 +1110,64 @@ def _with_text(b: dict) -> dict:
     """rawdict spans carry chars, not text: give each span its text."""
     return {**b, "lines": [{**ln, "spans": [{**sp, "text": sp.get("text") or "".join(c["c"] for c in sp.get("chars", []))}
                                              for sp in ln["spans"]]} for ln in b["lines"]]}
+
+
+# Pieces of one drawing cut into images (a wheel's quadrants) meet edge to edge: the seam
+# between them, and the misalignment of their ends, is a hair — at most SEAM points, or
+# SEAM_SHARE of the side they share when that is more (a large drawing's pieces are cut coarser).
+SEAM = 2.0
+SEAM_SHARE = 0.025
+
+
+def _abutting(boxes: list, words: list = ()) -> list[tuple[float, float, float, float]]:
+    """Pictures that tile one drawing (a wheel cut into quadrants) are one picture, so no column
+    cut or row of pictures can split the drawing down its seam. Pieces meet when they line up
+    along a whole side (each reaches within the seam tolerance of the other's ends) with only a
+    hair between them. A set of meeting pieces is one drawing only when it is cut both ways (some
+    pieces side by side, some stacked: a grid of at least four) and the pieces fill the box round
+    them with no overlap — rows of separate charts or photos stacked one under another are not
+    a tiling. Each piece of such a drawing carries words of the page set on it (a quadrant's
+    name); pictures with no words on them packed together are a collage instead (_collages)."""
+    boxes = [tuple(b) for b in boxes]
+    pieces = [b for b in boxes if any(b[0] <= (w[0] + w[2]) / 2 <= b[2] and b[1] <= (w[1] + w[3]) / 2 <= b[3]
+                                      for w in words)]
+
+    def meet(a, b) -> int | None:
+        for k in (0, 1):                         # 0: side by side (seam runs down), 1: stacked
+            lo, hi = (1, 3) if k == 0 else (0, 2)
+            near, far = (0, 2) if k == 0 else (1, 3)
+            seam = min(abs(a[far] - b[near]), abs(b[far] - a[near]))
+            tol = max(SEAM, SEAM_SHARE * min(a[hi] - a[lo], b[hi] - b[lo]))
+            if seam <= tol and abs(a[lo] - b[lo]) <= tol and abs(a[hi] - b[hi]) <= tol:
+                return k
+        return None
+
+    group = list(range(len(boxes)))
+
+    def root(i: int) -> int:
+        while group[i] != i:
+            i = group[i]
+        return i
+
+    ways: dict[int, set] = {}
+    for i in range(len(boxes)):
+        for j in range(i + 1, len(boxes)):
+            k = meet(boxes[i], boxes[j]) if boxes[i] in pieces and boxes[j] in pieces else None
+            if k is not None:
+                ri, rj = root(i), root(j)
+                group[rj] = ri
+                ways.setdefault(ri, set()).update(ways.pop(rj, set()) if rj != ri else set())
+                ways[ri].add(k)
+    out, used = [], set()
+    for r in {root(i) for i in range(len(boxes))}:
+        members = [boxes[i] for i in range(len(boxes)) if root(i) == r]
+        union = (min(m[0] for m in members), min(m[1] for m in members),
+                 max(m[2] for m in members), max(m[3] for m in members))
+        filled = sum(_area(m) for m in members) / max(_area(union), 1e-6)
+        if len(members) >= 4 and ways.get(r) == {0, 1} and 0.9 <= filled <= 1.0 + 1e-6:
+            out.append(union)
+            used.update(members)
+    return out + [b for b in boxes if b not in used]
 
 
 def _merge(boxes: list[list[float]]) -> list[tuple[float, float, float, float]]:
