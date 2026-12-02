@@ -1137,7 +1137,9 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
   box-shadow:var(--shadow-1)}
 .ai-card>:last-child{margin-bottom:0}
 .ai-card>.ai-pic{margin:0 0 10px}
-.ai-card-t{margin:0 0 .6em;font-size:1.02em;color:var(--c-text)}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
+.ai-card-t{margin:0 0 .6em;font-size:1.02em;color:var(--c-text)}
+/* a value set over its label (elements._value_over_label): stacked as printed, the value larger */
+.ai-page .tv{display:block;line-height:1.15;font-weight:800}.ai-page .tl{display:block;margin-top:.2em}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
 .ai-card .ai-p,.ai-card li{font-size:.95em;line-height:1.55}.ai-card .ai-p{margin:0 0 .7em}
 .ai-card .ai-h{font-size:1em;margin:.8em 0 .4em}
 .ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:14px 0 26px}

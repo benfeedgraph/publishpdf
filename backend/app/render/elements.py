@@ -285,6 +285,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
     marks, fills = _drawn(page)
     text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
+    # a grid of icons (one-ink line art, each beside its own text) says nothing the text doesn't:
+    # the web page shows the text alone
+    icons = _icon_grid(page, boxes, text_blocks)
+    boxes = [b for b in boxes if tuple(b) not in icons]
     body = body_colour(page.parent)
     # the page's running text is plain when most of its letters are not bold: a block set wholly
     # bold on it is then emphasis, as the PDF sets it
@@ -412,7 +416,16 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
         mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
         mine += mark_of.get(bi, [])
-        html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit, body=body)
+        split = _value_over_label(mine)
+        if split:
+            # a value set over its label ("69,446 cr." over "FY24 Gross Revenue"): the two stay
+            # one block, the value set larger above the label, as the PDF stacks them
+            top, rest, ratio = split
+            html_ = (f'<span class="tv" style="font-size:{ratio:.2f}em">'
+                     f'{_join(top, figures, bold=bold and not mixed, color=color, italic=fit, body=body)}</span> '
+                     f'<span class="tl">{_join(rest, figures, bold=bold and not mixed, color=color, italic=fit, body=body)}</span>')
+        else:
+            html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit, body=body)
         if bold and not mixed and page_plain and html_ and not html_.startswith("<strong>"):
             html_ = f"<strong>{html_}</strong>"
         # every number printed in the block must have reached the HTML as a figure
@@ -1443,6 +1456,125 @@ def _turned_label(blk: dict, text: str, across_up: list[int]) -> bool:
     lines = blk.get("lines") or []
     return bool(lines) and all(abs(ln["dir"][1]) > 0.1 and abs(ln["dir"][0]) < 0.1 for ln in lines) \
         and across_up[1] < across_up[0] and not _DIGIT.search(text) and any(c.isalpha() for c in text)
+
+
+# An icon grid: at least this many small pictures of about one size (each side within ICON_SIZE_SPREAD
+# of their median), each drawn in one ink on its ground (_one_ink) and set right beside a text block of its
+# own. Three is the smallest repeat that makes a grid (two could be a pair of logos).
+ICON_GRID_MIN = 3
+ICON_SIZE_SPREAD = 1.5
+# a picture covering more of the page than this is never an icon (a photo, a chart)
+ICON_MAX_SHARE = 0.03
+# One ink: every pixel of the picture, as shown on the page, lies on the line from its ground
+# colour to its ink colour (a line drawing's anti-aliased edges are mixes of the two). A pixel may
+# stray INK_TOLERANCE of the colour range from that line (JPEG noise, a faint shadow); a picture
+# with more than INK_STRAY of its pixels off the line has a second colour (a photo, a logo in colour).
+INK_TOLERANCE = 0.1
+INK_STRAY = 0.05
+
+
+def _one_ink(page: pymupdf.Page, b) -> bool | None:
+    """Whether a picture is drawn in one ink on its ground, as shown on the page. None when it
+    can't be drawn."""
+    try:
+        r = pymupdf.Rect(b)
+        z = 48 / max(1.0, r.width)
+        pix = page.get_pixmap(clip=r, matrix=pymupdf.Matrix(z, z), alpha=False)
+        n, s = pix.n, pix.samples
+        px = [(s[i], s[i + 1], s[i + 2]) for i in range(0, len(s) - n + 1, n)]
+    except Exception:  # noqa: BLE001 - a picture we can't draw is never taken for an icon
+        return None
+    if not px:
+        return None
+    counts: dict[tuple, int] = {}
+    for c in px:
+        k = (c[0] // 32, c[1] // 32, c[2] // 32)
+        counts[k] = counts.get(k, 0) + 1
+    gk = max(counts, key=counts.get)
+    ground = [sum(c[j] for c in px if (c[0] // 32, c[1] // 32, c[2] // 32) == gk) / counts[gk] for j in range(3)]
+    ink = max(px, key=lambda c: sum((c[j] - ground[j]) ** 2 for j in range(3)))
+    d = [ink[j] - ground[j] for j in range(3)]
+    dd = sum(x * x for x in d)
+    tol2 = (255 * INK_TOLERANCE) ** 2
+    if dd < tol2:
+        return False                    # a flat patch: nothing drawn on it
+    stray = 0
+    for c in px:
+        t = max(0.0, min(1.0, sum((c[j] - ground[j]) * d[j] for j in range(3)) / dd))
+        if sum((c[j] - ground[j] - t * d[j]) ** 2 for j in range(3)) > tol2:
+            stray += 1
+    return stray <= INK_STRAY * len(px)
+
+
+def _word_boxes(text_blocks: list[dict]) -> list[tuple]:
+    """The box of every word on the page, from its characters (a row of tiles is sometimes set as
+    one line or one span of text, the tiles' words apart by wide spaces)."""
+    out = []
+    for t in text_blocks:
+        for ln in t.get("lines", ()):
+            for sp in ln["spans"]:
+                word: list = []
+                for c in list(sp.get("chars", [])) + [{"c": " ", "bbox": None}]:
+                    if c["c"].strip():
+                        word.append(c["bbox"])
+                    elif word:
+                        out.append((word[0][0], min(w[1] for w in word), word[-1][2], max(w[3] for w in word)))
+                        word = []
+    return out
+
+
+def _icon_grid(page: pymupdf.Page, boxes: list, text_blocks: list[dict]) -> set[tuple]:
+    """The pictures of an icon grid on the page (ICON_GRID_MIN or more one-ink pictures of about
+    one size, each with a text block of its own just right of it or just under it); empty when
+    the page has no such grid. Photos, logos in colour and product packs have more inks."""
+    W, H = page.rect.width, page.rect.height
+    spans = _word_boxes(text_blocks)
+    cand = []
+    for b in boxes:
+        w, h = b[2] - b[0], b[3] - b[1]
+        if w <= 0 or h <= 0 or w * h > ICON_MAX_SHARE * W * H:
+            continue
+        # (judged by the words themselves, _word_boxes)
+        beside = any(
+            (b[2] - 2 <= sb[0] <= b[2] + w and min(b[3], sb[3]) - max(b[1], sb[1]) >= 0.3 * min(h, sb[3] - sb[1]))
+            or (b[3] - 2 <= sb[1] <= b[3] + h and min(b[2], sb[2]) - max(b[0], sb[0]) >= 0.3 * min(w, sb[2] - sb[0]))
+            for sb in spans)
+        if beside:
+            cand.append(tuple(b))
+    if len(cand) < ICON_GRID_MIN:
+        return set()
+    sides = sorted(max(c[2] - c[0], c[3] - c[1]) for c in cand)
+    mid = sides[len(sides) // 2]
+    alike = [c for c in cand if mid / ICON_SIZE_SPREAD <= max(c[2] - c[0], c[3] - c[1]) <= mid * ICON_SIZE_SPREAD]
+    one_ink = [c for c in alike if _one_ink(page, c)]
+    return set(one_ink) if len(one_ink) >= ICON_GRID_MIN else set()
+
+
+# A value set over its label: the block's first line or two set at least this much larger than
+# every line under it. 15% is the smallest step between two type sizes a reader sees as another
+# size (type scales step 1.125-1.25); a block set in one size, or a bigger line lower down, is
+# left as it is.
+SIZE_STEP = 1.15
+
+
+def _value_over_label(pieces: list) -> tuple[list, list, float] | None:
+    """(the larger top lines' pieces, the label's pieces under them, their size ratio) for a short
+    block whose first one or two lines are set a size step (SIZE_STEP) larger than every line under
+    them, and whose lines under them are at most three; else None."""
+    rows: list[list] = []
+    for p in sorted(pieces, key=lambda p: (round(p.baseline), p.x0)):
+        if rows and abs(rows[-1][0].baseline - p.baseline) < p.size * 0.5:
+            rows[-1].append(p)
+        else:
+            rows.append([p])
+    if len(rows) < 2:
+        return None
+    sizes = [max(p.size for p in r) for r in rows]
+    for k in (1, 2):
+        if k < len(rows) and len(rows) - k <= 3 and min(sizes[:k]) >= SIZE_STEP * max(sizes[k:]):
+            ratio = min(2.0, min(sizes[:k]) / max(sizes[k:]))
+            return [p for r in rows[:k] for p in r], [p for r in rows[k:] for p in r], ratio
+    return None
 
 
 def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None = None, italic: bool = False,
