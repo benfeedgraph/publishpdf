@@ -97,3 +97,15 @@ def test_an_arrow_on_a_tier_is_no_pair():
     page.insert_text((590, 237), "Over 3800 cr.", fontsize=16)
     els = page_elements(page, {"figures": {}, "sections": []}, 1)
     assert not [e for e in els if e.meta.get("pair")]
+
+
+def test_a_photo_with_a_few_words_on_it_is_no_label():
+    """A tall photo with a short line set on it, beside a small logo: the photo is no label box."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_image(pymupdf.Rect(100, 230, 230, 290), pixmap=_texture(), keep_proportion=False)
+    page.insert_image(pymupdf.Rect(250, 0, 960, 540), pixmap=_texture(80, 60), keep_proportion=False)
+    page.insert_text((300, 260), "Powered by Data", fontsize=14)
+    els = page_elements(page, {"figures": {}, "sections": []}, 1)
+    assert not [e for e in els if e.meta.get("pair")]
+

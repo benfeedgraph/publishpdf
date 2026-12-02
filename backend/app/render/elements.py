@@ -1365,6 +1365,7 @@ PAIR_OVERLAP = 0.6      # the two share most of the smaller one's height: one ro
 PAIR_GAP = 0.5          # at most half the label's height apart (or touching): set right beside it
 PAIR_LABEL_LINES = 3    # a label is short: a few lines of a few words
 PAIR_LABEL_WORDS = 8
+PAIR_LABEL_MARGIN = 4   # the label's box hugs its words: at most this many line heights more than they take
 
 
 def _label_pairs(boxes: list, text_blocks: list[dict]) -> list[tuple]:
@@ -1376,10 +1377,13 @@ def _label_pairs(boxes: list, text_blocks: list[dict]) -> list[tuple]:
     def words_on(b) -> list[dict]:
         return [t for t in text_blocks if _on_picture(tuple(t["bbox"]), tuple(b))]
 
-    def short(ts: list[dict]) -> bool:
+    def short(ts: list[dict], b) -> bool:
         lines = [ln for t in ts for ln in t.get("lines", ())]
-        return bool(lines) and len(lines) <= PAIR_LABEL_LINES and \
-            all(len(_line_text(ln).split()) <= PAIR_LABEL_WORDS for ln in lines)
+        if not lines or len(lines) > PAIR_LABEL_LINES or any(len(_line_text(ln).split()) > PAIR_LABEL_WORDS for ln in lines):
+            return False
+        # a box drawn round its label, not a photo with a few words set on it
+        lh = max(ln["bbox"][3] - ln["bbox"][1] for ln in lines)
+        return b[3] - b[1] <= (len(lines) + PAIR_LABEL_MARGIN) * lh
 
     def alone(k: int, other: int) -> bool:
         return not any(m not in (k, other) and _overlap(boxes[k], boxes[m]) > 0 for m in range(len(boxes)))
@@ -1387,7 +1391,7 @@ def _label_pairs(boxes: list, text_blocks: list[dict]) -> list[tuple]:
     on = [words_on(b) for b in boxes]
     out, used = [], set()
     for j, lb in enumerate(boxes):
-        if not short(on[j]):
+        if not short(on[j], lb):
             continue
         lh = lb[3] - lb[1]
         best = None
