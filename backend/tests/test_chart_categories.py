@@ -51,8 +51,12 @@ def _stacked_pdf(series: dict[str, tuple[int, ...]]) -> bytes:
     return doc.tobytes()
 
 
+HEADINGS: list[str] = []
+
+
 def _blocks(pdf: bytes, page: int = 1) -> tuple[list[dict], dict]:
     schema, _ = extract(pdf, META)
+    HEADINGS[:] = [s["heading_text"] for s in schema["sections"]]
     return [b for s in schema["sections"] for b in s["blocks"] if b["source"]["page"] == page], schema["figures"]
 
 
@@ -73,10 +77,11 @@ def test_stacked_small_charts_with_numeric_year_labels_give_one_table_by_categor
     assert [_t(c, figs) for c in st["columns"]] == list(series)
     assert [(_t(r["label"], figs), [_t(c, figs) for c in r["cells"]]) for r in st["rows"]] == \
         [(y, [str(v[i]) for v in series.values()]) for i, y in enumerate(YEARS)]
-    # the box's title stays the page's text, and no chart name is left behind as a heading
+    # the box's title stays the page's text (here its only line, so its heading), and no chart
+    # name is left behind as a heading or a line of its own
     texts = [b.get("runs") and "".join(r.get("t", "") for r in b["runs"]) for b in blocks if b["type"] != "chart"]
-    assert "Ranking amongst listed companies" in texts
-    assert not [t for t in texts if t in series]
+    assert "Ranking amongst listed companies" in texts + HEADINGS
+    assert not [t for t in texts + HEADINGS if t in series]
 
 
 def test_horizontal_bars_are_named_by_their_rows_top_to_bottom():
