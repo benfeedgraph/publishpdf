@@ -353,7 +353,17 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             boxes.append(list(bb))
         elif inner <= 2:
             boxes.append(list(bb))
-    pictures = [b for b in _merge(_abutting(_merge(boxes), [t["bbox"] for t in text_blocks])) if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H]
+    merged = _merge(boxes)
+    tiled = _abutting(merged, [t["bbox"] for t in text_blocks])
+    # a drawing put together from pieces that meet edge to edge (a wheel's quadrants): each piece
+    # carries its own words (its name), so those words are the drawing's labels, never a passage
+    # set on a photo (below)
+    drawings = set(tiled) - {tuple(b) for b in merged}
+
+    def drawing(b) -> bool:
+        # the picture is such a drawing (nearly all of it: a picture grown round one is still it)
+        return any(_inside(d, b, pad=2.0) and _area(d) >= 0.9 * _area(b) for d in drawings)
+    pictures = [b for b in _merge(tiled) if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H]
     # A text box drawn as an image (running text on a plain shape) is not a picture: its text is
     # the page's text, as the extractor reads it (layout.reads_as_prose). Page-sized images
     # (a background, a full-page photo) are left as they are.
@@ -368,11 +378,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H:
             kept.append(b)
         elif layout.reads_as_prose(lines):
-            if photo:
+            if photo or drawing(b):               # (a drawing of pieces is no text box drawn as an image)
                 kept.append(b)
                 # ...unless its words sit in boxes drawn for them (a diagram's nodes round a hub,
                 # a callout box): then they are the picture's own words, laid over it in place
-                if not _boxed_words(b, text_blocks, _word_box_shapes(page, fills)):
+                # (or it is a drawing of pieces, each with its own name, or a callout box laid
+                # over such a drawing's rim: those words are its labels too)
+                if not drawing(b) and not any(_overlap(b, d) > 0 for d in drawings) \
+                        and not _boxed_words(b, text_blocks, _word_box_shapes(page, fills)):
                     backdrops.add(tuple(b))
         else:
             kept.append(b)
@@ -541,7 +554,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         if tuple(p) in pair_boxes:
             meta["pair"] = True                     # a picture and its label: one item
-        out.append(Element(f"p{k}", "picture", _trim(p, [e.bbox for e in texts]), meta=meta))
+        # a drawing of pieces is kept whole: its pieces are what it draws (a wheel's round rim
+        # under a callout's words beside it is no edge to pull back), its own words are on it
+        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else _trim(p, [e.bbox for e in texts]), meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
     # a coloured card/section behind a group of text: tag its text so the web page paints it

@@ -494,3 +494,30 @@ def test_pieces_of_one_drawing_meeting_edge_to_edge_are_one_picture():
     assert len(_abutting([[0, 0, 100, 100], [101, 40, 130, 60]], [[40, 40, 60, 60], [110, 45, 120, 55]])) == 2
     # two photos side by side with a gutter between them are two photos
     assert len(_abutting([[0, 0, 100, 100], [112, 0, 212, 100]], [[40, 40, 60, 60], [150, 40, 170, 60]])) == 2
+
+
+def test_a_drawing_of_pieces_meeting_edge_to_edge_keeps_their_names_on_it_once():
+    """A wheel cut into four photo quadrants (seams of a point or two), a name set on each: the
+    pieces are one picture and the names are its labels (laid over its text-free artwork in
+    place), never a passage on a backdrop listed apart from an empty wheel, never also loose
+    text. A callout box beside it, its sentence on it, shows that sentence once."""
+    from app.render.elements import _area, _inside
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    quads = [((265, 107, 424, 262), "Research and new ideas"), ((425, 105, 584, 262), "Consumer connect"),
+             ((265, 263, 424, 419), "Shared strengths"), ((427, 264, 586, 420), "Quick supply chain")]
+    for (x0, y0, x1, y1), text in quads:
+        p.insert_image(pymupdf.Rect(x0, y0, x1, y1), pixmap=_photo_pix())
+        p.insert_textbox(pymupdf.Rect(x0 + 30, y0 + 60, x1 - 30, y1 - 50), text, fontname="helv", fontsize=12)
+    callout = "Drive growth together for securing an advantage over the long run"
+    p.insert_image(pymupdf.Rect(56, 331, 321, 440), pixmap=_photo_pix())
+    p.insert_textbox(pymupdf.Rect(77, 365, 292, 410), callout, fontname="helv", fontsize=10)
+    els = page_elements(p, {"figures": {}, "sections": []}, 1, [])
+    pics = [e for e in els if e.kind == "picture"]
+    (wheel,) = [e for e in pics if _inside((265, 105, 586, 420), e.bbox, pad=3) and _area(e.bbox) > 0.9 * 321 * 315]
+    assert not wheel.meta.get("backdrop")
+    assert [lb.text for lb in wheel.meta["labels"]] == [t for _b, t in quads]
+    loose = " ".join(e.text for e in els if e.kind == "text")
+    assert not any(t in loose for _b, t in quads)
+    on_pics = " ".join(lb.text for e in pics for lb in e.meta.get("labels") or [])
+    assert (loose + " " + on_pics).count("Drive growth") == 1
