@@ -437,3 +437,20 @@ def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():
     html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
                             crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
     assert "Ranking amongst listed companies" in html and "11.4" not in html
+
+
+def test_the_names_of_bars_drawn_across_the_page_stay_with_the_chart():
+    # a horizontal bar chart, a name left of each bar on its row: the names are the chart's
+    from app.render.elements import _filled_paths, _split_columns
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    for k, (name, length) in enumerate((("Facewash", 90), ("Handwash", 70), ("Juices", 30))):
+        y = 300 + 22 * k
+        p.draw_rect(pymupdf.Rect(540, y, 540 + length, y + 16), color=None, fill=(0.7, 0.78, 0.9))
+        p.insert_text((536 - pymupdf.get_text_length(name, "helv", 9), y + 12), name, fontname="helv", fontsize=9)
+        p.insert_text((545 + length, y + 12), str(length), fontname="helv", fontsize=9)
+    p.insert_text((100, 330), "A passage of the page far from the chart.", fontname="helv", fontsize=9)
+    raw = p.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    tb = _split_columns([b for b in raw["blocks"] if b.get("type") == 0])
+    (box,) = _drawn_charts((300, 250, 960, 540), _filled_paths(p), [], tb, W, H)
+    assert box[0] <= 536 - pymupdf.get_text_length("Facewash", "helv", 9) + 1 and box[0] > 300   # names, not the passage

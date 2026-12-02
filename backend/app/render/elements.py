@@ -1291,7 +1291,7 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
         return []
     widths = sorted(min(f[2] - f[0], f[3] - f[1]) / max(1, k ** 0.5) for f, k in shapes)
     gap = max(6.0, 1.5 * widths[len(widths) // 2])      # bars stand about a bar's width apart
-    groups: list[list] = [[list(f), k] for f, k in shapes]
+    groups: list[list] = [[list(f), k, [f]] for f, k in shapes]
     merged = True
     while merged:
         merged = False
@@ -1299,34 +1299,50 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
             for j in range(i + 1, len(groups)):
                 a, b = groups[i][0], groups[j][0]
                 if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]:
-                    groups[i] = [[min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])], groups[i][1] + groups[j][1]]
+                    groups[i] = [[min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])], groups[i][1] + groups[j][1],
+                                 groups[i][2] + groups[j][2]]
                     groups.pop(j)
                     merged = True
                     break
             if merged:
                 break
     out = []
-    for box, count in groups:
+    for box, count, bars in groups:
         # three bars or more, over an area a chart takes (not an icon's few strokes)
         if count < 3 or _area(box) < 0.01 * W * H:
             continue
         # the words set round the bars: inside them, or over/under them within a line and a half,
-        # across from them; a short block (a value, a label, a legend line, the chart's name)
+        # across from them; a short block (a value, a label, a legend line, the chart's name), or
+        # a block of many lines that are each a value or a period (a chart's values or its axis
+        # stored as one block, a line per label: no running text). Beside the bars, within a
+        # line's height of them, a block whose every line sits on the row of a bar: the names of
+        # bars drawn across the page ("Facewash" ... its bar).
+        bars0 = list(bars)
         grew = True
         while grew:
             grew = False
             for t in text_blocks:
                 tb = t["bbox"]
                 lh = (tb[3] - tb[1]) / max(1, len(t["lines"]))
-                if len(t["lines"]) > 3 or tb[2] - tb[0] > 1.5 * (box[2] - box[0]) or _inside(tb, box, pad=0.5):
+                if tb[2] - tb[0] > 1.5 * (box[2] - box[0]) or _inside(tb, box, pad=0.5):
                     continue
+                lines = [ln for ln in t["lines"] if _line_text(ln).strip()]
+                labels = len(lines) <= 3 or all(all(layout._period_word(w) or layout.is_numeric_cell(w.rstrip("%"))
+                                                    for w in _line_text(ln).split()) for ln in lines)
                 across = min(tb[2], box[2]) - max(tb[0], box[0]) > 0
                 near = box[1] - 1.5 * lh <= tb[3] and tb[1] <= box[3] + 1.5 * lh
-                if across and near:
+                beside = (0 <= box[0] - tb[2] <= lh or 0 <= tb[0] - box[2] <= lh) and lines and all(
+                    any(f[1] - 1 <= (ln["bbox"][1] + ln["bbox"][3]) / 2 <= f[3] + 1 for f in bars0) for ln in lines)
+                if (across and near and labels) or beside:
                     box = [min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3])]
                     grew = True
         out.append(tuple(box))
     return out
+
+
+def _line_text(ln: dict) -> str:
+    """The text of a line of a rawdict block (its spans' text, or their characters)."""
+    return "".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln.get("spans", ()))
 
 
 def _on_picture(bx, pic) -> bool:
