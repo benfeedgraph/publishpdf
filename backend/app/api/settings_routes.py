@@ -312,6 +312,14 @@ def _preview_memo(key: tuple) -> dict:
         return memo
 
 
+def _site_home_to_first_page(html: str, page: str) -> str:
+    """The site's home link (the logo, the breadcrumb's first step) opens the latest report — in a
+    report's design preview, the report itself: it brings back the report's first page (an in-page
+    link when that page is the one shown), so a visitor who opened a chapter can always go back."""
+    home = 'href="#"' if not page else 'href="#" data-preview-page=""'
+    return re.sub(r'href="' + re.escape(site.ORIGIN_PLACEHOLDER) + r'/"', home, html)
+
+
 @router.post("/theme/preview")
 def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     """Live preview for the theme editor: renders the tenant's latest report (or a
@@ -387,6 +395,7 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
             return m.group(0)
         return f'href="{frag or "#"}"' if slug == page else f'href="{frag or "#"}" data-preview-page="{slug}"'
     html = re.sub(r'href="' + re.escape(site.ORIGIN_PLACEHOLDER + "/" + base) + r'((?:[a-z0-9][a-z0-9-]*/)?)(#[^"]*)?"', own_page, html)
+    html = _site_home_to_first_page(html, page)
     if nav is not None:
         origin = re.escape(site.ORIGIN_PLACEHOLDER)
         html = re.sub(rf'href="{origin}/latest/"', 'href="#"' if not page else 'href="#" data-preview-page=""', html)
