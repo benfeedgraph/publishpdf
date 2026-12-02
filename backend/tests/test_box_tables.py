@@ -141,3 +141,18 @@ def test_numbered_boxed_list_beside_a_picture_is_no_table():
         _text(page, pill, item)
     p = read_pages(doc, [0])[0]
     assert layout.box_tables(p.words, p.boxes) == []
+
+
+def test_group_box_drawn_as_a_picture_is_no_backdrop_picture():
+    """The group boxes drawn as images (a picture of a box, large enough to be a page picture):
+    cells of the table, not photos shown again under it."""
+    doc = _box_table_page()
+    page = doc[0]
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 60), False)
+    for x in range(60):                                          # a photo-like texture, not a flat fill
+        for y in range(60):
+            pix.set_pixel(x, y, ((x * 37 + y * 11) % 256, (x * 5 + y * 23) % 256, (x * y) % 256))
+    page.insert_image(pymupdf.Rect(180, 124, 300, 280), pixmap=pix, overlay=False)
+    schema, _art = extract(doc.tobytes(), dict(META))
+    blocks = [b for s in schema["sections"] for b in s["blocks"]]
+    assert [b["type"] for b in blocks if b["type"] in ("table", "chart")] == ["table"], blocks

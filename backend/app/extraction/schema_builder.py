@@ -876,7 +876,8 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
         h = min(a[3], b[3]) - max(a[1], b[1])
         return max(0.0, w) * max(0.0, h)
     photos = photo_boxes(page)
-    charts = [e.bbox for e in els if isinstance(e, layout.ChartEl)]
+    # (a box of a table drawn as boxes, drawn as an image, is one of its cells: no backdrop)
+    charts = [e.bbox for e in els if isinstance(e, layout.ChartEl) or (isinstance(e, layout.TableEl) and e.boxed)]
     out = []
     for r in p.image_regions:
         area = (r[2] - r[0]) * (r[3] - r[1])
