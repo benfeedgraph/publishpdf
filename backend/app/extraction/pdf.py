@@ -360,9 +360,16 @@ def _image_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
                 out.append((r.x0, r.y0, r.x1, r.y1))
     # images drawn inside a form (a placed artwork) aren't found by their reference: the page's
     # list of drawn images has them all
+    # An image of the list that holds a picture found by reference wholly inside it is the panel
+    # behind that picture (a slide's coloured or soft-edged backdrop with the title set on it):
+    # the picture is already found, and the panel's words are the page's text, not a picture's.
+    refs = list(out)
     try:
         for info in page.get_image_info():
             r = pymupdf.Rect(info["bbox"])
+            if any(r.x0 <= o[0] + 1 and r.y0 <= o[1] + 1 and r.x1 >= o[2] - 1 and r.y1 >= o[3] - 1
+                   and (r.width * r.height) > 1.2 * (o[2] - o[0]) * (o[3] - o[1]) for o in refs):
+                continue
             if r.width * r.height > 0.03 * area and not any(
                     abs(r.x0 - o[0]) < 1 and abs(r.y0 - o[1]) < 1 and abs(r.x1 - o[2]) < 1 and abs(r.y1 - o[3]) < 1 for o in out):
                 out.append((r.x0, r.y0, r.x1, r.y1))
