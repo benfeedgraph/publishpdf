@@ -1826,7 +1826,7 @@ BOX_TEXT_MAX_WORDS = 8      # one short text in a box: a name or a value, not a 
 BOX_TEXT_MAX_LINES = 3
 BOX_SPAN = 1.5              # a box this many times taller than the grid's boxes spans several rows
 BOX_MIN_ROWS = 3            # boxes whose centres line up in this many rows ...
-BOX_MIN_COLS = 3            # ... and this many columns (a row group's column counts) make a table
+BOX_MIN_COLS = 3            # ... and this many columns make a table (a row group's column comes on top)
 
 
 def _box_value(ws: list[Word]) -> bool:
@@ -1914,7 +1914,9 @@ def box_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]
         if b[2] <= left + 2 and len(inside) >= 2 and inside == list(range(inside[0], inside[-1] + 1)) \
                 and not any(set(inside) & set(range(g[0], g[0] + g[1])) for g in groups):
             groups.append((inside[0], len(inside), ws, b))
-    if len(used_cols) + bool(groups) < BOX_MIN_COLS:
+    # (the boxes themselves line up in the columns: a numbered list of boxed items, a marker and
+    # its item side by side under a picture, is two columns, not a table)
+    if len(used_cols) < BOX_MIN_COLS:
         return []
     # the column that names the rows: the first whose boxes all hold words, not values
     def wordy(k):
