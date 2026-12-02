@@ -28,6 +28,9 @@ class Word:
     # 0xRRGGBB. ("kitchens;" is bold though its ";" is not.) Used to keep emphasis on the web page.
     style: tuple[bool, bool, int] = (False, False, 0)
     turned: bool = False       # a whole line of text set running up or down the page (see text_layer_words)
+    # where it is painted in the page's drawing order (text layer: the order the page's content
+    # draws its text in; 0 when unknown): of two words printed over each other, the later is on top
+    seq: int = 0
 
     @property
     def source_bbox(self) -> tuple[float, float, float, float]:
@@ -235,6 +238,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             elif abs(dx) < 0.1:
                 up += n
     rereads = glyphs.page_rereads(page, used)
+    painted = [0]                                # words made so far, in the order the page draws them
     for block in raw["blocks"]:
         if block.get("type") != 0:
             continue
@@ -269,8 +273,9 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     styles = [st[1:] for st in cur_styles if st[0]] or [st[1:] for st in cur_styles] or [(cur_bold, False, 0)]
                     style = (2 * sum(st[0] for st in styles) > len(styles), 2 * sum(st[1] for st in styles) > len(styles),
                              max(set(st[2] for st in styles), key=lambda c: sum(1 for st in styles if st[2] == c)))
+                    painted[0] += 1
                     w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
-                             style=style, turned=turned)
+                             style=style, turned=turned, seq=painted[0])
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)

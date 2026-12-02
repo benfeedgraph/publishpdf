@@ -78,10 +78,46 @@ def group_lines(words: list[Word]) -> list[list[Word]]:
                 break
         else:
             lines.append([w])
+    lines = [run for ln in lines for run in _runs(ln)]
     for ln in lines:
         ln.sort(key=lambda w: w.bbox[0])
     lines.sort(key=lambda ln: statistics.median(w.yc for w in ln))
     return lines
+
+
+def _runs(line: list[Word]) -> list[list[Word]]:
+    """A line's words, one list per run of text drawn on it. Two phrases drawn over each other
+    within one line's height (a title bar's title set over a phrase left beside or under it)
+    are two runs, each set on its own baseline: read left to right together they would be
+    woven word by word into one line ("ROBUST FINANCIAL Track PERFORMANCE Record"). So when a
+    word of one baseline is printed over a word of another (`_overprints`), each baseline's
+    words are a line of their own; a line whose words don't overlap (superscripts, a bold or
+    coloured word inline) stays one line. Words share a baseline when their bottom edges are
+    within a fifth of the smaller word's height (a drop shadow's copy, a point or two off,
+    shares it). Only words the page draws count (`Word.seq`, the text layer): an OCR reading's
+    boxes are estimates, and a misread word's box can run over its neighbour's."""
+    if len(line) < 2:
+        return [line]
+    groups: list[list[Word]] = []
+    for w in sorted(line, key=lambda w: w.bbox[3]):
+        if groups and w.bbox[3] - groups[-1][-1].bbox[3] <= 0.2 * min(w.h, groups[-1][-1].h):
+            groups[-1].append(w)
+        else:
+            groups.append([w])
+    if len(groups) < 2 or not any(_overprints(a, b) for i, g in enumerate(groups) for h in groups[i + 1:]
+                                  for a in g for b in h if a.seq and b.seq and not a.invisible and not b.invisible):
+        return [line]
+    return groups
+
+
+def _overprints(a: Word, b: Word) -> bool:
+    """Two words printed over each other: their boxes overlap across by more than a fifth of the
+    smaller one's height and up and down by more than half of it (words of one line are a space
+    apart, so their boxes don't overlap across)."""
+    across = min(a.bbox[2], b.bbox[2]) - max(a.bbox[0], b.bbox[0])
+    down = min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1])
+    h = min(a.h, b.h)
+    return across > 0.2 * h and down > 0.5 * h
 
 
 @dataclass

@@ -23,7 +23,8 @@ from collections import Counter
 
 import statistics
 
-from app.extraction.layout import ChartEl, TextEl, _reads_as_text, group_lines, not_a_title, split_segments, unfinished
+from app.extraction.layout import ChartEl, TextEl, _overprints, _reads_as_text, group_lines, not_a_title, split_segments, \
+    unfinished
 
 TITLE_SIZE = 1.25        # a title's type is at least this many times the body text (as for headings)
 TOP_SHARE = 0.4          # ...and it starts in the top part of the page
@@ -77,7 +78,27 @@ def title_element(els: list, body: float, page_height: float, top_share: float =
     if not cands:
         return None
     big = max(e.size for e in cands)
-    return min((e for e in cands if e.size >= big - 0.5), key=lambda e: (e.bbox[1], e.bbox[0]))
+    return on_top(min((e for e in cands if e.size >= big - 0.5), key=lambda e: (e.bbox[1], e.bbox[0])), els)
+
+
+def printed_over(a: TextEl, b: TextEl) -> bool:
+    """Two text elements printed over each other: a word of one over a word of the other
+    (`layout._overprints`), each set on its own baseline (`layout.group_lines` keeps them apart)."""
+    return any(_overprints(x, y) for x in a.words for y in b.words)
+
+
+def on_top(title: TextEl, els: list) -> TextEl:
+    """Of a title line and a heading printed over it (two phrases set over each other in a
+    title bar, in different type), the one drawn last: it is on top, the one the reader sees
+    where they overlap, so it is the page's title and the other its subheading (`taglines`).
+    Unchanged when no heading is printed over it, or when the page's drawing order isn't known
+    (OCR words)."""
+    over = [e for e in els if isinstance(e, TextEl) and e is not title and e.kind == "heading" and e.lines
+            and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS and not any(w.turned for w in e.words)
+            and is_wordy(" ".join(w.text for w in e.words), e.words) and printed_over(e, title)]
+    if not over:
+        return title
+    return max([title] + over, key=lambda e: max(w.seq for w in e.words))     # the title on a tie
 
 
 def _candidates(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> list[TextEl]:
@@ -240,7 +261,7 @@ def page_titles(per_page: dict[int, tuple[list, float, float]]) -> dict[int, Tex
         for n, (els, body, h) in per_page.items():
             there = [e for e in _candidates(els, body, h) if _slot_of(e.words) == slot and _placed(e.words) not in running]
             if there:
-                found[n] = there[0]
+                found[n] = on_top(there[0], els)
     return found
 
 
@@ -282,13 +303,15 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
                     key=lambda e: e.bbox[1]):
         x0, y0, x1, y1 = e.bbox
         over = e.kind == "heading" and y1 <= ty0 + 1
-        if not over and not (x0 >= tx1 or x1 <= tx0):
+        # a phrase printed over or under the title (`on_top`): its own run, whatever its size
+        printed = printed_over(e, title)
+        if not over and not printed and not (x0 >= tx1 or x1 <= tx0):
             continue                                  # under the title: not beside it
-        level = over or (y0 < ty1 and y1 > ty0)
+        level = over or printed or (y0 < ty1 and y1 > ty0)
         under = any(x0 < o.bbox[2] and x1 > o.bbox[0] and 0 <= y0 - o.bbox[3] <= statistics.median(w.h for w in o.words)
                     for o in out)
         # smaller type than the title by more than rounding (half a point, as for `big` above)
-        if (level or under) and max(w.size for w in e.words) < tsize + (0.5 if as_large else -0.5) \
+        if (level or under) and (printed or max(w.size for w in e.words) < tsize + (0.5 if as_large else -0.5)) \
                 and len(e.lines) <= MAX_LINES \
                 and len(e.words) <= MAX_WORDS and is_wordy(" ".join(w.text for w in e.words), e.words):
             out.append(e)
