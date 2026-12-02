@@ -1895,16 +1895,10 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     ((len(frags) >= 4 and len(frags) * 2 >= len(paras))
                      or (len(charts) >= 2 and len(frags) >= 2 and len(frags) == len(paras))):
                 members = charts + frags
-                # A passage the cut-out runs into is shown whole, in it (with the cut-out grown to
-                # hold it), never half in the picture and again as text under it.
-                while True:
-                    box = [min(b["source"]["bbox"][0] for b in members), min(b["source"]["bbox"][1] for b in members),
-                           max(b["source"]["bbox"][2] for b in members), max(b["source"]["bbox"][3] for b in members)]
-                    meets = lambda bb: bb[0] < box[2] - 2 and bb[2] > box[0] + 2 and bb[1] < box[3] - 2 and bb[3] > box[1] + 2  # noqa: E731
-                    more = [b for b in paras if b not in members and meets(b["source"]["bbox"])]
-                    if not more:
-                        break
-                    members += more
+                box = [min(b["source"]["bbox"][0] for b in members), min(b["source"]["bbox"][1] for b in members),
+                       max(b["source"]["bbox"][2] for b in members), max(b["source"]["bbox"][3] for b in members)]
+                inside = lambda bb: bb[0] >= box[0] - 2 and bb[1] >= box[1] - 2 and bb[2] <= box[2] + 2 and bb[3] <= box[3] + 2  # noqa: E731
+                members += [b for b in paras if b not in members and inside(b["source"]["bbox"])]
                 rid = f"graphic-p{pg}"
                 vis_boxes[pg] = [(rid, box)]
                 region_at[next(b["id"] for b in bl if b in members)] = rid
