@@ -351,6 +351,33 @@ def _label_continuations(inside: list[Word], outside: list[Word]) -> list[Word]:
     return out
 
 
+# A number or letter (one or two characters) set this many times larger than the word beside it
+# is set apart from it (the step a heading's type takes over body text, as
+# page_titles.TITLE_SIZE): a step's numeral or a drop letter set large, not a word of its line.
+TYPE_STEP = 1.25
+
+
+def _set_large(a: Word, b: Word) -> bool:
+    """`a` is a number or letter set large beside the word `b` (`TYPE_STEP`)."""
+    return len(a.text) <= 2 and (a.size or a.h) >= TYPE_STEP * (b.size or b.h)
+
+
+def _same_type(segs: list) -> list:
+    """Each segment cut beside a number or letter set large in it (`_set_large`): a numeral set
+    large in a drawn circle ("2" by "Connectivity of") is no word of the label beside it, so a
+    run is a caption's or label's own words."""
+    out = []
+    for sg in segs:
+        ws = sg.words
+        cuts = [k for k in range(1, len(ws)) if _set_large(ws[k], ws[k - 1]) or _set_large(ws[k - 1], ws[k])]
+        if not cuts:
+            out.append(sg)
+            continue
+        for a, b in zip([0] + cuts, cuts + [len(ws)]):
+            out.append(Segment(ws[a:b]))
+    return out
+
+
 def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) -> tuple[tuple, list[Word]]:
     """(region, its words): a run of words on one line (a caption, a label) is a region's whole or
     not at all. A run that only partly falls in the region — some of its words' centres inside,
@@ -372,7 +399,7 @@ def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) ->
     for ln in group_lines(words):
         if not any(id(w) in held or (picture and touches(w)) for w in ln):
             continue
-        for sg in split_segments(ln, gap):
+        for sg in _same_type(split_segments(ln, gap)):
             mine = [w for w in sg.words if id(w) in held]
             lo, hi = min(w.bbox[1] for w in sg.words), max(w.bbox[3] for w in sg.words)
             slack = 0.1 * (hi - lo)
@@ -781,9 +808,13 @@ WRAP_SLACK = 0.5   # a line further below the one above than the page's line spa
 
 
 def _text_x(line: list[Word]) -> float:
-    """Where a line's text starts: after its bullet mark, when it has one ("▪" | "Sharp …")."""
+    """Where a line's text starts: after its bullet mark, when it has one ("▪" | "Sharp …"), or
+    after a number or letter set large at its head (`_set_large`: "1" | "AI Strategy and" over
+    "Engineering", a step's numeral beside its name, the name's next line under the name)."""
     k = 0
     while k + 1 < len(line) and all(list_mark(ch) for ch in line[k].text):
+        k += 1
+    if k + 1 < len(line) and _set_large(line[k], line[k + 1]):
         k += 1
     return line[k].bbox[0]
 

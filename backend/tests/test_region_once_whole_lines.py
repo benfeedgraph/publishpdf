@@ -129,6 +129,22 @@ def test_photos_laid_round_a_title_are_judged_one_by_one():
     assert "Investor Presentation" in heads, heads
 
 
+def test_a_numeral_set_large_in_a_region_is_no_word_of_the_label_beside_it():
+    # a step's "2" set large inside a drawn circle, its name "Connectivity of" just outside it
+    words = [_w("2", 784, 197, 800, 233, size=30), _w("Connectivity", 812, 204, 868, 218, size=9),
+             _w("of", 870, 204, 879, 218, size=9)]
+    region = (767, 173, 815, 369)
+    _r, inside = layout._whole_lines(region, words, False, 14.0)
+    assert [w.text for w in inside] == ["2"]          # the numeral stays the drawing's
+
+
+def test_a_large_numeral_at_a_lines_head_lets_the_name_wrap_under_it():
+    line = [_w("1", 29, 130, 45, 161, size=28), _w("AI", 66, 126, 84, 146, size=18), _w("Strategy", 89, 126, 161, 146, size=18)]
+    assert layout._text_x(line) == 66
+    # a number in the line's own type is the line's text
+    assert layout._text_x([_w("1", 29, 126, 38, 146, size=18), _w("AI", 44, 126, 62, 146, size=18)]) == 29
+
+
 def test_running_text_beside_a_drawing_under_the_page_names_no_bar():
     # a passage set left of a drawing that runs under the page: each line runs on into the
     # drawing in words, so none of it is a bar's name
