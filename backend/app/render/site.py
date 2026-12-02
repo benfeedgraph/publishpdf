@@ -562,9 +562,16 @@ def design_led_pages(schema: dict) -> set[int]:
                     for b in charts) / max(1.0, w * h)
         total_words = sum(_words(b) for b in paras)
         avg_words = (total_words / len(paras)) if paras else 0
+        # (or two or more pictures on a page whose text is nothing but many separate labels of
+        # a few words each — a spread of photos and icons under their names, more named items
+        # than the pictures found: a picture laid twice, on its own shadow, is now read once, so
+        # the page is not judged by counting duplicates. A few labels round two charts stay that
+        # graphic's labels.)
+        labels_only = len(paras) >= DESIGNED_MANY_VISUALS and all(0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS for b in paras)
         picture_led = (share >= DESIGNED_MIN_SHARE
                        or (len(charts) >= DESIGNED_MANY_VISUALS and share >= DESIGNED_MANY_SHARE)
-                       or (len(charts) >= DESIGNED_MIN_VISUALS and avg_words < DESIGNED_MAX_CAPTION_WORDS))
+                       or (len(charts) >= DESIGNED_MIN_VISUALS and avg_words < DESIGNED_MAX_CAPTION_WORDS)
+                       or (len(charts) >= 2 and labels_only))
         if total_words < DESIGNED_MAX_WORDS and picture_led:
             out.add(pg)
     return out
