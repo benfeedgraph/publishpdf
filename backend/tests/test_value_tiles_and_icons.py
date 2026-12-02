@@ -80,3 +80,6 @@ def test_pictures_in_colour_two_icons_or_icons_with_no_text_stay():
     assert elements._icon_grid(page, [list(b) for b in boxes[:2]], _blocks(page)) == set()
     doc, page = _page([(ICON, b) for b in boxes], [((40, 400), "A caption far away")])   # no text of their own
     assert elements._icon_grid(page, [list(b) for b in boxes], _blocks(page)) == set()
+    # a grid where some pictures are in colour is a grid of logos: a one-ink wordmark among them stays
+    doc, page = _page([(ICON, boxes[0]), (PHOTO, boxes[1]), (ICON, boxes[2])], texts)
+    assert elements._icon_grid(page, [list(b) for b in boxes], _blocks(page)) == set()

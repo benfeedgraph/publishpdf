@@ -1525,7 +1525,8 @@ def _word_boxes(text_blocks: list[dict]) -> list[tuple]:
 
 def _icon_grid(page: pymupdf.Page, boxes: list, text_blocks: list[dict]) -> set[tuple]:
     """The pictures of an icon grid on the page (ICON_GRID_MIN or more one-ink pictures of about
-    one size, each with a text block of its own just right of it or just under it); empty when
+    one size with no words set on them, each with text of its own just right of it or just under
+    it); empty when
     the page has no such grid. Photos, logos in colour and product packs have more inks."""
     W, H = page.rect.width, page.rect.height
     spans = _word_boxes(text_blocks)
@@ -1533,6 +1534,10 @@ def _icon_grid(page: pymupdf.Page, boxes: list, text_blocks: list[dict]) -> set[
     for b in boxes:
         w, h = b[2] - b[0], b[3] - b[1]
         if w <= 0 or h <= 0 or w * h > ICON_MAX_SHARE * W * H:
+            continue
+        # an icon carries no words: a box drawn as an image with words set on it (a tile of a
+        # diagram) holds text, and stays
+        if any(b[0] <= (sb[0] + sb[2]) / 2 <= b[2] and b[1] <= (sb[1] + sb[3]) / 2 <= b[3] for sb in spans):
             continue
         # (judged by the words themselves, _word_boxes)
         beside = any(
@@ -1546,8 +1551,11 @@ def _icon_grid(page: pymupdf.Page, boxes: list, text_blocks: list[dict]) -> set[
     sides = sorted(max(c[2] - c[0], c[3] - c[1]) for c in cand)
     mid = sides[len(sides) // 2]
     alike = [c for c in cand if mid / ICON_SIZE_SPREAD <= max(c[2] - c[0], c[3] - c[1]) <= mid * ICON_SIZE_SPREAD]
-    one_ink = [c for c in alike if _one_ink(page, c)]
-    return set(one_ink) if len(one_ink) >= ICON_GRID_MIN else set()
+    # icons through and through: a grid where some pictures are in colour is a grid of logos or
+    # photos (a two-colour wordmark among them is a logo too), and every picture of it stays
+    if len(alike) < ICON_GRID_MIN or not all(_one_ink(page, c) for c in alike):
+        return set()
+    return set(alike)
 
 
 # A value set over its label: the block's first line or two set at least this much larger than
