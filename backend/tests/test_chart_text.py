@@ -374,8 +374,9 @@ def test_a_diagram_on_a_photo_whose_words_sit_in_boxes_drawn_for_them_keeps_its_
     pics = [e for e in els if e.kind == "picture"]
     assert len(pics) == 1 and not pics[0].meta.get("backdrop")
     assert not [e for e in els if e.kind == "text"]
+    # (a box too small for its words gets none: the words checked are those the page holds)
     words = " ".join(lb.text for lb in pics[0].meta["labels"])
-    assert all(t.split()[0] in words for _b, t, _s in nodes)
+    assert len(words.split()) >= 10 and sorted(words.split()) == sorted(p.get_text().split())
 
 
 def test_a_hub_diagrams_words_are_its_heading_and_a_list_each_word_once():
