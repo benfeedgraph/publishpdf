@@ -300,6 +300,46 @@ def _label_continuations(inside: list[Word], outside: list[Word]) -> list[Word]:
     return out
 
 
+def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) -> tuple[tuple, list[Word]]:
+    """(region, its words): a run of words on one line (a caption, a label) is a region's whole or
+    not at all. A run that only partly falls in the region — some of its words' centres inside,
+    some outside — is set across the region's edge, not on it: it stays the page's text, whole
+    ("Median age among | the lowest in the world" is never cut into a paragraph and a chart's
+    name). A picture's edge is where the picture ends: a run whose box crosses its top or bottom
+    edge (by more than a tenth of the run's height, the rounding of a font's box, on both sides of
+    it) is set across the edge too (a caption bar under a picture and its shadow), and the
+    picture's area is pulled back to clear it, as the web page trims a picture that runs into
+    text (render/elements._trim): its crop shows no slice of the caption. (A trim that would leave
+    less than a third of the picture is not made.)"""
+    inside = [w for w in words if _inside(w, region)]
+    held = {id(w) for w in inside}
+    out_ids: set[int] = set()
+    x0, y0, x1, y1 = region
+
+    def touches(w: Word) -> bool:
+        return w.bbox[0] < region[2] and w.bbox[2] > region[0] and w.bbox[1] < region[3] and w.bbox[3] > region[1]
+    for ln in group_lines(words):
+        if not any(id(w) in held or (picture and touches(w)) for w in ln):
+            continue
+        for sg in split_segments(ln, gap):
+            mine = [w for w in sg.words if id(w) in held]
+            lo, hi = min(w.bbox[1] for w in sg.words), max(w.bbox[3] for w in sg.words)
+            slack = 0.1 * (hi - lo)
+            over = picture and any(touches(w) for w in sg.words)
+            below = over and lo < region[3] - slack and hi > region[3] + slack
+            above = over and lo < region[1] - slack and hi > region[1] + slack
+            if not (below or above) and len(mine) == len(sg.words):
+                continue
+            out_ids.update(id(w) for w in mine)
+            if below:
+                y1 = min(y1, lo - 1)
+            elif above:
+                y0 = max(y0, hi + 1)
+    if picture and (y0, y1) != (region[1], region[3]) and y1 - y0 >= (region[3] - region[1]) / 3:
+        region = (x0, y0, x1, y1)
+    return region, [w for w in inside if id(w) not in out_ids]
+
+
 def _real_chart_regions(regions: list, words: list[Word]) -> list:
     """Coloured shapes also shade table headers and banded rows. A vector region is table
     shading, not a chart, when a table found on the whole page runs through it and most of
@@ -353,12 +393,18 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # Charts first: words inside chart/image regions belong to the chart. A picture that holds
     # running text is a text box drawn as an image: its text is the page's text, not a label.
     vector = _real_chart_regions(p.chart_regions, words)
-    # Overlapping pictures are one picture (a banner set inside a text box): judged together.
-    prose = [g for g in merge_overlapping(p.image_regions) if _holds_prose([w for w in words if _inside(w, g)])]
-    regions = [(r, False) for r in vector] + \
-        [(r, True) for r in p.image_regions if not any(_inside_box(r, g) for g in prose)]
+    # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
+    # own shadow or frame): one region, judged and shown once — the rule the web page builder
+    # uses for pictures (render/elements._merge), so no part of the page is shown twice.
+    pictures = merge_overlapping(p.image_regions)
+    prose = [g for g in pictures if _holds_prose([w for w in words if _inside(w, g)])]
+    regions = [(r, False) for r in vector] + [(r, True) for r in pictures if r not in prose]
+    seg_gap = max(14.0, 2.2 * statistics.median(w.h for w in words)) if words else 14.0
     for region, is_image in regions:
-        inside = [w for w in words if _inside(w, region)]
+        # (a chart drawn as a picture has its values and axis set over its edge: its own, gathered
+        # with it below, so its edge is not pulled back from them)
+        chart_picture = is_image and any(_is_label(w) for w in words if _inside(w, region))
+        region, inside = _whole_lines(region, words, is_image and not chart_picture, seg_gap)
         if not is_image:
             more = _label_continuations(inside, [w for w in words if not _inside(w, region)])
             if more:
@@ -366,12 +412,12 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 inside += more
                 region = (min([region[0]] + [w.bbox[0] for w in more]), region[1],
                           max([region[2]] + [w.bbox[2] for w in more]), max([region[3]] + [w.bbox[3] + 2 for w in more]))
-        if is_image and any(_is_label(w) for w in inside):
+        if chart_picture:
             # A chart drawn as a picture: its name, the value over its tallest bar and its axis
             # sit just outside the image. Take them in with the margin a vector chart's region
             # gets (pdf._chart_regions), never from another picture (a text box's words stay
             # its own) or chart.
-            others = [r for r in vector + p.image_regions if r != region]
+            others = [r for r in vector + pictures if r != region]
             own = region
             region = (max(0.0, region[0] - 10), max(0.0, region[1] - 30),
                       min(p.width, region[2] + 10), min(p.height, region[3] + 30))
@@ -388,7 +434,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 elif not name_taken and len(ln) <= 5 and max(w.bbox[3] for w in ln) <= own[1] + 2:
                     taken_near += ln
                     name_taken = True
-            inside = [w for w in words if _inside(w, own) and not any(_inside(w, o) for o in others)] + taken_near
+            inside = [w for w in _whole_lines(own, words, False, seg_gap)[1] if not any(_inside(w, o) for o in others)] + taken_near
         labels = [w for w in inside if _is_label(w)]
         ticks = _axis_ticks(labels)                  # "2020 2025 2030" under the bars name them
         labels = [w for w in labels if w not in ticks]
