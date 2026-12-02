@@ -589,6 +589,23 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 titles[p.number] = whole
         bar = titles.get(p.number) or page_titles.bar_title(els, title_body[p.number], p.height)
         tags = page_titles.taglines(els, bar) if bar is not None and p.method == "text_layer" else []
+        names_company = bar is not None and p.method == "text_layer" and \
+            page_titles.is_the_company(" ".join(w.text for w in bar.words), metadata.get("company_name"))
+        if names_company:
+            tags = page_titles.taglines(els, bar, as_large=True)
+            if not tags:
+                # nothing beside it: a letterhead names the company over the page's own name
+                under = page_titles.subject_under(els, bar, title_body[p.number])
+                tags = [under] if under is not None else []
+        if names_company and tags:
+            # the title bar names the company ("ITC" on the left) and the page's subject is the
+            # phrase beside it: that phrase names the page; the company's name stays, under it
+            head, more = page_titles.first_phrase(tags[0])
+            named = layout.TextEl("heading", head.lines, head.size)
+            if titles.get(p.number) is bar:
+                titles[p.number] = named
+            els = [named if e is tags[0] else e for e in els]
+            tags, bar = more + tags[1:] + [bar], named
         if bar is not None:
             els = [bar] + [e for e in els if e is not bar and not any(e is t for t in tags)]
         excluded_words = [w for w in p.words if id(w) in exclude[p.number]]
@@ -603,11 +620,24 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             # The page's title is printed over one of its pictures (a banner, a slide drawn as one
             # image): it opens the page's section all the same; its words also stay in the picture.
             ws = on_pictures[p.number]
+            # as for a title in text: a title bar that names the company takes its name from the
+            # phrase beside it, and the company's name stays under it
+            pic_sub: list[list] = []
+            if page_titles.is_the_company(" ".join(w.text for w in ws), metadata.get("company_name")):
+                beside = page_titles.picture_taglines(per_page[p.number][0], ws)
+                if beside:
+                    pic_sub, ws = beside[1:] + [ws], beside[0]
             sid = f"s{len(sections) + 1}"
             current = new_section(b.runs(tokenize(ws), p.number, section_id=sid, role="heading"),
                                   " ".join(w.text for w in ws), p.number,
                                   (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws),
                                    max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
+            if pic_sub:
+                sub: list[dict] = []
+                for k, line in enumerate(pic_sub):
+                    sub += ([{"t": "\n"}] if k else []) + b.runs(tokenize(line), p.number, section_id=sid, role="heading")
+                current["subheading"] = sub
+                current["subheading_text"] = "\n".join(" ".join(w.text for w in line) for line in pic_sub)
             page_info[-1]["title"] = current["heading_text"]
             page_info[-1]["title_on_picture"] = True
             opened = True
@@ -683,8 +713,14 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 and not merged[-1].get("subheading") and not layout._QMARK.match(s["heading_text"]) \
                 and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page"):
             prev = merged[-1]
-            prev["subheading"] = s["heading"]
-            prev["subheading_text"] = s["heading_text"]
+            if page_titles.is_the_company(prev["heading_text"], metadata.get("company_name")):
+                # a letterhead naming the company ("ITC LIMITED" over "Statement of Standalone
+                # Financial Results …"): the line under it names the section, the name stays under it
+                prev["subheading"], prev["subheading_text"] = prev["heading"], prev["heading_text"]
+                prev["heading"], prev["heading_text"] = s["heading"], s["heading_text"]
+            else:
+                prev["subheading"] = s["heading"]
+                prev["subheading_text"] = s["heading_text"]
             prev["blocks"] = s["blocks"]
             for fid, f in b.figures.items():
                 if f["section_id"] == s["id"]:

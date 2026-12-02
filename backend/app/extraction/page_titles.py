@@ -266,13 +266,15 @@ def picture_titles(per_page: dict[int, tuple[list, float, float]], text_titles: 
                       or (None if has_heading(els) else title_on_picture(els, body, h, 1.0, running=running))] if t}
 
 
-def taglines(els: list, title: TextEl) -> list[TextEl]:
+def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
     """The title bar's second phrase: text set beside the title, level with it (it shares the
     title's height on the page, not its columns), in smaller type; with the lines stacked right
     under it in the same column ("Robust growth across" / "Non-Cigarette Segments"). And a
     heading set over the title in smaller type (a report's running chapter line above each
     page's title): read in order it would open the page's section and take its content. Both
-    are the section's subheading, never its name. Top to bottom."""
+    are the section's subheading, never its name. Top to bottom. With `as_large`, a phrase set
+    as large as the title counts too (beside a title that only names the company, the phrase
+    beside it names the page however large it is set: `is_the_company`)."""
     tx0, ty0, tx1, ty1 = title.bbox
     tsize = max(w.size for w in title.words)
     out: list[TextEl] = []
@@ -286,10 +288,94 @@ def taglines(els: list, title: TextEl) -> list[TextEl]:
         under = any(x0 < o.bbox[2] and x1 > o.bbox[0] and 0 <= y0 - o.bbox[3] <= statistics.median(w.h for w in o.words)
                     for o in out)
         # smaller type than the title by more than rounding (half a point, as for `big` above)
-        if (level or under) and max(w.size for w in e.words) < tsize - 0.5 and len(e.lines) <= MAX_LINES \
+        if (level or under) and max(w.size for w in e.words) < tsize + (0.5 if as_large else -0.5) \
+                and len(e.lines) <= MAX_LINES \
                 and len(e.words) <= MAX_WORDS and is_wordy(" ".join(w.text for w in e.words), e.words):
             out.append(e)
     return out
+
+
+def is_the_company(text: str, company: str | None) -> bool:
+    """The line names the report's own company, not the page: the company's name as given for
+    the report (read from the PDF at upload), alone, with its legal form, or with one word more
+    (the company named as a whole, "<name> Group"). A slide deck often prints that name on the
+    left of a page's title bar, and the page's own subject is the phrase set beside it. A name
+    with more words after it is a business or a topic of its own ("<name> Paperboards, Paper &
+    Packaging Segment") and stays a title."""
+    if not company:
+        return False
+    from app.extraction.detect import _LEGAL_SUFFIX
+    core = key(_LEGAL_SUFFIX.sub("", " " + company.strip()).strip()).split()
+    words = key(text).split()
+    return bool(core) and words[:len(core)] == core and len(words) - len(core) <= 1
+
+
+def picture_taglines(els: list, title: list) -> list[list]:
+    """The title bar's other phrase when the title is printed on a picture (a title bar drawn as
+    part of a banner): as `taglines` for text, the lines on the page's pictures set beside the
+    title (level with it, not in its columns), set no larger than the title, with the lines stacked right under
+    them in the same column. Each line is a phrase of its own (a tagline's second line is often
+    set in another colour: "Contributing to all sectors of the economy" over "Agriculture,
+    Manufacturing & Services"). Top to bottom; each line's words left to right."""
+    tx0, ty0 = min(w.bbox[0] for w in title), min(w.bbox[1] for w in title)
+    tx1, ty1 = max(w.bbox[2] for w in title), max(w.bbox[3] for w in title)
+    tsize = max(w.size for w in title)
+    out: list[list] = []
+    for ln in sorted(_picture_lines(els), key=lambda ln: min(w.bbox[1] for w in ln)):
+        if not ln or any(w is t for w in ln for t in title):
+            continue
+        x0, y0 = min(w.bbox[0] for w in ln), min(w.bbox[1] for w in ln)
+        x1, y1 = max(w.bbox[2] for w in ln), max(w.bbox[3] for w in ln)
+        if not (x0 >= tx1 or x1 <= tx0):
+            continue                                  # under the title: not beside it
+        level = y0 < ty1 and y1 > ty0
+        under = any(x0 < max(w.bbox[2] for w in o) and x1 > min(w.bbox[0] for w in o)
+                    and 0 <= y0 - max(w.bbox[3] for w in o) <= statistics.median(w.h for w in o) for o in out)
+        # (as large as the title or smaller: a title that only names the company yields to the
+        # phrase beside it however large that is set; a larger one would be the title already)
+        if (level or under) and max(w.size for w in ln) < tsize + 0.5 and len(ln) <= MAX_WORDS \
+                and is_wordy(" ".join(w.text for w in ln), ln):
+            out.append(sorted(ln, key=lambda w: w.bbox[0]))
+    return out
+
+
+def subject_under(els: list, title: TextEl, body: float) -> TextEl | None:
+    """The line set right under a title that only names the company (a letterhead, "ITC LIMITED",
+    over "Segment-wise Revenue, Results, Assets and Liabilities for the Quarter …"): in the
+    title's column, no more than a line of the title's type below it, set out from the running
+    text (bold, or larger than the body text), a phrase of a few lines. None when what follows
+    the name is the page's running text."""
+    tx0, _ty0, tx1, ty1 = title.bbox
+    gap = statistics.median(w.h for w in title.words)
+    for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines), key=lambda e: e.bbox[1]):
+        x0, y0, x1, _y1 = e.bbox
+        if y0 < ty1 - 1 or not (x0 < tx1 and x1 > tx0):
+            continue
+        if y0 - ty1 > gap:
+            return None                               # the next line in its column is further down
+        set_out = 2 * sum(1 for w in e.words if w.bold) >= len(e.words) or e.size > body + 0.5
+        text = " ".join(w.text for w in e.words)
+        if set_out and e.list_level is None and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS \
+                and is_wordy(text, e.words):
+            return e
+        return None
+    return None
+
+
+def first_phrase(el: TextEl) -> tuple[TextEl, list[TextEl]]:
+    """A tagline element's first phrase and the rest: its lines up to the first line set in
+    another type or colour (a tagline over a line of the business's areas). The rest, one
+    element per line."""
+    def look(ln: list) -> tuple:
+        return (round(max(w.size for w in ln)), Counter(w.style[2] for w in ln).most_common(1)[0][0])
+    lines = [ln for ln in el.lines if ln]
+    k = 1
+    while k < len(lines) and look(lines[k]) == look(lines[0]):
+        k += 1
+    if k == len(lines):
+        return el, []
+    head = TextEl(el.kind, lines[:k], max(w.size for ln in lines[:k] for w in ln))
+    return head, [TextEl(el.kind, [ln], max(w.size for w in ln)) for ln in lines[k:]]
 
 
 def bar_title(els: list, body: float, page_height: float) -> TextEl | None:
