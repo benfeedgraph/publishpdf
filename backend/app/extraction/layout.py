@@ -841,7 +841,7 @@ def ocr_tiles(words: list[Word]) -> list[list[Word]]:
     page's blank space alone — rows of tiles by the blank bands across them, the tiles of a row by
     the blank gutters down between them. A row is tiles only when it holds two or more, each a
     few short lines, mostly words (not a column of numbers, as a table's are), and at least
-    one holds a figure; the page has tiles when it has three or more."""
+    one holds a figure (two figures side by side, each over its note, are tiles too)."""
     if len(words) < 4:
         return []
     h = statistics.median(w.h for w in words)
@@ -873,7 +873,7 @@ def ocr_tiles(words: list[Word]) -> list[list[Word]]:
         cols = cuts(band, lambda w: w.bbox[0], lambda w: w.bbox[2], TILE_GUTTER * h)
         if len(cols) >= 2 and all(tile(c) for c in cols) and any(digits(w) for c in cols for w in c):
             out += cols
-    return out if len(out) >= 3 else []
+    return out
 
 
 def _tiles_in_turn(order: list) -> list:

@@ -105,3 +105,12 @@ def test_a_real_word_or_a_signed_figure_read_unsurely_is_never_an_icon():
     words = TILES + [_w("Sensory", (700, 161, 749, 193), 0.17), _w("9%", (443, 205, 454, 222), 0.55)]
     gone = {w.text for w in noise.pictogram_words(_page(words))}
     assert not gone & {"Sensory", "9%"}
+
+
+def test_two_figures_side_by_side_each_over_its_note_are_two_tiles():
+    ws = [_w("95,000", (70, 330, 150, 350), 0.95), _w("cr.", (155, 333, 175, 348), 0.96),
+          _w("year", (60, 356, 90, 366), 0.95), _w("cumulative", (95, 356, 160, 366), 0.95), _w("generation", (165, 356, 230, 366), 0.95),
+          _w("102,000", (420, 330, 510, 350), 0.95), _w("cr.", (515, 333, 535, 348), 0.96),
+          _w("year", (410, 356, 440, 366), 0.95), _w("cumulative", (445, 356, 510, 366), 0.95), _w("payout", (515, 356, 560, 366), 0.95)]
+    tiles = [" ".join(w.text for ln in layout.group_lines(t) for w in ln) for t in layout.ocr_tiles(ws)]
+    assert tiles == ["95,000 cr. year cumulative generation", "102,000 cr. year cumulative payout"]
