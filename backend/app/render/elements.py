@@ -1815,11 +1815,13 @@ def _filled_paths(page: pymupdf.Page) -> list[tuple]:
         rects = sum(1 for it in items if it[0] in ("re", "qu"))
         sides = sum(1 for it in items if it[0] in ("l", "c"))
         r = d["rect"]
-        # A path that draws several shapes standing apart (a series' bars, filled in one go) is
-        # those shapes, each with its own box, as the extractor counts them (pdf._filled_marks):
-        # the box round the whole series is no shape of the page (it is as large as a panel, and
-        # would be read as one).
-        parts = pdf_mod._subpath_boxes(items) if rects + sides // 4 > 1 else []
+        # A path that draws several shapes standing apart (a series' bars, filled in one go) and
+        # spans more of the page than a shape can (_drawn_charts takes none over a quarter of it:
+        # that is a panel or the page's ground) is those shapes, each with its own box, as the
+        # extractor counts them (pdf._filled_marks) — so a bar chart across the slide is still
+        # found. A smaller path stays one shape of `parts` shapes, as before.
+        big = (r[2] - r[0]) * (r[3] - r[1]) > 0.25 * page.rect.width * page.rect.height
+        parts = pdf_mod._subpath_boxes(items) if big and rects + sides // 4 > 1 else []
         if len(parts) >= 2 and not any(a.intersects(b) for i, a in enumerate(parts) for b in parts[i + 1:]):
             out.extend(((b.x0, b.y0, b.x1, b.y1), _rgb_hex(fill), 1) for b in parts)
             return

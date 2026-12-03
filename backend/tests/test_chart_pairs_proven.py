@@ -223,6 +223,14 @@ def test_bars_drawn_as_one_path_across_the_slide_are_a_drawn_chart():
     tb = [b for b in p.get_text("rawdict")["blocks"] if b.get("type") == 0]
     (box,) = _drawn_charts((0, 0, W, H), paths, [], tb, W, H)
     assert box[0] <= 90 and box[2] >= 90 + 68 * 10 + 40 and box[3] >= 456
+    # (a series path within a quarter of the slide stays one shape of its parts, as before)
+    q = pymupdf.open().new_page(width=W, height=H)
+    sh = q.new_shape()
+    for k in range(5):
+        sh.draw_rect(pymupdf.Rect(300 + 60 * k, 300, 340 + 60 * k, 400))
+    sh.finish(fill=(0, 0.13, 0.38), color=None)
+    sh.commit()
+    assert [k for _f, _c, k in _filled_paths(q)] == [5]
 
 
 def test_years_over_a_legend_are_dates_not_values():
