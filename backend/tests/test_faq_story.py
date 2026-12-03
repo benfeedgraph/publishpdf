@@ -271,17 +271,13 @@ def test_a_report_splits_even_when_the_contents_table_cannot_be_parsed():
     assert validation.check_bundle(schema, files) == []
 
 
-def test_a_short_report_is_split_into_chapters_like_a_long_one():
-    # Every report reads the same way: the FAQ PDF (short, no contents table) is a page per
-    # chapter, its headed sections being its chapters, as a long report is.
+def test_a_report_whose_chapters_share_one_page_stays_one_web_page():
+    # The FAQ PDF's questions all sit on one page after its cover: one chapter, nothing to split.
     schema, _ = extract(_faq_pdf(), META)
-    chapters = site.report_chapters(schema["sections"], _faq_pdf(), story.index_links(schema, None),
-                                    set(), False, None)
-    assert chapters and len(chapters) >= 2
     files = site.render_report(schema, theme=theming.validate({}), disclaimer="d", pdf_bytes=_faq_pdf())
     base = site.report_base_path(schema["metadata"]).lstrip("/")
-    pages = [k for k in files if k.startswith(base) and k.endswith("index.html")]
-    assert base + "index.html" in pages and len(pages) >= 2   # a front page and its chapter pages
+    assert [k for k in files if k.endswith("index.html")] == [base + "index.html"]
+    assert validation.check_bundle(schema, files) == []
 
 
 def _long_pdf_without_contents(chapters: list[str], pages_each: int = 3) -> bytes:
@@ -322,6 +318,18 @@ def test_a_long_report_without_contents_splits_on_the_ai_picked_chapters():
     assert pages == {base + "index.html", base + "strategy/index.html"}
     # the AI only chose where chapters start: the sidebar shows the PDF's own heading text
     assert ">Business Review<" in files[base + "strategy/index.html"].decode()
+    assert validation.check_bundle(schema, files) == []
+
+
+def test_a_short_report_is_split_into_chapters_like_a_long_one():
+    # 7 pages, no contents page, no AI: split the same way as a long report (a page per chapter)
+    pdf = _long_pdf_without_contents(["Chairman Statement", "Business Review", "Strategy"], pages_each=2)
+    schema, _ = extract(pdf, {**META, "report_type": "annual_report"})
+    files = site.render_report(schema, theme=theming.validate({}), disclaimer="d", pdf_bytes=pdf)
+    base = site.report_base_path(schema["metadata"]).lstrip("/")
+    pages = {k for k in files if k.startswith(base) and k.endswith("index.html")}
+    assert base + "index.html" in pages and len(pages) >= 2
+    assert 'class="web-rail"' in files[base + "index.html"].decode()
     assert validation.check_bundle(schema, files) == []
 
 
