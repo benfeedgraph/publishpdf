@@ -92,5 +92,11 @@ def test_see_through_scrims_over_a_full_page_photo_do_not_crop_it():
     scrim.set_rect(scrim.irect, (0, 0, 0, 90))
     page.insert_image(pymupdf.Rect(0, 0, 960, 114), pixmap=scrim)
     page.insert_image(pymupdf.Rect(0, 345, 960, 540), pixmap=scrim)
+    page.insert_textbox(pymupdf.Rect(200, 470, 760, 520), "Saplings grown in the nursery", fontsize=24,
+                        color=(1, 1, 0))                                  # its caption, on the scrim
     from app.extraction.pdf import read_page
-    assert not any(r[1] >= 100 and r[3] <= 360 and r[2] - r[0] >= 900 for r in read_page(page).image_regions)
+    regions = read_page(page).image_regions
+    assert not any(r[1] >= 100 and r[3] <= 360 and r[2] - r[0] >= 900 for r in regions), regions
+    # ...and the photo is the page's picture, whole (its caption is laid over it as text)
+    assert any(r[0] <= 1 and r[1] <= 1 and r[2] >= 959 and r[3] >= 539 for r in regions), regions
+    assert any(b[0] <= 1 and b[1] <= 1 and b[2] >= 959 and b[3] >= 539 for b in _pictures(page))

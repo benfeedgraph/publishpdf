@@ -275,7 +275,11 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
     the text layer sits on it — words set over a page-sized image make it the slide's background
     (the template rule above). A page-sized image with no detail (a plain or graded fill) is a
     background whatever lies on it. `words`: the boxes of the page's words, in the frame the
-    boxes are in (the extractor's upright page); else read from the page."""
+    boxes are in (the extractor's upright page); else read from the page.
+
+    A photo with nothing opaque over it — only see-through scrims that darken it for its caption —
+    shows whole: it is the page's picture, its caption the words laid over it (unless the same
+    image fills page after page: then it is the template's background, _furniture)."""
     photos = photo_boxes(page)
     W, H = page.rect.width, page.rect.height
     tol_x, tol_y = EDGE_SPAN * W, EDGE_SPAN * H
@@ -285,7 +289,7 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
     # shows through it whole. (A fill covering the page is the page's background, under the photo.)
     try:
         masked = {img[0]: bool(img[1]) for img in page.get_images(full=True)}
-        infos = page.get_image_info(xrefs=True)
+        infos = page.get_image_info(xrefs=True, hashes=True)
         fills = [r for r, f in vector_paths(page) if f is not None and r.width * r.height < PAGE_SIZED * W * H]
     except Exception:  # noqa: BLE001 - unreadable: nothing is taken for a panel
         return []
@@ -302,6 +306,12 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
         if not any(_overlap(b, ph) >= 0.9 * _area(b) for ph in photos):
             continue
         x0, y0, x1, y1 = max(0, b[0]), max(0, b[1]), min(W, b[2]), min(H, b[3])
+        if not any(opaque(t) for t in on_top):
+            furniture, _ = _furniture(page.parent)
+            if not any(i.get("digest") and i["digest"].hex() in furniture and _overlap(b, i["bbox"]) >= 0.9 * _area(b)
+                       for i in infos):
+                out.append([x0, y0, x1, y1])
+            continue
         for t in on_top:
             if not opaque(t):
                 continue
