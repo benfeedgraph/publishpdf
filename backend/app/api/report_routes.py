@@ -35,6 +35,7 @@ from app.reports import (
     create_version,
     delete_report,
     design_for,
+    design_source,
     design_state,
     disclaimer_problem,
     effective_theme,
@@ -47,6 +48,7 @@ from app.reports import (
     latest_run_no,
     latest_versions,
     new_draft_from,
+    pdf_design_proposal,
     figure_states,
     open_blocking,
     preview_archive,
@@ -351,6 +353,7 @@ def get_report(report_id: uuid.UUID, ctx: Context = Depends(require("report.view
         versions = versions_for(s, r.id)
         out = report_json(r, versions, fiscal_year_labels(s, [r.id]).get(r.id))
         out["versions"] = [version_json(v, live_id=r.live_version_id) for v in versions]
+        out["design_source"] = design_source(ctx, r, versions[0].source_sha256 if versions else None)
         return out
 
 
@@ -417,6 +420,21 @@ def check_report_design(report_id: uuid.UUID, body: ThemeOverrideIn, ctx: Contex
         saved = design_for(settings_for(s, ctx), r.theme_override)[0]
         return {"design": key, "page_design": page, "applied": key == page, "saved": key == saved,
                 "adjustments": adjustments}
+
+
+@router.post("/{report_id}/versions/{version_id}/design/from-pdf")
+def design_from_pdf(report_id: uuid.UUID, version_id: uuid.UUID, ctx: Context = Depends(require("theme.manage"))) -> dict:
+    """A design read from this version's own PDF — its colours and fonts — without uploading
+    anything: the same answer as /theme/analyze-references gives for that PDF. Nothing is applied
+    (design/apply does that). Kept per PDF, so asking again is quick."""
+    from app.render import analyze
+    with db.session(ctx) as s:
+        _get_report(s, report_id)
+        sha = _get_version(s, report_id, version_id).source_sha256
+    try:
+        return pdf_design_proposal(ctx, sha)
+    except analyze.FetchError as e:
+        raise HTTPException(400, str(e)) from e
 
 
 # ------------------------------------------------------------------ version detail

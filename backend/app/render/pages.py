@@ -28,7 +28,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFont
 
-from app.extraction.pdf import vector_paths
+from app.extraction.pdf import vector_paths, direction_mark
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 BG_SCALE = 2.0            # background pixels per PDF point (sharp on high-density screens)
@@ -145,7 +145,11 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
             if abs(line["dir"][1]) > 0.02 or line["dir"][0] < 0:
                 continue                      # rotated text stays in the artwork
             for span in line["spans"]:
-                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or _SYMBOL_FONT.search(span["font"]):
+                # (a symbol font's direction marks — an arrow, a triangle — that read as themselves in
+                # Unicode are set as text: the same character, whatever the face)
+                marks_only = all(direction_mark(ch["c"]) or ch["c"].isspace() for ch in span["chars"]) \
+                    and any(direction_mark(ch["c"]) for ch in span["chars"])
+                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only):
                     continue
                 fam, weight, italic, stem = face_for(span["font"], span["flags"])
                 base = span["origin"][1]
@@ -419,7 +423,7 @@ def piece_html(p: Piece, W: float, H: float, figures: dict, y0: float = 0.0, x0:
     if p.fid:
         f = figures[p.fid]
         raw = html.escape(f["raw"])
-        if f["kind"] in ("number", "percent", "bps", "multiple", "nil"):
+        if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return (f'<data class="w {cls}" style="{style}" value="{html.escape(str(f.get("value") or ""))}" '
                     f'data-fig="{f["id"]}">{raw}</data>')
         if f["kind"] == "date":
@@ -597,7 +601,7 @@ def contents_page(page: pymupdf.Page) -> bool:
 def _inline(p: "Piece", figures: dict) -> str:
     if p.fid:
         f = figures[p.fid]
-        if f["kind"] in ("number", "percent", "bps", "multiple", "nil"):
+        if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>'
         return f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
     return html.escape(p.text)
@@ -664,8 +668,11 @@ def _build_page(n: int) -> dict:
             continue
         rw, rh = x1 - x0, y1 - y0
         # Only labels wholly inside the crop: a heading that merely touches it would be cut.
-        ov = pieces_html([p for p in inside if x0 - 1 <= p.x0 and p.x1 <= x1 + 1
-                          and y0 - 1 <= p.baseline - p.size and p.baseline <= y1 + 1],
+        # (in reading order, row by row: a cut-out of a diagram reads as it is laid out, not in
+        # the order its words were written into the file)
+        ov = pieces_html(sorted([p for p in inside if x0 - 1 <= p.x0 and p.x1 <= x1 + 1
+                                 and y0 - 1 <= p.baseline - p.size and p.baseline <= y1 + 1],
+                                key=lambda p: (round(p.baseline / 4), p.x0)),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
                     "top": _n((y0 - c0) / rh * 100), "html": ov}
@@ -739,7 +746,7 @@ def render_pages(schema: dict, pdf_bytes: bytes, *, page_methods: dict[int, str]
             name = f"pages/p{n:04d}.webp"
             files[name] = r["webp"]
             links = links_html(doc[n - 1], W, c1 - c0, doc.page_count, c0, c1, kept)
-            parts.append({"n": n, "w": W, "h": c1 - c0, "bg": name, "bg_w": r["bg_w"], "bg_h": r["bg_h"],
+            parts.append({"n": n, "w": W, "h": c1 - c0, "c0": c0, "bg": name, "bg_w": r["bg_w"], "bg_h": r["bg_h"],
                           "html": r["body"] + links, "ocr": r["ocr"], "vis": r["vis"]})
         # Menu entries point at the part that holds their page (or the next one kept).
         ks = sorted(kept)

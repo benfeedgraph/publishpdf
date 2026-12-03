@@ -9,7 +9,7 @@ from typing import Literal
 
 import pymupdf
 
-from app.extraction import ocr
+from app.extraction import glyphs, ocr
 
 Method = Literal["text_layer", "ocr"]
 
@@ -24,6 +24,13 @@ class Word:
     src: tuple[float, float, float, float] | None = None   # original-page bbox if bbox was deskewed
     font: str = ""             # font name (text layer only); icon fonts are never figures
     invisible: bool = False    # text layer drawn neither filled nor stroked: nobody sees it (an OCR layer over a scan)
+    # how most of its letters and digits are set (text layer only): bold, italic, fill colour as
+    # 0xRRGGBB. ("kitchens;" is bold though its ";" is not.) Used to keep emphasis on the web page.
+    style: tuple[bool, bool, int] = (False, False, 0)
+    turned: bool = False       # a whole line of text set running up or down the page (see text_layer_words)
+    # where it is painted in the page's drawing order (text layer: the order the page's content
+    # draws its text in; 0 when unknown): of two words printed over each other, the later is on top
+    seq: int = 0
 
     @property
     def source_bbox(self) -> tuple[float, float, float, float]:
@@ -55,6 +62,13 @@ class PageData:
     hidden_numbers: int = 0          # digit-bearing words too small to see (excluded)
     # small pictures (logos, icons): OCR read off them is never trusted as a figure
     logo_regions: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # horizontal rules drawn on the page, (x0, y, x1): thin, long strokes (table rules)
+    rules: list[tuple[float, float, float]] = field(default_factory=list)
+    # vertical dividers drawn between columns, (x0, y0, x1, y1): thin, tall strokes
+    dividers: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # every drawn box (a filled or outlined shape, a placed image) smaller than a quarter of the
+    # page: what a table drawn as boxes is made of (layout.box_tables)
+    boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 class PdfError(Exception):
@@ -88,8 +102,52 @@ def open_pdf(data: bytes) -> pymupdf.Document:
 
 
 def _bad_char(ch: str) -> bool:
+    """A character the text layer can't name: the replacement character, a private-use code, or
+    a control code. Not a tab or other white space: those are spacing a layout program wrote
+    (a tab between "(a)" and "Property, Plant and Equipment"), not an unreadable letter."""
     cp = ord(ch)
-    return ch == "�" or cp == 0 or 0xE000 <= cp <= 0xF8FF or unicodedata.category(ch) == "Cc"
+    return ch == "�" or cp == 0 or 0xE000 <= cp <= 0xF8FF or (unicodedata.category(ch) == "Cc" and not ch.isspace())
+
+
+def lead_mark(ch: str) -> bool:
+    """A symbol that marks what follows rather than spelling it: a bullet ("▪"), a direction
+    triangle or arrow before a value ("▲16%", "↑10%"). Unicode symbols (category So) and the
+    arrow blocks. Set against the start of a word, it is a word of its own."""
+    cp = ord(ch)
+    return unicodedata.category(ch) == "So" or 0x2190 <= cp <= 0x21FF or 0x27F0 <= cp <= 0x27FF or 0x2900 <= cp <= 0x297F
+
+
+def list_mark(ch: str) -> bool:
+    """A character that can mark a list item, by its Unicode category, not from a list of glyphs:
+    a symbol (lead_mark: ▪ ● ► ✓ ➢, arrows), a dash (Pd: – ― ‒ -) or a point, i.e. punctuation
+    (Po) that stays itself under compatibility normalisation and is not ASCII (• ‣ ·, but not
+    "…", which is "...", nor "*" or "#", a footnote's marks)."""
+    cat = unicodedata.category(ch)
+    return lead_mark(ch) or cat == "Pd" or (cat == "Po" and not unicodedata.normalize("NFKC", ch).isascii())
+
+
+def lead_list_mark(text: str, *, space: bool = False) -> int:
+    """How many characters of `text` its list mark takes, with the whitespace round it (0: none).
+    A dash marks an item only with a space after it (else it is a hyphen or a minus: "-12%");
+    `space` asks that of every mark. A direction mark before a number says how it moved ("▲ 3%",
+    "► 12%"): no list item."""
+    i = len(text) - len(text.lstrip())
+    if i >= len(text) or not list_mark(text[i]):
+        return 0
+    j = i + 1
+    if (space or unicodedata.category(text[i]) == "Pd") and not (j < len(text) and text[j].isspace()):
+        return 0
+    while j < len(text) and text[j].isspace():
+        j += 1
+    if direction_mark(text[i]) and j < len(text) and text[j].isdigit():
+        return 0
+    return j
+
+
+def direction_mark(ch: str) -> bool:
+    """A mark that says which way something moved: an arrow (→ ↑ ↓) or a triangle (▲ ▼ ► ◄)."""
+    cp = ord(ch)
+    return 0x2190 <= cp <= 0x21FF or 0x27F0 <= cp <= 0x27FF or 0x2900 <= cp <= 0x297F or 0x25B2 <= cp <= 0x25C5
 
 
 def private_use(ch: str) -> bool:
@@ -110,33 +168,114 @@ def unseen_span(span: dict) -> bool:
 MIN_VISIBLE_PT = 2.5   # text smaller than this can't be read by a person (hidden layers behind images)
 
 
+_FD_ITALIC, _FD_FORCE_BOLD = 1 << 6, 1 << 18     # PDF font descriptor flags (PDF 32000 table 121)
+
+
+def declared_styles(page: pymupdf.Page) -> dict[str, tuple[bool, bool]]:
+    """(bold, italic) of each font on the page as its own font descriptor declares it: a
+    FontWeight of 600 or more or the ForceBold flag; a slanted ItalicAngle or the Italic flag.
+    Keyed by the font's name as spans carry it (with and without a subset tag "ABCDEF+"). Spans'
+    own flags come from the font program; this answers for a font whose program doesn't say."""
+    out: dict[str, tuple[bool, bool]] = {}
+    try:
+        doc, fonts = page.parent, page.get_fonts(full=True)
+    except Exception:  # noqa: BLE001 - no font table to read (not a real page, or a broken one): nothing declared
+        return out
+    for f in fonts:
+        xref, base = f[0], f[3]
+        try:
+            kind, val = doc.xref_get_key(xref, "FontDescriptor")
+            if kind != "xref":                                   # a composite font: its descendant's
+                kind, val = doc.xref_get_key(xref, "DescendantFonts")
+                head = val.strip("[] ").split()
+                if kind != "array" or len(head) < 3 or head[2] != "R":
+                    continue
+                kind, val = doc.xref_get_key(int(head[0]), "FontDescriptor")
+            if kind != "xref":
+                continue
+            fd = int(val.split()[0])
+            num = {}
+            for key in ("Flags", "FontWeight", "ItalicAngle"):
+                t, v = doc.xref_get_key(fd, key)
+                num[key] = float(v) if t in ("int", "real") else 0.0
+        except Exception:  # noqa: BLE001 - a font we can't read declares nothing
+            continue
+        flags = int(num["Flags"])
+        style = (num["FontWeight"] >= 600 or bool(flags & _FD_FORCE_BOLD), num["ItalicAngle"] != 0 or bool(flags & _FD_ITALIC))
+        tag = len(base) > 7 and base[6] == "+" and base[:6].isalpha() and base[:6].isupper()
+        for name in {base, base[7:] if tag else base}:
+            out[name] = tuple(a or b for a, b in zip(out.get(name, (False, False)), style))
+    return out
+
+
 def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple[list[Word], int, int]:
     """Words from the text layer, built from characters so every word has an exact bbox.
     Microscopic text (under MIN_VISIBLE_PT, e.g. chart labels hidden behind a chart
     image) is left out — nobody can see it on the page — and appended to `hidden`.
     Returns (words, total_chars, bad_chars)."""
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    styles = declared_styles(page)
     words: list[Word] = []
     total = bad = 0
+    m = upright(page)
+
+    def shown_dir(line: dict) -> tuple[float, float]:
+        dx, dy = line["dir"]                     # its direction as the page is shown (a /Rotate page)
+        return (dx, dy) if m is None else (dx * m.a + dy * m.c, dx * m.b + dy * m.d)
+
+    # a sign a font draws on another character's key ("`" drawn as "₹"): the words say what is drawn
+    used: dict[str, set[str]] = {}
+    across = up = 0                              # characters read across the page as shown, and up or down it
+    for block in raw["blocks"]:
+        for line in block.get("lines", ()):
+            n = 0
+            for span in line["spans"]:
+                used.setdefault(span["font"], set()).update(ch["c"] for ch in span["chars"])
+                n += len(span["chars"])
+            dx, dy = shown_dir(line)
+            if abs(dy) <= 0.1:
+                across += n
+            elif abs(dx) < 0.1:
+                up += n
+    rereads = glyphs.page_rereads(page, used)
+    painted = [0]                                # words made so far, in the order the page draws them
     for block in raw["blocks"]:
         if block.get("type") != 0:
             continue
         for line in block["lines"]:
-            if abs(line["dir"][1]) > 0.1:        # skip rotated text (watermarks, axis labels)
-                continue
+            dx, dy = shown_dir(line)
+            # Text set at a slant (a watermark) is left out. A line set running up or down a page
+            # that otherwise reads across (a label along the side of its box, "Short-term impact
+            # horizon") is one word-run of its own, read along the line: the reader sees those
+            # words, so they are the page's text. Not its numbers yet: the checks re-read figures
+            # across the page (a turned bar value stays in its chart's picture); and not a page
+            # set mostly turned (a landscape table on a portrait page), which needs reading turned.
+            turned = abs(dy) > 0.1
+            if turned:
+                text = "".join(c["c"] for sp in line["spans"] for c in sp["chars"])
+                if abs(dx) >= 0.1 or up >= across or any(c.isdigit() for c in text) \
+                        or not any(c.isalpha() for c in text):
+                    continue
             cur: list[tuple[str, tuple]] = []
             cur_size, cur_bold, cur_font = 0.0, False, ""
+            cur_styles: list[tuple[bool, bool, bool, int]] = []
             cur_unseen = True
 
             def flush() -> None:
                 nonlocal cur, cur_unseen
                 if cur:
-                    text = "".join(c for c, _ in cur)
+                    text = "".join(c for c, _ in cur).strip()
                     xs0 = min(b[0] for _, b in cur)
                     ys0 = min(b[1] for _, b in cur)
                     xs1 = max(b[2] for _, b in cur)
                     ys1 = max(b[3] for _, b in cur)
-                    w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen)
+                    # how its letters and digits are set; a word of marks only ("▲") as its marks are
+                    styles = [st[1:] for st in cur_styles if st[0]] or [st[1:] for st in cur_styles] or [(cur_bold, False, 0)]
+                    style = (2 * sum(st[0] for st in styles) > len(styles), 2 * sum(st[1] for st in styles) > len(styles),
+                             max(set(st[2] for st in styles), key=lambda c: sum(1 for st in styles if st[2] == c)))
+                    painted[0] += 1
+                    w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
+                             style=style, turned=turned, seq=painted[0])
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)
@@ -144,23 +283,46 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         words.append(w)
                 cur = []
                 cur_unseen = True
+                cur_styles.clear()
 
             for span in line["spans"]:
-                bold = bool(span["flags"] & 16) or "bold" in span["font"].lower()
+                # weight and slant from the font itself (span flags, then its descriptor), never its name
+                declared = styles.get(span["font"], (False, False))
+                bold = bool(span["flags"] & 16) or declared[0]
+                italic = bool(span["flags"] & 2) or declared[1]
                 unseen = unseen_span(span)
+                drawn = rereads.get(span["font"], {})
                 for ch in span["chars"]:
-                    c = ch["c"]
+                    c = drawn.get(ch["c"], ch["c"])
                     total += 1
                     if _bad_char(c):
                         bad += 1
+                    box = tuple(ch["bbox"]) if m is None else tuple(pymupdf.Rect(ch["bbox"]) * m)
+                    # white space (a tab too) parts words; a turned line is one run, so there its
+                    # spaces stay, single
+                    if c.isspace():
+                        if not turned:
+                            flush()
+                        elif cur and cur[-1][0] != " ":
+                            cur.append((" ", box))
+                        continue
                     # an icon glyph set against a number ("✉19700") is not part of the word:
                     # it ends the word as a space would (it still counts as unreadable above)
-                    if c.isspace() or private_use(c):
+                    # (a control character, "\x07", is never printed: it parts words as a space does)
+                    if private_use(c) or unicodedata.category(c) == "Cc":
                         flush()
                         continue
                     cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
+                    cur_styles.append((c.isalnum(), bold, italic,
+                                       int(span.get("color") or 0)))
                     cur_unseen = cur_unseen and unseen
-                    cur.append((c, tuple(ch["bbox"])))
+                    # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,
+                    # so the value is a number and the bullet a bullet (a mark after a word, "®",
+                    # stays with it)
+                    lone = not cur and lead_mark(c)
+                    cur.append((c, box))
+                    if lone:
+                        flush()
             flush()
     return words, total, bad
 
@@ -168,13 +330,37 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
 PAGE_SIZED = 0.9      # an image covering this much of the page is the page's background (or a scan)
 
 
+def upright(page: pymupdf.Page) -> pymupdf.Matrix | None:
+    """For a page the PDF tells viewers to turn (/Rotate 90, a landscape table set on a portrait
+    sheet): the matrix from where PyMuPDF reports text, pictures and paths (the unturned sheet) to
+    the page as it is shown, which is where page.rect and every rendering of the page are. None
+    for a page shown as it is set. Everything read off a page goes through it, so a turned page
+    reads like any other (its lines left to right) and its boxes match its pictures."""
+    return page.rotation_matrix if getattr(page, "rotation", 0) % 360 else None
+
+
+def _shown(page: pymupdf.Page, r) -> pymupdf.Rect:
+    m = upright(page)
+    return pymupdf.Rect(r) if m is None else pymupdf.Rect(r) * m
+
+
 def _image_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     area = page.rect.width * page.rect.height
     out = []
     for img in page.get_images(full=True):
-        for r in page.get_image_rects(img[0]):
+        for r in (_shown(page, r) for r in page.get_image_rects(img[0])):
             if r.width * r.height > 0.03 * area:
                 out.append((r.x0, r.y0, r.x1, r.y1))
+    # images drawn inside a form (a placed artwork) aren't found by their reference: the page's
+    # list of drawn images has them all
+    try:
+        for info in page.get_image_info():
+            r = pymupdf.Rect(info["bbox"])
+            if r.width * r.height > 0.03 * area and not any(
+                    abs(r.x0 - o[0]) < 1 and abs(r.y0 - o[1]) < 1 and abs(r.x1 - o[2]) < 1 and abs(r.y1 - o[3]) < 1 for o in out):
+                out.append((r.x0, r.y0, r.x1, r.y1))
+    except Exception:  # noqa: BLE001 - the references found above are a safe answer
+        pass
     return out
 
 
@@ -192,7 +378,7 @@ def _logo_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]
             rects = page.get_image_rects(img[0])
         except Exception:  # noqa: BLE001
             continue
-        for r in rects:
+        for r in (_shown(page, r) for r in rects):
             if 0.0002 * area < r.width * r.height <= 0.03 * area and r.width < 0.3 * page.rect.width \
                     and r.height < 0.2 * page.rect.height:
                 out.append((r.x0, r.y0, r.x1, r.y1))
@@ -207,19 +393,201 @@ def vector_paths(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple | None]]:
     thousands of paths (ITC page with a 16k-path illustration: ~400 MB), which got the
     worker killed for running out of memory. The callback streams paths one at a time."""
     out: list[tuple[pymupdf.Rect, tuple | None]] = []
-    page.get_cdrawings(callback=lambda d: out.append((pymupdf.Rect(d["rect"]), d.get("fill"))))
+    m = upright(page)
+    page.get_cdrawings(callback=lambda d: out.append((pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m,
+                                                      d.get("fill"))))
+    return out
+
+
+def _triangle(d: dict) -> tuple[str, tuple] | None:
+    """(mark, bbox) for a filled triangle — a path of three straight sides — pointing up, down,
+    right or left; None for any other shape."""
+    r = pymupdf.Rect(d["rect"])
+    # (how small it is, against the value beside it, is drawn_marks' test)
+    if not d.get("fill") or r.width <= 0 or r.height <= 0:
+        return None
+    items = d.get("items") or []
+    if not items or any(it[0] != "l" for it in items) or len(items) > 4:
+        return None
+    pts: list[tuple[float, float]] = []
+    for it in items:
+        for q in it[1:3]:
+            q = (float(q[0]), float(q[1]))
+            if not any(abs(q[0] - o[0]) < 0.5 and abs(q[1] - o[1]) < 0.5 for o in pts):
+                pts.append(q)
+    if len(pts) != 3:
+        return None
+    w, h = r.width, r.height
+    by_y = sorted(pts, key=lambda q: q[1])
+    by_x = sorted(pts, key=lambda q: q[0])
+    if abs(by_y[1][1] - by_y[2][1]) < 0.2 * h and by_y[0][1] < by_y[1][1] - 0.5 * h:
+        mark = "▲"
+    elif abs(by_y[0][1] - by_y[1][1]) < 0.2 * h and by_y[2][1] > by_y[1][1] + 0.5 * h:
+        mark = "▼"
+    elif abs(by_x[0][0] - by_x[1][0]) < 0.2 * w and by_x[2][0] > by_x[1][0] + 0.5 * w:
+        mark = "►"
+    elif abs(by_x[1][0] - by_x[2][0]) < 0.2 * w and by_x[0][0] < by_x[1][0] - 0.5 * w:
+        mark = "◄"
+    else:
+        return None
+    return mark, (r.x0, r.y0, r.x1, r.y1)
+
+
+def drawn_marks(page: pymupdf.Page, values: list[tuple[float, float, float, float]]) -> list[tuple[str, tuple, int]]:
+    """Direction marks drawn as shapes, not typed: a small filled triangle set right before or
+    after a value (`values`: the boxes of digit-bearing words) on the same line ("▲12.0%" in a KPI
+    tile). Each as (▲ ▼ ► ◄ by the way it points, its box, its fill as 0xRRGGBB), so the page can
+    say it in text, in its colour. A triangle with no value beside it (a decoration, a play
+    button) is none. Paths are streamed one at a time (see vector_paths)."""
+    tris: list[tuple[str, tuple, int]] = []
+
+    def take(d: dict) -> None:
+        t = _triangle(d)
+        if t:
+            f = d["fill"]
+            tris.append((t[0], t[1], (round(f[0] * 255) << 16) | (round(f[1] * 255) << 8) | round(f[2] * 255)))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - no marks is a safe answer
+        return []
+    out = []
+    for mark, b, colour in tris:
+        th = b[3] - b[1]
+        for v in values:
+            vh = v[3] - v[1]
+            same_line = v[1] - 0.3 * vh <= (b[1] + b[3]) / 2 <= v[3] + 0.3 * vh and th <= 1.6 * vh
+            gap = v[0] - b[2] if b[2] <= v[0] + 1 else b[0] - v[2]
+            if same_line and -1 <= gap <= 0.8 * vh:
+                out.append((mark, b, colour))
+                break
+    return out
+
+
+def _rules(page: pymupdf.Page) -> list[tuple[float, float, float]]:
+    """Horizontal rules: paths no thicker than a heavy rule (1.5 pt) and at least 20 pt long."""
+    return [(r.x0, (r.y0 + r.y1) / 2, r.x1) for r, _fill in vector_paths(page) if r.height <= 1.5 and r.width >= 20]
+
+
+# A divider is a stroke at most this thick, running at least this share of the page's height: a
+# line drawn down between two columns, not a table's or a box's short edge.
+DIVIDER_MAX_PT = 2.5
+DIVIDER_MIN_SHARE = 0.25
+
+
+def _dividers(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+    """Vertical lines drawn down the page between columns (layout reads each side as a column
+    when no text crosses the line)."""
+    H = page.rect.height
+    return [(r.x0, r.y0, r.x1, r.y1) for r, _fill in vector_paths(page)
+            if r.width <= DIVIDER_MAX_PT and r.height >= DIVIDER_MIN_SHARE * H]
+
+
+BOX_MAX_SHARE = 0.25   # a shape or image larger than this share of the page is a backdrop or panel, not one box
+BOX_MIN_PT = 8.0       # ... and one narrower or lower than this is a rule, a tick or a speck
+BOX_MAX_PATHS = 3000   # a page of vector artwork (thousands of paths) is a drawing, not boxes: none read
+
+
+def _boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+    """Drawn boxes on the page: filled or outlined shapes (rectangles, rounded boxes, arrows) and
+    placed images, each between a rule and a quarter of the page in size."""
+    area = page.rect.width * page.rect.height
+    out: list[tuple[float, float, float, float]] = []
+    paths = vector_paths(page)
+    if len(paths) > BOX_MAX_PATHS:
+        return []
+    rects = [r for r, _fill in paths]
+    try:
+        rects += [_shown(page, info["bbox"]) for info in page.get_image_info()]
+    except Exception:  # noqa: BLE001 - the shapes alone are a safe answer
+        pass
+    for r in rects:
+        if r.width >= BOX_MIN_PT and r.height >= BOX_MIN_PT and r.width * r.height <= BOX_MAX_SHARE * area:
+            out.append((r.x0, r.y0, r.x1, r.y1))
+    return out
+
+
+def _subpath_boxes(items: list) -> list[pymupdf.Rect]:
+    """The boxes of a path's separate shapes: a rectangle each, and each run of lines and curves
+    that carries on from the point the last one ended at."""
+    boxes: list[pymupdf.Rect] = []
+    end = None
+    for it in items:
+        if it[0] == "re":
+            boxes.append(pymupdf.Rect(it[1]))
+            end = None
+            continue
+        if it[0] == "qu":
+            boxes.append(pymupdf.Quad(it[1]).rect)
+            end = None
+            continue
+        pts = [pymupdf.Point(q) for q in it[1:] if isinstance(q, (tuple, list, pymupdf.Point)) and len(q) == 2]
+        if not pts:
+            continue
+        if end is not None and boxes and abs(pts[0].x - end.x) < 0.01 and abs(pts[0].y - end.y) < 0.01:
+            for q in pts:
+                boxes[-1] |= q
+        else:
+            r = pymupdf.Rect(pts[0], pts[0])
+            for q in pts[1:]:
+                r |= q
+            boxes.append(r)
+        end = pts[-1]
+    return boxes
+
+
+def _filled_marks(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple]]:
+    """(rect, fill) of every filled shape, a path drawn as several separate shapes (the bars of
+    one series, filled in one go, as rectangles or as outlines of lines) counted shape by shape —
+    when the shapes stand apart (no two overlap). Streamed (see vector_paths)."""
+    out: list[tuple[pymupdf.Rect, tuple]] = []
+    m = upright(page)
+
+    def take(d: dict) -> None:
+        fill = d.get("fill")
+        if not fill:
+            return
+        boxes = _subpath_boxes(d.get("items") or [])
+
+        def overlap(a: pymupdf.Rect, b: pymupdf.Rect) -> float:
+            return max(0.0, min(a.x1, b.x1) - max(a.x0, b.x0)) * max(0.0, min(a.y1, b.y1) - max(a.y0, b.y0))
+        if len(boxes) < 2 or any(overlap(a, b) > 0 for i, a in enumerate(boxes) for b in boxes[i + 1:]):
+            boxes = [pymupdf.Rect(d["rect"])]
+        out.extend((b if m is None else b * m, fill) for b in boxes)
+    page.get_cdrawings(callback=take)
+    return out
+
+
+def _word_lines(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, bool]]:
+    """Each text line's box, and whether it holds a word (two letters or more)."""
+    lines: dict[tuple, list] = {}
+    for w in page.get_text("words"):
+        lines.setdefault((w[5], w[6]), []).append(w)
+    out = []
+    for ws in lines.values():
+        box = pymupdf.Rect(min(w[0] for w in ws), min(w[1] for w in ws), max(w[2] for w in ws), max(w[3] for w in ws))
+        out.append((box, any(sum(c.isalpha() for c in w[4]) >= 2 for w in ws)))
     return out
 
 
 def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
-    """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart."""
+    """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart.
+
+    A filled band that holds a line of words of its own, set at most of its height (a slide's
+    title bar, a section's heading bar), is the ground of that text, not a mark of a chart: a
+    chart's bars hold at most their values, or a label small against the bar."""
+    lines = _word_lines(page)
     shapes = []
-    for r, fill in vector_paths(page):
-        if not fill or r.width * r.height < 40:
+    bands: list[pymupdf.Rect] = []
+    for r, fill in _filled_marks(page):
+        if r.width * r.height < 40:
             continue
         if all(abs(c - fill[0]) < 0.05 for c in fill) and fill[0] > 0.85:   # white/near-white
             continue
         if r.height < 2 or r.width < 2:                                     # rules / lines
+            continue
+        if any(worded and box.x0 >= r.x0 - 1 and box.x1 <= r.x1 + 1 and box.y0 >= r.y0 - 1 and box.y1 <= r.y1 + 1
+               and box.height >= 0.4 * r.height for box, worded in lines):
+            bands.append(r)
             continue
         shapes.append(r)
     # Transitive clustering: shapes within GAP of each other belong to one chart.
@@ -246,6 +614,20 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
     for g, n in zip(groups, counts):
         if n >= 3:
             e = (g + (-10, -30, 10, 30)) & page.rect
+            # The margin taken round the marks (for their values, axis and name) stops at a band
+            # of words beside them (a caption bar, a heading bar): the band is the page's, and a
+            # cut-out never shows a slice of it emptied of its words.
+            for b in bands:
+                if not b.intersects(e) or b.intersects(g):
+                    continue
+                if b.y1 <= g.y0:
+                    e.y0 = max(e.y0, b.y1)
+                elif b.y0 >= g.y1:
+                    e.y1 = min(e.y1, b.y0)
+                elif b.x1 <= g.x0:
+                    e.x0 = max(e.x0, b.x1)
+                elif b.x0 >= g.x1:
+                    e.x1 = min(e.x1, b.x0)
             out.append((e.x0, e.y0, e.x1, e.y1))
     return out
 
@@ -274,9 +656,13 @@ def _classify(page: pymupdf.Page):
     if method == "text_layer" and image_cover > 0.6:
         page_sized = [r for r in image_regions if (r[2] - r[0]) * (r[3] - r[1]) >= PAGE_SIZED * area]
         on_top = [r for r in image_regions if r not in page_sized]
+        # A scan cut into strips is bands across the page; pictures that each take only part of
+        # its width and height (a collage of creatives) are pictures, kept as they are.
+        strips = all(r[2] - r[0] >= 0.9 * page.rect.width or r[3] - r[1] >= 0.9 * page.rect.height
+                     for r in image_regions if r not in page_sized)
         if page_sized and on_top:
             image_regions = on_top
-        else:
+        elif page_sized or strips:
             reason = "text layer over a full-page image (previously OCR'd scan)"
             image_regions = []
     hidden_numbers = sum(1 for w in hidden if any(ch.isdigit() for ch in w.text))
@@ -330,8 +716,14 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
             if method == "ocr":
                 pending[n] = (pool.submit(ocr.run_prepared, ocr.prepare_page(page)), reason)
             else:
+                # a direction mark drawn as a triangle beside a value is a word of the page: "▲" in its colour
+                values = [w.bbox for w in words if any(ch.isdigit() for ch in w.text)]
+                words = words + [Word(m, b, 1.0, b[3] - b[1], False, style=(False, False, c))
+                                 for m, b, c in drawn_marks(page, values)]
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
-                                      image_regions, _chart_regions(page), hidden_numbers)
+                                      image_regions, _chart_regions(page), hidden_numbers,
+                                      logo_regions=_logo_regions(page), rules=_rules(page),
+                                      dividers=_dividers(page), boxes=_boxes(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():

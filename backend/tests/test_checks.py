@@ -268,6 +268,38 @@ def test_apex_and_platform_domains_are_rejected():
     assert domains.normalize_hostname("ir.client.co.in") == "ir.client.co.in"
 
 
+@pytest.mark.parametrize("typed,stored", [
+    ("  HTTPS://Investors.Client.com:8443/reports/q2?x=1#top ", "investors.client.com"),
+    ("ftp://ir.client.com", "ir.client.com"),
+    ("ir.client.com.", "ir.client.com"),
+    ("investoren.münchen.de", "investoren.xn--mnchen-3ya.de"),       # stored as DNS and TLS see it
+    ("IR.MÜNCHEN.DE", "ir.xn--mnchen-3ya.de"),
+    ("ir.xn--mnchen-3ya.de", "ir.xn--mnchen-3ya.de"),
+    ("１２３.client.com", "123.client.com"),
+    ("a" * 63 + ".client.com", "a" * 63 + ".client.com"),
+])
+def test_hostname_is_reduced_to_the_name_dns_uses(typed, stored):
+    assert domains.normalize_hostname(typed) == stored
+
+
+@pytest.mark.parametrize("bad,msg", [
+    ("192.168.1.10", "IP address"), ("[2001:db8::1]", "IP address"), ("10.1.2.3:80", "IP address"),
+    ("investors .client.com", "spaces"), ("me@ir.client.com", "email"),
+    ("ir..client.com", "empty part"), (".ir.client.com", "empty part"),
+    ("a" * 64 + ".client.com", "63 characters"), (("a" * 60 + ".") * 5 + "client.com", "too long"),
+    ("invest_ors.client.com", "letters, digits and hyphens"), ("-ir.client.com", "hyphen"),
+    ("xn--ab.client.com", "valid domain"), ("*.client.com", "valid domain"),
+    ("ir.client.invalidtld", "domain ending"),
+    # every address the platform itself answers on comes from its configuration
+    ("platform.example.com", "platform"), ("edge.platform.example.com", "platform"),
+    ("acme.preview.platform.example.com", "platform"), ("preview.platform.example.com", "platform"),
+    ("münchen.de", "root"),
+])
+def test_bad_hostnames_say_what_is_wrong(bad, msg):
+    with pytest.raises(domains.DomainError, match=msg):
+        domains.normalize_hostname(bad)
+
+
 def test_records_and_it_email():
     rs = domains.records("investors.client.com", "abc")
     assert rs[0] == {"type": "CNAME", "name": "investors.client.com", "host_label": "investors",
@@ -381,7 +413,10 @@ def test_contrast_is_enforced_and_suggestions_are_given():
     bad = [r for r in report if not r["ok"]]
     assert bad and all("suggestion" in r for r in bad)
     used, changes = theming.enforce(t)
-    assert all(r["ok"] for r in theming.contrast_report(used)) and changes
+    # the text colours are fixed in place; the primary stays the accent and links get a readable shade
+    assert all(r["ok"] for r in theming.contrast_report(used) if r["pair"][0] != "primary") and changes
+    assert used["colors"]["primary"] == "#FFFF66" and any(c["token"] == "link" for c in changes)
+    assert all(p["ok"] for p in theming.page_contrast(used))
 
 
 def test_theme_rejects_css_injection():

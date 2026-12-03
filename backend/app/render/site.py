@@ -33,12 +33,15 @@ REPORT_TYPE_SLUG = {"quarterly_results": "results", "investor_presentation": "in
                     "annual_report": "annual-report", "other": "report"}
 REPORT_TYPE_LABEL = {"quarterly_results": "results", "investor_presentation": "investor presentation",
                      "annual_report": "annual report", "other": "report"}
+# in a title the report's kind is a name, capitalised as the document's own titles are ("Q2 FY27 Results")
+REPORT_TYPE_TITLE = {k: " ".join(w[:1].upper() + w[1:] for w in v.split()) for k, v in REPORT_TYPE_LABEL.items()}
 SECTION_TYPE_LABEL = {"highlights": "Highlights", "profit_and_loss": "Profit and loss",
                       "balance_sheet": "Balance sheet", "cash_flow": "Cash flow",
                       "segment_results": "Segment results", "management_commentary": "Management commentary",
                       "outlook": "Outlook", "notes": "Notes", "other": "Overview"}
 UNIT_LABEL = {"crore": "crore", "lakh": "lakh", "million": "million", "billion": "billion",
-              "thousand": "thousand", "percent": "percent", "per_share": "per share", "absolute": "units"}
+              "thousand": "thousand", "percent": "percent", "per_share": "per share", "absolute": "units",
+              "bps": "basis points", "x": "times (x)"}
 
 
 def report_base_path(meta: dict) -> str:
@@ -164,8 +167,8 @@ body{margin:0;background:var(--c-background);color:var(--c-text);font:var(--base
 img{max-width:100%;height:auto;display:block}
 h1,h2,h3{font-family:var(--font-heading);line-height:1.15;letter-spacing:-.02em;margin:0 0 .5em;text-wrap:balance}
 h1{font-size:clamp(2em,4.6vw,3.4em);font-weight:800;letter-spacing:-.035em}h2{font-size:clamp(1.4em,2.4vw,1.9em);font-weight:750}h3{font-size:1.15em}
-p{margin:0 0 1em;text-wrap:pretty}a{color:var(--c-primary);text-underline-offset:.18em;text-decoration-thickness:1px}
-a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focus-visible+label{outline:3px solid var(--c-primary);outline-offset:3px;border-radius:6px}
+p{margin:0 0 1em;text-wrap:pretty}a{color:var(--c-link);text-underline-offset:.18em;text-decoration-thickness:1px}
+a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focus-visible+label{outline:3px solid var(--c-focus);outline-offset:3px;border-radius:6px}
 .wrap{max-width:1200px;margin:0 auto;padding:0 24px}
 .skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--c-background);padding:8px;z-index:9}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -177,36 +180,39 @@ a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focu
 .site-header nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .site-header nav a{padding:8px 12px;border-radius:999px;font-weight:550;font-size:.95em;opacity:.85}
 .site-header nav a:hover{opacity:1;background:color-mix(in srgb,var(--c-header-text) 7%,transparent)}
-.site-header nav a.nav-cta{background:var(--c-primary);color:#fff;opacity:1;padding:8px 16px;box-shadow:var(--shadow-1)}
-.site-header nav a.nav-cta:hover{background:color-mix(in srgb,var(--c-primary) 88%,#000)}
+.site-header nav a.nav-cta{background:var(--c-primary);color:var(--c-on-primary);opacity:1;padding:8px 16px;box-shadow:var(--shadow-1)}
+.site-header nav a.nav-cta:hover{background:var(--c-primary-hover)}
 .header-solid .site-header{background:var(--c-primary);border-bottom:0}
-.header-solid .site-header a{color:#fff}.header-solid .site-header nav a.nav-cta{background:#fff;color:var(--c-primary)}
+.header-solid .site-header a{color:var(--c-on-primary)}.header-solid .site-header nav a.nav-cta{background:var(--c-background);color:var(--c-link)}
 .header-minimal .site-header{border-bottom:0;position:static;background:transparent;backdrop-filter:none}
 .brand{display:flex;align-items:center;gap:12px;font-weight:750;font-size:1.05em;letter-spacing:-.01em}.brand img{display:block;max-height:38px;width:auto}
 /* buttons, chips */
 .btn{display:inline-flex;align-items:center;gap:8px;padding:.8em 1.25em;border-radius:12px;border:1px solid var(--c-border);text-decoration:none;font-weight:650;color:var(--c-text);background:var(--c-background);box-shadow:var(--shadow-1);transition:transform .15s,box-shadow .15s,border-color .15s}
 .btn:hover{transform:translateY(-1px);box-shadow:var(--shadow-2);border-color:var(--c-primary-line)}
-.btn-primary{background:var(--c-primary);border-color:var(--c-primary);color:#fff}
-.btn-primary:hover{background:color-mix(in srgb,var(--c-primary) 88%,#000);border-color:transparent}
+.btn-primary{background:var(--c-primary);border-color:var(--c-primary);color:var(--c-on-primary)}
+.btn-primary:hover{background:var(--c-primary-hover);border-color:transparent}
 .btn .arr{transition:transform .15s}.btn:hover .arr{transform:translateX(3px)}
 .toc-title{font-weight:700;text-transform:uppercase;letter-spacing:.1em;font-size:.76em;color:var(--c-muted);margin:0 0 10px 12px}
 .table-wrap{position:relative;overflow-x:auto;margin:1.4em 0;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1)}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.94em}
 caption{text-align:left;padding:16px 18px;background:var(--c-surface);border-bottom:1px solid var(--c-border)}
 caption>span{display:block}.cap-title{font-weight:750;font-size:1.05em;font-family:var(--font-heading)}.cap-note,.cap-meta{color:var(--c-muted);font-size:.86em}
+caption.cap-sr{padding:0;border:0;height:0}
+th.corner{text-align:left;text-transform:none;letter-spacing:0}
+tr.grp th{font-weight:700;padding-top:.9em}tbody th.rgroup{font-weight:700;vertical-align:middle;background:var(--c-surface);border-right:1px solid var(--c-border)}tr.sep>*{border-top:2px solid var(--c-border)}
 th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-border);vertical-align:top}
 thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
-tbody th{text-align:left;font-weight:500}td{text-align:right;white-space:nowrap}
+tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}
 tbody tr:hover{background:var(--c-primary-soft)}
 tbody tr[data-emph] th,tbody tr[data-emph] td{font-weight:750}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
-data.neg{color:#B42318}
+data.neg{color:var(--c-negative)}
 .rows-toggle{position:absolute;opacity:0;width:1px;height:1px}
-.rows-toggle-label{display:inline-block;margin:.2em 0 -.4em;font-weight:650;color:var(--c-primary);cursor:pointer;font-size:.9em}
+.rows-toggle-label{display:inline-block;margin:.2em 0 -.4em;font-weight:650;color:var(--c-link);cursor:pointer;font-size:.9em}
 .rows-toggle-label .hide,.rows-toggle:checked+.rows-toggle-label .show{display:none}
 .rows-toggle:checked+.rows-toggle-label .hide{display:inline}
 .rows-toggle:not(:checked)~.table-wrap.is-long tr.extra{display:none}
-.stat-tile{display:inline-flex;flex-direction:column;gap:2px;min-width:190px;margin:0 12px 12px 0;padding:16px 18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1);border-top:4px solid var(--c-primary);vertical-align:top}
+.stat-tile{display:inline-flex;flex-direction:column;gap:2px;min-width:min(190px,100%);margin:0 12px 12px 0;padding:16px 18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1);border-top:4px solid var(--c-primary);vertical-align:top}
 .stat-label{color:var(--c-muted);font-weight:600;font-size:.9em}.stat-value{font-family:var(--font-heading);font-size:1.8em;font-weight:800;font-variant-numeric:tabular-nums}
 .chart-missing{background:var(--c-surface);border:1px dashed var(--c-border);padding:16px;border-radius:14px;margin:1em 0}
 .archive{list-style:none;padding:0;display:grid;gap:10px}.archive a{display:block;padding:16px 18px;border:1px solid var(--c-border);border-radius:14px;text-decoration:none;font-weight:650;box-shadow:var(--shadow-1)}
@@ -224,7 +230,7 @@ data.neg{color:#B42318}
 .doc-rail{position:sticky;top:92px;align-self:start;max-height:calc(100vh - 110px);overflow:auto;font-size:.84em;padding:4px 6px 12px 0}
 .doc-rail ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--c-border)}
 .doc-rail a{display:flex;gap:8px;padding:6px 10px;margin-left:-2px;border-left:2px solid transparent;color:var(--c-muted);text-decoration:none;line-height:1.35}
-.doc-rail a:hover{color:var(--c-primary);border-left-color:var(--c-primary);background:color-mix(in srgb,var(--c-background) 70%,transparent)}
+.doc-rail a:hover{color:var(--c-link);border-left-color:var(--c-primary);background:color-mix(in srgb,var(--c-background) 70%,transparent)}
 .doc-rail .tq{font-weight:800;color:var(--c-text);min-width:2.3em;flex:none}
 @media (max-width:1180px){.doc-shell{grid-template-columns:minmax(0,900px)}.doc-rail{display:none}}
 .sheet{position:relative;background:var(--c-background);border-radius:6px;box-shadow:0 1px 2px rgba(16,24,40,.06),0 18px 48px -24px rgba(16,24,40,.28);padding:clamp(40px,6vw,72px) clamp(20px,6.5vw,80px) clamp(28px,5vw,56px);margin:0 0 28px}
@@ -234,46 +240,54 @@ data.neg{color:#B42318}
 .cover-page{padding-top:clamp(28px,4vw,44px)}.cover-page::before{display:none}
 .cover-img{width:min(100%,520px);margin:0 auto 28px;border-radius:4px;box-shadow:0 0 0 1px var(--c-border),0 24px 48px -28px rgba(16,24,40,.45)}
 .cover-page h1{font-size:clamp(1.5em,3vw,2.1em)}
-.cover-eyebrow{margin:0;color:var(--c-primary);font-weight:800;letter-spacing:.14em;text-transform:uppercase;font-size:.82em}
+.cover-eyebrow{margin:0;color:var(--c-link);font-weight:800;letter-spacing:.14em;text-transform:uppercase;font-size:.82em}
 .cover-sheet h1{margin:.25em 0 .6em;font-size:clamp(1.9em,4.4vw,3em)}.cover-sheet h1 span{display:block;font-weight:600;color:var(--c-muted);font-size:.5em;letter-spacing:-.01em;margin-top:.3em}
 .cover-sheet .dv{margin-left:auto;margin-right:auto}
 .cover-actions{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin:28px 0 0}
 .doc-sec{display:flow-root;padding:30px 0;border-top:1px solid var(--c-border);scroll-margin-top:92px}
 .sheet>.doc-sec:first-child{border-top:0;padding-top:4px}
-.doc-q{display:flex;gap:.55em;align-items:baseline;font-size:clamp(1.06em,1.6vw,1.18em);font-weight:750;line-height:1.38;letter-spacing:-.012em;margin:0 0 .85em}
+.doc-q{font-size:clamp(1.06em,1.6vw,1.18em);font-weight:750;line-height:1.38;letter-spacing:-.012em;margin:0 0 .85em}
 h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
-.q-mark{flex:none;color:var(--c-primary);font-weight:850}
-.doc-sub{font-weight:650;color:var(--c-text)}
+.q-mark{flex:none;color:var(--c-link);font-weight:850}
+.doc-sub{font-weight:650;color:var(--c-text);white-space:pre-line}
+.pdf-note{font-size:.82em;line-height:1.45;color:var(--c-muted);white-space:pre-line;margin:.5em 0 0}
 .doc-body{font-size:1.04em;line-height:1.76;color:color-mix(in srgb,var(--c-text) 88%,var(--c-background))}
 .doc-body p{margin:0 0 .95em}
+.doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
+.doc-body ul.doc-list li{margin-bottom:.5em}.doc-body ul.doc-list li::marker{color:var(--c-link)}
 .doc-body p.li{position:relative;padding-left:1.5em;margin-bottom:.65em}
 .doc-body p.li::before{content:"";position:absolute;left:.3em;top:.74em;width:.42em;height:.42em;border-radius:1px;background:var(--c-primary);transform:rotate(45deg)}
 .lead-label{color:var(--c-text);font-weight:750}
 .doc-h{font-size:1.3em;margin:.2em 0 .7em;text-align:center}
-.doc .ext{color:var(--c-primary);word-break:break-word;overflow-wrap:anywhere;font-style:italic}
+.doc .ext{color:var(--c-link);word-break:break-word;overflow-wrap:anywhere;font-style:italic}
 .dv{width:var(--w);max-width:100%;margin:22px auto 24px}
 .dv-img{display:block;border-radius:8px;cursor:zoom-in;transition:box-shadow .2s,transform .2s}
 .dv-img:hover{box-shadow:0 12px 30px -12px rgba(16,24,40,.35);transform:translateY(-1px)}
 .dv img{width:100%;border-radius:8px}
-.dv figcaption{margin-top:6px;text-align:right;font-size:.76em}.dv figcaption a{color:var(--c-muted);text-decoration:none}.dv figcaption a:hover{color:var(--c-primary)}
+.dv figcaption{margin-top:6px;text-align:right;font-size:.76em}.dv figcaption a{color:var(--c-muted);text-decoration:none}.dv figcaption a:hover{color:var(--c-link)}
 .dv.fl-right{float:right;margin:4px 0 14px 30px}.dv.fl-left{float:left;margin:4px 30px 14px 0}
 .dv-data{clear:both;margin:-10px 0 20px;font-size:.92em}
 @media (max-width:720px){.dv{width:100%}.dv.fl-right,.dv.fl-left{float:none;margin:18px 0}.doc-shell{padding:0}.sheet{border-radius:0;margin-bottom:10px;box-shadow:none}}
 .doc .table-wrap{box-shadow:none;border-radius:10px}
-.doc thead th{background:color-mix(in srgb,var(--c-primary) 82%,#000);color:#fff;text-transform:none;letter-spacing:0;font-size:.9em}
+.doc thead th{background:var(--c-primary-deep);color:var(--c-on-primary-deep);text-transform:none;letter-spacing:0;font-size:.9em}
 .toc-wrap{max-width:720px;margin:10px auto 8px}
 .toc-table{font-size:.95em}.toc-table thead th:first-child{text-align:left}
 .toc-table tbody th{font-weight:500;padding:9px 16px}.toc-table td{width:1%;color:var(--c-muted);padding:9px 16px}
 .toc-table tbody th a{color:var(--c-text);text-decoration:underline;text-decoration-color:color-mix(in srgb,var(--c-primary) 45%,transparent);text-underline-offset:.22em}
-.toc-table tbody th a:hover{color:var(--c-primary);text-decoration-color:var(--c-primary)}
+.toc-table tbody th a:hover{color:var(--c-link);text-decoration-color:var(--c-primary)}
 .toc-table tbody tr:nth-child(even){background:color-mix(in srgb,var(--c-primary) 4%,var(--c-background))}
 .doc-note{text-align:center;margin:8px auto 0;max-width:40em}
 @media print{.layout-document{background:#fff}.sheet{box-shadow:none;padding:0}.doc-rail,.cover-actions{display:none}}
 .powered-by{margin:1.2em 0 0;font-size:.85em}.powered-by a{display:inline-flex;align-items:center;gap:6px;color:var(--c-muted);text-decoration:none}.powered-by a:hover span{text-decoration:underline}.powered-by svg{flex:none}.disclaimer{color:var(--c-muted);font-size:.9em;max-width:60em}
 .card{font-size:1.1em}
-details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointer;font-weight:650;color:var(--c-primary);font-size:.9em}
+.kpi-tiles{display:flex;flex-wrap:wrap;align-content:center;justify-content:center;gap:12px;padding:16px;position:relative}
+.kpi-tiles .stat-tile{margin:0}.stat-change{font-weight:700;font-variant-numeric:tabular-nums;color:var(--c-link)}
+details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointer;font-weight:650;color:var(--c-link);font-size:.9em}
 .doc-sec.is-q .doc-body{margin-left:var(--qm)}
 .doc{--qm:3.1em}
+/* a question's mark and text side by side; any other heading is one line of text (its runs, a
+   date or figure, flow inline: as flex items they split into columns) */
+.is-q>.doc-q{display:flex;gap:.55em;align-items:baseline}
 .doc-sec.is-q>.doc-q{display:grid;grid-template-columns:var(--qm) minmax(0,1fr);gap:0}
 .lead-label{display:block;margin-bottom:.15em}
 @media (max-width:640px){.doc{--qm:2.6em}}
@@ -324,29 +338,37 @@ def _holds(sec: dict, eid: str) -> bool:
     return json.dumps(eid) in json.dumps(sec)
 
 
-def _title_line(els: list, title: str | None):
+def _title_line(els: list, title: str | None, sub: str | None = None):
     """The page element holding the page's title: the same words, or (a title on two lines)
-    the first line of them."""
+    the first line of them, or the title with the phrase set beside it in the title bar when
+    that phrase opens the page's subheading ("Strategy Refresh c.2018   Pivot to Asset Right")."""
     from app.extraction.page_titles import key
     tk = key(title or "")
     if not tk:
         return None
     return next((e for e in els if e.kind == "text" and key(e.text) and (
-        key(e.text) == tk or (tk.startswith(key(e.text) + " ") and len(key(e.text)) >= 0.5 * len(tk)))), None)
+        key(e.text) == tk or (tk.startswith(key(e.text) + " ") and len(key(e.text)) >= 0.5 * len(tk))
+        or _title_then_sub(key(e.text), tk, key(sub or "")))), None)
 
 
-def has_title_heading(secs: list[dict], els: list, title: str | None) -> bool:
+def _title_then_sub(k: str, tk: str, sk: str) -> bool:
+    """`k` is the title `tk` followed by the opening words of the subheading `sk`."""
+    rest = k[len(tk) + 1:] if k.startswith(tk + " ") else ""
+    return bool(rest and sk) and (sk == rest or sk.startswith(rest + " "))
+
+
+def has_title_heading(secs: list[dict], els: list, title: str | None, sub: str | None = None) -> bool:
     """The page's own title is one of this layout's headings."""
-    el = _title_line(els, title)
+    el = _title_line(els, title, sub)
     return el is not None and any(x["type"] == "heading" and el.id in x["ids"] for x in secs)
 
 
-def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
+def title_first(secs: list[dict], els: list, title: str | None, sub: str | None = None) -> list[dict]:
     """A page rebuilt as web sections keeps its own title as its heading: when the layout set
     the line holding the page's title as something else (a row of labels, a card title, a
     paragraph), it becomes the heading where it stood."""
-    el = _title_line(els, title)
-    if el is None or has_title_heading(secs, els, title):
+    el = _title_line(els, title, sub)
+    if el is None or has_title_heading(secs, els, title, sub):
         return secs
     out, placed = [], False
     for x in secs:
@@ -365,16 +387,64 @@ def title_first(secs: list[dict], els: list, title: str | None) -> list[dict]:
     return out
 
 
+def title_apart(secs: list[dict], els: list, title: str | None, sub: str | None = None) -> list[dict]:
+    """The page's title is a heading of its own: other lines a layout set in the same heading
+    (the slide's tagline, "India Remains Resilient" beside "Global Growth moderating …") follow
+    it as a line of their own, so the two never run together."""
+    el = _title_line(els, title, sub)
+    if el is None:
+        return secs
+    out = []
+    for x in secs:
+        if x["type"] == "heading" and el.id in x["ids"] and len(x["ids"]) > 1:
+            out.append({**x, "ids": [el.id]})
+            out.append({"type": "paragraph", "ids": [i for i in x["ids"] if i != el.id]})
+        else:
+            out.append(x)
+    return out
+
+
+def hub_html(pieces: list, labels: list, words) -> str:
+    """The words laid over a picture (`words(pieces)` is their positioned HTML). When the
+    picture is a hub-and-spoke diagram — one block of its words set larger than every other,
+    with the others round it on both sides across and down — the hub is the diagram's heading
+    and the blocks round it a list under it, in reading order, so screen readers and crawlers
+    get its structure. Each word is still laid over the picture once, where it is printed (the
+    heading and list wrap the positioned words and take no room: .rf-vis-t h4/ul/li)."""
+    if len(labels) < 3:
+        return words(pieces)
+    hub = max(labels, key=lambda lb: lb.size or 0)
+    rest = [lb for lb in labels if lb is not hub]
+    mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)                      # noqa: E731
+    hx, hy = mid(hub.bbox)
+    cs = [mid(lb.bbox) for lb in rest]
+    if not (all((hub.size or 0) > (lb.size or 0) for lb in rest)
+            and min(c[0] for c in cs) < hx < max(c[0] for c in cs) and min(c[1] for c in cs) < hy < max(c[1] for c in cs)):
+        return words(pieces)
+
+    def of(lb) -> list:
+        x0, y0, x1, y1 = lb.bbox
+        return [q for q in pieces if x0 - 1 <= (q.x0 + q.x1) / 2 <= x1 + 1 and y0 - 1 <= q.baseline - q.size * 0.3 <= y1 + 1]
+    taken = {id(q) for lb in labels for q in of(lb)}
+    loose = [q for q in pieces if id(q) not in taken]
+    return (f'<h4>{words(of(hub))}</h4> <ul>' + "".join(f"<li>{words(of(lb))}</li>" for lb in rest if of(lb))
+            + "</ul>" + (" " + words(loose) if loose else ""))
+
+
 def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict[int, dict], base: str,
                art: dict, titles: dict[int, str] | None = None,
-               titled: set[int] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               titled: set[int] | None = None,
+               title_only: set[int] | None = None,
+               subtitles: dict[int, str] | None = None,
+               tops: dict[int, float] | None = None, doc=None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
 
     Each picture and each kept line is cut from the page's printed artwork into its own small
     webp file, so the reader sees images appear one by one instead of waiting on the whole
-    page to download. Returns (page HTML, the crop files to add to the bundle)."""
+    page to download. Returns (page HTML, the crop files to add to the bundle). `doc`, when
+    given, is the PDF already open (its page furniture, elements._furniture, is read once)."""
     if not numbers:
         return {}, {}
     import io
@@ -385,7 +455,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
     from app.render import ai_layout, elements, web_layout
     out: dict[int, Markup] = {}
     crop_files: dict[str, bytes] = {}
-    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    own = doc is None
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf") if own else doc
     try:
         bands = pages_mod.running_bands(doc, range(1, doc.page_count + 1))
         for n in sorted(set(numbers)):
@@ -397,16 +468,27 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             if not els:
                 continue
             lay = layouts.get(n)
-            if lay and ai_layout.fingerprint(els) == lay.get("fingerprint"):
+            by_ai = bool(lay and ai_layout.fingerprint(els) == lay.get("fingerprint"))
+            if by_ai:
                 secs, drawn = ai_layout.validate({"sections": lay.get("sections") or []}, els), els
             else:
                 secs, drawn = web_layout.auto_layout(els, bands.get(n))
             if not secs:
                 continue
             # one heading rule for both layouts; the page's own title then stays its heading
-            secs = title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n))
-            if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n)):
+            sub = (subtitles or {}).get(n)
+            secs = title_apart(title_first(web_layout.checked_headings(secs, drawn), drawn, (titles or {}).get(n), sub),
+                               drawn, (titles or {}).get(n), sub)
+            if titled is not None and has_title_heading(secs, drawn, (titles or {}).get(n), sub):
                 titled.add(n)
+            # nothing but the page's title and its subheading (a divider slide's name on a plain
+            # page, "Q2 FY27 Results" over "Headline Financials & Business Highlights")
+            from app.extraction.page_titles import key as _key
+            ids = [i for x in secs for i in x.get("ids", [])]
+            if title_only is not None and all(x["type"] == "heading" for x in secs) and (titles or {}).get(n) and \
+                    _key(" ".join(e.text for e in drawn if e.id in ids)) in \
+                    {_key(titles[n]), _key(titles[n] + " " + ((subtitles or {}).get(n) or ""))}:
+                title_only.add(n)
             W, H = page.rect.width, page.rect.height
             sheet = Image.open(io.BytesIO(art[printed]))         # the page as printed, at render scale
             sx, sy = sheet.width / W, sheet.height / H
@@ -421,9 +503,47 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                         crop_files[name] = pages_mod.webp(_sheet.crop(box))
                 return f"{ORIGIN_PLACEHOLDER}{base}{name}"
 
-            out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H))
+            # A picture with words of its own set on it (captions under packs, a chart's labels) is
+            # cut from the page's artwork without its text, and the words are laid over it as text
+            # where they are printed — as on a text page — so they are never shown twice (once in
+            # the picture, once as text).
+            art_name = f"pages/p{n:04d}.webp"
+            c0 = (tops or {}).get(n)
+            overlay = None
+            if art_name in art and c0 is not None and (schema["metadata"].get("extraction") or {}).get("methods", {}).get(str(n)) != "ocr":
+                artwork = Image.open(io.BytesIO(art[art_name]))
+                ax = artwork.width / W
+                pieces = pages_mod._merge_adjacent(pages_mod.page_pieces(page, schema, n))
+
+                def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces):
+                    labels = e.meta.get("labels") or []
+                    if e.kind != "picture" or not (labels or e.meta.get("backdrop")):
+                        return None
+                    x0 = min([e.bbox[0]] + [lb.bbox[0] for lb in labels])
+                    y0 = min([e.bbox[1]] + [lb.bbox[1] for lb in labels])
+                    x1 = max([e.bbox[2]] + [lb.bbox[2] for lb in labels])
+                    y1 = max([e.bbox[3]] + [lb.bbox[3] for lb in labels])
+                    box = (max(0, int(x0 * _ax)), max(0, int((y0 - _c0) * _ax)),
+                           min(_art.width, int(round(x1 * _ax))), min(_art.height, int(round((y1 - _c0) * _ax))))
+                    if y0 < _c0 - 0.5 or (y1 - _c0) * _ax > _art.height + 1 or box[2] <= box[0] or box[3] <= box[1]:
+                        return None                    # partly outside the drawn part of the page
+                    name = f"pages/p{_n:04d}-c{e.id}.webp"
+                    if name not in crop_files:
+                        crop_files[name] = pages_mod.webp(_art.crop(box))
+                    rw, rh = x1 - x0, y1 - y0
+                    # (a photo behind a passage: the passage is the page's text, nothing is laid over)
+                    inside = [] if e.meta.get("backdrop") else [
+                        q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1 and y0 - 1 <= q.baseline - q.size
+                        and q.baseline <= y1 + 1]
+                    inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
+                    html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
+                        ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
+                    return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
+
+            out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
     finally:
-        doc.close()
+        if own:
+            doc.close()
     return out, crop_files
 
 
@@ -442,16 +562,25 @@ def design_led_pages(schema: dict) -> set[int]:
         # a table — or one shown as it looks in the PDF — makes the page a text page
         if any(b["type"] == "table" or b.get("from_table") for b in bl):
             continue
-        charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox")]
+        # (a run of small logos is shown, but doesn't make a page a picture page)
+        charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox") and not b.get("pictures")
+                  and not b.get("backdrop")]
         paras = [b for b in bl if b["type"] == "paragraph"]
         w, h = sizes.get(pg, (595.0, 842.0))
         share = sum((b["source"]["bbox"][2] - b["source"]["bbox"][0]) * (b["source"]["bbox"][3] - b["source"]["bbox"][1])
                     for b in charts) / max(1.0, w * h)
         total_words = sum(_words(b) for b in paras)
         avg_words = (total_words / len(paras)) if paras else 0
+        # (or two or more pictures on a page whose text is nothing but many separate labels of
+        # a few words each — a spread of photos and icons under their names, more named items
+        # than the pictures found: a picture laid twice, on its own shadow, is now read once, so
+        # the page is not judged by counting duplicates. A few labels round two charts stay that
+        # graphic's labels.)
+        labels_only = len(paras) >= DESIGNED_MANY_VISUALS and all(0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS for b in paras)
         picture_led = (share >= DESIGNED_MIN_SHARE
                        or (len(charts) >= DESIGNED_MANY_VISUALS and share >= DESIGNED_MANY_SHARE)
-                       or (len(charts) >= DESIGNED_MIN_VISUALS and avg_words < DESIGNED_MAX_CAPTION_WORDS))
+                       or (len(charts) >= DESIGNED_MIN_VISUALS and avg_words < DESIGNED_MAX_CAPTION_WORDS)
+                       or (len(charts) >= 2 and labels_only))
         if total_words < DESIGNED_MAX_WORDS and picture_led:
             out.add(pg)
     return out
@@ -473,6 +602,27 @@ def whole_pages(schema: dict) -> set[int]:
     sparse = {pg for pg, k in kinds.items()
               if words.get(pg, 0) < REFLOW_MIN_WORDS and "table" not in k and "chart" not in k}
     return design_led_pages(schema) | sparse
+
+
+def _cover_title(sections: list[dict], cover: dict | None, m: dict) -> dict | None:
+    """The title the cover prints, when it has one of its own: the heading of the section that
+    page opens, found as that page's title (its top line in its largest type, page_titles), and
+    more than the company's name. {"runs": its runs, "kind_shown": whether the report's period and
+    kind add words the title doesn't already say}. None: the hero names the report by its period
+    and kind, as before."""
+    from app.extraction.page_titles import key
+    if not cover:
+        return None
+    # the section the cover's own title opens (other lines on the cover open sections after it)
+    sec = next((x for x in sections if x.get("page_title") and x.get("heading")
+                and (x.get("source") or {}).get("page") == cover["n"]), None)
+    if not sec:
+        return None
+    text = key(sec.get("heading_text") or "")
+    if not text or text == key(m.get("company") or ""):
+        return None
+    kind = key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}")
+    return {"runs": sec["heading"], "kind_shown": not set(kind.split()) <= set(text.split())}
 
 
 def page1_is_cover(schema: dict) -> bool:
@@ -547,7 +697,326 @@ def _words(b: dict) -> int:
     return sum(len(r.get("t", "").split()) + ("f" in r) for r in b.get("runs") or [])
 
 
-REFLOW_MIN_WORDS = 40     # below this a page is mostly pictures: it is shown as designed, not as text
+# ---- key figures: the report's own headline numbers, in a strip on its front page ----------
+# Chosen from the PDF's structure only: a number the PDF sets far larger than its body text, with
+# a short label set right over, under or beside it (a KPI tile, "Segment Revenue" over "4452 cr.
+# ▲12.0%"), and the extractor's KPI tiles (schema "stat" blocks). The value and its label are the
+# page's own text as the web page shows it (elements.page_elements: every number a verified
+# figure, its direction mark and colour kept), never typed.
+KEY_FIGURE_SIZE = 1.5        # a headline number is set at least half again as large as the body
+                             # text (a heading starts at 1.3×, web_layout.heading_level): what the
+                             # eye reads first on its page
+KEY_TILE_SIZE = 1.2          # a KPI tile the extractor found (a label over its value) needs only
+                             # its value set visibly larger than the body text
+KEY_VALUE_WORDS = 2          # a value is its number(s) with at most this many words (a unit: "cr.")
+KEY_FIGURES_PER_PAGE = 2     # a page's own one or two headline numbers, not its whole grid of them
+KEY_FIGURES_MAX = 8          # a strip to start from, not a second copy of the report
+_FIG_ID = re.compile(r'data-fig="([^"]+)"')
+_DIGIT_RE = re.compile(r"\d")
+_NUMERIC_KINDS = ("number", "percent", "bps", "multiple")
+
+
+def _doc_body_size(doc) -> float:
+    """The type size the document's running text is set in: the median size, weighted by
+    characters, of every visible span on every page."""
+    from app.extraction.pdf import MIN_VISIBLE_PT
+    sizes: dict[float, int] = {}
+    for page in doc:
+        for blk in page.get_text("dict")["blocks"]:
+            for ln in blk.get("lines", ()):
+                for s in ln["spans"]:
+                    n = len(s["text"].strip())
+                    if n and s["size"] >= MIN_VISIBLE_PT:
+                        sizes[round(s["size"], 1)] = sizes.get(round(s["size"], 1), 0) + n
+    total, acc = sum(sizes.values()), 0
+    for size in sorted(sizes):
+        acc += sizes[size]
+        if 2 * acc >= total:
+            return size
+    return 10.0
+
+
+def _plain_words(text: str) -> list[str]:
+    return [w for w in text.split() if not any(ch.isdigit() for ch in w)]
+
+
+def _value_like(e, figures: dict) -> bool:
+    """A piece of text that is a number as printed: it starts with a verified figure (with a value;
+    a sign or a direction mark may come first), followed by at most a unit or a couple of words —
+    every digit in it a figure (Element.safe). "Onboarding 4,000 FPOs" is a sentence, not a value."""
+    if e.kind != "text" or not e.safe or e.lines > 2 or e.meta.get("unseen"):
+        return False
+    numeric = any(_amount(figures.get(fid) or {}) for fid in _FIG_ID.findall(e.html))
+    toks = e.text.split()
+    lead = next((i for i, t in enumerate(toks) if any(ch.isdigit() for ch in t)), None)
+    return numeric and lead is not None and not any(sum(ch.isalpha() for ch in t) >= 2 for t in toks[:lead]) \
+        and len([w for w in _plain_words(e.text) if any(ch.isalpha() for ch in w)]) <= KEY_VALUE_WORDS
+
+
+def _amount(f: dict) -> bool:
+    """A figure that is an amount: a number, percentage, bps or multiple with a value, or a count
+    printed with a mark the extractor keeps as written ("150+", "80+")."""
+    return (f.get("kind") in _NUMERIC_KINDS and f.get("value") not in (None, "")) \
+        or (f.get("kind") == "identifier" and (f.get("raw") or "")[:1].isdigit())
+
+
+def _label_html(e) -> str:
+    """A label's HTML: as the page shows it, or — words with no number in them that the page's
+    pieces didn't reach (set under a large figure's box) — its own words, escaped."""
+    return e.html or html.escape(e.text)
+
+
+def _label_like(e, figures: dict) -> bool:
+    """A short phrase that can name a value: a few words (a title's length at most), not itself a
+    number, every digit in it a verified figure (a label with no digits is only words)."""
+    from app.render.elements import TITLE_MAX_WORDS, is_bullet
+    return e.kind == "text" and (e.safe or not _DIGIT_RE.search(e.text)) and not e.meta.get("unseen") and not is_bullet(e) \
+        and len(e.text.split()) <= TITLE_MAX_WORDS and e.lines <= 3 and not _value_like(e, figures) \
+        and sum(ch.isalpha() for w in _plain_words(e.text) for ch in w) >= 3
+
+
+def _label_gap(v, lab, vsize: float = 0.0) -> tuple[str, float] | None:
+    """Where a label sits right next to a value, and how far (in the smaller type's size): "stack"
+    (over or under it — the same reach as elements.reading_order's stacked pieces), "after" (on its
+    line, just to its right) or "before" (just to its left), within one size of the value's type.
+    None when it isn't next to it. A large number's box runs well above and below its digits (its
+    type's ascent and descent), so a label may reach into it by up to half the number's size."""
+    from app.render.elements import STACK_GAP_EM
+    a, b = v.bbox, lab.bbox
+    s = min(v.size, lab.size) or 10.0
+    reach = 0.5 * max(vsize, v.size, lab.size)
+    if min(a[2], b[2]) - max(a[0], b[0]) >= 0.5 * min(a[2] - a[0], b[2] - b[0]):
+        gap = b[1] - a[3] if (b[1] + b[3]) >= (a[1] + a[3]) else a[1] - b[3]
+        if -reach <= gap <= STACK_GAP_EM * s:
+            return "stack", max(gap, 0.0) / s
+    if min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1]):
+        after = b[0] >= a[0]
+        gap = b[0] - a[2] if after else a[0] - b[2]
+        if -0.5 * s <= gap <= v.size:
+            return ("after" if after else "before"), max(gap, 0.0) / s
+    return None
+
+
+_LAST_FIG = re.compile(r'^(.*(?:</data>|</span>|</time>)(?:\s*</(?:strong|em|span)>)*)(.*)$', re.S)
+# emphasis around words (bold, italic, a colour of their own) is no other markup
+_EMPH_TAGS = re.compile(r'</?(?:strong|em)>|<span class="pc" data-pc="#[0-9a-f]{6}">|</span>')
+
+
+def _bare(h: str) -> str:
+    """A text box's HTML without the <strong> round all of it (a box set wholly bold): its label
+    and value are split as they read."""
+    m = re.fullmatch(r"<strong>(.*)</strong>", h, re.S)
+    return m.group(1) if m and "<strong>" not in m.group(1) else h
+
+
+def _own_words(v) -> tuple[str, str] | None:
+    """A value set with its name in the same line of text ("150+ Hotels"): the number part and the
+    words after it, when those read as a name (three letters or more) rather than a unit ("cr.")."""
+    m = _LAST_FIG.match(_bare(v.html))
+    if not m or "<" in _EMPH_TAGS.sub("", m.group(2)):
+        return None
+    rest = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
+    if sum(ch.isalpha() for ch in rest) < 3:
+        return None
+    return m.group(1), m.group(2).strip()
+
+
+_FIRST_FIG = re.compile(r'(?:<(?:strong|em)>|<span class="pc" data-pc="#[0-9a-f]{6}">)*<(?:data|span data-fig|span class="dir"|time)')
+
+
+def _named_in_line(e, figures: dict, size: float) -> tuple[str, str] | None:
+    """A label and its value set in one piece of text: a highlight line ("Gross Revenue: +78%", the
+    label then the number, elements.kpi_line), or a label line over a value line set larger than it
+    ("Segment Revenue" / "4452 cr." in one text box). Returns (value HTML, label HTML)."""
+    from app.render.elements import kpi_line
+    if e.kind != "text" or not e.safe or e.meta.get("unseen"):
+        return None
+    h = _bare(e.html)
+    m = _FIRST_FIG.search(h)
+    if not m or m.start() == 0:
+        return None
+    label, value = h[:m.start()].strip(), h[m.start():]
+    words = html.unescape(re.sub(r"<[^>]+>", "", label)).strip(" :–-")
+    if _DIGIT_RE.search(words) or sum(ch.isalpha() for ch in words) < 3 or "<" in _EMPH_TAGS.sub("", label):
+        return None
+    tail = html.unescape(re.sub(r"<[^>]+>", " ", value))
+    tail_ok = not any(sum(ch.isalpha() for ch in t) >= 2 for t in tail.split()[:1]) \
+        and len([w for w in _plain_words(tail) if any(ch.isalpha() for ch in w)]) <= KEY_VALUE_WORDS \
+        and any(_amount(figures.get(fid) or {}) for fid in _FIG_ID.findall(value))
+    if not tail_ok:
+        return None
+    if (e.lines == 1 and kpi_line(e.text)) or (e.lines == 2 and size > e.size):
+        return value, re.sub(r"\s*:\s*$", "", label)
+    return None
+
+
+def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], n: int,
+                      digit_spans: list[tuple] = ()) -> list[dict]:
+    """One page's headline numbers: each value set KEY_FIGURE_SIZE times the body size or more
+    with its label, and each KPI tile (stat block) whose value is set KEY_TILE_SIZE times it.
+
+    A label goes to the value it is set closest to: the words over or under the value ("Openings"
+    over "29"), else the words on its line. Words on the value's line just after it, when the value
+    has a label over or under it as well, finish the value as printed ("29" "hotels in 24 months").
+    A value with no label of its own takes the words in its own line after the number ("150+
+    Hotels"); one with no words naming it at all is left out. A label and its value set in one
+    piece of text (_named_in_line: "Gross Revenue: +78%") are one key figure as they stand."""
+    from app.render.elements import reading_order
+    pool = []
+    for e in els:                       # the page's text, and the words set on its pictures
+        if e.kind == "text":
+            pool.append(e)
+        else:
+            pool += [x for x in (e.meta.get("labels") or []) if x.kind == "text"]
+            if e.meta.get("title") is not None:
+                pool.append(e.meta["title"])
+    pool = reading_order(pool)
+
+    def size_of(e) -> float:
+        """A value's type size: that of its number (a "150+" set large over a small "Hotels" in one
+        block is set large), else the block's own."""
+        return max((sz for bb, sz in digit_spans if e.bbox[0] - 1 <= (bb[0] + bb[2]) / 2 <= e.bbox[2] + 1
+                    and e.bbox[1] - 1 <= (bb[1] + bb[3]) / 2 <= e.bbox[3] + 1), default=e.size)
+    sizes = {i: size_of(e) for i, e in enumerate(pool)}
+    values = [i for i, e in enumerate(pool) if _value_like(e, figures) and sizes[i] >= KEY_TILE_SIZE * body]
+    labels = [i for i, e in enumerate(pool) if _label_like(e, figures)]
+    pairs = sorted((g, kind != "stack", vi, li, kind) for vi in values for li in labels
+                   if pool[li].size <= sizes[vi] and (k := _label_gap(pool[vi], pool[li], sizes[vi])) is not None
+                   for kind, g in [k])
+    stacked: dict[int, object] = {}
+    beside: dict[int, tuple[str, object]] = {}
+    taken: set[int] = set()
+    for _g, _b, vi, li, kind in pairs:
+        if li in taken:
+            continue
+        if kind == "stack" and vi not in stacked:
+            stacked[vi] = pool[li]
+            taken.add(li)
+        elif kind != "stack" and vi not in beside:
+            beside[vi] = (kind, pool[li])
+            taken.add(li)
+    out = []
+    shown: set[str] = set()
+    for i, e in enumerate(pool):
+        if i in values or sizes[i] < KEY_FIGURE_SIZE * body or (both := _named_in_line(e, figures, sizes[i])) is None:
+            continue
+        shown |= set(_FIG_ID.findall(e.html))
+        out.append({"page": n, "ratio": round(sizes[i] / body, 3), "order": i, "value": both[0], "label": both[1],
+                    "figs": sorted(set(_FIG_ID.findall(e.html)))})
+    for vi in values:
+        v = pool[vi]
+        fids = set(_FIG_ID.findall(v.html))
+        stat = next((s for s in stats if fids & {r["f"] for r in s.get("value") or [] if "f" in r}), None)
+        # a free-standing number must be set large; a KPI tile the extractor found, visibly larger
+        if sizes[vi] < KEY_FIGURE_SIZE * body and stat is None:
+            continue
+        value, side = v.html, beside.get(vi)
+        if vi in stacked:
+            label = _label_html(stacked[vi])
+            if side and side[0] == "after":
+                value = f"{v.html} {_label_html(side[1])}"
+        elif side:
+            label = _label_html(side[1])
+        elif (own := _own_words(v)) is not None:
+            value, label = own
+        else:
+            continue
+        shown |= fids
+        out.append({"page": n, "ratio": round(sizes[vi] / body, 3), "order": vi, "value": value, "label": label,
+                    "figs": sorted(fids)})
+    # a stat block whose value wasn't read as a piece of text of its own (its label and value in
+    # one block): its runs, rendered like the report's (runs())
+    for s in stats:
+        vf = {r["f"] for r in s.get("value") or [] if "f" in r}
+        if not vf or vf & shown or not s.get("label"):
+            continue
+        size = max((sizes[i] for i, e in enumerate(pool) if set(_FIG_ID.findall(e.html)) & vf), default=0.0)
+        if size >= KEY_TILE_SIZE * body:
+            out.append({"page": n, "ratio": round(size / body, 3), "order": len(pool), "value_runs": s["value"],
+                        "label_runs": s["label"], "figs": sorted(vf)})
+    out.sort(key=lambda k: (-k["ratio"], k["order"]))
+    return out[:KEY_FIGURES_PER_PAGE]
+
+
+def key_figures(schema: dict, pdf, skip: set[int] = frozenset()) -> list[dict]:
+    """The report's headline numbers, ranked by how large the PDF sets them against its body text,
+    then in the PDF's order: at most KEY_FIGURES_PER_PAGE a page. Each is {page, ratio, value (HTML),
+    label (HTML)} — or value_runs/label_runs for a KPI tile — with no link yet (render_report adds
+    the page's web address). A report with no such numbers (a table, a text-only report) has none.
+    `pdf` is the PDF's bytes, or the PDF already open (shared with _web_pages: its page furniture,
+    elements._furniture, is then read once)."""
+    import pymupdf
+
+    from app.render import elements
+    figures = schema["figures"]
+    stats: dict[int, list[dict]] = {}
+    for sec in schema["sections"]:
+        for b in sec["blocks"]:
+            if b["type"] == "stat" and (b.get("source") or {}).get("page"):
+                stats.setdefault(b["source"]["page"], []).append(b)
+    own = not isinstance(pdf, pymupdf.Document)
+    doc = pymupdf.open(stream=pdf, filetype="pdf") if own else pdf
+    try:
+        body = _doc_body_size(doc)
+        out: list[dict] = []
+        for n in range(1, doc.page_count + 1):
+            if n in skip:
+                continue
+            page = doc[n - 1]
+            # only a page with a number set at a headline size (or a KPI tile) is read closely
+            floor = (KEY_TILE_SIZE if n in stats else KEY_FIGURE_SIZE) * body
+            digit_spans = [(s["bbox"], s["size"]) for blk in page.get_text("dict")["blocks"] for ln in blk.get("lines", ())
+                           for s in ln["spans"] if _DIGIT_RE.search(s["text"])]
+            if not any(sz >= floor for _bb, sz in digit_spans):
+                continue
+            els = elements.page_elements(page, schema, n, chart_boxes(schema, n))
+            out += _page_key_figures(els, figures, body, stats.get(n, []), n, digit_spans)
+    finally:
+        if own:
+            doc.close()
+    # the same number under the same words on two pages (a summary page, then its own page) once
+    seen: set = set()
+    ranked = []
+    for k in sorted(out, key=lambda k: (-k["ratio"], k["page"], k["order"])):
+        shown = (_visible(k.get("value") or ""), _visible(k.get("label") or ""))
+        if not (set(k["figs"]) & seen) and shown not in seen:
+            seen |= set(k["figs"]) | ({shown} if shown != ("", "") else set())
+            ranked.append({**k, "value": _mark_with_number(k["value"])} if k.get("value") else k)
+    return ranked
+
+
+def _mark_with_number(h: str) -> str:
+    """A direction mark stays on the line of the number it points at ("▲ 35.9%" never wraps after
+    the ▲): the space after it doesn't break."""
+    return re.sub(r'(<span class="dir"[^>]*>[^<]*</span>)\s+', "\\1&nbsp;", h)
+
+
+def linked_key_figures(ranked: list[dict], shown_at: dict[int, str], sections: list[dict]) -> list[dict]:
+    """The strip's items: the ranked key figures whose page the web edition shows (a link to where
+    it does), up to KEY_FIGURES_MAX, each with the title of the section that page opens or belongs
+    to (the PDF's own heading, so two "Segment Revenue" tiles say whose revenue they are)."""
+    title: dict[int, list] = {}
+    for x in sections:
+        n = (x.get("source") or {}).get("page")
+        if n and x.get("heading") and n not in title:
+            title[n] = x["heading"]
+    out = []
+    for k in ranked:
+        n = k["page"]
+        if n not in shown_at:
+            continue
+        head = title.get(n) or next((title[m] for m in sorted(title, reverse=True) if m < n), None)
+        out.append({**k, "href": shown_at[n], "page_runs": head})
+        if len(out) >= KEY_FIGURES_MAX:
+            break
+    return out
+
+
+def _visible(h: str) -> str:
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", h)).split())
+
+
+REFLOW_MIN_WORDS = 40    # below this a page is mostly pictures: it is shown as designed, not as text
 
 WEB_CSS = """
 /* ---- web edition: the report as a web page ---- */
@@ -557,20 +1026,23 @@ WEB_CSS = """
    glow and a dimensional cover. Theme-driven — no hard-coded brand colour. */
 .web-hero{position:relative;isolation:isolate;overflow:hidden;color:#fff;border-bottom:0;
   background:
-    radial-gradient(1100px 520px at 88% -25%, color-mix(in srgb,var(--c-primary) 60%, transparent), transparent 62%),
-    linear-gradient(145deg, color-mix(in srgb,var(--c-secondary) 78%, #060814) 0%, color-mix(in srgb,var(--c-primary) 60%, #060814) 100%)}
+    radial-gradient(1100px 520px at 88% -25%, color-mix(in srgb,var(--c-hero-glow) 60%, transparent), transparent 62%),
+    linear-gradient(145deg, var(--c-hero-a) 0%, var(--c-hero-b) 100%)}
 .web-hero::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
-  background:radial-gradient(70% 130% at 18% 115%, color-mix(in srgb,var(--c-primary) 28%, transparent), transparent 70%)}
+  background:radial-gradient(70% 130% at 18% 115%, color-mix(in srgb,var(--c-hero-glow) 28%, transparent), transparent 70%)}
 .web-hero-in{position:relative;max-width:1120px;margin:0 auto;padding:clamp(52px,8vw,116px) 24px clamp(44px,6vw,88px);display:grid;gap:clamp(28px,5vw,72px);align-items:center}
 .web-hero-in.has-cover{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr)}
 .web-eyebrow{margin:0 0 20px;display:inline-flex;align-items:center;gap:12px;color:rgba(255,255,255,.9);font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:.8em}
 .web-eyebrow::before{content:"";width:30px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--c-primary) 30%, #fff)}
 .web-hero h1{margin:0;color:#fff;font-size:clamp(2.5em,5.8vw,4.3em);line-height:1.02;letter-spacing:-.022em;text-wrap:balance}
+.web-cover-line{margin:18px 0 0;color:rgba(255,255,255,.86);font-size:1.05em;line-height:1.5}
+.web-hero h1.web-hero-title{font-size:clamp(1.9em,3.8vw,3em);line-height:1.12;letter-spacing:-.015em}
+.web-hero-kind{margin:.7em 0 0;font-weight:500;color:rgba(255,255,255,.74);font-size:1.15em;line-height:1.3}
 .web-hero h1>span:not([data-meta]){display:block;margin-top:.4em;font-weight:500;color:rgba(255,255,255,.74);font-size:.4em;letter-spacing:.005em;line-height:1.3}
 .web-actions{display:flex;gap:12px;flex-wrap:wrap;margin:clamp(28px,4vw,40px) 0 0}
 .web-hero .btn{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.28);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .web-hero .btn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5)}
-.web-hero .btn-primary{background:#fff;color:var(--c-secondary);border-color:#fff;box-shadow:0 12px 32px -12px rgba(0,0,0,.55)}
+.web-hero .btn-primary{background:#fff;color:var(--c-secondary-ink);border-color:#fff;box-shadow:0 12px 32px -12px rgba(0,0,0,.55)}
 .web-hero .btn-primary:hover{background:#fff;filter:brightness(.95)}
 .web-hero .btn .arr{display:inline-block;transition:transform .15s}
 .web-hero .btn-primary:hover .arr{transform:translateY(2px)}
@@ -578,15 +1050,27 @@ WEB_CSS = """
   box-shadow:0 0 0 1px rgba(255,255,255,.14),0 44px 84px -26px rgba(0,0,0,.62),0 16px 32px -18px rgba(0,0,0,.5);
   transform:perspective(1200px) rotateY(-7deg) rotate(.8deg);transition:transform .3s ease}
 .web-cover:hover{transform:perspective(1200px) rotateY(-3deg) rotate(.4deg) translateY(-3px)}
+/* ---- key figures: the report's headline numbers, under the cover band, as cards that wrap ---- */
+.web-keyfigs{background:var(--c-background);border-bottom:1px solid var(--c-border)}
+.web-keyfigs-in{max-width:1120px;margin:0 auto;padding:clamp(24px,4vw,40px) 24px}
+.web-keyfigs h2{margin:0 0 16px;font-size:.82em;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--c-link)}
+.web-keyfigs ul{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:clamp(10px,1.6vw,14px)}
+.web-keyfigs li{min-width:0}
+.web-keyfigs a{display:flex;flex-direction:column;gap:8px;height:100%;box-sizing:border-box;padding:clamp(12px,1.6vw,16px) clamp(14px,1.8vw,18px);border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-surface);color:var(--c-text);text-decoration:none;box-shadow:inset 0 3px 0 var(--c-primary),var(--shadow-1);transition:transform .15s,box-shadow .15s}
+.web-keyfigs a:hover{transform:translateY(-1px);box-shadow:inset 0 3px 0 var(--c-primary),var(--shadow-2)}
+.web-keyfigs a:focus-visible{outline:2px solid var(--c-focus);outline-offset:2px}
+.kf-value{font-family:var(--font-heading);font-weight:800;font-size:clamp(1.25em,2.4vw,1.8em);line-height:1.15;color:var(--c-link);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kf-label{font-size:.95em;line-height:1.4;color:var(--c-text);font-weight:650;overflow-wrap:anywhere}
+.kf-page{order:-1;font-size:.74em;line-height:1.3;color:var(--c-muted);font-weight:700;letter-spacing:.06em;text-transform:uppercase;overflow-wrap:anywhere}
 /* ---- long report split into one page per section: sidebar + section pages ---- */
 .web-shell{max-width:1320px;margin:0 auto;padding:clamp(20px,3vw,36px) 24px 0;display:grid;grid-template-columns:248px minmax(0,1fr);gap:clamp(28px,4vw,56px);align-items:start}
 .web-rail{position:sticky;top:84px;align-self:start;max-height:calc(100vh - 104px);overflow:auto;font-size:.92em}
 .web-rail-top{display:block;font-weight:750;color:var(--c-text);text-decoration:none;padding:6px 12px;margin-bottom:6px;border-radius:8px}
-.web-rail-top.is-current,.web-rail-top:hover{background:var(--c-primary-soft);color:var(--c-primary)}
+.web-rail-top.is-current,.web-rail-top:hover{background:var(--c-primary-soft);color:var(--c-link)}
 .web-rail ol{list-style:none;margin:0;padding:0;border-left:2px solid var(--c-border)}
 .web-rail li a{display:block;padding:7px 12px;margin-left:-2px;border-left:2px solid transparent;color:var(--c-muted);text-decoration:none;line-height:1.4}
-.web-rail li a:hover{color:var(--c-primary);border-left-color:var(--c-primary-line)}
-.web-rail li a.is-current{color:var(--c-primary);border-left-color:var(--c-primary);background:color-mix(in srgb,var(--c-primary) 6%,transparent);font-weight:650}
+.web-rail li a:hover{color:var(--c-link);border-left-color:var(--c-primary-line)}
+.web-rail li a.is-current{color:var(--c-link);border-left-color:var(--c-primary);background:color-mix(in srgb,var(--c-primary) 6%,transparent);font-weight:650}
 .web-main{min-width:0}
 /* A chapter page reads as a clean article: the reconstructed "designed" look is toned right down
    — no full-width colour-block panels or oversized headings — while the theme's colours stay as
@@ -601,7 +1085,7 @@ WEB_CSS = """
 .web-main .doc-sec{padding:14px 0}.web-main .doc-sec:first-of-type{padding-top:0}
 .web-main .doc-q,.web-main .doc-h{font-size:1.2em;letter-spacing:-.01em}
 .web-breadcrumb{margin:0 0 10px;font-size:.9em;color:var(--c-muted)}
-.web-breadcrumb a{color:var(--c-muted);text-decoration:none}.web-breadcrumb a:hover{color:var(--c-primary)}
+.web-breadcrumb a{color:var(--c-muted);text-decoration:none}.web-breadcrumb a:hover{color:var(--c-link)}
 .web-sec-title{font-size:clamp(1.7em,3.2vw,2.5em);line-height:1.08;letter-spacing:-.02em;margin:0 0 .7em;text-wrap:balance}
 .web-prevnext{display:flex;gap:16px;justify-content:space-between;margin:40px 0 8px;padding-top:24px;border-top:1px solid var(--c-border)}
 .web-prevnext a{display:flex;flex-direction:column;gap:3px;max-width:48%;padding:12px 16px;border:1px solid var(--c-border);border-radius:var(--radius);text-decoration:none;color:var(--c-text);box-shadow:var(--shadow-1);transition:border-color .15s,transform .15s}
@@ -615,21 +1099,25 @@ WEB_CSS = """
 .web-contents-list li{counter-increment:wc}
 .web-contents-list a{display:flex;align-items:center;gap:16px;padding:16px 20px;border:1px solid var(--c-border);border-radius:var(--radius);text-decoration:none;color:var(--c-text);background:var(--c-background);box-shadow:var(--shadow-1);transition:border-color .15s,transform .15s,box-shadow .15s}
 .web-contents-list a:hover{border-color:var(--c-primary-line);transform:translateY(-1px);box-shadow:var(--shadow-2)}
-.web-contents-list .wc-n{font-family:var(--font-heading);font-weight:800;color:var(--c-primary);font-variant-numeric:tabular-nums;font-size:1.05em;min-width:1.8em}
+.web-contents-list .wc-n{font-family:var(--font-heading);font-weight:800;color:var(--c-link);font-variant-numeric:tabular-nums;font-size:1.05em;min-width:1.8em}
 .web-contents-list .wc-n::before{content:counter(wc,decimal-leading-zero)}
 .web-contents-list .wc-t{font-weight:650;font-size:1.08em}
 .web-contents-list .wc-arr{margin-left:auto;color:var(--c-muted);transition:transform .15s}
-.web-contents-list a:hover .wc-arr{transform:translateX(3px);color:var(--c-primary)}
+.web-contents-list a:hover .wc-arr{transform:translateX(3px);color:var(--c-link)}
 .sections-menu{display:none;margin:0 0 20px;border:1px solid var(--c-border);border-radius:12px;background:var(--c-surface)}
 .sections-menu>summary{cursor:pointer;padding:12px 16px;font-weight:650;list-style:none}
 .sections-menu>summary::-webkit-details-marker{display:none}
 .sections-menu>summary::after{content:"▾";float:right;color:var(--c-muted)}
 .sections-menu ol{list-style:none;margin:0;padding:0 8px 10px}
 .sections-menu li a{display:block;padding:8px 10px;color:var(--c-text);text-decoration:none;border-radius:8px}
-.sections-menu li a[aria-current]{color:var(--c-primary);font-weight:650;background:var(--c-primary-soft)}
+.sections-menu li a[aria-current]{color:var(--c-link);font-weight:650;background:var(--c-primary-soft)}
 @media (max-width:1120px){.web-shell{grid-template-columns:minmax(0,1fr);max-width:900px}.web-rail{display:none}.sections-menu{display:block}}
 @media (max-width:560px){.web-prevnext{flex-direction:column}.web-prevnext a{max-width:100%}}
-.web-body{max-width:828px;margin:0 auto;padding:clamp(8px,2vw,24px) 24px 0}
+/* A single-page report's column is as wide as its widest visual (1040px), so a slide, a rebuilt page
+   or a page shown as designed fits inside it at a readable size; its text keeps the 780px measure. */
+.web-body{max-width:1088px;margin:0 auto;padding:clamp(8px,2vw,24px) 24px 0}
+.web-body>:not(.ai-page):not(.web-page):not(.doc-note){max-width:780px;margin-left:auto;margin-right:auto}
+.web-body .web-vis:not(.kpi-photo){--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web .doc-sec{padding:clamp(34px,4.5vw,52px) 0}
 .web .doc-sec:first-of-type{border-top:0}
 .web .doc-q{font-size:clamp(1.3em,2.3vw,1.65em);line-height:1.28;letter-spacing:-.02em}
@@ -638,12 +1126,15 @@ WEB_CSS = """
 .pa{display:block;height:0;scroll-margin-top:92px}
 .web .doc-sec{scroll-margin-top:80px}
 /* Visuals may run wider than the text column, up to their own size. */
-.web-vis{--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm)))}
-.web-page{--ww:min(1040px,calc(100vw - 48px - 2 * var(--qm)))}
+/* A visual is shown at its own size, never wider than the content column (it would run over the
+   contents rail). (--qm, the question-number margin, is only set inside a FAQ document.) */
+.web-vis{--ww:min(var(--vw),100%)}
+.web-page{--ww:min(1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web-vis,.web-page{width:var(--ww);margin:30px 0 34px calc((100% - var(--ww)) / 2)}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
 .rf-vis-t{position:absolute;inset:0}
+.rf-vis-t h4,.rf-vis-t ul,.rf-vis-t li{all:unset}
 .rf-vis .w,.part .w{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);font-size:calc(var(--s)*1cqw);line-height:1;white-space:pre;
   word-spacing:calc(var(--ws,0)*1em);transform-origin:0 0;transform:scaleX(var(--k,1));color:#000;font-kerning:normal}
 .part{position:relative;width:100%;aspect-ratio:var(--pw)/var(--ph);container-type:inline-size;overflow:hidden;background:#fff}
@@ -654,8 +1145,10 @@ WEB_CSS = """
 .part .pl:hover,.part .pl:focus-visible{background:color-mix(in srgb,var(--c-primary) 12%,transparent)}
 .web .doc-note{margin:40px auto 0;padding-top:28px;border-top:1px solid var(--c-border)}
 /* Design-led pages rebuilt as web sections: the PDF's structure (label bars, columns, cards)
-   drawn in the selected design's colours and typefaces. */
-.ai-page{--ww:min(1040px,calc(100vw - 48px));width:var(--ww);margin-left:calc((100% - var(--ww)) / 2);padding:clamp(12px,2vw,20px) 0}
+   drawn in the selected design's colours and typefaces. It, and a page shown as designed, fill
+   the content column and are never wider: past it they would run over the contents rail, out of
+   a single page's text column or off a phone screen (this overrides .web-page's width above). */
+.ai-page,.web-page{--ww:100%}.ai-page{width:var(--ww);margin-left:calc((100% - var(--ww)) / 2);padding:clamp(12px,2vw,20px) 0}
 .ai-page>:first-child{margin-top:clamp(20px,3vw,36px)}
 /* a card/section carried over from the PDF: the run of blocks that sat on one fill is grouped
    on the theme's surface colour, so the page keeps the report's blocking instead of going flat */
@@ -672,26 +1165,38 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-p{font-size:1em;line-height:1.7;margin:0 0 1em}
 .ai-list{margin:0 0 1.2em;padding-left:1.15em;line-height:1.6}
 .ai-list li{margin:.28em 0;padding-left:.2em}
-.ai-list li::marker{color:var(--c-primary);content:"● ";font-size:.8em}
-.ai-list[data-cols]{columns:2;column-gap:40px}.ai-list[data-cols] li{break-inside:avoid}
-/* Parallel blocks tile into a dense grid that fills the width (auto-fit collapses empty
-   tracks, so a part-full last row stretches instead of leaving blank cells). */
-.ai-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:18px;margin:18px 0 28px;
-  align-items:stretch}
+.ai-list li::marker{color:var(--c-link);content:"● ";font-size:.8em}
+/* two columns of points, but never under 14em each (one column in a narrow box) */
+.ai-list[data-cols]{columns:14em 2;column-gap:40px}.ai-list[data-cols] li{break-inside:avoid}
+/* Parallel blocks tile into a grid of equal columns (one column by default, see below). */
+.ai-cards{display:grid;grid-template-columns:minmax(0,1fr);gap:18px;margin:18px 0 28px;align-items:start}
+/* A row of N equal cards stays one row while each card is at least 180px wide in the box the cards
+   sit in (180px x N + the gaps); narrower, it wraps evenly (4 -> 2 + 2, 6 -> 3 + 3, 3 -> one column),
+   never N-1 + 1. Cards keep their own height: a short card isn't stretched to a tall empty box.
+   (:where keeps every rule at one specificity, so the widest box that applies wins by order.) */
+.ai-page,.ai-panel,.ai-card,.ai-media-body{container-type:inline-size}
+@container (min-width:378px){.ai-cards:where(:has(>:nth-child(2)):not(:has(>:nth-child(3):last-child)):not(:has(.ai-chart))){grid-template-columns:repeat(2,minmax(0,1fr))}}
+@container (min-width:576px){.ai-cards:where(:has(>:nth-child(3):last-child),:has(>:nth-child(5))):where(:not(:has(.ai-chart))){grid-template-columns:repeat(3,minmax(0,1fr))}}
+@container (min-width:774px){.ai-cards:where(:has(>:nth-child(4):last-child):not(:has(.ai-chart))){grid-template-columns:repeat(4,minmax(0,1fr))}}
 .ai-card{padding:18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);
   box-shadow:var(--shadow-1)}
 .ai-card>:last-child{margin-bottom:0}
 .ai-card>.ai-pic{margin:0 0 10px}
-.ai-card-t{margin:0 0 .6em;font-size:1.02em;color:var(--c-text)}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
+.ai-card-t{margin:0 0 .6em;font-size:1.02em;color:var(--c-text)}
+/* a value set over its label (elements._value_over_label): stacked as printed, the value larger */
+.ai-page .tv{display:block;line-height:1.15;font-weight:800}.ai-page .tl{display:block;margin-top:.2em}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
 .ai-card .ai-p,.ai-card li{font-size:.95em;line-height:1.55}.ai-card .ai-p{margin:0 0 .7em}
 .ai-card .ai-h{font-size:1em;margin:.8em 0 .4em}
-.ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:14px 0 26px}
+.ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:14px 0 26px}
 .ai-stat{background:var(--c-primary-soft);border:1px solid var(--c-primary-line);border-left:4px solid var(--c-primary);
   border-radius:12px;padding:14px 16px;line-height:1.5;font-weight:550}
 /* the figure inside a KPI tile is the headline — make it stand out */
-.ai-stat data,.ai-stat time{font-family:var(--font-heading);font-weight:800;font-size:1.25em;color:var(--c-primary);
+.ai-stat data,.ai-stat time{font-family:var(--font-heading);font-weight:800;font-size:1.25em;color:var(--c-link);
   font-variant-numeric:tabular-nums}
-.ai-gallery{display:grid;grid-template-columns:repeat(var(--cols,3),minmax(0,1fr));gap:18px;margin:18px 0 28px}
+/* up to --cols tiles a row, but a tile never narrower than 9em (a caption stays readable): in a
+   narrow box (a card, beside a picture) the row wraps instead of shrinking its tiles */
+.ai-gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,max(9em,(100% - (var(--cols,3) - 1) * 18px) / var(--cols,3))),1fr));
+  gap:18px;margin:18px 0 28px}
 .ai-tile{margin:0;display:flex;flex-direction:column;gap:8px}
 /* a picture is never shown larger than printed (--vw): a logo stays logo-sized, a photo
    isn't blown up past the page artwork's own resolution */
@@ -699,20 +1204,35 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-tile figcaption,.ai-figure figcaption{font-size:.92em;line-height:1.5;color:var(--c-muted)}
 .ai-figure{margin:20px 0 26px}
 .ai-chips{list-style:none;display:flex;flex-wrap:wrap;gap:10px;padding:0;margin:14px 0 24px}
-.ai-chips li{padding:8px 16px;border-radius:999px;background:var(--c-primary-soft);color:var(--c-primary);font-weight:650;
+.ai-chips li{padding:8px 16px;border-radius:999px;background:var(--c-primary-soft);color:var(--c-link);font-weight:650;
   font-size:.95em;border:1px solid var(--c-primary-line)}
 .ai-chips li.ai-lbl{background:var(--c-primary);color:var(--c-on-primary);border:0}
 .ai-bar{gap:0;background:var(--c-primary);border-radius:0 22px 0 0;padding:6px 10px;justify-content:space-around}
 .ai-bar li{background:none;border:0;color:var(--c-on-primary);padding:6px 14px;border-radius:0}
 .ai-bar li+li{border-left:1px solid rgba(255,255,255,.55)}
-.ai-media{display:grid;grid-template-columns:fit-content(50%) minmax(0,1fr);gap:clamp(20px,3vw,36px);align-items:center;margin:22px 0 30px}
-.ai-media-right{grid-template-columns:minmax(0,1fr) fit-content(50%)}
+.ai-media{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(20px,3vw,36px);align-items:center;margin:22px 0 30px}
+.ai-media-right{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 .ai-media-left .ai-media-pic{order:0}.ai-media-right .ai-media-pic{order:2}
 .ai-media-pic{margin:0}.ai-media-pic .ai-pic{width:var(--vw);max-width:100%}
 .ai-media-body>:first-child{margin-top:0}
 .ai-pic{position:relative;overflow:hidden;width:min(100%,var(--vw));margin:0 auto}
 .ai-pic img{display:block;width:100%;height:100%;object-fit:cover}
 .ai-textcrop{display:inline-block;vertical-align:middle;margin:0}
+/* words set on a picture, as text: a callout box, or a chart's labels and values under it */
+.ai-callout{display:block;width:fit-content;max-width:100%;margin:14px auto 22px;padding:.7em 1.4em;border:1px solid var(--c-primary-line);
+  border-radius:12px;background:var(--c-primary-soft);font-family:var(--font-heading);font-weight:750;font-size:1.15em;color:var(--c-text);text-align:center}
+.ai-pic-text{margin:8px auto 18px;width:min(100%,var(--vw,100%));font-size:.9em;line-height:1.5;color:var(--c-muted)}
+.ai-pic-words{margin:.3em 0}
+.ai-chart-t{width:min(100%,var(--vw,100%));margin:0 auto .5em;font-weight:700;line-height:1.35;color:var(--c-text)}
+/* nothing in a grid squeezes its neighbour or runs out of the column */
+.ai-cards>*,.ai-gallery>*,.ai-media>*{min-width:0}.ai-page img{max-width:100%}
+/* charts keep the PDF's columns (three small charts across stay three) and stay readable */
+.ai-cards:has(.ai-chart),.ai-gallery:has(.ai-chart){grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))}
+.ai-gallery.ai-pairs{grid-template-columns:repeat(var(--cols),minmax(0,1fr));align-items:center}
+@media (max-width:600px){.ai-gallery.ai-pairs{grid-template-columns:1fr}}
+.ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
+.ai-chart-vals dt{font-weight:600}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
+.ai-stat-l{display:block;font-size:.9em;color:var(--c-muted)}
 /* Tables of amounts get a bar chart above them, drawn from the table's own figures */
 .tchart{margin:22px 0 10px;padding:18px 20px 14px;border:1px solid var(--c-border);border-radius:16px;background:var(--c-surface)}
 .tchart-legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0 0 14px;font-size:.86em;color:var(--c-muted)}
@@ -732,7 +1252,15 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 @media (max-width:640px){.ai-page{--ww:100%}}
 @media (max-width:760px){.ai-list[data-cols]{columns:1}.ai-cards,.ai-media{grid-template-columns:1fr}.ai-media-right .ai-media-pic{order:0}.ai-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:480px){.ai-gallery{grid-template-columns:1fr}}
-.to-top{position:fixed;right:20px;bottom:20px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--c-primary);color:#fff;text-decoration:none;font-weight:700;box-shadow:0 8px 20px -8px rgba(0,0,0,.45)}
+/* a picture-beside-text row inside a card or beside another picture is in a box half the page wide
+   or less: its picture and text stack, so the text keeps a readable width */
+.ai-card .ai-media,.ai-media-body .ai-media{grid-template-columns:minmax(0,1fr)}.ai-card .ai-media-pic,.ai-media-body .ai-media-pic{order:0}
+.to-top{position:fixed;right:20px;bottom:20px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--c-primary);color:var(--c-on-primary);text-decoration:none;font-weight:700;box-shadow:0 8px 20px -8px rgba(0,0,0,.45)}
+/* the back-to-top button (44px, 20px from the edge) stays out of the content column: from tablet
+   width up, the column's right gutter is at least 76px (wider screens already have it) */
+@media (min-width:641px){.web-shell{padding-right:max(24px,calc(76px - max(0px,(100% - 1320px) / 2)))}
+  .web-body{padding-right:max(24px,calc(76px - max(0px,(100% - 1088px) / 2)))}}
+@media (min-width:641px) and (max-width:1120px){.web-shell{padding-right:max(24px,calc(76px - max(0px,(100% - 900px) / 2)))}}
 @media (max-width:860px){
   .web-hero-in.has-cover{grid-template-columns:1fr}
   .web-cover{justify-self:start;max-width:280px;transform:none}
@@ -753,8 +1281,8 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .landing-toc{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:8px 24px;counter-reset:toc}
 .landing-toc li{counter-increment:toc;border-bottom:1px solid color-mix(in srgb,var(--c-border) 70%,transparent)}
 .landing-toc a{display:flex;gap:.6em;align-items:baseline;padding:10px 4px;text-decoration:none;color:var(--c-text);line-height:1.35}
-.landing-toc a::before{content:counter(toc,decimal-leading-zero);color:var(--c-primary);font-weight:800;font-variant-numeric:tabular-nums;flex:none}
-.landing-toc a:hover{color:var(--c-primary)}
+.landing-toc a::before{content:counter(toc,decimal-leading-zero);color:var(--c-link);font-weight:800;font-variant-numeric:tabular-nums;flex:none}
+.landing-toc a:hover{color:var(--c-link)}
 .landing-toc .tq{font-weight:800;color:var(--c-text)}
 .landing-cta{margin:clamp(28px,4vw,44px) 0 0}
 @media print{"""
@@ -780,6 +1308,31 @@ def page_css(theme: dict) -> str:
     return theming.css_variables(theme) + BASE_CSS
 
 
+_PC = re.compile(rb'data-pc="(#[0-9a-f]{6})"')
+# where text sits on the primary colour (label bars, chips, buttons) or on the table header band
+_ON_PRIMARY = ".ai-lbl,.ai-bar,.ai-chips li.ai-lbl,.btn-primary,.header-solid .site-header"
+
+
+def emphasis_css(theme: dict, colours) -> str:
+    """CSS for words the PDF sets in a colour of their own (<span class="pc" data-pc="#0000ff">):
+    each colour as the theme's readable shade of it on the page and its cards, on primary bars
+    and on the table header band (theme.emphasis_colors) — never the PDF's colour unchecked."""
+    out = []
+    for col, (page, bar, deep) in sorted(theming.emphasis_colors(theme, colours).items()):
+        sel = f'.pc[data-pc="{col}"]'
+        out.append(f"{sel}{{color:{page}}}:is({_ON_PRIMARY}) {sel}{{color:{bar}}}.doc thead th {sel}{{color:{deep}}}")
+    return "".join(out)
+
+
+def _with_emphasis_css(page: bytes, theme: dict) -> bytes:
+    """A page with colour spans gets their readable shades, in a stylesheet of their own after the
+    page's (so no block left open at the end of the page's stylesheet can swallow them)."""
+    cols = sorted({m.decode() for m in _PC.findall(page)})
+    if not cols:
+        return page
+    return page.replace(b"</style>", b"</style><style>" + emphasis_css(theme, cols).encode() + b"</style>", 1)
+
+
 # ------------------------------------------------------------------ report bundle
 
 
@@ -791,19 +1344,21 @@ def _norm_title(t: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
 
 
-def _is_junk_heading(t: str) -> bool:
-    """A heading that is really a caption, an instruction or page furniture, not a section title."""
+def _is_junk_heading(t: str, page_title: bool = False) -> bool:
+    """A heading that is really a caption, an instruction or page furniture, not a section title.
+    A page's own title (its top line in its largest type, page_titles) may be long ("Standalone
+    Statement of Profit and Loss for the year ended 31st March, 2026"): never junk for that."""
     t = (t or "").strip()
     words = t.split()
     if len(t) < 2 or not words:
         return True
     if _JUNK_HEADING.search(t):
         return True
-    if len(words) > 10:                                  # a sentence / caption, not a title
+    if len(words) > 10 and not page_title:               # a sentence / caption, not a title
         return True
     if t[0].islower():                                   # a wrapped continuation ("to Contents Page")
         return True
-    if t.endswith(".") and len(words) > 4:               # a full sentence
+    if t.endswith(".") and len(words) > 4 and not page_title:   # a full sentence
         return True
     if layout.unfinished(t):                             # cut off mid-phrase
         return True
@@ -812,22 +1367,53 @@ def _is_junk_heading(t: str) -> bool:
     return False
 
 
-def _clean_heading_chapters(heads: list[dict]) -> list[tuple[str, str]]:
+def _clean_heading_chapters(heads: list[dict], page_count: int | None = None) -> list[tuple[str, str]]:
     """(section id, title) for the heading-sections that are real chapter titles: duplicates and
     running titles (same text on several pages) collapse to one that is then dropped as furniture,
-    captions/instructions are dropped, and only distinct, title-like headings remain."""
-    pages_of: dict[str, set] = {}
+    captions/instructions are dropped, and only distinct, title-like headings remain.
+
+    A running title repeats at the same place on the page (a header): the same words opening a
+    divider slide halfway down it and then the next slides' title bars ("FMCG Others" on three
+    pages) are one chapter's title, listed once, not furniture. Places are compared to the
+    nearest line height (the heading's own box height). And a running title is page furniture
+    on much of the report (half its pages or more, as for a page's own title:
+    page_titles.running_lines): a title a few pages share in the same place ("Portfolios
+    Developed for the Future" over five pages) is one chapter's, listed once.
+
+    A page that opens with a title already listed continues that chapter: a heading lower on it
+    (a sub-heading, a chart's name) never starts a chapter of its own. A running title is page
+    furniture: the page's next heading is its first ("Notes to the Standalone Financial
+    Statements" over "5. Loans")."""
+    pages_of: dict[str, dict] = {}
     for s in heads:
-        pages_of.setdefault(_norm_title(s.get("heading_text", "")), set()).add((s.get("source") or {}).get("page"))
+        src = s.get("source") or {}
+        bb = src.get("bbox")
+        place = round(bb[1] / max(1.0, bb[3] - bb[1])) if bb else None
+        pages_of.setdefault(_norm_title(s.get("heading_text", "")), {}).setdefault(place, set()).add(src.get("page"))
+    total = page_count or len({(s.get("source") or {}).get("page") for s in heads})
+    running = {norm for norm, places in pages_of.items()
+               if max(len(p) for p in places.values()) > 2 and 2 * max(len(p) for p in places.values()) >= total}
     seen: set[str] = set()
+    continued: set = set()                    # pages that open with a title already listed
+    opened: set = set()                       # pages whose first heading has been looked at
     out: list[tuple[str, str]] = []
     for s in heads:
         t = (s.get("heading_text") or "").strip()
         norm = _norm_title(t)
-        if norm in seen:
+        page = (s.get("source") or {}).get("page")
+        first_on_page = page not in opened
+        opened.add(page)
+        if page in continued:
+            continue
+        if norm in seen:                      # listed already: the page continues that chapter
+            if first_on_page:
+                continued.add(page)
             continue
         seen.add(norm)
-        if _is_junk_heading(t) or len(pages_of.get(norm, ())) > 2:   # junk, or a repeated running title
+        if norm in running:                   # page furniture: a heading under it may open a chapter
+            opened.discard(page)
+            continue
+        if _is_junk_heading(t, bool(s.get("page_title"))):   # a caption, an instruction, page furniture
             continue
         out.append((s["id"], t))
     return out
@@ -902,6 +1488,154 @@ def _drop_empty_chapters(chapters: list[dict], sections_by_id: dict, pictures: d
     return kept
 
 
+_PAGE_REF = re.compile(r"(?:\d+|[ivxlcdm]+)(?:\s*[-–]\s*(?:\d+|[ivxlcdm]+))?", re.I)
+
+
+def _contents_entry(b: dict) -> bool:
+    """On the PDF's contents page: a block that is part of its list of links (a table, or a line
+    ending on a page number or range: "Chairman's Message 2", "Social Stewardship 136-237",
+    "i-xxiv"). The rest (photos, a note) is the page's own content."""
+    if b["type"] == "table" or b.get("from_table"):
+        return True
+    if b["type"] != "paragraph":
+        return False
+    words = "".join(r.get("t", "#") for r in b.get("runs") or []).split()
+    last = words[-1].strip(".,;:()") if words else ""
+    return bool(last) and (bool(_PAGE_REF.fullmatch(last)) or last == "#")
+
+
+def repeated_heads(c: dict, by_id: dict) -> set[str]:
+    """Sections on a chapter's web page whose heading only repeats the chapter's title or the
+    heading before them ("Key Highlights" over three slides): the title is shown once; their own
+    subheadings and content stay."""
+    out, last = set(), _norm_title(c.get("title") or "")
+    for sid in c["section_ids"]:
+        t = _norm_title((by_id.get(sid) or {}).get("heading_text") or "")
+        if not t:
+            continue
+        if sid != c["start_id"] and t == last:
+            out.add(sid)
+        last = t
+    return out
+
+
+def chapter_anchors(c: dict, by_id: dict, anchors: dict, pictures: dict, picture_anchors: set, hidden: set) -> dict:
+    """The #pN anchors on one chapter's web page: each section's own (the pages it opens), and
+    for a PDF page whose content runs on from another web page (an answer carried over the page
+    break, the rest of a slide), an anchor at the first of its content here. A page's anchor
+    sits at the start of its content on every web page that shows it."""
+    out = {sid: list(anchors.get(sid, [])) for sid in c["section_ids"]}
+    here = {n for sid in c["section_ids"] for n in anchors.get(sid, [])}
+    here |= {p["n"] for sid in c["section_ids"] for p in pictures.get(sid, []) if p["n"] in picture_anchors}
+    for sid in c["section_ids"]:
+        sec = by_id.get(sid) or {}
+        for b in sec.get("blocks") or []:
+            n = (b.get("source") or {}).get("page")
+            if n and n not in here and b["id"] not in hidden:
+                out[sid].append(n)
+                here.add(n)
+    return out
+
+
+def _without_title(page_html, title: str, sub: str):
+    """The rebuilt page's HTML without the heading that repeats its section's title (with or
+    without its subheading), or None when it has no such heading."""
+    from app.extraction.page_titles import key as _key
+    want = {_key(title), _key(f"{title} {sub}")} - {""}
+    for m in re.finditer(r'<h([1-6]) class="ai-h[^"]*"[^>]*>(.*?)</h\1>', str(page_html), flags=re.S):
+        k = _key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(2))))
+        # (or the title with the subheading's opening phrase beside it: the rest of that
+        # subheading shows under the <h1> with it)
+        if k in want or (want and _title_then_sub(k, _key(title), _key(sub))):
+            out = str(page_html)[:m.start()] + str(page_html)[m.end():]
+            out = re.sub(r'<div class="ai-panel">\s*</div>', "", out)
+            return Markup(out)
+    return None
+
+
+def _shown_in(b: dict, page_html: str) -> bool:
+    """Block `b`'s words are all in this page HTML's text."""
+    from app.extraction.page_titles import key as _key
+    text = _key(html.unescape(re.sub(r"<[^>]+>", " ", str(page_html))))
+    words = _key(" ".join(r.get("t", "") for r in b.get("runs") or [])).split()
+    return all(w in text for w in words)
+
+
+WEB_PAGE_PDF_PAGES = 6     # a web page holding more PDF pages than this is split at its own headings
+PART_MIN_PDF_PAGES = 3     # ...into parts of at least this many PDF pages each
+
+
+def split_long_chapters(chapters: list[dict], by_id: dict) -> list[dict]:
+    """A chapter too long to read as one web page (more than WEB_PAGE_PDF_PAGES of the PDF: a
+    report's notes to the accounts under one running title) is split at its own headings ("2. Use
+    of estimates and judgements", "4. Non-current Investments (Contd.)"), each part at least
+    PART_MIN_PDF_PAGES long. A part is titled by the heading it opens at, never by a title the
+    contents already lists."""
+    def pages(sids) -> set:
+        out = set()
+        for sid in sids:
+            sec = by_id[sid]
+            out |= {(b.get("source") or {}).get("page") for b in sec.get("blocks") or []}
+            out.add((sec.get("source") or {}).get("page"))
+        return out - {None}
+    used = {_norm_title(c["title"]) for c in chapters}
+    out: list[dict] = []
+    for c in chapters:
+        # chapters the PDF's outline, contents or the AI chose are kept as chosen
+        if not c.get("from_headings") or len(pages(c["section_ids"])) <= WEB_PAGE_PDF_PAGES:
+            out.append(c)
+            continue
+        part = {**c, "section_ids": []}
+        for sid in c["section_ids"]:
+            sec = by_id[sid]
+            t = (sec.get("heading_text") or "").strip()
+            if sid != c["start_id"] and sec.get("heading") and sec.get("slug") and \
+                    len(pages(part["section_ids"])) >= PART_MIN_PDF_PAGES and _norm_title(t) not in used and \
+                    not _is_junk_heading(t, bool(sec.get("page_title"))):
+                out.append(part)
+                used.add(_norm_title(t))
+                part = {"slug": sec["slug"], "title": t, "type": sec.get("type", "other"), "section_ids": [], "start_id": sid}
+            part["section_ids"].append(sid)
+        out.append(part)
+    return out
+
+
+def fold_dividers(chapters: list[dict], by_id: dict, cover_page: int | None = None,
+                  heights: dict | None = None) -> list[dict]:
+    """A divider slide (a part's name on a page of its own, with a picture at most) is no web
+    page of its own: its chapter opens the chapter after it, when that one starts on the next
+    page. A chapter is a divider when all its sections are on one page, none of them holds
+    text, a table, a figure tile or a chart's values, and its name stands below the top part of
+    the page where pages carry their titles (page_titles.TOP_SHARE): a photo page titled in its
+    title bar ("Impactful Brand Integration" over a collage) is a page of its own. The cover's
+    chapter (it opens on `cover_page`, the page found to be the cover) is the report's front page,
+    never a divider."""
+    from app.extraction.page_titles import TOP_SHARE
+
+    def page(sid: str):
+        return (by_id[sid].get("source") or {}).get("page")
+
+    def apart(c: dict) -> bool:
+        bb = (by_id[c["start_id"]].get("source") or {}).get("bbox")
+        h = (heights or {}).get(page(c["start_id"]))
+        return not (bb and h) or bb[1] >= TOP_SHARE * h
+
+    def divider(c: dict) -> bool:
+        pages = {page(sid) for sid in c["section_ids"]}
+        return len(pages) == 1 and apart(c) and not any(
+            b["type"] in ("paragraph", "table", "stat") or (b["type"] == "chart" and b.get("extracted"))
+            for sid in c["section_ids"] for b in by_id[sid].get("blocks") or [])
+    out: list[dict] = []
+    for c in chapters:
+        prev = out[-1] if out else None
+        if prev is not None and divider(prev) and page(prev["start_id"]) != cover_page \
+                and page(c["start_id"]) == page(prev["start_id"]) + 1:
+            prev["section_ids"] = prev["section_ids"] + c["section_ids"]
+            continue
+        out.append(dict(c))
+    return out
+
+
 def _verified_title(title: str, section: dict) -> str:
     """A chapter title may come from the PDF's bookmarks, which aren't verified report text — and a
     page's <title> may only carry verified numbers. Keep the bookmark's words but drop any
@@ -971,8 +1705,10 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         head_ids = {s["id"] for s in heads}
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
                   if sid in head_ids and sid in by_id_all]
+    from_headings = False
     if not starts and (has_contents_page or (page_count or 0) >= CHAPTER_MIN_PAGES):
-        starts = _clean_heading_chapters(heads)
+        from_headings = True
+        starts = _clean_heading_chapters(heads, page_count)
         # chapters open pages: of several on one page (a list of directors, a run of
         # sub-headings) only the first starts a chapter; the rest fold into it
         page_of = {s["id"]: (s.get("source") or {}).get("page") or 0 for s in heads}
@@ -995,6 +1731,19 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
     order = {s["id"]: i for i, s in enumerate(sections)}
     starts = sorted(starts, key=lambda it: order.get(it[0], 10 ** 9))
     by_id = {s["id"]: s for s in sections}
+
+    def opens(sid: str) -> int:
+        """Where a chapter starting at `sid` begins: a heading lower on a page whose top has no
+        heading takes that untitled top with it (a slide's logo or picture), so the page's
+        content (and its #pN anchor) stays on one web page, under the chapter its heading opens.
+        Text at the top carries on the chapter before (an answer running over the page break)."""
+        i = order[sid]
+        pg = (by_id[sid].get("source") or {}).get("page")
+        while i > 0 and not sections[i - 1].get("heading") and pg and \
+                (sections[i - 1].get("source") or {}).get("page") == pg and \
+                not any(b["type"] in ("paragraph", "table", "stat") for b in sections[i - 1].get("blocks") or []):
+            i -= 1
+        return i
     chapters = []
     for k, (sid, title) in enumerate(starts):
         title = _verified_title(title, by_id[sid])
@@ -1002,11 +1751,12 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         # kept off the chapter starts (``skip_ids``: the intro lead, the cover's title section):
         # they're never a chapter of their own, but their text — the cover section often runs on
         # to page 2 (a safe-harbour notice) — must still be on a page.
-        lo = order[sid] if k else 0
-        hi = order[starts[k + 1][0]] if k + 1 < len(starts) else len(sections)
+        lo = opens(sid) if k else 0
+        hi = opens(starts[k + 1][0]) if k + 1 < len(starts) else len(sections)
         members = [s["id"] for s in sections if lo <= order[s["id"]] < hi]
         chapters.append({"slug": by_id[sid]["slug"], "title": title or SECTION_TYPE_LABEL.get(by_id[sid]["type"], "Section"),
-                         "type": by_id[sid]["type"], "section_ids": members, "start_id": sid})
+                         "type": by_id[sid]["type"], "section_ids": members, "start_id": sid,
+                         **({"from_headings": True} if from_headings else {})})
     return chapters
 
 
@@ -1114,13 +1864,13 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
     figures = schema["figures"]
     sections = schema["sections"]
     type_label = REPORT_TYPE_LABEL[m["report_type"]]
-    title = f"{m['period_label']} {type_label} · {m['company']}"
+    title = f"{m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]} · {m['company']}"
     description = f"{m['company']} {m['period_label']} {type_label}: sections, tables and key figures taken unchanged from the published PDF."
     pdf_href = f"{ORIGIN_PLACEHOLDER}{base}source.pdf"
     css = page_css(theme)
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=Markup(css), company=m["company"],
-        report_type_label=type_label, origin=ORIGIN_PLACEHOLDER, base_path=f"{ORIGIN_PLACEHOLDER}{base}",
+        report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=f"{ORIGIN_PLACEHOLDER}{base}",
         pdf_href=pdf_href, disclaimer_html=Markup(disclaimer_html(disclaimer)), logo_src=logo_src,
         powered_by=powered_by_html(theme),
         fonts_href=theming.google_fonts_href(theme),
@@ -1168,7 +1918,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         # Design-led pages (a product spread: many pictures with short captions) read far
         # better as designed than cut into pieces: shown whole — or, with an AI layout,
         # rebuilt as web sections. Text-led pages become web text.
-        designed = design_led_pages(schema)
+        # The PDF's own contents page is a text page: its list of links is left out (the sidebar
+        # is the contents), the rest of it (its photos, a note) stays, under its #pN anchor.
+        designed = design_led_pages(schema) - skip
         for pg in designed:
             in_graphic.update(b["id"] for b in page_blocks.get(pg, []))
         for pg, bl in page_blocks.items():
@@ -1180,7 +1932,13 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             frags = [b for b in paras if 0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS]
             # (a table shown as it looks in the PDF is a table area, not part of a graphic: its
             # page keeps its text, the table cut out on its own)
-            if charts and not any(c.get("from_table") for c in charts) and len(frags) >= 4 and len(frags) * 2 >= len(paras):
+            # (or: the page's only text is a few labels between two or more diagrams. Separator
+            # marks such as "| |" are no longer paragraphs, so they no longer count as labels)
+            # (nor is a page with a table: its short lines beside the table, a statement's
+            # signatures, are the page's text, not a graphic's labels — as design_led_pages)
+            if charts and not any(c.get("from_table") for c in charts) and pg not in table_pages and \
+                    ((len(frags) >= 4 and len(frags) * 2 >= len(paras))
+                     or (len(charts) >= 2 and len(frags) >= 2 and len(frags) == len(paras))):
                 members = charts + frags
                 box = [min(b["source"]["bbox"][0] for b in members), min(b["source"]["bbox"][1] for b in members),
                        max(b["source"]["bbox"][2] for b in members), max(b["source"]["bbox"][3] for b in members)]
@@ -1195,7 +1953,15 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             boxes = sorted(([b["id"], list(b["source"]["bbox"])] for b in charts), key=lambda x: x[1][1])
             for (_, a), (_, nxt) in zip(boxes, boxes[1:]):
                 if a[3] > nxt[1] and a[0] < nxt[2] and nxt[0] < a[2]:
-                    a[3] = max(a[1] + 20, nxt[1] - 2)
+                    # side by side (they overlap less across than down: two pictures in one row,
+                    # their shadows touching): trimmed at the side where they meet, never cut
+                    # down to a strip of its top
+                    if min(a[2], nxt[2]) - max(a[0], nxt[0]) < a[3] - nxt[1] and a[0] < nxt[0] and nxt[0] - 2 - a[0] >= 20:
+                        a[2] = nxt[0] - 2
+                    elif min(a[2], nxt[2]) - max(a[0], nxt[0]) < a[3] - nxt[1] and nxt[2] < a[2] and a[2] - nxt[2] - 2 >= 20:
+                        a[0] = nxt[2] + 2
+                    else:
+                        a[3] = max(a[1] + 20, nxt[1] - 2)
             vis_boxes[pg] = [(bid, tuple(bb)) for bid, bb in boxes]
         # Only pages the web page shows as pictures need artwork: a picture-led cover, pages
         # with charts or graphics to cut out, and picture pages. Text pages are web text.
@@ -1216,13 +1982,25 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         else:
             page_list, art, _ = pages_mod.render_pages(schema, pdf_bytes, page_methods=methods, progress=progress,
                                                        max_pages=max_pages, visuals=vis_boxes, pdf_page_sink=pdf_page_sink,
-                                                       skip_pages=skip | (set(range(1, total_pages + 1)) - wanted),
+                                                       skip_pages=set(range(1, total_pages + 1)) - wanted,
                                                        keep_printed=rebuilt)
             drawn = {"parts": deepcopy(page_list), "art": dict(art)}
+        # the report's headline numbers depend on the PDF and its figures only, like its drawn pages
+        import pymupdf
+        open_pdf = None if reuse else pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        key_figs = deepcopy(reuse["key_figures"]) if reuse and "key_figures" in reuse \
+            else key_figures(schema, open_pdf or pdf_bytes, skip)
+        if not reuse:
+            drawn["key_figures"] = deepcopy(key_figs)
         files.update({base.lstrip("/") + k: v for k, v in art.items()})
         files.update({base.lstrip("/") + k: v for k, v in pages_mod.font_files().items()})
         # Charts and graphics: cut from their page's artwork, labels as real text on top.
         crops = {bid: {**v, "bg": p["bg"]} for p in page_list for bid, v in p["vis"].items()}
+        # a photo behind a passage is shown without words over it: the passage is set as text
+        for x in sections:
+            for b in x["blocks"]:
+                if b.get("backdrop") and b["id"] in crops:
+                    crops[b["id"]] = {**crops[b["id"]], "html": ""}
         for first_id, rid in region_at.items():
             if rid in crops:
                 crops[first_id] = crops[rid]
@@ -1251,16 +2029,18 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             return (prior[-1] if prior else sections[0])["id"] if sections else None
         pictures: dict[str, list] = {}
         for p in page_list:
-            if p is not cover and (p["n"] in designed or (not text_page(p["n"]) and p["n"] not in crop_pages)):
+            if p is not cover and p["n"] not in skip and \
+                    (p["n"] in designed or (not text_page(p["n"]) and p["n"] not in crop_pages)):
                 pictures.setdefault(owner_of(p["n"]), []).append(p)
         # Pages shown whole (the cover, design-led and picture pages) carry their own words:
         # blocks from them aren't repeated as text, and a section with nothing else to show
         # appears only as its pictures (no stray heading above a page that already has it).
         picture_pages = ({p["n"] for ps in pictures.values() for p in ps}
-                         | ({cover["n"]} if cover else set()) | skip)
+                         | ({cover["n"]} if cover else set()))
         for x in sections:
             for b in x["blocks"]:
-                if (b.get("source") or {}).get("page") in picture_pages:
+                if (b.get("source") or {}).get("page") in picture_pages or \
+                        ((b.get("source") or {}).get("page") in skip and _contents_entry(b)):
                     in_graphic.add(b["id"])
         lead = sections[0] if sections and not sections[0].get("heading") else None
         def quiet_sections() -> set[str]:
@@ -1298,21 +2078,28 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         picture_anchors = {p["n"] for ps in pictures.values() for p in ps if p["n"] not in first}
         # Each page's own title: the heading of the section that opens on it.
         opening_title: dict[int, str] = {}
+        opening_sub: dict[int, str] = {}
         for x in sections:
             pg = (x.get("source") or {}).get("page")
-            if pg and x.get("heading_text"):
-                opening_title.setdefault(pg, x["heading_text"])
+            if pg and x.get("heading_text") and pg not in opening_title:
+                opening_title[pg] = x["heading_text"]
+                opening_sub[pg] = x.get("subheading_text") or ""
         # Picture-led pages as web sections, not as pictures of the page.
         if reuse:
             ai_pages, ai_crops = dict(reuse["web_pages"]), dict(reuse["web_crops"])
             ai_titled: set[int] = set(reuse["ai_titled"])
+            title_only: set[int] = set(reuse.get("title_only") or [])
         else:
-            ai_titled = set()
+            ai_titled, title_only = set(), set()
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
-                                            titles=opening_title, titled=ai_titled)
+                                            titles=opening_title, titled=ai_titled, title_only=title_only,
+                                            subtitles=opening_sub,
+                                            tops={p["n"]: p["c0"] for p in page_list if "c0" in p}, doc=open_pdf)
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
-                                         "ai_titled": sorted(ai_titled)})
+                                         "ai_titled": sorted(ai_titled), "title_only": sorted(title_only)})
+        if open_pdf is not None:
+            open_pdf.close()
         files.update({base.lstrip("/") + k: v for k, v in ai_crops.items()})
         for n in ai_pages:
             # the page's pictures now ship as their own per-element crops, so the whole-page
@@ -1338,16 +2125,30 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             doclayout=doclayout, doc_order=doc_order,
             heading_ids=story.heading_like(schema), index_links=index_links, crops=crops,
             graphic_start=set(region_at), in_graphic=in_graphic, cover=cover, quiet=quiet,
+            # the cover's own lines of text (its date, its tagline) as text in the cover band:
+            # the cover picture alone would carry them only in its artwork
+            cover_text=[b for x in sections for b in x["blocks"] if cover and b["type"] == "paragraph"
+                        and (b.get("source") or {}).get("page") == cover["n"]],
+            # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
+            # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
+            cover_title=_cover_title(sections, cover, m),
             ai_pages=ai_pages, pictures=pictures, anchors=anchors, og_cover=og, picture_anchors=picture_anchors,
             # a page shown as a picture carries its small charts' combined values under it
             page_series={pg: [b for b in bl if b.get("series_table")] for pg, bl in page_blocks.items()
                          if pg in picture_pages and any(b.get("series_table") for b in bl)},
+            # a page rebuilt as web sections keeps its source lines and footnotes: the ones its
+            # layout doesn't show (set in the footer band it leaves out) follow it as small notes
+            page_notes={pg: [b for b in bl if b.get("footnote") and not _shown_in(b, ai_pages[pg])]
+                        for pg, bl in page_blocks.items() if pg in ai_pages},
+            titled_starts=set(), entry_heads=set(),
             # a section kept quiet because its page is shown as a picture still has its heading,
             # for screen readers, search and the page outline (the picture shows it to the eye);
             # a page rebuilt as web sections carries its title as its own heading instead, unless
             # the title is only inside one of its pictures
             hidden_heading={x["id"] for x in sections if x["id"] in quiet and x.get("heading")
-                            and (x.get("source") or {}).get("page") not in ai_titled})
+                            and (x.get("source") or {}).get("page") not in ai_titled},
+            # (the cover's title is in the hero: no hidden heading of its own on the page)
+            cover_heads={x["id"] for x in sections if cover and (x.get("source") or {}).get("page") == cover["n"]})
         tmpl = _ENV.get_template("web.html")
         sections_by_id = {s["id"]: s for s in sections}
         # The intro lead and, on a true cover, the page-1 title section stay on the home page
@@ -1365,12 +2166,36 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         on_contents = {x["id"] for x in sections if pages_of(x) and pages_of(x) <= skip}
         chapters = report_chapters(sections, pdf_bytes, index_links, skip_ids | on_contents, bool(contents_pages),
                                    page_count, ai_starts=schema.get("chapters"))
-        if chapters:
-            start0 = chapters[0]["start_id"]
-            chapters[0]["section_ids"] = [sid for sid in chapters[0]["section_ids"] if sid == start0 or sid not in on_contents]
+        # the contents page's entries read as headings: on the web they are the sidebar's links
+        web_ctx["entry_heads"] = on_contents
         if chapters:
             chapters = _drop_empty_chapters(chapters, sections_by_id, pictures, quiet, in_graphic,
                                             set(region_at), crops, web_ctx["doc_order"])
+            heights = {pi["page"]: pi.get("height") for pi in schema.get("pages", [])}
+            chapters = split_long_chapters(fold_dividers(chapters, sections_by_id, cover["n"] if cover else None, heights),
+                                           sections_by_id)
+            # The slide's title once on its web page, as the chapter's visible <h1>: the page
+            # rebuilt as web sections under it doesn't repeat it (and its subheading shows under
+            # the <h1>); a page that is nothing but its title isn't drawn at all.
+            for c in chapters:
+                st = sections_by_id[c["start_id"]]
+                n = (st.get("source") or {}).get("page")
+                if n not in ai_pages:
+                    continue
+                if n in title_only and first.get(n) == st["id"]:
+                    for sid in pictures:
+                        pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
+                    quiet.discard(st["id"])
+                elif n in ai_titled:
+                    rest = _without_title(ai_pages[n], st.get("heading_text") or "", st.get("subheading_text") or "")
+                    if rest is not None:
+                        ai_pages[n] = rest
+                        # its subheading shows under the <h1>, unless the rebuilt page still has it
+                        if st.get("subheading") and not _shown_in({"runs": st["subheading"]}, rest):
+                            quiet.discard(st["id"])
+                        if not re.sub(r"<[^>]+>|\s", "", str(rest)) and "<img" not in str(rest) and first.get(n) == st["id"]:
+                            for sid in pictures:
+                                pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
         if page_map_sink is not None:
             page_map_sink.extend(page_map(schema, sections, chapters, first=first, owner_of=owner_of, left_out=skip,
                                           cover=cover["n"] if cover else None, pictures=pictures, ai_pages=ai_pages,
@@ -1389,15 +2214,30 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # a contents-table entry (any member section's slug) links to the chapter page holding it
             sec_href = {sections_by_id[sid]["slug"]: c_href[c["slug"]]
                         for c in chapters for sid in c["section_ids"] if sid in sections_by_id}
+            # each key figure links to the chapter page that shows its PDF page, at that page's anchor
+            shown_at: dict[int, str] = {}
+            for c in chapters:
+                ca = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                for sid in c["section_ids"]:
+                    for n in ca.get(sid, []):
+                        shown_at.setdefault(n, f"{c_href[c['slug']]}#p{n}")
+                    for p in pictures.get(sid, []):
+                        if p["n"] in picture_anchors:
+                            shown_at.setdefault(p["n"], f"{c_href[c['slug']]}#p{p['n']}")
+            if cover:
+                shown_at[cover["n"]] = f"{c_href[first_c['slug']]}#p{cover['n']}"
+            web_ctx["key_figures"] = linked_key_figures(key_figs, shown_at, sections)
             ctx = dict(**web_ctx, sections_by_id=sections_by_id)
             for i, c in enumerate(chapters):
+                c_anchors = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                c_repeats = repeated_heads(c, sections_by_id)
                 # digit-safe meta description: plain_excerpt is digit-free, prefix is metadata only
                 ex = story.plain_excerpt(sections_by_id[c["start_id"]])
                 sdesc = (f"{m['company']} {m['period_label']} {type_label}" + (f": {ex}" if ex else ""))[:300]
                 is_first = i == 0
                 path = "index.html" if is_first else c["slug"] + "/index.html"
                 files[base.lstrip("/") + path] = tmpl.render(
-                    **ctx, mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
+                    **{**ctx, "anchors": c_anchors, "entry_heads": ctx["entry_heads"] | c_repeats}, mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
                     start_href="#start" if is_first else None,
                     prev=(nav[i - 1] if i > 0 else None), next=(nav[i + 1] if i + 1 < len(chapters) else None),
                     page_title=(title if is_first else f"{c['title']} · {title}"),
@@ -1405,6 +2245,11 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     description=(desc if is_first else sdesc),
                     jsonld=(Markup(_jsonld(schema, base)) if is_first else None)).encode()
         else:
+            shown_at = {n: f"#p{n}" for ns in anchors.values() for n in ns}
+            shown_at |= {p["n"]: f"#p{p['n']}" for ps in pictures.values() for p in ps if p["n"] in picture_anchors}
+            if cover:
+                shown_at[cover["n"]] = f"#p{cover['n']}"
+            web_ctx["key_figures"] = linked_key_figures(key_figs, shown_at, sections)
             files[base.lstrip("/") + "index.html"] = tmpl.render(
                 **web_ctx, mode="full", nav=None, current=None, sec_href=None, start_href=None,
                 prev=None, next=None, page_title=title, canonical_path=base, description=desc,
@@ -1420,11 +2265,19 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             first_q=next((s for s in sections if qparts[s["id"]]), None),
             doclayout=doclayout, doc_order=story.document_order(schema, doclayout),
             heading_ids=story.heading_like(schema), index_links=story.index_links(schema, page_count)).encode()
+    for k in [k for k in files if k.endswith(".html")]:
+        files[k] = _with_emphasis_css(files[k], theme)
     files[base.lstrip("/") + "report.md"] = render_markdown(schema, base).encode()
     js, cs = figures_exports(schema, base)
     files[base.lstrip("/") + "figures.json"] = js.encode()
     files[base.lstrip("/") + "figures.csv"] = cs.encode()
     return files
+
+
+def has_value(f: dict) -> bool:
+    """A figure shown as <data value>: a number with a value. A dash or blank set for "nil"
+    ("–" in a table cell or a title) has none, so it is text (a span), never an empty <data>."""
+    return f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, "")
 
 
 def _runs_html(runs: list[dict], figures: dict) -> str:
@@ -1435,7 +2288,7 @@ def _runs_html(runs: list[dict], figures: dict) -> str:
             out.append(html.escape(r["t"]))
             continue
         f = figures[r["f"]]
-        if f["kind"] in ("number", "percent", "bps", "multiple", "nil"):
+        if has_value(f):
             out.append(f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>')
         else:
             out.append(f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>')
@@ -1473,7 +2326,7 @@ def _jsonld(schema: dict, base: str) -> str:
             {"@type": "Organization", "@id": f"{ORIGIN_PLACEHOLDER}/#org", "name": m["company"],
              "url": f"{ORIGIN_PLACEHOLDER}/"},
             {"@type": "Report", "@id": f"{ORIGIN_PLACEHOLDER}{base}#report",
-             "name": f"{m['company']} {m['period_label']} {type_label}",
+             "name": f"{m['company']} {m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]}",
              "url": f"{ORIGIN_PLACEHOLDER}{base}", "inLanguage": "en",
              "publisher": {"@id": f"{ORIGIN_PLACEHOLDER}/#org"}, "about": {"@id": f"{ORIGIN_PLACEHOLDER}/#org"},
              "isBasedOn": f"{ORIGIN_PLACEHOLDER}{base}source.pdf",
@@ -1496,7 +2349,7 @@ def render_markdown(schema: dict, base: str) -> str:
     m = schema["metadata"]
     f = schema["figures"]
     type_label = REPORT_TYPE_LABEL[m["report_type"]]
-    out = [f"# {m['company']} — {m['period_label']} {type_label}", "",
+    out = [f"# {m['company']} — {m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]}", "",
            f"> The PDF filing is the official document: [original PDF]({ORIGIN_PLACEHOLDER}{base}source.pdf). "
            "Figures below are copied from it unchanged.", ""]
     for s in schema["sections"]:
@@ -1511,19 +2364,32 @@ def render_markdown(schema: dict, base: str) -> str:
                 ncols = len(b["columns"])
                 head = [""] + ([_md_runs(c["runs"], f) for c in _expand(b["header_rows"][-1])] if b["header_rows"] else [""] * ncols)
                 head = (head + [""] * (ncols + 1))[: ncols + 1]
+                grouped = bool(b.get("row_groups"))       # a column of row groups before the row names
+                if grouped:
+                    head, ncols = [""] + head, ncols + 1
                 if b.get("caption"):
                     out += [f"_{_md_runs(b['caption'], f)}_", ""]
-                out += [f"Unit: {UNIT_LABEL.get(b['unit'], b['unit'])} · Currency: {b['currency']}", ""]
+                out += [f"Unit: {UNIT_LABEL.get(b['unit'], b['unit'])}" + (f" · Currency: {b['currency']}" if b.get("currency") else ""), ""]
                 out.append("| " + " | ".join(head) + " |")
                 out.append("|" + "---|" * (ncols + 1))
+                group = ""
                 for r in b["rows"]:
                     cells = [_md_runs(c["runs"], f) for c in r["cells"]]
-                    out.append("| " + " | ".join([_md_runs(r["label"], f)] + cells) + " |")
+                    if r.get("group"):
+                        group = _md_runs(r["group"]["runs"], f)
+                    lead = ([group if r.get("group") or r.get("in_group") else ""] if grouped else [])
+                    out.append("| " + " | ".join(lead + [_md_runs(r["label"], f)] + cells) + " |")
                 out.append("")
             elif b["type"] == "stat":
                 out += [f"**{_md_runs(b['label'], f)}:** {_md_runs(b['value'], f)}", ""]
             elif b["type"] == "chart":
-                if b.get("extracted"):
+                for ln in b.get("texts") or []:          # the words set on the chart or picture
+                    out += [_md_runs(ln, f), ""]
+                if b.get("stats"):
+                    for t in b["stats"]:
+                        chg = f" · {_md_runs(t['change'], f)}" if t.get("change") else ""
+                        out += [f"**{_md_runs(t['label'], f)}:** {_md_runs(t['value'], f)}{chg}", ""]
+                elif b.get("extracted"):
                     out += ["Chart data (from the chart's data labels):", "", "| Label | Value |", "|---|---|"]
                     for p in b["points"]:
                         out.append(f"| {_md_runs(p['label'], f)} | {_md_runs(p['value'], f)} |")

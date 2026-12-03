@@ -312,6 +312,14 @@ def _preview_memo(key: tuple) -> dict:
         return memo
 
 
+def _site_home_to_first_page(html: str, page: str) -> str:
+    """The site's home link (the logo, the breadcrumb's first step) opens the latest report — in a
+    report's design preview, the report itself: it brings back the report's first page (an in-page
+    link when that page is the one shown), so a visitor who opened a chapter can always go back."""
+    home = 'href="#"' if not page else 'href="#" data-preview-page=""'
+    return re.sub(r'href="' + re.escape(site.ORIGIN_PLACEHOLDER) + r'/"', home, html)
+
+
 @router.post("/theme/preview")
 def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     """Live preview for the theme editor: renders the tenant's latest report (or a
@@ -322,6 +330,10 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     except theming.ThemeError as e:
         raise HTTPException(400, str(e)) from e
     used, _ = theming.enforce(t)
+    # Which of the report's web pages to show ("" = the first): its Contents entries open them.
+    page = body.get("page") or ""
+    if not isinstance(page, str) or not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,200})?", page):
+        raise HTTPException(400, "Unknown page.")
     with db.session(ctx) as s:
         q = select(ReportVersion).where(ReportVersion.schema_json.is_not(None))
         if body.get("report_id"):
@@ -351,7 +363,10 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
                                logo_src=f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None,
                                memo=_preview_memo(memo_key) if memo_key and pdf else None)
     base = site.report_base_path(schema["metadata"]).lstrip("/")
-    html = files[base + "index.html"].decode()
+    # A long report is one web page per chapter: <base><slug>/index.html after the first.
+    pages = {k[len(base):-len("/index.html")] for k in files if k.startswith(base) and k.endswith("/index.html")}
+    page = page if page in pages else ""
+    html = files[base + (page + "/" if page else "") + "index.html"].decode()
     import base64
     stored: set[str] = set()
     if stored_base and bundle_key:
@@ -371,9 +386,19 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     # is this report, "Archive" opens the archive over it (as it will read once this report is
     # published) and the PDF opens in a new tab. Every other link would load the dashboard
     # inside the preview frame: those stay visible but inert; in-page anchors still scroll.
+    # Links to the report's own pages (the Contents sidebar, "previous / next") show that page in
+    # the preview: the frame runs no scripts, so the dashboard reads data-preview-page on a click
+    # and draws that page. A link to the page shown is an in-page link.
+    def own_page(m: re.Match) -> str:
+        slug, frag = m.group(1).rstrip("/"), m.group(2) or ""
+        if slug and slug not in pages:
+            return m.group(0)
+        return f'href="{frag or "#"}"' if slug == page else f'href="{frag or "#"}" data-preview-page="{slug}"'
+    html = re.sub(r'href="' + re.escape(site.ORIGIN_PLACEHOLDER + "/" + base) + r'((?:[a-z0-9][a-z0-9-]*/)?)(#[^"]*)?"', own_page, html)
+    html = _site_home_to_first_page(html, page)
     if nav is not None:
         origin = re.escape(site.ORIGIN_PLACEHOLDER)
-        html = re.sub(rf'href="{origin}/latest/"', 'href="#"', html)
+        html = re.sub(rf'href="{origin}/latest/"', 'href="#"' if not page else 'href="#" data-preview-page=""', html)
         html = re.sub(rf'href="{origin}/archive/"', 'href="#ppdf-archive"', html)
         if stored_base:
             pdf_link = f'href="{stored_base}source.pdf" target="_blank" rel="noopener"'
@@ -526,7 +551,9 @@ def get_domain(ctx: Context = Depends(require("report.view"))) -> dict:
 
 
 class DomainIn(BaseModel):
-    hostname: str = Field(min_length=3, max_length=253)
+    # A pasted address (with its path) is cut down to the host, which is then checked for length:
+    # a limit here would answer with a generic error instead of saying what is wrong.
+    hostname: str = Field(max_length=2000)
 
 
 @router.post("/domain", status_code=201)
@@ -545,7 +572,8 @@ def add_domain(body: DomainIn, ctx: Context = Depends(require("domain.manage")))
             audit.record(s, ctx, "domain.added", target_type="domain", target_id=d.id, after={"hostname": host})
             return _domain_json(d, s.get(Tenant, ctx.tenant_id).name)
     except IntegrityError as e:
-        raise HTTPException(409, "That domain is already connected to another account.") from e
+        raise HTTPException(409, f"{host} is already connected to another PublishPDF workspace. If it is yours, ask that "
+                                 "workspace to disconnect it, or contact support.") from e
 
 
 @router.post("/domain/check")

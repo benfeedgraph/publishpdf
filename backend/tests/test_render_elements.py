@@ -14,7 +14,7 @@ They are pure-function tests (no DB, no PDF), so they run fast and localise any 
 from __future__ import annotations
 
 from app.render import ai_layout, site
-from app.render.elements import Element, _join_wrapped, _merge_rows, _panel_at, _panels, is_bullet
+from app.render.elements import Element, _collages, _join_wrapped, _merge_rows, _panel_at, _panels, is_bullet
 
 
 def _t(id: str, x0, y0, x1, y1, *, size=8.0, bold=False, color="#111111", text="word word",
@@ -66,6 +66,42 @@ def test_label_bar_is_not_merged_into_body():
     label = _t("l", 40, 100, 120, 114, text="MISSION", meta={"bg": "#123456"})
     body = _t("b", 40, 115, 200, 127, text="To be the most trusted")
     assert len(_join_wrapped([label, body])) == 2
+
+
+# ------------------------------------------------------------------ _collages
+
+# Product photos packed in three rows of uneven widths, edge to edge or a few points apart
+# (a "Personal Care" slide): the page's own boxes, no words among them.
+_COLLAGE = [(60, 138, 406, 221), (421, 132, 786, 240), (787, 136, 960, 489),
+            (48, 230, 345, 342), (346, 253, 753, 361), (60, 362, 381, 507),
+            (402, 375, 488, 428), (403, 429, 489, 508), (586, 362, 708, 505)]
+
+
+def test_photos_packed_together_are_one_picture_of_the_whole_region():
+    out = _collages(_COLLAGE, [(31, 20, 190, 48)], set())
+    assert out == [(48, 132, 960, 508)]
+
+
+def test_a_collage_never_takes_a_picture_kept_apart_or_holds_text():
+    backdrop = (65, 65, 778, 132)                      # a bar behind a line of text, over the photos
+    out = _collages([backdrop] + _COLLAGE, [(150, 75, 693, 115)], {backdrop})
+    assert backdrop in out and (48, 132, 960, 508) in out and len(out) == 2
+    # a word set among the photos: they stay as they are
+    assert _collages(_COLLAGE, [(500, 300, 540, 312)], set()) == _COLLAGE
+    # a figure with its own title lying inside the region: nothing is joined over it
+    assert _collages(_COLLAGE, [], {_COLLAGE[4]}) == _COLLAGE
+
+
+def test_photos_each_with_a_caption_under_it_stay_a_gallery():
+    row = [(10, 10, 110, 90), (120, 10, 220, 90), (230, 10, 330, 90)]
+    captions = [(20, 93, 100, 103), (130, 93, 210, 103), (240, 93, 320, 103)]
+    assert _collages(row, captions, set()) == row
+
+
+def test_two_photos_or_photos_far_apart_are_no_collage():
+    assert _collages([(10, 10, 110, 90), (112, 10, 212, 90)], [], set()) == [(10, 10, 110, 90), (112, 10, 212, 90)]
+    apart = [(10, 10, 110, 90), (200, 10, 300, 90), (390, 10, 490, 90)]
+    assert _collages(apart, [], set()) == apart
 
 
 # ------------------------------------------------------------------ _merge_rows
@@ -179,3 +215,22 @@ def test_page1_with_real_content_reflows():
 
 def test_page1_with_a_table_reflows():
     assert site.page1_is_cover(_schema([{"type": "table", "source": {"page": 1}}])) is False
+
+
+# ------------------------------------------------------------------ _trim
+
+def test_a_line_inside_a_picture_never_cuts_it_in_two():
+    # A banner (one picture) with a number set as text on a badge in its middle and the drawn
+    # captions running on under it: the picture is kept whole, never cut off at the number.
+    from app.render.elements import _trim
+    banner = (93, 310, 827, 492)
+    assert _trim(banner, [(117, 394, 133, 410)]) == banner
+
+
+def test_a_line_at_a_pictures_edge_is_still_trimmed_away():
+    # A paragraph caught at the bottom edge of a chart's box is set as text: the crop stops above it.
+    from app.render.elements import _trim
+    chart = (50, 100, 450, 400)
+    assert _trim(chart, [(60, 380, 440, 396)]) == (50, 100, 450, 379)
+    # ...and so is a line caught at its top edge
+    assert _trim(chart, [(60, 102, 300, 116)]) == (50, 117, 450, 400)

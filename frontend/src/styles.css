@@ -84,7 +84,7 @@ td, th, .stat-n, .count, .fig, table.schema-table { font-variant-numeric: tabula
 .sidebar-foot button.link { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: rgba(244, 242, 234, .5); }
 .sidebar-foot button.link:hover { background: rgba(255, 255, 255, .08); color: #fff; }
 .sidebar :focus-visible { outline-color: var(--pp-indigo-glow); box-shadow: 0 0 0 3px rgba(165, 163, 245, .28); }
-.content { padding: 26px 36px 64px; max-width: 1180px; width: 100%; min-width: 0; }
+.content { padding: 28px 40px 64px; width: 100%; min-width: 0; }   /* fills the space beside the sidebar, same padding left and right */
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .sidebar { position: sticky; top: 0; z-index: 20; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 12px; }
@@ -107,6 +107,11 @@ td, th, .stat-n, .count, .fig, table.schema-table { font-variant-numeric: tabula
 input, select, textarea { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius-sm); padding: 7px 10px; min-width: 0; transition: border-color .12s, box-shadow .12s; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
 input:not([type="checkbox"]):not([type="radio"]):not([type="color"]), select { min-height: var(--control-h); }
+/* Dropdowns: one chevron of their own, with room for it, so a long choice never runs under the
+   arrow (the browser's own arrow sits on the text when the padding is tight). */
+select:not([multiple]) { appearance: none; -webkit-appearance: none; padding-right: 34px;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2.5 4.5 6 8l3.5-3.5' fill='none' stroke='%236B6F7B' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat: no-repeat; background-position: right 12px center; text-overflow: ellipsis; }
 textarea { width: 100%; }
 button { font: inherit; cursor: pointer; }
 button:disabled { opacity: .5; cursor: not-allowed; }
@@ -238,7 +243,7 @@ button.secondary.danger:hover:not(:disabled) { background: #F3DEDE; border-color
 .dropzone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .dz-icon { width: 40px; height: 40px; border-radius: 8px; margin: 0 auto 12px; background: var(--pp-midnight); color: var(--pp-indigo-glow); display: grid; place-items: center; }
 .dz-title { font-size: 1.1rem; font-weight: 700; margin: 0 0 4px; }
-.report-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 14px; }
+.report-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 14px; }   /* cards share the full row: no empty slot at the end */
 .report-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px; display: flex; flex-direction: column; gap: 10px; color: var(--text); transition: border-color .12s; }
 .report-card:hover { border-color: #B9B5A8; text-decoration: none; }
 .rc-top { display: flex; gap: 12px; align-items: flex-start; }
@@ -252,8 +257,14 @@ button.secondary.danger:hover:not(:disabled) { background: #F3DEDE; border-color
 
 /* ---- modal ---- */
 .modal-backdrop { position: fixed; inset: 0; background: rgba(23, 21, 59, .5); display: grid; place-items: center; padding: 20px; z-index: 50; }
-.modal { background: var(--surface); border-radius: 10px; width: 100%; max-width: 620px; max-height: calc(100vh - 40px); overflow: auto; border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 24px 48px rgba(20, 21, 31, .28); padding: 20px; }
-.modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
+/* The dialog fits the window: its head and buttons stay put and only the body scrolls (the page
+   behind doesn't scroll while it's open, so there's one scrollbar). */
+.modal { background: var(--surface); border-radius: 10px; width: 100%; max-width: 620px; max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgba(255, 255, 255, .08); box-shadow: 0 24px 48px rgba(20, 21, 31, .28); padding: 0; }
+.modal-head { flex: none; display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; padding: 20px 20px 12px; }
+.modal-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 20px 16px; }
+.modal-foot { flex: none; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+.modal-foot .error { margin: 0 0 8px; }
+body:has(.modal-backdrop) { overflow: hidden; }
 .detected { font-size: .72rem; color: var(--ok); font-weight: 650; }
 
 /* ---- stepper ---- */
@@ -306,16 +317,20 @@ button.secondary.danger:hover:not(:disabled) { background: #F3DEDE; border-color
 /* ---- validation ---- */
 .split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(340px, 460px); gap: 16px; align-items: start; }
 @media (max-width: 1080px) { .split { grid-template-columns: 1fr; } }
-.sticky { position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow: auto; }
+.sticky { position: sticky; top: 16px; max-height: calc(100vh - 32px - var(--wizard-footer-space, 0px)); overflow: auto; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .filters .seg { margin-left: auto; }
-.filters select { padding: 7px 10px; }
+.filters select { padding: 7px 34px 7px 10px; }
 .issue-list { list-style: none; padding: 0; margin: 0; max-height: 72vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .issue { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 12px 14px; color: inherit; font: inherit; }
 .issue:hover { background: var(--surface-2); }
 .issue.sel { background: #FBFAF6; box-shadow: inset 2px 0 0 var(--accent); }
 .issue.resolved { opacity: .6; }
 .issue-msg { margin-top: 4px; font-size: .88rem; }
+/* alike rows shown as one ("8 images on page 4 …"), opened to list each */
+.issue-alike .alike-toggle { float: right; margin-left: 8px; }
+.issue-sublist { list-style: none; margin: 0; padding: 0 0 0 18px; background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.issue-sublist li:last-child .issue { border-bottom: 0; }
 .issue-title { font-size: 1rem; }
 .side-by-side { display: grid; gap: 14px; }
 .actions { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 14px; }
@@ -382,8 +397,34 @@ pre.json, pre.email { background: var(--pp-midnight); color: #E4E6EC; border-rad
 .palette-swatch { display: flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 10px; padding: 4px 8px 4px 4px; background: var(--surface); }
 .palette-swatch input[type="color"] { width: 32px; height: 32px; border: 0; padding: 0; background: none; border-radius: 6px; }
 .palette-swatch input.hex { width: 86px; font-family: var(--mono); font-size: .82rem; padding: 4px 6px; }
-.theme-layout { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (max-width: 1080px) { .theme-layout { grid-template-columns: 1fr; } }
+/* Design: numbered parts on the left (1 source, 2 fine-tune, save), 3 the preview on the right,
+   both columns starting on the same line; spacing on an 8px scale. */
+.design-flow { display: grid; grid-template-columns: minmax(0, 456px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.design-steps { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.design-part { margin: 0; min-width: 0; }
+.design-part-head { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; min-height: 24px; font-size: 14px; font-weight: 650; line-height: 1.3; }
+.design-part-n { width: 24px; height: 24px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-text, #fff); font-size: 12px; font-weight: 700; }
+.source-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.source-card.source-option { align-items: center; justify-content: flex-start; gap: 8px; padding: 8px 4px; min-height: 96px; text-align: center; }
+.source-card.source-option:hover { transform: none; }
+.source-option .source-name { font-size: 12px; font-weight: 600; line-height: 1.25; }
+.source-option .badge { font-size: 10px; padding: 0 4px; }
+.source-panel { padding: 16px; }
+.source-panel-title { display: flex; flex-direction: column; gap: 0; margin: 0 0 8px; }
+.source-action { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.fine-tune { padding: 16px; }
+.fine-tune > summary { margin: 0; cursor: pointer; list-style: none; }
+.fine-tune > summary::-webkit-details-marker { display: none; }
+.fine-tune > summary::after { content: "Show"; margin-left: auto; font-size: 12px; font-weight: 600; color: var(--accent); }
+.fine-tune[open] > summary { margin-bottom: 8px; }
+.fine-tune[open] > summary::after { content: "Hide"; }
+.design-save { display: flex; flex-direction: column; gap: 8px; }
+.design-save .check { margin: 0; }
+.design-preview { position: sticky; top: 16px; }
+.design-preview .live-preview { padding: 8px; }
+.live-preview-bar { min-height: 28px; margin: 0 0 8px; padding: 0 4px; gap: 8px; }
+.design-preview .live-preview iframe { height: calc(100vh - 16px - 32px - 52px - var(--wizard-footer-space, 0px)); min-height: 480px; }
+@media (max-width: 1080px) { .design-flow { grid-template-columns: 1fr; } .design-preview { position: static; } .design-preview .live-preview iframe { height: 70vh; } }
 .color-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 8px; }
 .color-field { display: flex; gap: 8px; align-items: center; }
 .color-field input[type="color"] { width: 40px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: none; }
@@ -452,6 +493,10 @@ button.link.is-busy:disabled { opacity: .8; }
 .wizard-footer .wf-hint .spinner { color: var(--accent); }
 .wizard-footer .wf-hint.blocked { color: var(--danger); }
 .wizard-footer .wf-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-left: auto; }
+/* Keep clear of the sticky bar (WizardFooter sets its height): a jump to an item stops above it,
+   and the page ends with room for it, so no card, note or table row is left under it. */
+html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
+.content:has(.wizard-footer) { padding-bottom: max(64px, var(--wizard-footer-space, 0px)); }
 @media (max-width: 640px) { .wizard-footer { bottom: 8px; } .wizard-footer .wf-actions { width: 100%; justify-content: flex-end; } }
 .live-next { display: flex; align-items: center; gap: 10px 14px; flex-wrap: wrap; }
 .live-next code { min-width: 0; overflow-wrap: anywhere; }
@@ -537,3 +582,34 @@ button.link.is-busy:disabled { opacity: .8; }
 /* Stats from the previous run while a re-check is under way */
 .stat-row.is-stale .stat-n { opacity: .45; }
 .card.is-stale .consensus { opacity: .45; }
+
+/* a field the server refused: red border, so the error under it is seen */
+.field input[aria-invalid="true"], .field select[aria-invalid="true"] { border-color: var(--danger, #c0392b); box-shadow: 0 0 0 3px rgba(192, 57, 43, .12); }
+/* Delete report: a quiet text action, not a main button */
+button.link.danger-link { color: var(--danger, #b42318); }
+
+/* ---- foldable sidebar: icons only, with the toggle at the top ---- */
+.shell { transition: grid-template-columns .18s ease; }
+.shell.collapsed { grid-template-columns: 68px minmax(0, 1fr); }
+.brand { justify-content: space-between; gap: 8px; }
+.sidebar-toggle { width: 30px; height: 30px; display: grid; place-items: center; flex: none; border-radius: 8px;
+  border: 1px solid var(--border, rgba(127, 127, 127, .35)); background: var(--surface, transparent);
+  color: inherit; cursor: pointer; padding: 0; min-height: 0; }   /* same colour as the sidebar's text, on any theme */
+.sidebar-toggle:hover { border-color: var(--accent, currentColor); color: var(--accent, inherit); }
+.sidebar-toggle svg { width: 18px; height: 18px; }
+.shell.collapsed .brand { flex-direction: column; padding: 2px 0 0; }
+.shell.collapsed .brand-mark { height: 26px; width: 26px; }
+.shell.collapsed .ws-name, .shell.collapsed .ws-switch, .shell.collapsed .nav-label,
+.shell.collapsed .nav-text, .shell.collapsed .who { display: none; }
+.shell.collapsed .nav a { justify-content: center; padding: 10px 0; }
+.shell.collapsed .nav svg { width: 18px; height: 18px; }
+.shell.collapsed .sidebar-foot { flex-direction: column; margin: auto 8px 0; padding: 10px 0 2px; }
+@media (max-width: 860px) { .sidebar-toggle { display: none; } .shell.collapsed { grid-template-columns: 1fr; } .shell.collapsed .nav-text { display: inline; } }
+
+/* Confirming several notes at once: a box before each row, and the bar that acts on them. */
+.issue-list li.pickable { display: flex; gap: 10px; align-items: flex-start; }
+.issue-list li.pickable > .issue { flex: 1; min-width: 0; }
+.pick-box { margin-top: 14px; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.bulk-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 14px; }
+.bulk-bar label.row { display: inline-flex; gap: 8px; align-items: center; }
+.bulk-bar input[type="text"] { flex: 1 1 220px; }

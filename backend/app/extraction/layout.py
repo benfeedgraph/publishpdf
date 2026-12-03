@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 import statistics
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace as _replace
 
 from app.extraction.dates import parse_date, parse_period
 from app.extraction.numbers import try_parse_number
-from app.extraction.pdf import PageData, Word
+from app.extraction.pdf import PageData, Word, lead_list_mark, lead_mark, list_mark
 
 BAND = 0.075                   # top/bottom fraction of the page treated as header/footer band
 _PAGE_NO = re.compile(r"^(page\s*)?\d{1,4}(\s*(of|/)\s*\d{1,4})?$", re.I)
@@ -77,10 +78,46 @@ def group_lines(words: list[Word]) -> list[list[Word]]:
                 break
         else:
             lines.append([w])
+    lines = [run for ln in lines for run in _runs(ln)]
     for ln in lines:
         ln.sort(key=lambda w: w.bbox[0])
     lines.sort(key=lambda ln: statistics.median(w.yc for w in ln))
     return lines
+
+
+def _runs(line: list[Word]) -> list[list[Word]]:
+    """A line's words, one list per run of text drawn on it. Two phrases drawn over each other
+    within one line's height (a title bar's title set over a phrase left beside or under it)
+    are two runs, each set on its own baseline: read left to right together they would be
+    woven word by word into one line ("ROBUST FINANCIAL Track PERFORMANCE Record"). So when a
+    word of one baseline is printed over a word of another (`_overprints`), each baseline's
+    words are a line of their own; a line whose words don't overlap (superscripts, a bold or
+    coloured word inline) stays one line. Words share a baseline when their bottom edges are
+    within a fifth of the smaller word's height (a drop shadow's copy, a point or two off,
+    shares it). Only words the page draws count (`Word.seq`, the text layer): an OCR reading's
+    boxes are estimates, and a misread word's box can run over its neighbour's."""
+    if len(line) < 2:
+        return [line]
+    groups: list[list[Word]] = []
+    for w in sorted(line, key=lambda w: w.bbox[3]):
+        if groups and w.bbox[3] - groups[-1][-1].bbox[3] <= 0.2 * min(w.h, groups[-1][-1].h):
+            groups[-1].append(w)
+        else:
+            groups.append([w])
+    if len(groups) < 2 or not any(_overprints(a, b) for i, g in enumerate(groups) for h in groups[i + 1:]
+                                  for a in g for b in h if a.seq and b.seq and not a.invisible and not b.invisible):
+        return [line]
+    return groups
+
+
+def _overprints(a: Word, b: Word) -> bool:
+    """Two words printed over each other: their boxes overlap across by more than a fifth of the
+    smaller one's height and up and down by more than half of it (words of one line are a space
+    apart, so their boxes don't overlap across)."""
+    across = min(a.bbox[2], b.bbox[2]) - max(a.bbox[0], b.bbox[0])
+    down = min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1])
+    h = min(a.h, b.h)
+    return across > 0.2 * h and down > 0.5 * h
 
 
 @dataclass
@@ -115,21 +152,59 @@ class Segment:
     def is_numeric(self) -> bool:
         return is_numeric_cell(self.text)
 
+    @property
+    def is_nil(self) -> bool:
+        return is_nil_cell(self.text)
+
 
 _NUMERIC_LIKE = re.compile(r"^[(\-−–]?[₹$€£]?\d[\d,.\-–]*\)?\s?%?[*#^]?$")
+
+
+def _without_mark(text: str) -> str:
+    """A value without the direction mark printed before it ("▲ 16%", "▼17%", "↑10%"): the
+    mark says which way the value moved; the cell is still that value's."""
+    t = text.strip()
+    k = 0
+    while k < len(t) and (lead_mark(t[k]) or (k and t[k].isspace())):
+        k += 1
+    return t[k:] if k and k < len(t) else t
+
+
+def _reference_mark(ch: str) -> bool:
+    """A mark set after a value to refer to a note ("75309*", "12.4^"): punctuation or a symbol by
+    its Unicode category. Not a closing bracket (Pe ends a negative "(12.4)"), not a dash (Pd: "1/-"
+    is how a value is written, not a reference), and not a character a number is written with
+    (the number parser itself reads "1.000" / "1,000"): "1." numbers a row, it is no value."""
+    cat = unicodedata.category(ch)
+    if ch.isalnum() or cat[0] not in "PS" or cat in ("Pe", "Pd"):
+        return False
+    return try_parse_number("1" + ch + "000") is None
 
 
 def is_numeric_cell(text: str) -> bool:
     """Structural test: does this look like a table value? True also for OCR misreads
     such as '55-00' so a table isn't split; those still become figures that fail
-    parsing and are flagged for mandatory review."""
-    t = text.strip()
+    parsing and are flagged for mandatory review. A direction mark before the value
+    ("▲ 16%") doesn't stop it being one."""
+    t = _without_mark(text)
     if try_parse_number(t) is not None:
         return True
-    t2 = t.rstrip("*#^")                    # footnote markers
+    # a reference mark after the value ("75309*", "12.4^"): trailing punctuation or symbols, by
+    # their Unicode category, not a list of marks
+    t2 = t
+    while t2 and _reference_mark(t2[-1]):
+        t2 = t2[:-1]
     if t2 != t and try_parse_number(t2) is not None:
         return True
     return bool(_NUMERIC_LIKE.match(t)) and sum(ch.isdigit() for ch in t) >= 2
+
+
+def is_nil_cell(text: str) -> bool:
+    """A value cell that says "nothing here": a dash or a run of dots set on its own ("–", "-",
+    "…", "..."), as statements print a nil value. Only punctuation (Unicode dash and dot marks),
+    no letters or digits, at most three marks."""
+    t = text.strip()
+    return 0 < len(t) <= 3 and all(unicodedata.category(ch) == "Pd" or ch in ".\u2026" for ch in t)
 
 
 def split_segments(line: list[Word], gap: float) -> list[Segment]:
@@ -138,8 +213,12 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         prev = segs[-1][-1]
         g = w.bbox[0] - prev.bbox[2]
         # Numbers never share a segment with a neighbour across a column-sized gap,
-        # and two numeric tokens side by side are always separate cells.
-        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)):
+        # and two numeric tokens side by side are always separate cells. Nor does a value (with
+        # digits: a list dash "- Biscuits" is none) run on into words set more than a type size
+        # away from it ("-17.0%     ITC Infotech, …": a note beside a table), a gap no word space is.
+        size = max(w.size or w.h, prev.size or prev.h, 1.0)
+        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)) \
+                or (g > size and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
             segs.append([w])
         else:
             segs[-1].append(w)
@@ -188,6 +267,12 @@ class TableEl:
     corner_words: list[Word] = field(default_factory=list)   # the PDF's own header over the row labels
     unplaced: int = 0                        # numbers in the value columns that found no free cell
     stray_rows: list[int] = field(default_factory=list)   # rows whose name took a value (see _build_table)
+    side_rows: list = field(default_factory=list)          # notes set beside the table (see _find_tables): text
+    group_starts: list[int] = field(default_factory=list)  # rows set apart from the row above: a new group (_group_starts)
+    # a table drawn as boxes (box_tables): its rows grouped under a box set beside them, as
+    # (first row, number of rows, the box's words); its values may carry their unit's words
+    row_groups: list[tuple[int, int, list[Word]]] = field(default_factory=list)
+    boxed: bool = False
 
 
 @dataclass
@@ -195,6 +280,7 @@ class TextEl:
     kind: str                                # 'heading' | 'paragraph'
     lines: list[list[Word]]
     size: float
+    list_level: int | None = None            # a list item: 0 for the outer list, 1 for one nested in it, …
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -240,6 +326,126 @@ def _inside(w: Word, r: tuple[float, float, float, float]) -> bool:
     return r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3]
 
 
+def _label_continuations(inside: list[Word], outside: list[Word]) -> list[Word]:
+    """Lines set right under a chart's own category labels that go on with them: a label set on
+    two lines ("Global" over "Average") whose second line falls just past the chart's region.
+    A line is taken only when every word of it stands under one of the chart's worded labels
+    (its centre within the label's width), within half a line of it: a caption or a passage
+    under the chart is wider than its labels, and stays the page's text."""
+    out: list[Word] = []
+    above = [w for w in inside if any(c.isalpha() for c in w.text)]
+    rest = list(outside)
+    while above and rest:
+        took = []
+        for ln in group_lines(rest):
+            def under(w: Word) -> bool:
+                # (lines set tight may overlap a little: a quarter of a line)
+                return any(a.bbox[0] <= w.xc <= a.bbox[2] and -0.25 * a.h <= w.bbox[1] - a.bbox[3] <= 0.5 * a.h for a in above)
+            if all(any(c.isalpha() for c in w.text) and under(w) for w in ln):
+                took += ln
+        if not took:
+            break
+        out += took
+        above = took
+        rest = [w for w in rest if w not in took]
+    return out
+
+
+def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) -> tuple[tuple, list[Word]]:
+    """(region, its words): a run of words on one line (a caption, a label) is a region's whole or
+    not at all. A run that only partly falls in the region — some of its words' centres inside,
+    some outside — is set across the region's edge, not on it: it stays the page's text, whole
+    ("Median age among | the lowest in the world" is never cut into a paragraph and a chart's
+    name). A picture's edge is where the picture ends: a run whose box crosses its top or bottom
+    edge (by more than a tenth of the run's height, the rounding of a font's box, on both sides of
+    it) is set across the edge too (a caption bar under a picture and its shadow), and the
+    picture's area is pulled back to clear it, as the web page trims a picture that runs into
+    text (render/elements._trim): its crop shows no slice of the caption. (A trim that would leave
+    less than a third of the picture is not made.)"""
+    inside = [w for w in words if _inside(w, region)]
+    held = {id(w) for w in inside}
+    out_ids: set[int] = set()
+    x0, y0, x1, y1 = region
+
+    def touches(w: Word) -> bool:
+        return w.bbox[0] < region[2] and w.bbox[2] > region[0] and w.bbox[1] < region[3] and w.bbox[3] > region[1]
+    for ln in group_lines(words):
+        if not any(id(w) in held or (picture and touches(w)) for w in ln):
+            continue
+        for sg in split_segments(ln, gap):
+            mine = [w for w in sg.words if id(w) in held]
+            lo, hi = min(w.bbox[1] for w in sg.words), max(w.bbox[3] for w in sg.words)
+            slack = 0.1 * (hi - lo)
+            over = picture and any(touches(w) for w in sg.words)
+            below = over and lo < region[3] - slack and hi > region[3] + slack
+            above = over and lo < region[1] - slack and hi > region[1] + slack
+            if not (below or above) and len(mine) == len(sg.words):
+                continue
+            out_ids.update(id(w) for w in mine)
+            if below:
+                y1 = min(y1, lo - 1)
+            elif above:
+                y0 = max(y0, hi + 1)
+    if picture and (y0, y1) != (region[1], region[3]) and y1 - y0 >= (region[3] - region[1]) / 3:
+        region = (x0, y0, x1, y1)
+    return region, [w for w in inside if id(w) not in out_ids]
+
+
+def _names_beside(region: tuple, words: list[Word], gap: float) -> tuple:
+    """A chart's region taken out to the names set just left of its bars (a bar chart drawn
+    across, its categories on the left, each on the line of its bar's value): a run of words
+    ending within a column gap of the region, on a line whose value is inside the region, in a
+    column of at least two such names (one line beside a chart may be the page's text)."""
+    names = []
+    for ln in group_lines(words):
+        if not any(_inside(w, region) and any(ch.isdigit() for ch in w.text) for w in ln):
+            continue
+        out = [w for w in ln if w.xc < region[0]]
+        if not out:
+            continue
+        sg = split_segments(sorted(out, key=lambda w: w.bbox[0]), gap)[-1]
+        if region[0] - gap <= sg.words[-1].bbox[2] and all(any(ch.isalpha() for ch in w.text) for w in sg.words):
+            names.append(sg.words)
+    if len(names) < 2:
+        return region
+    return (min(w.bbox[0] for ws in names for w in ws) - 2, region[1], region[2], region[3])
+
+
+def _bar_names(inside: list[Word], outside: list[Word], region) -> list[Word]:
+    """The names of bars that run across the page, set in a column just left of the chart's
+    drawn area, each on the line of one of its values ("Facewash" ... "24"): the words left of
+    the area on a value's line, the nearest within a word's height of the area's edge and the
+    rest of the name running on leftwards as closely. Taken only when two or more lines have
+    one and they end on one right edge (a column of names set flush against the bars); a
+    passage beside a chart is ragged, wider, or kept a gutter away, and stays the page's text.
+    The chart's top line (its name) carries on leftwards the same way when cut by the edge."""
+    edge = region[0]
+    named: list[list[Word]] = []
+    lines = group_lines(inside)
+    for k, ln in enumerate(lines):
+        valued = any(_is_label(w) for w in ln)
+        if not valued and k:
+            continue
+        top, bot = min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln)
+        row = sorted((w for w in outside if w.xc < edge and top <= w.yc <= bot), key=lambda w: -w.bbox[2])
+        reach = edge if valued else min(w.bbox[0] for w in ln)
+        took: list[Word] = []
+        for w in row:
+            if reach - w.bbox[2] > w.h or not _letters(w.text) and valued:
+                break
+            took.append(w)
+            reach = w.bbox[0]
+        if took and valued:
+            named.append(took)
+        elif took and not any(_is_label(w) for w in took):
+            named.append([None] + took)          # the chart's name, cut by the edge
+    title = [ws[1:] for ws in named if ws[0] is None]
+    rows = [ws for ws in named if ws[0] is not None]
+    if len(rows) < 2 or max(ws[0].bbox[2] for ws in rows) - min(ws[0].bbox[2] for ws in rows) > min(ws[0].h for ws in rows):
+        rows = []
+    return [w for ws in title + rows for w in ws] if rows else []
+
+
 def _real_chart_regions(regions: list, words: list[Word]) -> list:
     """Coloured shapes also shade table headers and banded rows. A vector region is table
     shading, not a chart, when a table found on the whole page runs through it and most of
@@ -248,7 +454,11 @@ def _real_chart_regions(regions: list, words: list[Word]) -> list:
         return regions
     med_h = statistics.median(w.h for w in words)
     rows = [Row(split_segments(ln, max(14.0, 2.2 * med_h))) for ln in group_lines(words)]
-    tables = [idxs for _t, idxs in _find_tables(rows, med_h) if len(idxs) >= 4]
+    found = [(t, idxs) for t, idxs in _find_tables(rows, med_h) if len(idxs) >= 4]
+    tables = [idxs for _t, idxs in found]
+    # Tables that read as tables (names on the left, values lined up under column names): the
+    # words of their rows.
+    sound = [{id(w) for i in idxs for sg in rows[i].segments for w in sg.words} for t, idxs in found if not table_problems(t)]
     keep = []
     for r in regions:
         shading = False
@@ -257,6 +467,12 @@ def _real_chart_regions(regions: list, words: list[Word]) -> list:
             if 0 < inside <= len(idxs) / 2:
                 shading = True
                 break
+        # A statement's year columns and its header shaded in bands (with the page's logo near
+        # them, all one cluster of coloured shapes): most of the words over the shapes are a
+        # sound table's. A chart's words are its own labels, not a table's rows.
+        over = [w for w in words if _inside(w, r)]
+        if not shading and over and any(2 * sum(1 for w in over if id(w) in ws) > len(over) for ws in sound):
+            shading = True
         if not shading:
             keep.append(r)
     return keep
@@ -266,21 +482,68 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     words = [w for w in p.words if id(w) not in exclude]
     elements: list[Element] = []
 
+    # A table drawn as boxes, one short text in each, read first: its arrows and coloured bands
+    # would otherwise be taken for a chart, its boxes drawn as images for pictures.
+    boxed: set[int] = set()
+    for tbl, ids in box_tables(words, p.boxes):
+        elements.append(tbl)
+        boxed |= ids
+    if boxed:
+        def mostly_table(r) -> bool:
+            over = [w for w in words if _inside(w, r)]
+            return bool(over) and 2 * sum(1 for w in over if id(w) in boxed) > len(over)
+        p = _replace(p, chart_regions=[r for r in p.chart_regions if not mostly_table(r)],
+                     image_regions=[r for r in p.image_regions if not mostly_table(r)])
+        words = [w for w in words if id(w) not in boxed]
+
     # Charts first: words inside chart/image regions belong to the chart. A picture that holds
     # running text is a text box drawn as an image: its text is the page's text, not a label.
     vector = _real_chart_regions(p.chart_regions, words)
-    # Overlapping pictures are one picture (a banner set inside a text box): judged together.
-    prose = [g for g in merge_overlapping(p.image_regions) if _holds_prose([w for w in words if _inside(w, g)])]
-    regions = [(r, False) for r in vector] + \
-        [(r, True) for r in p.image_regions if not any(_inside_box(r, g) for g in prose)]
+    # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
+    # own shadow or frame): one region, judged and shown once — the rule the web page builder
+    # uses for pictures (render/elements._merge), so no part of the page is shown twice.
+    pictures = merge_overlapping(p.image_regions)
+    # A picture that overlaps a chart drawn with shapes (the chart's plot set as an image under
+    # its drawn bars, or the drawing over its picture) is that chart: one region, the two together.
+    def _ov(a, b) -> float:
+        return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+    def _area(a) -> float:
+        return (a[2] - a[0]) * (a[3] - a[1])
+    for k, v in enumerate(vector):
+        mine = [g for g in pictures if _ov(g, v) >= 0.3 * min(_area(g), _area(v))]
+        if mine:
+            pictures = [g for g in pictures if g not in mine]
+            vector[k] = (min([v[0]] + [g[0] for g in mine]), min([v[1]] + [g[1] for g in mine]),
+                         max([v[2]] + [g[2] for g in mine]), max([v[3]] + [g[3] for g in mine]))
+    prose = [g for g in pictures if _holds_prose([w for w in words if _inside(w, g)])]
+    regions = [(r, False) for r in vector] + [(r, True) for r in pictures if r not in prose]
+    seg_gap = max(14.0, 2.2 * statistics.median(w.h for w in words)) if words else 14.0
     for region, is_image in regions:
-        inside = [w for w in words if _inside(w, region)]
-        if is_image and any(_is_label(w) for w in inside):
+        # (a chart drawn as a picture has its values and axis set over its edge: its own, gathered
+        # with it below, so its edge is not pulled back from them)
+        chart_picture = is_image and any(_is_label(w) for w in words if _inside(w, region))
+        if not is_image:
+            region = _names_beside(region, words, seg_gap)
+        region, inside = _whole_lines(region, words, is_image and not chart_picture, seg_gap)
+        if not is_image:
+            more = _label_continuations(inside, [w for w in words if not _inside(w, region)])
+            if more:
+                # the chart's area holds its labels whole (its picture is cut from this area)
+                inside += more
+                region = (min([region[0]] + [w.bbox[0] for w in more]), region[1],
+                          max([region[2]] + [w.bbox[2] for w in more]), max([region[3]] + [w.bbox[3] + 2 for w in more]))
+        if not is_image:
+            more = _bar_names(inside, [w for w in words if not _inside(w, region)], region)
+            if more:
+                inside += more
+                region = (min([region[0]] + [w.bbox[0] for w in more]), region[1], region[2], region[3])
+        if chart_picture:
             # A chart drawn as a picture: its name, the value over its tallest bar and its axis
             # sit just outside the image. Take them in with the margin a vector chart's region
             # gets (pdf._chart_regions), never from another picture (a text box's words stay
             # its own) or chart.
-            others = [r for r in vector + p.image_regions if r != region]
+            others = [r for r in vector + pictures if r != region]
             own = region
             region = (max(0.0, region[0] - 10), max(0.0, region[1] - 30),
                       min(p.width, region[2] + 10), min(p.height, region[3] + 30))
@@ -297,9 +560,14 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 elif not name_taken and len(ln) <= 5 and max(w.bbox[3] for w in ln) <= own[1] + 2:
                     taken_near += ln
                     name_taken = True
-            inside = [w for w in words if _inside(w, own) and not any(_inside(w, o) for o in others)] + taken_near
+            inside = [w for w in _whole_lines(own, words, False, seg_gap)[1] if not any(_inside(w, o) for o in others)] + taken_near
+        if not is_image and inside:
+            # a chart drawn with shapes holds the words it took whole (its name, a value past
+            # its last bar): its cut-out never clips them
+            region = (min([region[0]] + [w.bbox[0] for w in inside]), min([region[1]] + [w.bbox[1] for w in inside]),
+                      max([region[2]] + [w.bbox[2] for w in inside]), max([region[3]] + [w.bbox[3] for w in inside]))
         labels = [w for w in inside if _is_label(w)]
-        ticks = _axis_ticks(labels)                  # "2020 2025 2030" under the bars name them
+        ticks = _axis_ticks(labels, inside)          # "2020 2025 2030" under the bars name them
         labels = [w for w in labels if w not in ticks]
         axis = [w for w in inside if w not in labels]
         title = _chart_title(axis, labels)
@@ -308,8 +576,30 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                                 from_image=is_image))
         taken = {id(w) for w in inside}
         words = [w for w in words if id(w) not in taken]
+    # A small chart's name set beside it on its left ("PBT", "Market Cap." in a box left of each
+    # of three stacked charts): the only words left of the chart within the height of its
+    # values and axis, one or two short lines with letters and no number, nearer the chart than
+    # the page's edge. A column of text beside a chart is more than that, and stays the page's.
+    for c in elements:
+        if not isinstance(c, ChartEl) or c.title or not c.labels or c.from_table:
+            continue
+        own = c.labels + c.axis
+        top, bottom = min(w.bbox[1] for w in own), max(w.bbox[3] for w in own)
+        side = [w for w in words if w.bbox[2] <= c.bbox[0] and top <= w.yc <= bottom]
+        if side and len(side) <= 4 and len(group_lines(side)) <= 2 and _letters(" ".join(w.text for w in side)) \
+                and not any(ch.isdigit() for w in side for ch in w.text) \
+                and c.bbox[0] - max(w.bbox[2] for w in side) < min(w.bbox[0] for w in side):
+            c.title = [w for ln in group_lines(side) for w in ln]
+            c.bbox = (min(w.bbox[0] for w in side), min(c.bbox[1], min(w.bbox[1] for w in side)),
+                      c.bbox[2], max(c.bbox[3], max(w.bbox[3] for w in side)))
+            named = {id(w) for w in side}
+            words = [w for w in words if id(w) not in named]
+    # A line set running up or down beside its box (pdf.text_layer_words) is a label of its own
+    # where it stands, never merged into the lines read across the page.
+    elements += [TextEl("paragraph", [[w]], w.size) for w in words if w.turned]
+    words = [w for w in words if not w.turned]
     if not words:
-        return _order(elements)
+        return _order(elements, p.dividers)
 
     heights = [w.h for w in words]
     med_h = statistics.median(heights)
@@ -318,7 +608,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     rows = [Row(split_segments(ln, gap)) for ln in lines]
 
     used = [False] * len(rows)
-    for tbl, idxs in _find_tables(rows, med_h):
+    for tbl, idxs in _find_tables(rows, med_h, p.rules):
         if table_problems(tbl):
             # Its numbers don't line up into rows and columns (a chart's data labels, a
             # diagram): kept as it looks in the PDF, its numbers still checked one by one.
@@ -330,6 +620,9 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             elements.append(tbl)
         for i in idxs:
             used[i] = True
+        # a note set beside the table is the page's text, read after it
+        rows.extend(tbl.side_rows)
+        used.extend(False for _ in tbl.side_rows)
 
     # KPI tiles: a short text label directly above a short numeric value.
     consumed: set[int] = set()
@@ -402,9 +695,31 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             else:
                 k += 1
 
+    # Text set in columns: a line piece that runs across a column gutter is cut at it, so each
+    # column's lines make that column's paragraphs.
+    left_words = [w for i, r in enumerate(rows) if not used[i] for sg in r.segments for w in sg.words]
+    gutters = column_gutters(left_words, _obstacles(elements, left_words))
+    if gutters:
+        for i, r in enumerate(rows):
+            if not used[i]:
+                r.segments[:] = [piece for sg in r.segments for piece in _split_at_gutters(sg, gutters)]
+
     # Remaining rows -> headings and paragraphs, per column.
     blocks: list[TextEl] = []
     open_blocks: list[TextEl] = []
+    leading = _leading(rows, used) if p.method == "text_layer" else None
+
+    def wraps_on(b: TextEl, seg: Segment, size: float) -> bool:
+        """`seg` is the next line of paragraph `b` as the PDF spaces lines: under its text, set
+        alike, no further below it than the page's own line spacing allows. A wider gap is the
+        space the PDF puts between two paragraphs or two list items; a bullet starts an item."""
+        last = b.lines[-1]
+        gap = seg.y0 - max(w.bbox[3] for w in last)
+        if _bullet(seg.text) or abs(_text_x(last) - seg.x0) >= 18 or gap >= 1.2 * med_h \
+                or abs(size - b.size) >= 1.5:
+            return False
+        return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
+
     for i, row in enumerate(rows):
         if used[i]:
             open_blocks = []
@@ -413,6 +728,15 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             size = statistics.median(w.size or w.h for w in seg.words)
             # a line that starts in lower case carries on the text above it: never a heading
             is_heading = _is_heading(seg, size, body_size, med_h) and not _starts_lower(seg.text)
+            # nor does a line that wraps on from an unfinished line of words right above it, wider
+            # than it, set the same size at the same left edge ("… Notebooks (20%+ growth) | Dairy
+            # & Personal Wash" / "(high-teens growth)"): it is that paragraph's next line
+            if is_heading and leading is not None and any(
+                    b.kind == "paragraph" and abs(size - b.size) <= 0.5 and abs(_text_x(b.lines[-1]) - seg.x0) < 3
+                    and _letters(" ".join(w.text for w in b.lines[-1])) and b.lines[-1][-1].bbox[2] > seg.x1
+                    and not " ".join(w.text for w in b.lines[-1]).rstrip().endswith((".", "!", "?", ":", ";"))
+                    and wraps_on(b, seg, size) for b in open_blocks):
+                is_heading = False
             target = None
             if all(w.bold for w in seg.words) and not _QMARK.match(seg.text):
                 # A question that wraps: bold continuation lines join the heading above.
@@ -428,29 +752,145 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 # Hygiene Products", "… build and re-" / "invent …") is one heading, never two.
                 target = next((b for b in open_blocks if b.kind == "heading" and _heading_continues(b, seg, size)), None)
             if target is None and not is_heading:
-                for b in open_blocks:
-                    if b.kind != "paragraph":
-                        continue
-                    last = b.lines[-1]
-                    if abs(last[0].bbox[0] - seg.x0) < 18 and seg.y0 - max(w.bbox[3] for w in last) < 1.2 * med_h \
-                            and abs(size - b.size) < 1.5:
-                        target = b
-                        break
+                target = next((b for b in open_blocks if b.kind == "paragraph" and wraps_on(b, seg, size)), None)
             if target:
                 target.lines.append(seg.words)
             else:
                 b = TextEl("heading" if is_heading else "paragraph", [seg.words], size)
                 blocks.append(b)
                 open_blocks = [x for x in open_blocks if abs(x.lines[-1][0].bbox[0] - seg.x0) >= 18] + [b]
+    _mark_lists(blocks)
     _demote_labels(blocks, elements)
     elements.extend(blocks)
-    return _order(elements)
+    return _order(elements, p.dividers)
+
+
+WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
+
+
+def _text_x(line: list[Word]) -> float:
+    """Where a line's text starts: after its bullet mark, when it has one ("▪" | "Sharp …")."""
+    k = 0
+    while k + 1 < len(line) and all(list_mark(ch) for ch in line[k].text):
+        k += 1
+    return line[k].bbox[0]
+
+
+def _leading(rows: list[Row], used: list[bool]) -> float | None:
+    """The page's own line spacing, as a share of the type size: the tightest gap between two
+    lines set alike, one right under the other at the same left edge (a paragraph's wrapped
+    lines). None when no two lines are set that way."""
+    best = None
+    for i in range(len(rows) - 1):
+        if used[i] or used[i + 1]:
+            continue
+        for a in rows[i].segments:
+            sa = statistics.median(w.size or w.h for w in a.words)
+            for b in rows[i + 1].segments:
+                sb = statistics.median(w.size or w.h for w in b.words)
+                if abs(_text_x(a.words) - _text_x(b.words)) < 3 and abs(sa - sb) <= 0.5 and not _bullet(b.text):
+                    gap = (b.y0 - a.y1) / max(sa, 1.0)
+                    if gap >= -0.3 and (best is None or gap < best):
+                        best = gap
+    return None if best is None else max(0.0, best)
+
+
+LIST_INDENT = 0.9        # points with the same mark starting within this many type sizes of each other are at one level
+LIST_INDENT_OTHER = 0.4  # points with different marks (▪ and –) are at one level only this close
+
+
+def _mark_of(line: list[Word]) -> str | None:
+    """The bullet mark a list line opens with ("▪", "–"), or None."""
+    t = line[0].text if line else ""
+    return t if len(line) > 1 and t and all(list_mark(ch) for ch in t) else None
+
+
+def list_indents(items: list[tuple[float, str | None, float]]) -> list[int]:
+    """Each list item's level, from (where its text starts, its mark, its type size): the rank of
+    its indent among the list's indents. Points with the same mark set a little apart ("▪ Fresh
+    Food" a few points right of "▪ Paperboards") are one indent; a point with another mark (a dash
+    under a square) is its own indent as soon as it starts clearly apart."""
+    cl: list[tuple[float, str | None]] = []
+    for x, mark, size in items:
+        if not any(abs(x - v) <= (LIST_INDENT if mark == m else LIST_INDENT_OTHER) * size for v, m in cl):
+            cl.append((x, mark))
+    xs = sorted(cl)
+
+    def level(x: float, mark: str | None, size: float) -> int:
+        near = [i for i, (v, m) in enumerate(xs) if abs(x - v) <= (LIST_INDENT if mark == m else LIST_INDENT_OTHER) * size]
+        return min(near or range(len(xs)), key=lambda i: (xs[i][1] != mark, abs(xs[i][0] - x)))
+    return [level(*it) for it in items]
+
+
+def list_depths(levels: list[int]) -> list[int]:
+    """How deep each item of a list is drawn (0 = the outer list), from its level (the rank of
+    its indent): a deeper indent opens a list inside the item before it, one step at a time; a
+    shallower one goes back to the list at that indent, or, when no list was opened at exactly
+    that indent, carries on the one it falls inside (levels 0, 2, 1 draw at depths 0, 1, 1)."""
+    stack: list[int] = []
+    out: list[int] = []
+    for lv in levels:
+        while stack and stack[-1] > lv:
+            if len(stack) >= 2 and stack[-2] < lv:
+                stack[-1] = lv
+                break
+            stack.pop()
+        if not stack or stack[-1] < lv:
+            stack.append(lv)
+        out.append(len(stack) - 1)
+    return out
+
+
+def _mark_lists(blocks: list[TextEl]) -> None:
+    """Bullet points and the points nested under them, as list items with their level. A list
+    starts at a paragraph that opens with a bullet mark. It goes on through the paragraphs right
+    under it: more bullets at or right of its first mark, and lines indented under its first
+    item's text (sub-points whose mark the PDF draws as a shape or a dash it doesn't give as
+    text). Each item's level is the rank of where its text starts among the list's indents."""
+    paras = sorted((b for b in blocks if b.kind == "paragraph" or not _QMARK.match(_text(b))), key=lambda b: (b.bbox[1], b.bbox[0]))
+    done: set[int] = set()
+    for k, first in enumerate(paras):
+        if id(first) in done or first.kind != "paragraph" or not _bullet(_text(first)):
+            continue
+        run = [first]
+        left, right = first.bbox[0], first.bbox[2]
+        indent = _text_x(first.lines[0])
+        for nb in paras[k + 1:]:
+            if id(nb) in done:
+                continue
+            if nb.bbox[0] >= right or nb.bbox[2] <= left:
+                continue                              # another column's text
+            prev = run[-1]
+            gap = nb.bbox[1] - prev.bbox[3]
+            lh = max(prev.size, nb.size, 1.0)
+            bullet = bool(_bullet(_text(nb)))
+            # an item starts at most one indent step right of the deepest item so far: a line set
+            # far further right (a centred heading under the list) is not one of its points
+            deepest = max(_text_x(b.lines[0]) for b in run)
+            if gap > 2.5 * lh or gap < -0.3 * lh or nb.bbox[0] < left - 3 \
+                    or (not bullet and _text_x(nb.lines[0]) <= indent + 0.3 * lh) \
+                    or nb.bbox[0] > deepest + 3 * lh:
+                break
+            # a bold line indented under the list's first item, set no larger than it, is one of
+            # its points, not a heading ("Consolidated Revenue up 19% YoY" under "▪ FMCG Others")
+            if nb.kind == "heading" and nb.size > first.size + 0.5:
+                break
+            nb.kind = "paragraph"
+            run.append(nb)
+            right = max(right, nb.bbox[2])
+        indents = list_indents([(_text_x(b.lines[0]), _mark_of(b.lines[0]), b.size) for b in run])
+        for b, lv in zip(run, indents):
+            b.list_level = lv
+            done.add(id(b))
 
 
 # A list item, never a heading, and never the second line of one: a bullet mark ("❖Housing",
 # "• Revenue"), or a dash followed by a space ("– Operating leverage"; "-5%" is a number). Not an em
-# dash: some reports set it before their titles ("— Auf einen Blick").
-_BULLET = re.compile(r"^(?:[•▪◦●‣·■□❖➢►✓]|[–-]\s)")
+# dash: some reports set it before their titles ("— Auf einen Blick"). A horizontal bar ("― Robust GMV
+# growth …") is a list dash too.
+def _bullet(text: str) -> bool:
+    """A line opened by a list mark (pdf.list_mark): "• Revenue", "▪Sharp", "– Operating"."""
+    return bool(lead_list_mark(text))
 
 
 def _reads_as_text(b: "TextEl") -> bool:
@@ -470,7 +910,7 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
     # FAQ documents: a bold numbered question is a heading at body size, whatever its length.
     if bold and _QMARK.match(text) and len(text) <= 320:
         return True
-    if _BULLET.match(text):                    # "• Revenue grew 12%", "– Operating leverage of 5.6%"
+    if _bullet(text):                    # "• Revenue grew 12%", "– Operating leverage of 5.6%"
         return False
     if len(text) > 90 or len(seg.words) > 12 or text.endswith((".", ",", ";")):
         return False
@@ -486,7 +926,9 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
 # The same words the web page's chapter list already uses to drop such titles (render/site.py).
 DANGLING = re.compile(r"(\b(on|of|and|the|to|for|in|with|by|at|from|a|an)|&)\s*$", re.I)
 _UNFINISHED = re.compile(r"[,、，/+\-–—]\s*$")
-_LIST_MARK = re.compile(r"^[•▪●◦·–\-]\s")   # "• CET1 ratio of 11.6%", "– Net charge-off ratio": list items
+def list_item(text: str) -> bool:
+    """"• CET1 ratio of 11.6%", "– Net charge-off ratio": a list mark and a space (pdf.list_mark)."""
+    return bool(lead_list_mark(text, space=True))
 
 
 def unfinished(text: str) -> bool:
@@ -507,7 +949,7 @@ def not_a_title(text: str, words: list[Word] | None = None) -> bool:
     number, a currency sign, a quote mark), or — given its words — text nobody can see on the
     page (an invisible text layer, such as an OCR layer over a scanned page or a stamp)."""
     t = text.strip()
-    return unfinished(t) or _starts_lower(t) or bool(_LIST_MARK.match(t)) or not _letters(t) \
+    return unfinished(t) or _starts_lower(t) or list_item(t) or not _letters(t) \
         or bool(words) and all(w.invisible for w in words)
 
 
@@ -577,12 +1019,26 @@ def _period_word(t: str) -> bool:
     return bool(re.fullmatch(r"(19|20)\d\d[A-Z]?", t) or parse_period(t) or parse_date(t))
 
 
-def _axis_ticks(labels: list[Word]) -> list[Word]:
-    """A chart's axis: a line of two or more years/periods ("2020 2025 2030") under its values."""
+def _axis_ticks(labels: list[Word], chart: list[Word] = ()) -> list[Word]:
+    """A chart's axis: a line of two or more years/periods ("2020 2025 2030") under its values,
+    or its category row however numeric it looks ("08-09 09-10 10-11"): the lowest line of the
+    chart's numbers, two or more set on one shared baseline, with every other number standing
+    over one of them (within its width) and nothing of the chart (`chart`, all its words) set
+    under them — the values printed at the bars' ends sit at the heights of the bars, the
+    category names along one line under them. Values set along the bars' foot ("265 688" over
+    "FY17 FY19") have the names under them, and stay values."""
     out: list[Word] = []
-    for ln in group_lines(labels):
+    lines = group_lines(labels)
+    for ln in lines:
         if len(ln) >= 2 and all(_period_word(w.text) for w in ln):
             out.extend(ln)
+    if not out and len(lines) >= 2:
+        low = lines[-1]
+        rest = [w for w in labels if w not in low]
+        if len(low) >= 2 and not any("%" in w.text for w in low) and max(w.bbox[3] for w in low) - min(w.bbox[3] for w in low) <= 0.25 * min(w.h for w in low) and \
+                all(w.bbox[3] <= min(a.bbox[1] for a in low) and any(a.bbox[0] <= w.xc <= a.bbox[2] for a in low) for w in rest):
+            if not any(w.bbox[1] >= max(a.bbox[3] for a in low) - 1 for w in chart if w not in low):
+                out = list(low)
     return out if len(out) < len(labels) else []
 
 
@@ -712,7 +1168,16 @@ def table_problems(t: TableEl) -> list[str]:
     if ncols >= 2 and nrows >= 2 and empty > TABLE_MAX_EMPTY:
         out.append(f"{round(100 * empty)}% of cells empty")
     rows = [f for f in filled if f]
-    if ncols >= 3 and len(rows) >= 3 and sum(1 for f in rows if f <= max(1, ncols // 3)) >= 0.6 * len(rows):
+    # A statement's every row of values has its name on the left: with subtotals and totals set in
+    # columns of their own (a sub-item's value, its group's total, the grand total, for each year)
+    # most of its cells are empty and most rows hold one value a year. Its values still line up in
+    # columns under their names, so neither emptiness nor few values a row says it isn't a table.
+    named = [i for i, (lab, cells) in enumerate(t.rows) if any(cells)]
+    statement = len(named) >= 3 and sum(1 for i in named if t.rows[i][0] and i not in t.stray_rows) \
+        >= (1 - TABLE_MAX_MIXED) * len(named)
+    if statement:
+        out = [o for o in out if not o.endswith("of cells empty")]
+    elif ncols >= 3 and len(rows) >= 3 and sum(1 for f in rows if f <= max(1, ncols // 3)) >= 0.6 * len(rows):
         out.append("values scattered across rows instead of lined up")
     # (Too few column headers on their own don't make a table unreadable: its numbers still line
     # up, as in a results table whose period row wasn't read in full. It stays a table.)
@@ -726,7 +1191,9 @@ def table_problems(t: TableEl) -> list[str]:
     # names set over two lines, read as values). One such row in a long table is a slip; more is
     # not a table.
     def mixed_up(i: int, lab: list[Word], cells: list[list[Word] | None]) -> bool:
-        return i in t.stray_rows or any(c and _phrase(c) for c in cells) or \
+        # (in a table drawn as boxes each value has a box of its own: a number followed by its
+        # unit's words, "0.4 Mn sqft", is one value, not a phrase)
+        return i in t.stray_rows or any(c and _phrase(c) and not (t.boxed and _box_value(c)) for c in cells) or \
             (not lab and sum(1 for c in cells if c and _looks_like_header(Row([Segment(c)]))) >= 2)
     mixed = sum(1 for i, (lab, cells) in enumerate(t.rows) if mixed_up(i, lab, cells))
     if mixed > TABLE_MAX_MIXED * nrows:
@@ -735,7 +1202,16 @@ def table_problems(t: TableEl) -> list[str]:
     # row (a value and its year in alternating rows, two tables' rows interleaved, a value set a
     # little off its column). In a table every pair of neighbouring columns shares a row.
     holds = [{i for i, (_, cells) in enumerate(t.rows) if cells[k]} for k in range(ncols)]
-    if any(a and b and not a & b for a, b in zip(holds, holds[1:])):
+    # (In a statement two columns side by side can hold values only in different rows, as one
+    # year's totals and the next year's sub-items do: that is not a column split in two, whose
+    # halves' values overlap across the page.)
+    span = [(min((w.bbox[0] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0),
+             max((w.bbox[2] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0)) for k in range(ncols)]
+    # (Each of a statement's columns still shares rows with a neighbour, the other columns of its
+    # year: values that alternate between every pair of columns are offset rows all the same.)
+    linked = all(any(holds[k] & holds[o] for o in (k - 1, k + 1) if 0 <= o < ncols) for k in range(ncols) if holds[k])
+    if any(a and b and not a & b and (not (statement and linked) or _overlap(span[k], span[k + 1]) > 0)
+           for k, (a, b) in enumerate(zip(holds, holds[1:]))):
         out.append("values in offset rows")
     # A chart's or a donut's leftover numbers: most rows that hold values hold a single one and
     # no name, so nothing says what each number is.
@@ -745,62 +1221,535 @@ def table_problems(t: TableEl) -> list[str]:
     return out
 
 
-def _order(elements: list[Element]) -> list[Element]:
+def _order(elements: list[Element], dividers: list | None = None) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
-    Multi-column text is emitted column by column because each column is its own block."""
-    return sorted(elements, key=lambda e: (round(e.bbox[1] / 6), e.bbox[0]))
+    Text set in columns (column_gutters) is read column by column: each column top to bottom
+    before the next, so neighbouring columns' paragraphs never interleave; what sits above or
+    below the columns (a full-width title, a picture across them) stays where it is.
+    A chart's axis that runs on under its drawn area (a line of periods, "FY20 FY21 …", right
+    under it and within its width) is read with the chart, right after it — not after text that
+    starts beside the chart in another column."""
+    def key(e):
+        return (round(e.bbox[1] / 6), e.bbox[0])
+    keys = {id(e): (*key(e), 0) for e in elements}
+    charts = [e for e in elements if isinstance(e, ChartEl)]
+    captions: dict[int, ChartEl] = {}
+    titles: dict[int, ChartEl] = {}
+    for e in elements:
+        if isinstance(e, TextEl) and _axis_under(e, charts):
+            c = _axis_under(e, charts)
+            keys[id(e)] = (*key(c), 1)
+        elif isinstance(e, TextEl) and _caption_under(e, charts):
+            captions[id(e)] = _caption_under(e, charts)
+        elif isinstance(e, TextEl) and _title_over(e, charts):
+            titles[id(e)] = _title_over(e, charts)
+    return _titles_before(_captions_after(_read_order(elements, dividers, keys, key), captions), titles)
+
+
+def _titles_before(order: list, titles: dict) -> list:
+    """Each picture's title tab (one line set right over it, within its width) read right before
+    it, not with the other tabs of the row the pictures stand in."""
+    if not titles:
+        return order
+    out = [e for e in order if id(e) not in titles]
+    for e in order:
+        c = titles.get(id(e))
+        if c is None:
+            continue
+        i = next((k for k, x in enumerate(out) if x is c), None)
+        out.insert(len(out) if i is None else i, e)
+    return out
+
+
+def _title_over(e: "TextEl", charts: list) -> "ChartEl | None":
+    """The picture or chart whose title `e` is: one line over the picture's top, its middle within
+    the picture's width, nearer to it than half the picture's height (a title tab set on the
+    panel the picture stands in, its padding between them)."""
+    if len(e.lines) != 1 or not e.words:
+        return None
+    x0, _, x1, y1 = e.bbox
+    h = max(w.h for w in e.words)
+    over = [c for c in charts if c.bbox[0] <= (x0 + x1) / 2 <= c.bbox[2]
+            and c.bbox[1] - max(h, 0.5 * (c.bbox[3] - c.bbox[1])) <= y1 <= c.bbox[1] + h]
+    return min(over, key=lambda c: abs(y1 - c.bbox[1]), default=None)
+
+
+def _captions_after(order: list, captions: dict) -> list:
+    """Each caption read right after its picture (and the picture's axis line), wherever the
+    reading order put it (a row of pictures with their captions in a row under them: picture,
+    caption, picture, caption — never three pictures and then three captions)."""
+    if not captions:
+        return order
+    out = [e for e in order if id(e) not in captions]
+    for e in order:
+        c = captions.get(id(e))
+        if c is None:
+            continue
+        i = next((k for k, x in enumerate(out) if x is c), None)
+        if i is None:
+            out.append(e)
+            continue
+        i += 1
+        while i < len(out) and isinstance(out[i], TextEl) and (_axis_under(out[i], [c]) or captions.get(id(out[i])) is c):
+            i += 1
+        out.insert(i, e)
+    return out
+
+
+def _read_order(elements: list, dividers, keys: dict, key) -> list:
+    words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
+    gutters = column_gutters(words, _obstacles(elements, words))
+    # a line drawn down the page between columns, with no text across it, divides them too
+    for x0, y0, x1, y1 in dividers or []:
+        if not any(w.bbox[0] < x1 and w.bbox[2] > x0 and w.bbox[1] < y1 and w.bbox[3] > y0 for w in words):
+            gutters.append(_Drawn((x0 - 1, y0, x1 + 1, y1)))
+    if not gutters:
+        return sorted(elements, key=lambda e: keys[id(e)])
+    return _column_order(elements, gutters, lambda e: keys[id(e)], _reads_right_to_left(words))
+
+
+# ------------------------------------------------------------------ columns
+class _Drawn(tuple):
+    """A column gutter the PDF draws: a line down the page between the columns."""
+
+
+
+# A column gutter is at least this many text heights wide: wider than any space between words
+# (a word space is a quarter to half of the type size, even in justified lines), as narrow as
+# the gutters reports set between columns.
+GUTTER_MIN = 0.8
+# A gutter has text on both sides in at least this many lines: a column pair, not a chance gap
+# between words lined up in a few lines, nor a few names set beside their roles.
+GUTTER_LINES = 5
+# A column of running text fills its lines up to about the gutter (ragged by a word or two):
+# the median line on the left ends within this many text heights of it. A list of short labels
+# with their values set well to the right ends its labels far short of them. Lines that hold
+# GUTTER_LONG words or more are running text however they are aligned (centred in a box, a
+# spread's facing page): no label list holds such lines.
+GUTTER_RAGGED = 3.0
+GUTTER_LONG = 6
+# Columns of running text hold words a line on both sides (median count of words with letters):
+# at least two on each side (a narrow column of long words) and more on one of them. Label/value
+# lists and tables (a name, then a figure; a name, then a role) are read row by row as before.
+GUTTER_WORDS = 2
+# A gutter ends where the text stops for longer than this many text heights: a column's
+# paragraphs are set closer than that, separate panels of a slide further apart.
+GUTTER_BREAK = 3.0
+
+
+def _obstacles(elements: list, words: list[Word]) -> list[tuple[float, float, float, float]]:
+    """Boxes of the page's pictures, charts and tables that a gutter can't run through: every
+    element that isn't text, except one with text set over it (a backdrop, a photo behind a
+    caption), which is behind the text, not between it."""
+    out = []
+    for e in elements:
+        if isinstance(e, TextEl):
+            continue
+        b = e.bbox
+        if any(b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3] for w in words):
+            continue
+        out.append(tuple(b))
+    return out
+
+
+def _pieces(xs: list[tuple[float, float, int]], min_w: float) -> list[tuple[float, float, int]]:
+    """One row's words (x-intervals, left to right, and 1 for a word with a letter in it) as runs
+    set less than min_w apart: (left, right, number of words with letters)."""
+    out: list[list] = []
+    for a, b, n in sorted(xs):
+        if out and a - out[-1][1] < min_w:
+            out[-1][1] = max(out[-1][1], b)
+            out[-1][2] += n
+        else:
+            out.append([a, b, n])
+    return [tuple(p) for p in out]
+
+
+def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tuple[float, float, float, float]]:
+    """The page's column gutters as (x0, y0, x1, y1): vertical bands of white space between
+    columns of running text. Lines are swept top to bottom; a band starts at a gap between two
+    runs of words in one line at least GUTTER_MIN text heights wide and lives on while every
+    line below leaves it empty (a line set in one column only leaves it empty too). A line or a
+    picture/table that crosses the band ends it (a full-width title under or over the columns, a
+    picture across them): so the columns above and below it are separate column sets. Only a band
+    with GUTTER_LINES lines of text on both sides, each side holding running text (GUTTER_WORDS
+    words with letters a line, counted over all that side's words in the line; filled up to the
+    gutter, or GUTTER_LONG words), is a gutter. All lengths are measured in the text's own height."""
+    words = [w for w in words if w.text.strip()]
+    if len(words) < 2 * GUTTER_LINES:
+        return []
+    med_h = statistics.median(w.h for w in words)
+    min_w = GUTTER_MIN * med_h
+    rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln),
+             [(w.bbox[0], w.bbox[2], int(any(ch.isalpha() for ch in w.text))) for w in ln], True)
+            for ln in group_lines(words)]
+    rows += [(b[1], b[3], [(b[0], b[2], 0)], False) for b in (obstacles or [])]
+    rows.sort(key=lambda r: (r[0], r[1]))
+    active: list[dict] = []
+    done: list[dict] = []
+    for y0, y1, xs, is_text in rows:
+        pieces = _pieces(xs, min_w)
+        alive = []
+        for g in active:
+            if is_text and y0 - g["last"] > GUTTER_BREAK * med_h:
+                done.append(g)
+                continue
+            # the free stretch of this row the band falls in
+            free = [(-1e9, pieces[0][0])] + [(a[1], b[0]) for a, b in zip(pieces, pieces[1:])] + [(pieces[-1][1], 1e9)]
+            best = max(free, key=lambda f: min(f[1], g["x1"]) - max(f[0], g["x0"]))
+            x0, x1 = max(best[0], g["x0"]), min(best[1], g["x1"])
+            if x1 - x0 < min_w:
+                done.append(g)
+                continue
+            g["x0"], g["x1"] = x0, x1
+            if is_text:
+                g["last"] = y1
+                g["y1"] = max(g["y1"], y1)
+                left = [p for p in pieces if p[1] <= x0 + 0.5]
+                right = [p for p in pieces if p[0] >= x1 - 0.5]
+                if left and right:
+                    g["both"].append((sum(p[2] for p in left), sum(p[2] for p in right), left[-1][1]))
+            alive.append(g)
+        active = alive
+        if is_text:
+            for a, b in zip(pieces, pieces[1:]):
+                if not any(g["x0"] < b[0] and a[1] < g["x1"] for g in active):
+                    active.append({"x0": a[1], "x1": b[0], "y0": y0, "y1": y1, "last": y1,
+                                   "both": [(a[2], b[2], a[1])]})
+    out = []
+    for g in done + active:
+        both = g["both"]
+        if len(both) < GUTTER_LINES:
+            continue
+        sides = (statistics.median(b[0] for b in both), statistics.median(b[1] for b in both))
+        ragged = statistics.median(g["x0"] - b[2] for b in both)
+        if min(sides) >= GUTTER_WORDS and max(sides) > GUTTER_WORDS and \
+                (ragged <= GUTTER_RAGGED * med_h or sides[0] >= GUTTER_LONG):
+            out.append(_extend(g, rows, min_w, med_h))
+    return out
+
+
+def _extend(g: dict, rows: list, min_w: float, med_h: float) -> tuple[float, float, float, float]:
+    """A gutter's full height: from where its band first has text on both sides, up and down
+    through the lines that leave the band empty (a column that starts higher or runs on lower
+    than its neighbour), to a line or picture across it or a break in the text."""
+    def free(r):
+        return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 for a, b, _ in _pieces(r[2], min_w))
+    y0, y1 = g["y0"], g["y1"]
+    for r in sorted((r for r in rows if r[1] <= y0), key=lambda r: -r[1]):
+        if not free(r):
+            break
+        if r[3]:
+            if y0 - r[1] > GUTTER_BREAK * med_h:
+                break
+            y0 = r[0]
+    for r in sorted((r for r in rows if r[0] >= y1), key=lambda r: r[0]):
+        if not free(r):
+            break
+        if r[3]:
+            if r[0] - y1 > GUTTER_BREAK * med_h:
+                break
+            y1 = r[1]
+    return (g["x0"], y0, g["x1"], y1)
+
+
+def _reads_right_to_left(words: list[Word]) -> bool:
+    """The page's script reads right to left: most of its letters are right-to-left ones
+    (Unicode bidirectional class R or AL: Hebrew, Arabic, …)."""
+    rtl = ltr = 0
+    for w in words:
+        for ch in w.text:
+            d = unicodedata.bidirectional(ch)
+            if d in ("R", "AL"):
+                rtl += 1
+            elif d == "L":
+                ltr += 1
+    return rtl > ltr
+
+
+def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list:
+    """Elements in reading order by a recursive X-Y cut. A set is cut down a gutter when every
+    element lies wholly on one side of it (and the gutter runs beside elements on both sides):
+    the left column is read first, then the right (right first in a right-to-left script). A set
+    no gutter cuts cleanly (a full-width title or a picture runs across its columns) is cut across
+    into bands at the white space between its elements, top to bottom; bands that one gutter
+    cuts the same way are kept together (the columns' paragraphs breaking at the same height are
+    still one set of columns). Cuts are made only at gutters between running text: a table or a
+    list of labels and figures keeps its row-by-row order."""
+    def cut(es, g):
+        gx0, gy0, gx1, gy1 = g
+        left, right = [], []
+        for e in es:
+            ex0, ey0, ex1, ey1 = e.bbox
+            # an element wholly above or below the gutter isn't in its columns (a picture at the
+            # head of a column, starting a little higher than the column's text, is)
+            if ey1 <= gy0 or ey0 >= gy1:
+                return None
+            # (a box drawn round a column's text may run on into the gutter: it is that column's
+            # as long as it doesn't reach the text on the other side)
+            if ex1 <= gx1 - 1:
+                left.append(e)
+            elif ex0 >= gx0 + 1:
+                right.append(e)
+            else:
+                return None
+        if not (left and right):
+            return None
+        # Rows of a list or a table (an item and its value, a name and its role) set as one line
+        # each, side by side at the same height, are read across, row by row: not columns.
+        def pairs(e):
+            return isinstance(e, TextEl) and len(e.lines) == 1 and any(
+                isinstance(o, TextEl) and len(o.lines) == 1 and abs(o.bbox[1] - e.bbox[1]) < 0.5 * (e.bbox[3] - e.bbox[1])
+                for o in right)
+        # (not across a line drawn between the columns: the PDF itself says they are columns, and
+        # two columns' headings side by side are no row of a table)
+        if not isinstance(g, _Drawn) and sum(1 for e in left if pairs(e)) * 2 > len(left):
+            return None
+        return left, right
+
+    def xy(es):
+        if len(es) <= 1:
+            return list(es)
+        for g in sorted(gutters, key=lambda g: g[1] - g[3]):
+            sides = cut(es, g)
+            if sides:
+                first, second = (sides[1], sides[0]) if rtl else sides
+                return xy(first) + xy(second)
+        # bands across the set, at the white space between its elements
+        bands: list[list] = []
+        bottom = None
+        for e in sorted(es, key=lambda e: (e.bbox[1], e.bbox[3])):
+            if bands and e.bbox[1] < bottom:
+                bands[-1].append(e)
+                bottom = max(bottom, e.bbox[3])
+            else:
+                bands.append([e])
+                bottom = e.bbox[3]
+        if len(bands) == 1:
+            return sorted(es, key=key)
+        merged: list[list] = [bands[0]]
+        for band in bands[1:]:
+            if any(cut(merged[-1] + band, g) for g in gutters):
+                merged[-1] = merged[-1] + band
+            else:
+                merged.append(band)
+        if len(merged) == 1:
+            return sorted(es, key=key)
+        return [e for band in merged for e in xy(band)]
+
+    return xy(elements)
+
+
+def _split_at_gutters(seg: Segment, gutters: list) -> list[Segment]:
+    """A segment that runs across a column gutter (two columns' lines set closer than the gap
+    that splits a line's pieces) is two pieces, one per column."""
+    out = [[seg.words[0]]]
+    for w in seg.words[1:]:
+        prev = out[-1][-1]
+        if any(prev.bbox[2] <= g[0] + 0.5 and w.bbox[0] >= g[2] - 0.5 and g[1] - 1 <= w.yc <= g[3] + 1 for g in gutters):
+            out.append([w])
+        else:
+            out[-1].append(w)
+    return [Segment(ws) for ws in out]
+
+
+def _caption_under(e: "TextEl", charts: list) -> "ChartEl | None":
+    """The picture or chart whose caption `e` is: one line, its top within a line's height under
+    the picture's area, its middle within the picture's width. It reads right after the picture,
+    not after the other pictures of the row the picture stands in."""
+    if len(e.lines) != 1 or not e.words:
+        return None
+    x0, y0, x1, _ = e.bbox
+    h = max(w.h for w in e.words)
+    under = [c for c in charts if c.bbox[0] <= (x0 + x1) / 2 <= c.bbox[2] and c.bbox[3] - h <= y0 <= c.bbox[3] + h]
+    return min(under, key=lambda c: abs(y0 - c.bbox[3]), default=None)
+
+
+def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":
+    """The chart whose axis line `e` is: one line of two or more periods, its top within a line's
+    height under the chart's area, every word within the chart's width."""
+    if len(e.lines) != 1 or len(e.words) < 2 or not all(_period_word(w.text) for w in e.words):
+        return None
+    x0, y0, x1, _ = e.bbox
+    h = max(w.h for w in e.words)
+    for c in charts:
+        cx0, _, cx1, cy1 = c.bbox
+        if cx0 - 2 <= x0 and x1 <= cx1 + 2 and cy1 - h <= y0 <= cy1 + h:
+            return c
+    return None
 
 
 # ------------------------------------------------------------------ tables
 
 
-def _find_tables(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[int]]]:
+def _find_tables(rows: list[Row], med_h: float, rules: list | None = None) -> list[tuple[TableEl, list[int]]]:
+    """Tables found among the rows. A note set beside a table's rows (side text right of their
+    last values) doesn't end the table: those rows are cut to their values (rows[k] is replaced)
+    and the note's pieces are handed back as rows of their own on the table (side_rows), to be
+    read as text."""
     out = []
     i = 0
     n = len(rows)
+    core = [_side_note(r) for r in rows]
     while i < n:
-        if len(rows[i].numeric) == 0 or not _row_is_tabular(rows[i]):
+        if len(rows[i].numeric) == 0 or not _row_is_tabular(core[i][0]):
             i += 1
             continue
         j = i
         members = [i]
         while j + 1 < n:
-            nxt = rows[j + 1]
+            nxt = core[j + 1][0]
             vgap = nxt.y0 - rows[j].y1
             if vgap > 2.8 * med_h:
                 break
-            if _row_is_tabular(nxt) and nxt.numeric:
+            if _row_is_tabular(nxt) and nxt.numeric or _nil_row(nxt, rows, members):
                 members.append(j + 1)
                 j += 1
                 continue
-            # label-only group row ("Expenses") between numeric rows
-            if len(nxt.segments) == 1 and not nxt.numeric and j + 2 < n and _row_is_tabular(rows[j + 2]) \
-                    and rows[j + 2].numeric and rows[j + 2].y0 - nxt.y1 < 2.8 * med_h:
-                members.append(j + 1)
-                j += 1
+            # Rows with a name and no values between rows of values: a group's name ("Expenses",
+            # "Non-current liabilities", "(a) Financial Liabilities") and a row name wrapped over
+            # several lines ("Changes in inventories of finished goods," / "work-in-progress and
+            # intermediates  24  (2482.79)"). Every such line is set in the row-name column, left
+            # of where the table's values start, and rows of values follow them.
+            run = _name_only_run(rows, core, j + 1, members, med_h)
+            if run:
+                members.extend(run)
+                j = run[-1]
                 continue
             break
-        # Rows of bare years/periods at the top ("2025  2024") are header rows, not data.
-        while members and _looks_like_header(rows[members[0]]):
+        # Rows of bare years/periods at the top ("2025  2024", "Year ending March  2009  2010 …")
+        # are header rows, not data.
+        while members and _period_row(rows[members[0]]):
             members.pop(0)
         numeric_rows = [k for k in members if rows[k].numeric]
         if len(numeric_rows) >= 2:
             anchors = _anchors([s for k in numeric_rows for s in rows[k].numeric])
+            if anchors and members:
+                groups = _group_over_first_row(rows, members[0], anchors, med_h)
+                members[:0] = list(range(members[0] - groups, members[0]))
             if len(anchors) >= 1:
-                tbl, extra = _build_table(rows, members, anchors, med_h)
+                side = []
+                for k in members:
+                    if core[k][1]:
+                        rows[k] = core[k][0]
+                        side.append(Row(core[k][1]))
+                tbl, extra = _build_table(rows, members, anchors, med_h, rules)
+                # One column read as two: its values set a little apart (bold totals, a value with
+                # a footnote mark), so two neighbouring columns overlap across the page and never
+                # hold values in the same row. They are one column, at the right edge of both.
+                while len(anchors) > 1:
+                    split = _split_column(tbl)
+                    if split is None:
+                        break
+                    anchors = anchors[:split] + [max(anchors[split], anchors[split + 1])] + anchors[split + 2:]
+                    tbl, extra = _build_table(rows, members, anchors, med_h, rules)
+                tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
     return out
 
 
+def _split_column(t: TableEl) -> int | None:
+    """The first of two neighbouring columns that are one column read as two (see _find_tables),
+    else None."""
+    ncols = len(t.anchors)
+    holds = [{i for i, (_, cells) in enumerate(t.rows) if cells[k]} for k in range(ncols)]
+    span = [(min((w.bbox[0] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0),
+             max((w.bbox[2] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0)) for k in range(ncols)]
+    for k in range(ncols - 1):
+        if holds[k] and holds[k + 1] and not holds[k] & holds[k + 1] and _overlap(span[k], span[k + 1]) > 0:
+            return k
+    return None
+
+
+def _values_left(rows: list[Row], members: list[int]) -> float:
+    """Where the table's values start: the left edge of its leftmost value so far."""
+    return min((sg.x0 for k in members for sg in rows[k].segments if sg.is_numeric), default=1e9)
+
+
+def _nil_row(row: Row, rows: list[Row], members: list[int]) -> bool:
+    """A row whose values are all nil ("Borrowings  –  –"): its name in the row-name column and
+    nothing but dashes or dots where the table's values are."""
+    segs = row.segments
+    left = _values_left(rows, members)
+    return len(segs) >= 2 and segs[0].x1 < left and all(sg.is_nil and sg.x0 >= left - 4 for sg in segs[1:])
+
+
+def _name_only_run(rows: list[Row], core: list, start: int, members: list[int], med_h: float) -> list[int]:
+    """The rows from `start` that hold only names, set left of the table's values, with a row of
+    values right after them and no wider gap between any two of them than a table row's: their
+    indices, else []."""
+    left = _values_left(rows, members)
+    # right edges of the table's values so far: a short reference set in a value column
+    # ("Earnings per equity share | 29(ii)", a note number with no value) lines up with one
+    edges = [sg.x1 for k in members for sg in rows[k].segments if sg.is_numeric]
+    run: list[int] = []
+    k = start
+    while k < len(rows):
+        row = core[k][0]
+        if k > start and row.y0 - rows[k - 1].y1 > 2.8 * med_h:
+            return []
+        if row.numeric or any(sg.is_nil for sg in row.segments[1:]):
+            return run if run and _row_is_tabular(row) else []
+        # a piece reaches the value columns when it ends past where the values start; a long name
+        # that ends just short of them ("(B) total outstanding dues of creditors other" against the
+        # Note column) is still the row's name, set in the row-name column
+        refs = [sg for sg in row.segments if sg.x1 > left]
+        if not row.segments or len(refs) == len(row.segments) or \
+                any(len(sg.words) > 3 or not any(abs(sg.x1 - e) <= 7 for e in edges) for sg in refs):
+            return []
+        run.append(k)
+        k += 1
+    return []
+
+
+def _group_over_first_row(rows: list[Row], top: int, anchors: list[float], med_h: float) -> int:
+    """How many group names are set between the column names and the first values ("Net Revenue"
+    under "Standalone | Consolidated", over "Overall ▲3% ▲5%"; "ASSETS" / "Non-current assets"
+    over "(a) Property, Plant and Equipment  3A  16501.73"): lines in the row-name column with no
+    number, and directly above them a line set over the value columns (the column names). They are
+    the table's first rows, label-only rows like the group rows further down, so the column names
+    above them are still found. (A title over a table has no column names between it and the
+    values, or sits above them: it is not taken in.)"""
+    widths = [anchors[k] - anchors[k - 1] for k in range(1, len(anchors))]
+    colw = min(widths) if widths else 60.0
+    left_edge = anchors[0] - colw
+    k = top - 1
+    while k >= 1:
+        grp = rows[k]
+        if not grp.segments or grp.numeric or any(sg.x1 >= anchors[0] - colw * 0.6 for sg in grp.segments):
+            break
+        if rows[k + 1].y0 - grp.y1 > 2.8 * med_h:
+            break
+        k -= 1
+    groups = top - 1 - k
+    if not groups or k < 0:
+        return 0
+    head = rows[k]
+    if rows[k + 1].y0 - head.y1 > 2.2 * med_h:
+        return 0
+    # The column names' line may carry the corner name over the row names ("As at 31st March  FY17
+    # FY18 …"): one piece in the row-name column, the rest over the value columns.
+    over = [sg for sg in head.segments if sg.x0 >= left_edge - 12]
+    corner = [sg for sg in head.segments if sg not in over]
+    ok = bool(over) and (not corner or (len(corner) == 1 and len(over) >= 2 and not corner[0].is_numeric
+                                        and corner[0].x1 < anchors[0] - colw * 0.6)) \
+        and (not Row(over).numeric or _looks_like_header(Row(over)))
+    return groups if ok else 0
+
+
 def _row_is_tabular(row: Row) -> bool:
-    """A tabular row: numeric cells are single tokens and any text is on the left."""
+    """A tabular row: numeric cells are single tokens and any text is on the left: the row's
+    name, and at most one short piece between it and the values (a reference column, as a
+    statement's "Note" column: "Revenue From Operations | 22A, 22B | 81640.11"). A dash or dots
+    standing for nil count as values once a row has a number."""
     segs = row.segments
     if not row.numeric:
         return False
-    first_num = next(k for k, s in enumerate(segs) if s.is_numeric)
+    first_num = next(k for k, s in enumerate(segs) if s.is_numeric or (k and s.is_nil))
     tail = segs[first_num:]
-    return all(s.is_numeric or len(s.words) <= 3 for s in tail) and first_num <= 1
+    return all(s.is_numeric or len(s.words) <= 3 for s in tail) and \
+        (first_num <= 1 or (first_num == 2 and len(segs[1].words) <= 3))
 
 
 def _anchors(cells: list[Segment]) -> list[float]:
@@ -825,7 +1774,7 @@ def _col_of(seg: Segment, anchors: list[float], width: float) -> int | None:
     return best
 
 
-def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_h: float):
+def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_h: float, rules: list | None = None):
     widths = [anchors[k] - anchors[k - 1] for k in range(1, len(anchors))]
     colw = min(widths) if widths else 60.0
     body: list[tuple[list[Word], list[list[Word] | None]]] = []
@@ -840,7 +1789,10 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             col = _col_of(seg, anchors, colw) if seg.is_numeric else None
             if col is not None and cells[col] is None:
                 cells[col] = seg.words
-            elif seg.x1 < anchors[0] - colw * 0.6:
+            elif seg.x1 < anchors[0] - colw * 0.6 or (not seg.is_numeric and seg.x0 < anchors[0] - colw):
+                # (a long name that starts in the row-name column and runs on under the first
+                # column's name, "XIII Profit for the year from discontinued operations (X+XI-XII)",
+                # is still the row's name)
                 # a number standing on its own in the name column is a value, not part of a name
                 stray = stray or (seg.is_numeric and not _looks_like_header(Row([seg])))
                 label.extend(seg.words)
@@ -855,27 +1807,42 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         if stray:
             stray_rows.append(len(body))
         body.append((label, cells))
+    body, stray_rows = _join_wrapped_names(body, stray_rows, med_h)
 
-    # Header rows: up to 3 lines directly above whose segments sit over the numeric columns.
+    # where each value column's values start (its left edge), for the column names over them
+    col_left = [min((w.bbox[0] for _, cells in body if cells[c] for w in cells[c]), default=anchors[c] - colw)
+                for c in range(len(anchors))]
+    # Header rows: the lines directly above whose segments sit over the numeric columns (a
+    # results statement names a column over five: "Preceding" / "3 Months" / "ended" /
+    # "31.03.2026" / "(Audited)").
     extra: list[int] = []
     header_rows: list[list[TableCell]] = []
     corner: list[Word] = []                  # header text over the row labels ("Particulars")
     col_words: list[list[Word]] = [[] for _ in anchors]
+    header_spans: list[list[list[int]]] = []   # per header row, per cell: the columns it is set over
     top = members[0]
     k = top - 1
     left_edge = anchors[0] - colw
-    while k >= 0 and len(header_rows) < 3:
+    # Header lines are found by their spacing, not counted: the column names' lines are set as
+    # close together as the lines of one block; a wider gap above a line than the header's own
+    # line gap so far (by half a line) ends the header (a title or a note set above it).
+    head_gap = None
+    while k >= 0:
         row = rows[k]
-        if rows[k + 1].y0 - row.y1 > 2.2 * med_h:
+        gap = rows[k + 1].y0 - row.y1
+        if gap > 2.2 * med_h or (head_gap is not None and gap > head_gap + 0.5 * med_h):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
         # label column's left edge is not a header.
         segs = [s for s in row.segments if s.x0 >= left_edge - 12]
         if not segs or len(segs) < len(row.segments) and any(s.x0 < left_edge - 12 and s.x1 > left_edge for s in row.segments):
             break
-        if row.numeric and not _looks_like_header(row):
+        if row.numeric and not _period_row(Row(segs)):
             break
         hr: list[TableCell] = []
+        spans: list[list[int]] = []
+        corner = [w for s in row.segments if s not in segs for w in s.words] + corner
+        segs = [piece for s in segs for piece in _split_at_columns(s, anchors, col_left)]
         for s in segs:
             seg_w = s.x1 - s.x0 + 1
             span_cols = [c for c, a in enumerate(anchors)
@@ -884,12 +1851,16 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
                 c = _col_of(s, anchors, colw)
                 span_cols = [c] if c is not None else []
             hr.append(TableCell(s.words, colspan=max(1, len(span_cols))))
+            spans.append(span_cols)
             for c in span_cols:
                 col_words[c] = list(s.words) + col_words[c]
         header_rows.insert(0, hr)
-        corner = [w for s in row.segments if s not in segs for w in s.words] + corner
+        header_spans.insert(0, spans)
         extra.append(k)
+        if k + 1 != top:                      # (the gap over the first values is the header band's, not a line gap)
+            head_gap = gap if head_gap is None else max(head_gap, gap)
         k -= 1
+    header_rows = _place_header_cells(header_rows, header_spans, col_words, len(anchors))
     # Caption (unit line) just above the header, left-aligned.
     caption: list[Word] = []
     if k >= 0 and (rows[k + 1].y0 - rows[k].y1) < 3 * med_h:
@@ -903,7 +1874,222 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     bbox = (min(r.segments[0].x0 for r in all_rows), min(r.y0 for r in all_rows),
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
-                   stray_rows=stray_rows), extra
+                   stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
+
+
+def _group_starts(body: list, med_h: float, rules: list, bbox) -> list[int]:
+    """Rows the PDF sets apart from the row above, starting a new group of rows ("PAT (bei)" /
+    "Exceptional Item" / "PBT"): a rule drawn across the table between them — when not every
+    row is ruled off, so rules mark groups, not rows — or a gap above them wider than the
+    table's usual gap between rows by half a line or more."""
+    boxes = []
+    for lab, cells in body:
+        ws = list(lab) + [w for c in cells if c for w in c]
+        boxes.append((min(w.bbox[1] for w in ws), max(w.bbox[3] for w in ws)) if ws else None)
+    gaps = [(k, a, b) for k, (a, b) in enumerate(zip(boxes, boxes[1:]), start=1) if a and b]
+    if len(gaps) < 3:                         # too few row gaps to tell a usual gap from a wider one
+        return []
+    usual = statistics.median(b[0] - a[1] for _k, a, b in gaps)
+    out = {k for k, a, b in gaps if b[0] - a[1] > usual + 0.5 * med_h}
+    width = bbox[2] - bbox[0]
+    ruled = {k for k, a, b in gaps
+             if any(a[1] - 1 <= y <= b[0] + 1 and min(x1, bbox[2]) - max(x0, bbox[0]) >= 0.5 * width for x0, y, x1 in rules)}
+    if ruled and len(ruled) < len(gaps):
+        out |= ruled
+    return sorted(out)
+
+
+def _place_header_cells(header_rows: list[list[TableCell]], spans: list[list[list[int]]],
+                        col_words: list[list[Word]], ncols: int) -> list[list[TableCell]]:
+    """Each column name over the columns it is printed over, and every header row as wide as the
+    table, so a name set over the last column ("(₹ in Crores)" over FY26) is not shown over the
+    first. Columns one name is set over are one group (a year's sub-item, subtotal and total
+    columns); a column no header row names belongs to the group on its right, since column names
+    are set right-aligned over their values like the values themselves. A name that is the only
+    one of its row over a group is set over all of it ("As at" over a year's three columns).
+    Gaps are empty header cells. A row whose names overlap is left as it was."""
+    if not header_rows:
+        return header_rows
+    group = list(range(ncols))
+
+    def find(c: int) -> int:
+        while group[c] != c:
+            c = group[c]
+        return c
+
+    for row in spans:
+        for cols in row:
+            for c in cols[1:]:
+                group[find(c)] = find(cols[0])
+    named = {c for row in spans for cols in row for c in cols}
+    for c in range(ncols - 2, -1, -1):          # an unnamed column after a named one joins the group on its right
+        if c not in named and any(o in named for o in range(c)):
+            group[find(c)] = find(c + 1)
+    members: dict[int, list[int]] = {}
+    for c in range(ncols):
+        members.setdefault(find(c), []).append(c)
+    out = []
+    for row, row_spans in zip(header_rows, spans):
+        used = [c for cols in row_spans for c in cols]
+        if len(used) != len(set(used)) or any(not cols for cols in row_spans):
+            out.append(row)
+            continue
+        placed = []
+        for cell, cols in zip(row, row_spans):
+            g = members[find(cols[0])]
+            alone = all(find(o[0]) != find(cols[0]) for o in row_spans if o is not cols)
+            if alone and all(find(c) == find(cols[0]) for c in cols):
+                for c in g:
+                    if c not in cols:
+                        col_words[c] = list(cell.words) + col_words[c]
+                cols = g
+            placed.append((min(cols), max(cols), cell))
+        placed.sort(key=lambda t: t[0])
+        if any(a[1] >= b[0] for a, b in zip(placed, placed[1:])):
+            out.append(row)
+            continue
+        full: list[TableCell] = []
+        at = 0
+        for lo, hi, cell in placed:
+            if lo > at:
+                full.append(TableCell([], colspan=lo - at))
+            full.append(TableCell(cell.words, colspan=hi - lo + 1))
+            at = hi + 1
+        if at < ncols:
+            full.append(TableCell([], colspan=ncols - at))
+        out.append(full)
+    return out
+
+
+def _continues(text: str) -> bool:
+    """A line that carries on the line above it: it starts with a lower-case letter."""
+    t = text.lstrip()
+    return bool(t) and unicodedata.category(t[0]) == "Ll"
+
+
+def _join_wrapped_names(body: list, stray_rows: list[int], med_h: float) -> tuple[list, list[int]]:
+    """A row name wrapped over two or more lines is one row. A line with a name and no values is
+    the start of the next row's name when the next line carries on from it (starts in lower case)
+    or is set closer to it than the table's rows are to each other (a quarter of a line closer
+    than the usual gap between rows: the lines of one name), at its indent or deeper ("Changes in
+    inventories of finished goods, Stock-in-Trade," / "work-in-progress and intermediates  24
+    (2482.79)": values on the name's last line). Else it is the end of the row above's name, by
+    the same two tests (values on the name's first line). A name-only line that is neither — set
+    at the table's usual row gap and starting in capitals — is a group's name ("Expenses") and
+    stays a row of its own. Values with no name of their own take the name-only line right above
+    them (a name set round its values' line)."""
+    def x0(lab: list[Word]) -> float:
+        return lab[0].bbox[0]
+
+    def txt(lab: list[Word]) -> str:
+        return " ".join(w.text for w in lab)
+
+    def box(lab, cells):
+        ws = list(lab) + [w for c in cells if c for w in c]
+        return (min(w.bbox[1] for w in ws), max(w.bbox[3] for w in ws)) if ws else None
+
+    rows = [(list(lab), cells, i in stray_rows, box(lab, cells)) for i, (lab, cells) in enumerate(body)]
+    gaps = [b[3][0] - a[3][1] for a, b in zip(rows, rows[1:]) if a[3] and b[3]]
+    close = (statistics.median(gaps) - 0.25 * med_h) if gaps else -1e9
+
+    def alike(a, b) -> bool:                  # two names' lines set in the same type, weight and colour
+        def look(lab):
+            return (statistics.median(w.size or w.h for w in lab),
+                    (2 * sum(w.bold for w in lab) > len(lab), Counter(w.style for w in lab).most_common(1)[0][0]))
+        (sa, ta), (sb, tb) = look(a[0]), look(b[0])
+        return abs(sa - sb) <= 0.5 and ta == tb
+
+    def tight(a, b) -> bool:                  # `b` is set right under `a`, closer than rows are, alike
+        return bool(a[3] and b[3] and a[0] and b[0]) and b[3][0] - a[3][1] < close and alike(a, b)
+
+    def joined(a, b, lab, cells, stray):
+        bx = [x for x in (a[3], b[3]) if x]
+        return (lab, cells, stray, (min(x[0] for x in bx), max(x[1] for x in bx)) if bx else None)
+
+    k = 0
+    while k < len(rows):
+        lab, cells, stray, _bx = rows[k]
+        if lab and not any(cells) and not stray and not any(ch.isalnum() for w in lab for ch in w.text) \
+                and len(rows) > 1:
+            # a footnote mark set a little above or below the line it marks ("Gross Sales Value $"):
+            # it is that row's, the row whose name is nearest to it
+            def dist(other) -> float:
+                return abs((other[0][0].bbox[1] + other[0][0].bbox[3]) / 2 - (lab[0].bbox[1] + lab[0].bbox[3]) / 2) \
+                    if other[0] else 1e9
+            near = [o for o in (k - 1, k + 1) if 0 <= o < len(rows)]
+            o = min(near, key=lambda o: dist(rows[o]))
+            if rows[o][0]:
+                rows[o] = joined(rows[o], rows[k], rows[o][0] + lab, rows[o][1], rows[o][2])
+                del rows[k]
+                continue
+        if lab and not any(cells) and not stray:
+            nxt = rows[k + 1] if k + 1 < len(rows) else None
+            if nxt and not nxt[0] and any(nxt[1]) and not nxt[2]:
+                rows[k + 1] = joined(rows[k], nxt, lab, nxt[1], nxt[2])
+                del rows[k]
+                continue
+            if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (_continues(txt(nxt[0])) or tight(rows[k], nxt)):
+                rows[k + 1] = joined(rows[k], nxt, lab + nxt[0], nxt[1], nxt[2])
+                del rows[k]
+                continue
+            prev = rows[k - 1] if k else None
+            if prev and prev[0] and x0(lab) >= x0(prev[0]) - 2 and (_continues(txt(lab)) or tight(prev, rows[k])):
+                rows[k - 1] = joined(prev, rows[k], prev[0] + lab, prev[1], prev[2])
+                del rows[k]
+                continue
+        k += 1
+    return [(lab, cells) for lab, cells, _s, _b in rows], [i for i, r in enumerate(rows) if r[2]]
+
+
+def _split_at_columns(seg: Segment, anchors: list[float], col_left: list[float]) -> list[Segment]:
+    """Column names set close together on one line ("Q2 FY27  Q2 FY26  Goly(%)") read as one
+    piece of text: each is its own name. The line is cut at a gap clearly wider than a word
+    space (over half a type size) whose middle falls between one column's values and the next
+    column's. A name spanning columns ("Quarter ended") has only word spaces: it stays whole."""
+    out = [[seg.words[0]]]
+    for a, b in zip(seg.words, seg.words[1:]):
+        gap = b.bbox[0] - a.bbox[2]
+        mid = (a.bbox[2] + b.bbox[0]) / 2
+        size = max(a.size or a.h, b.size or b.h, 1.0)
+        if gap > 0.6 * size and any(anchors[k] - 2 <= mid <= col_left[k + 1] + 2 for k in range(len(anchors) - 1)):
+            out.append([b])
+        else:
+            out[-1].append(b)
+    return [Segment(ws) for ws in out] if len(out) > 1 else [seg]
+
+
+def _side_note(row: Row) -> tuple[Row, list[Segment]]:
+    """A row of values with a note set beside the table, to the right of its last value
+    ("PBT (bei) 5720 6891 -17.0%   Strong performance by Group entities"): (the row without the
+    note, the note's pieces). A note is words, three or more and no digits, after the row's last
+    value (a value glued to words, "1,36,530 ESG score", is another table's, not a note)."""
+    segs = row.segments
+    nums = [k for k, sg in enumerate(segs) if sg.is_numeric]
+    if not nums or nums[-1] == len(segs) - 1:
+        return row, []
+    side = segs[nums[-1] + 1:]
+    if all(len(sg.words) >= 3 and not any(ch.isdigit() for ch in sg.text) for sg in side):
+        return Row(segs[:nums[-1] + 1]), side
+    return row, []
+
+
+def _period_row(row: Row) -> bool:
+    """A line of column names that are periods: every piece a year or period, or one name over
+    the row names first ("Year ending March") and two or more periods after it."""
+    def bare(sg: Segment) -> Segment:        # without a footnote mark after it ("2016^^", "FY25 $")
+        ws = list(sg.words)
+        while len(ws) > 1 and not any(ch.isalnum() for ch in ws[-1].text):
+            ws.pop()
+        t = ws[-1].text
+        k = len(t)
+        while k > 1 and not t[k - 1].isalnum() and t[k - 1] != ")":
+            k -= 1
+        return Segment(ws[:-1] + [Word(t[:k], ws[-1].bbox, size=ws[-1].size)]) if k < len(t) or len(ws) < len(sg.words) else sg
+
+    segs = [bare(sg) for sg in row.segments]
+    if _looks_like_header(Row(segs)):
+        return True
+    return len(segs) >= 3 and not segs[0].is_numeric and _looks_like_header(Row(segs[1:]))
 
 
 def _looks_like_header(row: Row) -> bool:
@@ -913,3 +2099,135 @@ def _looks_like_header(row: Row) -> bool:
 
 def _overlap(a: tuple[float, float], b: tuple[float, float]) -> float:
     return max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
+
+
+# ------------------------------------------------------------------ tables drawn as boxes
+
+BOX_TEXT_MAX_WORDS = 8      # one short text in a box: a name or a value, not a passage
+BOX_TEXT_MAX_LINES = 3
+BOX_SPAN = 1.5              # a box this many times taller than the grid's boxes spans several rows
+BOX_MIN_ROWS = 3            # boxes whose centres line up in this many rows ...
+BOX_MIN_COLS = 3            # ... and this many columns make a table (a row group's column comes on top)
+
+
+def _box_value(ws: list[Word]) -> bool:
+    """A value: its first word carries a digit ("0.75 Mn", "<100", "1,800+", "~2 Mn MT")."""
+    return bool(ws) and any(ch.isdigit() for ch in ws[0].text)
+
+
+def _box_period(ws: list[Word]) -> bool:
+    t = " ".join(w.text for w in ws)
+    # (a year, or a fiscal year written as a range of years: "2018-19", "2001–2002")
+    return bool(parse_period(t) or parse_date(t) or re.fullmatch(r"(19|20)\d\d([-–/]((19|20)?\d\d))?", t.strip()))
+
+
+def _chain(items: list, centre, lo, hi) -> list[list]:
+    """Items in runs along one axis: next to each other when each one's centre falls within the
+    other's extent (two boxes in one row, or in one column)."""
+    runs: list[list] = []
+    for it in sorted(items, key=centre):
+        last = runs[-1][-1] if runs else None
+        if last is not None and lo(last) <= centre(it) <= hi(last) and lo(it) <= centre(last) <= hi(it):
+            runs[-1].append(it)
+        else:
+            runs.append([it])
+    return runs
+
+
+def box_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]:
+    """Tables drawn as boxes: drawn shapes (boxes, rounded boxes, arrows) or images of boxes,
+    each holding one short text, whose centres line up in rows and columns. A box beside the
+    grid as tall as several of its rows names those rows (a row group); a row of boxes over the
+    first row, holding names or periods, is the header. The column of boxes that hold words
+    while the others hold values names the rows. Decided from the boxes' geometry alone.
+
+    A photo grid (no values), a row of KPI tiles (one row; a label and its value in one box) and
+    a flow of boxes that don't line up in rows and columns are none."""
+    if not boxes or not words:
+        return []
+
+    def area(b):
+        return (b[2] - b[0]) * (b[3] - b[1])
+    # each word belongs to the smallest box round it; a box's words must lie wholly inside it
+    held: dict[tuple, list[Word]] = {}
+    for w in words:
+        round_it = [b for b in boxes if b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3]]
+        if round_it:
+            held.setdefault(tuple(min(round_it, key=area)), []).append(w)
+    cells = []
+    for b, ws in held.items():
+        lines = group_lines(ws)
+        if len(ws) > BOX_TEXT_MAX_WORDS or len(lines) > BOX_TEXT_MAX_LINES:
+            continue
+        pad = 2.0
+        if not all(b[0] - pad <= w.bbox[0] and w.bbox[2] <= b[2] + pad and b[1] - pad <= w.bbox[1] and w.bbox[3] <= b[3] + pad
+                   for w in ws):
+            continue
+        cells.append((b, [w for ln in lines for w in ln]))
+    if len(cells) < BOX_MIN_ROWS * 2:
+        return []
+    med_h = statistics.median(b[3] - b[1] for b, _ in cells)
+    line_cells = [c for c in cells if c[0][3] - c[0][1] <= BOX_SPAN * med_h]
+    tall = [c for c in cells if c[0][3] - c[0][1] > BOX_SPAN * med_h]
+    cols = [col for col in _chain(line_cells, lambda c: (c[0][0] + c[0][2]) / 2, lambda c: c[0][0], lambda c: c[0][2])
+            if len(col) >= BOX_MIN_ROWS]
+    col_of = {id(c): k for k, col in enumerate(cols) for c in col}
+    rows = [[c for c in row if id(c) in col_of]
+            for row in _chain(line_cells, lambda c: (c[0][1] + c[0][3]) / 2, lambda c: c[0][1], lambda c: c[0][3])]
+    # a row: boxes in two of the grid's columns or more, one box a column
+    rows = [r for r in rows if len(r) >= 2 and len({col_of[id(c)] for c in r}) == len(r)]
+    if len(rows) < BOX_MIN_ROWS or len(cols) < 2:
+        return []
+    used_cols = sorted({col_of[id(c)] for r in rows for c in r}, key=lambda k: min(c[0][0] for c in cols[k]))
+    # the header: the top row, holding names or periods only, over rows that hold values
+    header = None
+    if not any(_box_value(ws) and not _box_period(ws) for _b, ws in rows[0]) and \
+            any(_box_value(ws) and not _box_period(ws) for r in rows[1:] for _b, ws in r):
+        header, rows = rows[0], rows[1:]
+    if len(rows) < BOX_MIN_ROWS - (header is not None):
+        return []
+    # row groups: tall boxes left of the grid, each beside two of its rows or more
+    left = min(c[0][0] for r in rows for c in r)
+    centres = [statistics.median((c[0][1] + c[0][3]) / 2 for c in r) for r in rows]
+    groups = []
+    for b, ws in sorted(tall, key=lambda c: c[0][1]):
+        inside = [i for i, y in enumerate(centres) if b[1] <= y <= b[3]]
+        if b[2] <= left + 2 and len(inside) >= 2 and inside == list(range(inside[0], inside[-1] + 1)) \
+                and not any(set(inside) & set(range(g[0], g[0] + g[1])) for g in groups):
+            groups.append((inside[0], len(inside), ws, b))
+    # (the boxes themselves line up in the columns: a numbered list of boxed items, a marker and
+    # its item side by side under a picture, is two columns, not a table)
+    if len(used_cols) < BOX_MIN_COLS:
+        return []
+    # the column that names the rows: the first whose boxes all hold words, not values
+    def wordy(k):
+        return all(not _box_value(c[1]) for r in rows for c in r if col_of[id(c)] == k)
+    label_col = next((k for k in used_cols if wordy(k)), used_cols[0])
+    value_cols = [k for k in used_cols if k != label_col]
+    # the table's values must be values: most of its value boxes hold a number
+    vals = [c for r in rows for c in r if col_of[id(c)] in value_cols]
+    if not vals or 2 * sum(1 for c in vals if _box_value(c[1])) <= len(vals):
+        return []
+    body = []
+    for r in rows:
+        by = {col_of[id(c)]: c[1] for c in r}
+        body.append((by.get(label_col, []), [by.get(k) for k in value_cols]))
+    hdr = {col_of[id(c)]: c[1] for c in header} if header else {}
+    header_rows = [[TableCell(hdr.get(k, [])) for k in value_cols]] if header else []
+    all_boxes = [c[0] for r in rows for c in r] + [c[0] for c in header or []] + [g[3] for g in groups]
+    bbox = (min(b[0] for b in all_boxes), min(b[1] for b in all_boxes),
+            max(b[2] for b in all_boxes), max(b[3] for b in all_boxes))
+    # a column of boxes with no words in any of them (empty frames lined up with the values) is
+    # no column of values: the boxes are no table, and the page is read as it was
+    anchors = [max((w.bbox[2] for r in rows for c in r if col_of[id(c)] == k for w in c[1]), default=None)
+               for k in value_cols]
+    if any(a is None for a in anchors):
+        return []
+    t = TableEl(bbox, anchors, header_rows, [hdr.get(k, []) for k in value_cols], body,
+                corner_words=hdr.get(label_col, []), boxed=True,
+                row_groups=[(g[0], g[1], g[2]) for g in groups])
+    if table_problems(t):
+        return []
+    ids = {id(w) for r in rows for c in r for w in c[1]} | {id(w) for c in header or [] for w in c[1]} | \
+        {id(w) for g in groups for w in g[2]}
+    return [(t, ids)]

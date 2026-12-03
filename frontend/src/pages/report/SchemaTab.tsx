@@ -49,7 +49,8 @@ function pagesSummary(entries: PageMapEntry[]): string {
 }
 
 export default function SchemaTab({ tenantId, report, version }: { tenantId: string; report: Report; version: VersionDetail }) {
-  const [mode, setMode] = useState<"tree" | "json">("tree");
+  // The raw file is drawn only once the developer section is opened (it can be large).
+  const [techOpen, setTechOpen] = useState(false);
   const [sel, setSel] = useState<Figure | null>(null);
   const base = `/api/tenants/${tenantId}/reports/${report.id}/versions/${version.id}`;
   const schema = useQuery({ queryKey: ["schema", version.id, version.schema_sha256], queryFn: () => api<SchemaDoc>(`${base}/schema`), enabled: !!version.schema_sha256 });
@@ -70,12 +71,6 @@ export default function SchemaTab({ tenantId, report, version }: { tenantId: str
   return (
     <div className="stack">
       <div className="toolbar">
-        <div className="seg" role="group" aria-label="Schema view">
-          <button className={mode === "tree" ? "active" : ""} onClick={() => setMode("tree")}>Readable view</button>
-          <button className={mode === "json" ? "active" : ""} onClick={() => setMode("json")}>Raw JSON</button>
-        </div>
-        <a className="button secondary" href={`${base}/schema?download=true`}>Download JSON</a>
-        <a className="button secondary" href="/api/schema/report.schema.json" target="_blank" rel="noreferrer">JSON Schema definition</a>
         <span className="muted small">{figs.length} figures · {s.sections.length} sections · {s.pages.length} pages{pm.length > 0 && <> · on the web page: {pagesSummary(pm)}</>}</span>
       </div>
       {pm.length > 0 && (
@@ -98,15 +93,12 @@ export default function SchemaTab({ tenantId, report, version }: { tenantId: str
           </div>
         </details>
       )}
-      {mode === "json" ? (
-        <pre className="json" tabIndex={0}>{raw.length > 400000 ? raw.slice(0, 400000) + "\n… (truncated in the viewer — download for the full file)" : raw}</pre>
-      ) : (
-        <div className={sel ? "split" : ""}>
+      <div className={sel ? "split" : ""}>
           <div className="schema-tree">
             {s.sections.map((sec) => (
               <section key={sec.id} className="card">
-                <p className="eyebrow small">{SECTION_LABEL[sec.type] ?? sec.type} · {sec.id}</p>
-                <h2><Runs runs={sec.heading} figures={s.figures} onFigure={setSel} selected={sel?.id} /> {!sec.heading.length && <span className="muted">(untitled)</span>}</h2>
+                <p className="eyebrow small">{SECTION_LABEL[sec.type] ?? "Section"}{sec.blocks[0] ? ` · page ${sec.blocks[0].source.page}` : ""}</p>
+                <h2><Runs runs={sec.heading} figures={s.figures} onFigure={setSel} selected={sel?.id} /> {!sec.heading.length && <span className="muted">(no heading in the PDF)</span>}</h2>
                 {sec.blocks.map((b) => (
                   <div key={b.id} className="schema-block">
                     {b.type === "paragraph" && <p><Runs runs={b.runs ?? []} figures={s.figures} onFigure={setSel} selected={sel?.id} /></p>}
@@ -144,23 +136,31 @@ export default function SchemaTab({ tenantId, report, version }: { tenantId: str
           </div>
           {sel && page && (
             <aside className="card sticky" aria-label="Figure details">
-              <div className="toolbar"><h2>Figure <code>{sel.id}</code></h2><button className="link" onClick={() => setSel(null)}>Close</button></div>
+              <div className="toolbar"><h2>About this figure</h2><button className="link" onClick={() => setSel(null)}>Close</button></div>
               <dl className="kv">
                 <dt>As printed</dt><dd><code>{sel.raw}</code></dd>
-                <dt>Normalised</dt><dd>{sel.value ?? sel.iso ?? "—"}</dd>
-                <dt>Kind</dt><dd>{sel.kind}{sel.status !== "active" && " (marked not a figure)"}</dd>
+                <dt>Read as</dt><dd>{sel.value ?? sel.iso ?? "—"}</dd>
+                <dt>Type</dt><dd>{sel.kind}{sel.status !== "active" && " (marked not a figure)"}</dd>
                 <dt>Unit / currency</dt><dd>{sel.unit ?? "—"} / {sel.currency ?? "—"}</dd>
                 <dt>Period</dt><dd>{sel.period?.raw ?? "not stated"}</dd>
                 <dt>Row / column</dt><dd>{sel.row_label ?? "—"} / {sel.col_label ?? "—"}</dd>
-                <dt>Source</dt><dd>page {sel.source.page}, box [{sel.source.bbox.map((n) => n.toFixed(1)).join(", ")}]</dd>
-                <dt>Method</dt><dd>{sel.method === "ocr" ? "OCR" : "text layer"} · confidence {(sel.confidence * 100).toFixed(0)}%</dd>
+                <dt>Where in the PDF</dt><dd>Page {sel.source.page}</dd>
+                <dt>How it was read</dt><dd>{sel.method === "ocr" ? "From an image of the page" : "From the PDF's text"} · {(sel.confidence * 100).toFixed(0)}% sure</dd>
                 {sel.edited && <><dt>Edited</dt><dd>was <code>{sel.edited.original_raw}</code></dd></>}
               </dl>
               <PdfRegion src={`${base}/pages/${page.page}.png?zoom=2`} pageWidth={page.width} pageHeight={page.height} bbox={sel.source.bbox} label={`Page ${page.page}`} />
             </aside>
           )}
         </div>
-      )}
+      <details className="card tech-details" onToggle={(e) => setTechOpen(e.currentTarget.open)}>
+        <summary>Technical details (for developers)</summary>
+        <div className="btn-row">
+          <a className="button secondary" href={`${base}/schema?download=true`}>Download JSON</a>
+          <a className="button secondary" href="/api/schema/report.schema.json" target="_blank" rel="noreferrer">JSON Schema definition</a>
+        </div>
+        {sel && <p className="muted small">Selected figure: <code>{sel.id}</code> · page {sel.source.page}, box [{sel.source.bbox.map((n) => n.toFixed(1)).join(", ")}]</p>}
+        {techOpen && <pre className="json" tabIndex={0}>{raw.length > 400000 ? raw.slice(0, 400000) + "\n… (truncated in the viewer — download for the full file)" : raw}</pre>}
+      </details>
     </div>
   );
 }

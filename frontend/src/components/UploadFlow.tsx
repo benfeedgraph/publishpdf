@@ -167,6 +167,8 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
           </div>
           <button type="button" className="link" onClick={onClose} aria-label="Close"><IconClose /></button>
         </div>
+        {/* Only the body scrolls: the buttons stay on screen however tall the options are. */}
+        <div className="modal-body">
         <div className="form-grid">
           <label className="field span2"><span className="label">Company <Tag k="company_name" /></span><input required value={company} placeholder="Company name, as printed on the report" onChange={(e) => setCompany(e.target.value)} />
             {!company && <span className="hint">We couldn't find the company name in this PDF — please type it.</span>}</label>
@@ -185,10 +187,13 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         </div>
         {bo && <BuildModePicker data={bo} value={mode} onChange={setMode} />}
         {bo && <LandingOption data={bo} value={landing} onChange={setLanding} />}
-        {error && <p className="error" role="alert">{error}</p>}
-        <div className="btn-row" style={{ justifyContent: "flex-end" }}>
-          <button type="button" className="secondary" onClick={onClose}>Cancel</button>
-          <Button className="primary" busy={busy} busyLabel="Starting processing">Start processing</Button>
+        </div>
+        <div className="modal-foot">
+          {error && <p className="error" role="alert">{error}</p>}
+          <div className="btn-row" style={{ justifyContent: "flex-end" }}>
+            <button type="button" className="secondary" onClick={onClose}>Cancel</button>
+            <Button className="primary" busy={busy} busyLabel="Starting processing" disabled={!fy.trim() || !!fyCheck?.error}>Start processing</Button>
+          </div>
         </div>
       </form>
     </div>

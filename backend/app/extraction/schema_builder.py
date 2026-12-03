@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import statistics
+import unicodedata
 from datetime import datetime, timezone
 from typing import Any
 
@@ -18,7 +19,7 @@ import pymupdf
 from app.extraction import classify, layout, noise, page_titles
 from app.extraction.dates import ParsedDate, Period, parse_period
 from app.extraction.numbers import ParsedNumber, has_digit
-from app.extraction.pdf import PageData, Word
+from app.extraction.pdf import PageData, Word, direction_mark
 from app.extraction.tokens import (
     Token,
     Tokenized,
@@ -49,6 +50,17 @@ class Builder:
         self.figures: dict[str, dict] = {}
         self._counter: dict[int, int] = {}
         self.section_units: list[str] = []
+        # how the document's running text is set (most of its letters): a passage set bold or italic
+        # against it is marked so, whole; None when there is no text layer to tell
+        styled = [w for p in pages if p.method == "text_layer" for w in p.words]
+        n = sum(len(w.text) for w in styled)
+        self.body_style = (2 * sum(len(w.text) for w in styled if w.style[0]) > n,
+                           2 * sum(len(w.text) for w in styled if w.style[1]) > n) if n else None
+        # the colour of the running text: the colour most of the document's letters are set in
+        tally: dict[int, int] = {}
+        for w in styled:
+            tally[w.style[2]] = tally.get(w.style[2], 0) + len(w.text)
+        self.body_color = max(tally.items(), key=lambda kv: kv[1])[0] if tally else 0
 
     # ------------------------------------------------------------------ figures
 
@@ -139,12 +151,103 @@ class Builder:
 
     # ------------------------------------------------------------------ blocks
 
+    def emphasised_runs(self, words: list[Word], page: int, *, tok: dict | None = None, emphasis: bool = True,
+                        **kw) -> list[dict]:
+        """Runs of a passage, each word group set apart as the PDF sets it: "b" for bold and "i"
+        for italic against the passage or the document's running text (a bold phrase in a plain
+        sentence; a bold point on a page of plain points), "em" for a colour of its own against the
+        passage ("up 19%" in blue in black text). The text is the same as unmarked runs give: only
+        cut where the type changes. A direction mark (▲ ▼ →) printed in a colour of its own keeps
+        that colour ("c", as #rrggbb): green up, red down, as the PDF says it; so do words set in a
+        colour of their own against the document's running text ("em" with "c"). `emphasis=False`
+        marks only those (table cells); `tok` is passed on to the tokeniser."""
+        tok = tok or {}
+
+        def weight(attr) -> dict:
+            out: dict = {}
+            for w in words:
+                out[attr(w)] = out.get(attr(w), 0) + len(w.text)
+            return out
+        if not words:
+            return []
+        # set apart from the passage or from the document's running text, either way: a bold phrase
+        # in a plain sentence, and a bold point on a page of plain points
+        doc_bold, doc_italic = self.body_style or (True, True)
+        own_bold = doc_bold and max(weight(lambda w: w.style[0]).items(), key=lambda kv: kv[1])[0]
+        own_italic = doc_italic and max(weight(lambda w: w.style[1]).items(), key=lambda kv: kv[1])[0]
+        own_color = max(weight(lambda w: w.style[2]).items(), key=lambda kv: kv[1])[0]
+
+        def own_colour(color: int) -> bool:
+            # a colour of its own against the document's running text ("19%" in blue in black
+            # text, a title line in yellow): clearly another colour (summed RGB distance over 90
+            # of 765, past anti-aliasing and near-black vs black) and not a neutral black, grey or
+            # white (channels within 32 of each other): the site draws its own neutral text
+            # shades, and white text is set on a fill the web page doesn't carry
+            rgb = [(color >> k) & 0xFF for k in (16, 8, 0)]
+            body = [(self.body_color >> k) & 0xFF for k in (16, 8, 0)]
+            return max(rgb) - min(rgb) > 32 and sum(abs(a - b) for a, b in zip(rgb, body)) > 90
+
+        def marks(w: Word) -> dict:
+            bold, italic, color = w.style
+            if w.text and all(direction_mark(ch) for ch in w.text):
+                return {"c": f"#{color:06x}"} if color not in (0, 0xFFFFFF) else {}
+            if not any(ch.isalnum() for ch in w.text) or not emphasis:
+                return {}                                  # a mark or a bracket carries no emphasis
+            m = {}
+            if bold and not own_bold:
+                m["b"] = True
+            if italic and not own_italic:
+                m["i"] = True
+            if color != own_color and color not in (0, 0xFFFFFF) or own_colour(color):
+                m["em"] = True
+                if own_colour(color):
+                    m["c"] = f"#{color:06x}"       # the site shows it in a readable shade of it
+            return m
+        groups: list[tuple[dict, list[Word]]] = []
+        for w in words:
+            m = marks(w)
+            if not any(ch.isalnum() for ch in w.text) and "c" not in m and groups:
+                # punctuation stays with the word before it (in its colour, but not a direction mark's)
+                m = {k: v for k, v in groups[-1][0].items()
+                     if k not in ("c", "em") or ("em" in groups[-1][0] and own_colour(w.style[2]))}
+            if groups and groups[-1][0] == m:
+                groups[-1][1].append(w)
+            else:
+                groups.append((m, [w]))
+        if len(groups) == 1 and not groups[0][0]:
+            return self.runs(tokenize(words, **tok), page, **kw)
+        out: list[dict] = []
+        for k, (m, ws) in enumerate(groups):
+            rs = self.runs(tokenize(ws, **tok), page, **kw)
+            if k and rs:
+                out.append({"t": " "})                 # the space between two groups carries no emphasis
+            out.extend({**r, **m} for r in rs)
+        merged: list[dict] = []                        # text runs set alike, one after another, as one
+        for r in out:
+            if "t" in r and merged and "t" in merged[-1] and {k: v for k, v in r.items() if k != "t"} == \
+                    {k: v for k, v in merged[-1].items() if k != "t"}:
+                merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}
+            else:
+                merged.append(r)
+        return merged
+
     def text_block(self, el: layout.TextEl, page: int, section_id: str, bid: str) -> dict:
         words: list[Word] = []
         for ln in el.lines:
             words.extend(ln)
-        runs = self.runs(tokenize(words), page, section_id=section_id)
+        runs = self.emphasised_runs(words, page, section_id=section_id)
         return {"id": bid, "type": "paragraph", "runs": runs,
+                "source": {"page": page, "bbox": _bbox(el.bbox)},
+                **({"list": el.list_level} if el.list_level is not None else {})}
+
+    def note_block(self, el: layout.TextEl, page: int, section_id: str, bid: str) -> dict:
+        """A source line or footnote ("*Financial Year: Apr-Mar  Source: IMF WEO"): a paragraph
+        marked as a note, its lines kept as the PDF sets them ("CY: …" over "LY: …"), never run
+        together, never a list item."""
+        runs: list[dict] = []
+        for k, ln in enumerate(el.lines):
+            runs += ([{"t": "\n"}] if k else []) + self.emphasised_runs(list(ln), page, section_id=section_id)
+        return {"id": bid, "type": "paragraph", "runs": runs, "footnote": True,
                 "source": {"page": page, "bbox": _bbox(el.bbox)}}
 
     def table_block(self, el: layout.TableEl, page: int, section_id: str, bid: str) -> dict:
@@ -173,7 +276,7 @@ class Builder:
         corner = self.runs(tokenize(el.corner_words, header=True), page, section_id=section_id, table_id=bid,
                            role="header") if el.corner_words else []
         rows = []
-        for label_words, cells in el.rows:
+        for i, (label_words, cells) in enumerate(el.rows):
             label_text = " ".join(w.text for w in label_words)
             row_unit, row_cur = _row_unit(label_text, unit, currency)
             label_runs = self.runs(tokenize(label_words), page, section_id=section_id, table_id=bid,
@@ -185,19 +288,38 @@ class Builder:
                     out_cells.append({"runs": []})
                     continue
                 change = _change_kind(col_labels[c])
-                runs = self.runs(tokenize(cw, table_cell=True), page, section_id=section_id, table_id=bid,
-                                 row_label=label_text, col_label=col_labels[c] or None,
-                                 period=col_periods[c], unit=row_unit, currency=row_cur, role="cell")
+                runs = self.emphasised_runs(cw, page, tok={"table_cell": True}, emphasis=False,
+                                            section_id=section_id, table_id=bid,
+                                            row_label=label_text, col_label=col_labels[c] or None,
+                                            period=col_periods[c], unit=row_unit, currency=row_cur, role="cell")
                 for r in runs:
                     if "f" in r and change:
                         self.figures[r["f"]]["change"] = change
                 out_cells.append({"runs": runs})
-            rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells})
+            rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells,
+                         **({"group_start": True} if i in el.group_starts else {})})
+        # rows named together by a box set beside them (a table drawn as boxes): the group's name,
+        # on its first row, spans its rows; the rows under it are marked as covered
+        for start, span, gw in el.row_groups:
+            gtext = " ".join(w.text for w in gw)
+            rows[start]["group"] = {"runs": self.runs(tokenize(gw), page, section_id=section_id, table_id=bid,
+                                                       role="row_label"), "rowspan": span, "text": gtext}
+            for k in range(start + 1, start + span):
+                rows[k]["in_group"] = True
+        # With no unit line of its own, a table takes the report's unit and currency only when it
+        # holds money amounts. Its values all percentages, basis points or multiples ("▲ 16%"):
+        # its unit is theirs, and no currency.
+        kinds = {self.figures[r["f"]]["kind"] for row in rows for cell in row["cells"] for r in cell["runs"] if "f" in r}
+        if unit_source == "report_metadata" and kinds - {"nil"} and kinds <= {"percent", "bps", "multiple", "nil"}:
+            own = sorted({self.figures[r["f"]]["unit"] for row in rows for cell in row["cells"] for r in cell["runs"]
+                          if "f" in r and self.figures[r["f"]]["kind"] != "nil"})
+            unit, currency, unit_source = "/".join(own), "", "values"
         return {
             "id": bid, "type": "table", "caption": caption, "unit": unit, "unit_source": unit_source,
             "currency": currency, "columns": [{"label": col_labels[c], "period": col_periods[c].as_json() if col_periods[c] else None,
                                                 "change": _change_kind(col_labels[c])} for c in range(ncols)],
             "header_rows": header_rows, "rows": rows, **({"corner": corner} if corner else {}),
+            **({"row_groups": True} if el.row_groups else {}),
             "source": {"page": page, "bbox": _bbox(el.bbox)},
         }
 
@@ -210,6 +332,39 @@ class Builder:
                 "label_text": label_text, "source": {"page": page, "bbox": _bbox(el.bbox)}}
 
     def chart_block(self, el: layout.ChartEl, page: int, section_id: str, bid: str) -> dict:
+        """The chart, and every word it took from the page that it doesn't show as one of its
+        values, axis labels or name (a callout, a KPI line set on the shapes, the words on a
+        picture) kept as its `texts`, one run list per line — so no word, and no number, the
+        PDF prints is dropped: each number there is a figure like any other."""
+        used: set[int] = set()
+        out = self._chart_block(el, page, section_id, bid, used)
+        rest = [w for w in el.title + el.axis + el.labels if id(w) not in used]
+        if rest:
+            out["texts"] = [self.runs(tokenize(ln), page, section_id=section_id, table_id=bid,
+                                      unit=self.meta["reporting_unit_canonical"], currency=self.meta["currency"],
+                                      role="text")
+                            for ln in layout.group_lines(rest)]
+        return out
+
+    def _axis_runs(self, words: list[Word], page: int, section_id: str, bid: str) -> list[dict]:
+        """An axis label line by line ("Q2" over "FY20"): each figure in it sits on one line, so
+        the web page can show it as text where it is printed."""
+        out: list[dict] = []
+        for k, ln in enumerate(layout.group_lines(words)):
+            if k:
+                out.append({"t": " "})
+            out += self.runs(tokenize(ln, header=True), page, section_id=section_id, table_id=bid, role="chart_axis")
+        return out
+
+    def _chart_block(self, el: layout.ChartEl, page: int, section_id: str, bid: str, used: set[int]) -> dict:
+        if isinstance(el, _BackdropEl):
+            return {"id": bid, "type": "chart", "extracted": False, "backdrop": True,
+                    "note": "a photo behind a passage of the page's text",
+                    "source": {"page": page, "bbox": _bbox(el.bbox)}}
+        if isinstance(el, _LogoEl):
+            return {"id": bid, "type": "chart", "extracted": False, "pictures": True,
+                    "note": "small pictures set together (logos, badges)",
+                    "source": {"page": page, "bbox": _bbox(el.bbox)}}
         if not el.extracted:
             return {"id": bid, "type": "chart", "extracted": False,
                     "note": "image only, not extracted",
@@ -222,17 +377,79 @@ class Builder:
                                                        table_id=bid, unit=self.meta["reporting_unit_canonical"],
                                                        currency=self.meta["currency"], role="chart_label")}
                       for w in sorted(el.labels, key=lambda w: (round(w.yc), w.xc))]
+            used.update(id(w) for w in el.labels)
             return {"id": bid, "type": "chart", "extracted": True, "from_table": True, "points": points,
                     "note": "a table whose numbers don't line up in rows and columns; shown as in the PDF",
                     "source": {"page": page, "bbox": _bbox(el.bbox)}}
+        tiles = kpi_tiles([(ln, " ".join(w.text for w in ln)) for ln in layout.group_lines(el.title + el.axis + el.labels)],
+                          box=lambda w: w.bbox, digit=lambda w: has_digit(w.text), height=lambda w: w.h)
+        if tiles:
+            # Highlight figures set on a picture, not a chart: each label over its value (and
+            # the change printed after it). Every number is still a figure, named by its label.
+            used.update(id(w) for w in el.title + el.axis + el.labels)
+            stats = []
+            for label, value, change in tiles:
+                label_text = " ".join(w.text for w in label)
+                kw = dict(section_id=section_id, table_id=bid, row_label=label_text,
+                          unit=self.meta["reporting_unit_canonical"], currency=self.meta["currency"], role="chart_label")
+                stats.append({"label": self.runs(tokenize(label, header=True), page, section_id=section_id,
+                                                 table_id=bid, role="chart_axis"),
+                              "label_text": label_text, "value": self.runs(tokenize(value), page, **kw),
+                              "change": self.runs(tokenize(change), page, **kw) if change else []})
+            out = {"id": bid, "type": "chart", "extracted": True, "points": [], "stats": stats,
+                   "note": "highlight figures set on a picture: each label over its value",
+                   "source": {"page": page, "bbox": _bbox(el.bbox)}}
+            if el.from_image:
+                out["from_image"] = True
+            return out
+        def beside(w: Word) -> list[Word]:
+            """The name on a horizontal bar's row: the words left of value `w` on its line, the
+            phrase nearest it (words a word's height apart or closer), never a name further left."""
+            row = sorted((a for a in el.axis if a.bbox[2] <= w.bbox[0] + 1 and a.bbox[1] < w.yc < a.bbox[3]),
+                         key=lambda a: -a.bbox[2])
+            out = row[:1]
+            for a in row[1:]:
+                if out[-1].bbox[0] - a.bbox[2] > out[-1].h:
+                    break
+                out.append(a)
+            return out
+
+        def under(w: Word) -> list[Word]:
+            return [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
+
+        # Bars run across the page when each value has a name on its own row to its left and
+        # not every value stands over a name: each value is then named by its row, read top to
+        # bottom as the PDF sets them; otherwise by the label under it, left to right.
+        def ends_row(w: Word) -> bool:
+            """Nothing of the chart set on `w`'s line to its right: the value ends its bar's row
+            (a number inside a sentence, "Anchored on 25 Mother Brands", has words after it)."""
+            return not any(a.bbox[0] >= w.bbox[2] - 1 and a.bbox[1] < w.yc < a.bbox[3] for a in el.title + el.axis + el.labels)
+
+        rows = layout.group_lines(el.labels)
+        across = len(rows) >= 2 and all(len(r) == 1 for r in rows) and \
+            all(beside(w) and ends_row(w) for w in el.labels) and not all(under(w) for w in el.labels)
+
+        # A number set over a bar that already has its value, in a form no other number of the
+        # chart has ("1.24x*" over the bar of "12505" with the trend arrow): the chart's note,
+        # not a value of the bar. It stays one of the chart's texts. Form: what follows the last
+        # digit ("x*", "%", nothing); the chart's values share the form most of them have.
+        def form(w: Word) -> str:
+            return w.text[max(i for i, ch in enumerate(w.text) if ch.isdigit()) + 1:] if has_digit(w.text) else w.text
+        forms = [form(w) for w in el.labels]
+        common = max(set(forms), key=forms.count) if forms else ""
+        name_of = (lambda w: tuple(id(a) for a in (beside(w) if across else under(w))))
+        named = {name_of(w) for w in el.labels if form(w) == common and name_of(w)}
+        # (a form that comes back is a second series of values, a margin line's "%" over bars)
+        values = [w for w in el.labels if form(w) == common or forms.count(form(w)) > 1 or name_of(w) not in named]
         points = []
-        for w in sorted(el.labels, key=lambda w: w.xc):
-            axis = [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
+        for w in sorted(values, key=lambda w: (w.yc, w.xc) if across else w.xc):
+            axis = beside(w) if across else under(w)
             axis_words = sorted(axis, key=lambda a: (round(a.yc), a.bbox[0]))
             axis_label = " ".join(a.text for a in axis_words)
             period = parse_period(axis_label) if axis_label else None
-            label_runs = self.runs(tokenize(axis_words, header=True), page, section_id=section_id,
-                                   table_id=bid, role="chart_axis") if axis_words else []
+            label_runs = self._axis_runs(axis_words, page, section_id, bid) if axis_words else []
+            used.update(id(a) for a in axis_words)
+            used.add(id(w))
             val_runs = self.runs(tokenize([w], table_cell=True), page, section_id=section_id, table_id=bid,
                                  col_label=axis_label or None, period=period,
                                  row_label=" ".join(t.text for t in el.title) or None,
@@ -248,7 +465,50 @@ class Builder:
             out["title"] = self.runs(tokenize(el.title, header=True), page, section_id=section_id, table_id=bid,
                                      role="chart_axis")
             out["title_text"] = " ".join(w.text for w in el.title)
+            used.update(id(w) for w in el.title)
         return out
+
+
+def kpi_tiles(lines: list[tuple[list, str]], *, box, digit, height) -> list[tuple[list, list, list]] | None:
+    """Highlight figures ("Segment Revenue" over "3016 cr. 35.9%"), not a chart: the lines,
+    top to bottom, pair up as a label — words, no digit — directly over its value line: a
+    number set at least as large as the label, its unit words, and at most one more number
+    (the change). Returns (label, value, change) items per tile, or None unless every line
+    pairs up that way. A chart's data labels fail it: they are set smaller than its name, and
+    a row of them holds more than two numbers.
+
+    `lines` are (items, text) in reading order; `box`, `digit` and `height` read an item (its
+    bbox, whether it holds a digit, its type height), so
+    the extractor (words) and the web page builder (text blocks) apply the same rule."""
+    if len(lines) < 2 or len(lines) % 2:
+        return None
+    tiles = []
+    for (lab, lab_text), (val, _t) in zip(lines[::2], lines[1::2]):
+        if any(digit(w) for w in lab) or sum(ch.isalpha() for ch in lab_text) < 3:
+            return None
+        nums = [k for k, w in enumerate(val) if digit(w)]
+        if not nums or nums[0] != 0 or len(nums) > 2:
+            return None
+        lb, vb = _union([box(w) for w in lab]), _union([box(w) for w in val])
+        lh, vh = max(height(w) for w in lab), height(val[0])
+        if vh < 0.95 * lh:                                 # the value is the big type
+            return None
+        gap = vb[1] - lb[3]
+        # directly under its label (a line's gap at most), and across from it
+        if not (-0.3 * lh <= gap <= vh) or min(lb[2], vb[2]) - max(lb[0], vb[0]) <= 0:
+            return None
+        # one label and one value: two tiles side by side are set a column gap apart, wider
+        # than a word space in the label and than the space before a value's change
+        if any(box(b)[0] - box(a)[2] > 2 * lh for a, b in zip(lab, lab[1:])) \
+                or any(box(b)[0] - box(a)[2] > 1.5 * vh for a, b in zip(val, val[1:])):
+            return None
+        cut = nums[1] if len(nums) > 1 else len(val)
+        tiles.append((lab, val[:cut], val[cut:]))
+    return tiles
+
+
+def _union(boxes: list) -> tuple:
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
 def _period_from_label(label: str) -> Period | None:
@@ -306,9 +566,17 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     noise_reasons = noise.noise_words(pages, exclude)
     for n, reasons in noise_reasons.items():
         exclude[n] = exclude[n] | set(reasons)
+    for n, ids in _band_ornaments(pages).items():
+        noise_reasons.setdefault(n, {}).update({i: "decoration" for i in ids if i not in exclude[n]})
+        exclude[n] = exclude[n] | ids
 
     sizes = [w.size for p in pages if p.method == "text_layer" for w in p.words if w.size]
     body_size = statistics.median(sizes) if sizes else 0.0
+    # The smallest type the document prints in its own text layer (its 2nd percentile, so a
+    # stray speck of tiny type doesn't set it). On a scanned page of a document that has one,
+    # OCR text read uncertainly in smaller type than this was read off a photo or a screenshot
+    # on the slide, not the page's own words: it never becomes text or a figure (_read_off_a_photo).
+    smallest = sorted(sizes)[int(0.02 * (len(sizes) - 1))] if sizes else 0.0
 
     meta = dict(metadata)
     meta["reporting_unit_canonical"] = canonical_unit(metadata["reporting_unit"])
@@ -329,24 +597,75 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     page_charts: list[dict] = []
     # Every page's elements first, so each page's own title is known before sections are built.
     page_els = []
+    running = _running_logos(pages)
     for p in pages:
         page_body = body_size if p.method == "text_layer" and body_size else \
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
-        page_els.append((p, page_body, layout.analyse_page(p, exclude[p.number], page_body)))
+        els = layout.analyse_page(p, exclude[p.number], page_body)
+        els = els + _logo_pictures(p, els, running.get(p.number, []))
+        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]), p.dividers)))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
     # one, else the median glyph height of all its scanned pages.
     ocr_heights = [w.h for p in pages if p.method == "ocr" for w in p.words]
+    # (A document none of whose pages has a word, text layer or OCR, has no body size: 0.)
     title_body = {p.number: body_size if (p.method == "text_layer" or not ocr_heights) and body_size
-                  else body_size or statistics.median(ocr_heights) for p, _b, _e in page_els}
-    per_page = {p.number: (els, title_body[p.number], p.height) for p, _b, els in page_els}
+                  else body_size or (statistics.median(ocr_heights) if ocr_heights else 0.0) for p, _b, _e in page_els}
+    per_page = {p.number: (_legible(p, els, smallest), title_body[p.number], p.height) for p, _b, els in page_els}
     titles = page_titles.page_titles(per_page)
     on_pictures = page_titles.picture_titles(per_page, titles)
 
     for p, page_body, els in page_els:
         _combine_small_charts(page_charts)
         page_charts = []
+        # Every page opens a section of its own: a page break ends a section, so a page whose
+        # title isn't recognised (a divider slide, a picture page) is never folded into the
+        # page before it. It opens under its title, else its first heading, else untitled.
+        opened = False
+        # The title bar's line opens the page's section, with the phrase set beside it in
+        # smaller type (the slide's tagline) as its subheading: read in order, a tagline that
+        # starts a little higher than the title would otherwise open the section and name it.
+        # a title set over two lines the page reader kept apart ("… Enterprise" / "for a Viksit
+        # Bharat"): one heading
+        if p.number in titles and p.method == "text_layer":
+            # ...and one whose first line, set above it as one block, stops mid-phrase
+            # ("Announcing Strategic Acquisition of" / "Century Pulp & Paper Undertaking (CPP)")
+            lead = page_titles.title_lead(els, titles[p.number])
+            if lead:
+                t = titles[p.number]
+                whole = layout.TextEl(t.kind, [ln for e in lead for ln in e.lines] + t.lines, t.size)
+                pos = min(i for i, e in enumerate(els) if e is t or any(e is m for m in lead))
+                rest = [e for e in els if e is not t and not any(e is m for m in lead)]
+                els = rest[:pos] + [whole] + rest[pos:]
+                titles[p.number] = whole
+            more = page_titles.title_continuation(els, titles[p.number])
+            if more:
+                whole = layout.TextEl(titles[p.number].kind, titles[p.number].lines + [ln for e in more for ln in e.lines],
+                                      titles[p.number].size)
+                els = [whole if e is titles[p.number] else e for e in els if not any(e is m for m in more)]
+                titles[p.number] = whole
+        bar = titles.get(p.number) or page_titles.bar_title(els, title_body[p.number], p.height)
+        tags = page_titles.taglines(els, bar) if bar is not None and p.method == "text_layer" else []
+        names_company = bar is not None and p.method == "text_layer" and \
+            page_titles.is_the_company(" ".join(w.text for w in bar.words), metadata.get("company_name"))
+        if names_company:
+            tags = page_titles.taglines(els, bar, as_large=True)
+            if not tags:
+                # nothing beside it: a letterhead names the company over the page's own name
+                under = page_titles.subject_under(els, bar, title_body[p.number])
+                tags = [under] if under is not None else []
+        if names_company and tags:
+            # the title bar names the company ("ITC" on the left) and the page's subject is the
+            # phrase beside it: that phrase names the page; the company's name stays, under it
+            head, more = page_titles.first_phrase(tags[0])
+            named = layout.TextEl("heading", head.lines, head.size)
+            if titles.get(p.number) is bar:
+                titles[p.number] = named
+            els = [named if e is tags[0] else e for e in els]
+            tags, bar = more + tags[1:] + [bar], named
+        if bar is not None:
+            els = [bar] + [e for e in els if e is not bar and not any(e is t for t in tags)]
         excluded_words = [w for w in p.words if id(w) in exclude[p.number]]
         page_info.append({
             "page": p.number, "width": _r(p.width), "height": _r(p.height), "method": p.method,
@@ -359,15 +678,35 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             # The page's title is printed over one of its pictures (a banner, a slide drawn as one
             # image): it opens the page's section all the same; its words also stay in the picture.
             ws = on_pictures[p.number]
+            # as for a title in text: a title bar that names the company takes its name from the
+            # phrase beside it, and the company's name stays under it
+            pic_sub: list[list] = []
+            if page_titles.is_the_company(" ".join(w.text for w in ws), metadata.get("company_name")):
+                beside = page_titles.picture_taglines(per_page[p.number][0], ws)
+                if beside:
+                    pic_sub, ws = beside[1:] + [ws], beside[0]
             sid = f"s{len(sections) + 1}"
             current = new_section(b.runs(tokenize(ws), p.number, section_id=sid, role="heading"),
                                   " ".join(w.text for w in ws), p.number,
                                   (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws),
                                    max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
+            if pic_sub:
+                sub: list[dict] = []
+                for k, line in enumerate(pic_sub):
+                    sub += ([{"t": "\n"}] if k else []) + b.runs(tokenize(line), p.number, section_id=sid, role="heading")
+                current["subheading"] = sub
+                current["subheading_text"] = "\n".join(" ".join(w.text for w in line) for line in pic_sub)
             page_info[-1]["title"] = current["heading_text"]
             page_info[-1]["title_on_picture"] = True
+            opened = True
+        chart_notes = _marked_notes_off_charts(els, body_size, p.height) if p.method == "text_layer" else []
+        els = els + chart_notes
+        notes = (_footnotes(els, body_size, p.height) | {id(e) for e in chart_notes}) if p.method == "text_layer" else set()
         for src in els:
             el = src
+            if p.method == "ocr" and isinstance(el, layout.TextEl) and _read_off_a_photo(el, smallest):
+                page_info[-1]["excluded_header_footer"].extend(_excluded(w, "ocr_in_picture") for w in el.words)
+                continue
             # OCR of a logo or texture read as a 'heading' ('gtaaliyy', 'MM ENA'), or a short
             # low-confidence scrap of the same: drop it rather than open a section with it.
             # Anything carrying a digit is kept (as a paragraph): its figures go through the
@@ -377,6 +716,8 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                     page_info[-1]["excluded_header_footer"].extend(_excluded(w, "ocr_garbage_text") for w in el.words)
                     continue
                 el = layout.TextEl("paragraph", el.lines, el.size)
+            elif p.method == "text_layer" and isinstance(el, layout.TextEl) and el.kind == "paragraph" and _numbered_title(el):
+                el = layout.TextEl("heading", el.lines, el.size)
             elif el is titles.get(p.number) and el.kind != "heading":
                 # The page's own title (its top line in its largest type) opens the page's
                 # section, even when it reads like a sentence: otherwise the whole page would
@@ -386,11 +727,23 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 sid = f"s{len(sections) + 1}"
                 runs = b.runs(tokenize(el.words), p.number, section_id=sid, role="heading")
                 current = new_section(runs, " ".join(w.text for w in el.words), p.number, el.bbox)
+                opened = True
                 if src is titles.get(p.number):
                     page_info[-1]["title"] = current["heading_text"]
+                    current["page_title"] = True
+                if src is bar and tags:
+                    # each phrase of the title bar on its own line, as the PDF sets them ("Cigarettes:
+                    # Navigating Tax Increase" over "Agri: Robust growth"): never run together
+                    sub: list[dict] = []
+                    for k, t in enumerate(tags):
+                        sub += ([{"t": "\n"}] if k else []) + b.runs(tokenize(t.words), p.number, section_id=sid,
+                                                                    role="heading")
+                    current["subheading"] = sub
+                    current["subheading_text"] = "\n".join(" ".join(w.text for w in t.words) for t in tags)
                 continue
-            if current is None:
+            if current is None or not opened:
                 current = new_section(None, "", p.number, None)
+                opened = True
             block_no += 1
             bid = f"b{block_no}"
             if isinstance(el, layout.TableEl):
@@ -400,6 +753,8 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             elif isinstance(el, layout.ChartEl):
                 current["blocks"].append(b.chart_block(el, p.number, current["id"], bid))
                 page_charts.append(current["blocks"][-1])
+            elif id(src) in notes:
+                current["blocks"].append(b.note_block(el, p.number, current["id"], bid))
             else:
                 current["blocks"].append(b.text_block(el, p.number, current["id"], bid))
 
@@ -416,8 +771,14 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 and not merged[-1].get("subheading") and not layout._QMARK.match(s["heading_text"]) \
                 and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page"):
             prev = merged[-1]
-            prev["subheading"] = s["heading"]
-            prev["subheading_text"] = s["heading_text"]
+            if page_titles.is_the_company(prev["heading_text"], metadata.get("company_name")):
+                # a letterhead naming the company ("ITC LIMITED" over "Statement of Standalone
+                # Financial Results …"): the line under it names the section, the name stays under it
+                prev["subheading"], prev["subheading_text"] = prev["heading"], prev["heading_text"]
+                prev["heading"], prev["heading_text"] = s["heading"], s["heading_text"]
+            else:
+                prev["subheading"] = s["heading"]
+                prev["subheading_text"] = s["heading_text"]
             prev["blocks"] = s["blocks"]
             for fid, f in b.figures.items():
                 if f["section_id"] == s["id"]:
@@ -481,9 +842,133 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     return schema, artifact
 
 
+def _running_logos(pages: list[PageData]) -> dict[int, list]:
+    """Small pictures printed at the same place on three pages or more (a logo in the slide
+    template): page furniture, per page."""
+    seen: dict[tuple, list[int]] = {}
+    for p in pages:
+        for r in p.logo_regions:
+            seen.setdefault(tuple(round(v / 2) for v in r), []).append(p.number)
+    out: dict[int, list] = {}
+    for key, nums in seen.items():
+        if len(nums) >= 3:
+            for n in nums:
+                out.setdefault(n, []).append(tuple(v * 2 for v in key))
+    return out
+
+
+def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl]:
+    """The page's small pictures (logos, badges, packs) that nothing else on the page took:
+    each run of them set together — side by side or stacked, about a picture's height apart —
+    is one picture block, so the web page shows it (a row of brand logos is content). The slide
+    template's own logo, a small picture with words on it, and a scanned page's regions are left
+    alone."""
+    def near(a, b, pad=2.0):
+        return a[0] - pad <= b[2] and b[0] - pad <= a[2] and a[1] - pad <= b[3] and b[1] - pad <= a[3]
+    if p.method == "ocr":
+        return []            # a scanned page is one picture; its small regions only guide the OCR
+    taken = [e.bbox for e in els]
+    from app.render.elements import corner_mark
+    boxes = [list(r) for r in p.logo_regions
+             if not any(near(r, b, 0.0) for b in taken) and not corner_mark(r, p.width, p.height)
+             and not any(abs(r[0] - q[0]) <= 3 and abs(r[1] - q[1]) <= 3 for q in running)
+             and not any(r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3] for w in p.words)]
+    def caption(b) -> frozenset:
+        """The first line of words set directly under the picture, within its width, with no
+        other picture between (a product photo's name), as the ids of its words (empty: none).
+        'Directly' is closer than the picture is tall: a caption belongs to the picture it
+        sits under. The line is read as its whole phrase (words a space apart, about a word's
+        height or less), so two pictures over one name ("Sunfeast YiPPee!") share it."""
+        under = [w for w in p.words if b[0] <= w.xc <= b[2] and b[3] - 2 <= w.bbox[1] <= b[3] + (b[3] - b[1])]
+        if not under:
+            return frozenset()
+        top = min(under, key=lambda w: w.bbox[1])
+        if any(o is not b and o[0] < b[2] and b[0] < o[2] and b[3] - 2 <= o[1] and o[3] <= top.bbox[1] + 2
+               for o in boxes):
+            return frozenset()
+        line = sorted((w for w in p.words if abs(w.yc - top.yc) <= 0.5 * top.h), key=lambda w: w.bbox[0])
+        k = next(i for i, w in enumerate(line) if w is top)
+        lo = hi = k
+        while lo > 0 and line[lo].bbox[0] - line[lo - 1].bbox[2] <= top.h:
+            lo -= 1
+        while hi + 1 < len(line) and line[hi + 1].bbox[0] - line[hi].bbox[2] <= top.h:
+            hi += 1
+        return frozenset(id(w) for w in line[lo:hi + 1])
+    caps = [caption(b) for b in boxes]
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(boxes)):
+            for j in range(i + 1, len(boxes)):
+                a, b = boxes[i], boxes[j]
+                h = max(min(a[3] - a[1], b[3] - b[1]), 1.0)
+                # pictures each over a caption of their own are items of a grid, never one strip
+                if caps[i] and caps[j] and not caps[i] & caps[j]:
+                    continue
+                if near(a, b, h):
+                    boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
+                    boxes.pop(j)
+                    caps[i] = caps[i] | caps.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
+    out = []
+    for b, cap in zip(boxes, caps):
+        hit = [e for e in els if near(b, e.bbox, 0.0)]
+        if not hit and cap:
+            # a picture with its own caption under it is a figure (a product photo), not a logo
+            out.append(layout.ChartEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True))
+        elif not hit:
+            out.append(_LogoEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True))
+        elif len(hit) == 1 and isinstance(hit[0], layout.ChartEl) and not hit[0].extracted \
+                and not hit[0].labels and not hit[0].axis and not hit[0].title:
+            # set together with a bigger picture of the same kind (a grid of brand logos, one of
+            # them larger): one picture
+            e = hit[0]
+            e.bbox = (min(e.bbox[0], b[0]), min(e.bbox[1], b[1]), max(e.bbox[2], b[2]), max(e.bbox[3], b[3]))
+    return out
+
+
+def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layout.ChartEl]:
+    """Photos with a passage of the page's text set on them: the extractor reads the passage
+    as text (layout: a picture holding prose is a text box), so the photo itself would be lost.
+    Each becomes a picture block that takes none of the words. A box drawn as an image to hold
+    the text (a plain or graded fill, not a photo: render.elements._photo_split) is not one."""
+    if p.method == "ocr" or not p.image_regions:
+        return []
+    from app.render.elements import photo_boxes
+
+    def cover(a, b) -> float:
+        w = min(a[2], b[2]) - max(a[0], b[0])
+        h = min(a[3], b[3]) - max(a[1], b[1])
+        return max(0.0, w) * max(0.0, h)
+    photos = photo_boxes(page)
+    # (a box of a table drawn as boxes, drawn as an image, is one of its cells: no backdrop)
+    charts = [e.bbox for e in els if isinstance(e, layout.ChartEl) or (isinstance(e, layout.TableEl) and e.boxed)]
+    out = []
+    for r in p.image_regions:
+        area = (r[2] - r[0]) * (r[3] - r[1])
+        if not area or any(cover(r, c) >= 0.8 * area for c in charts) or any(cover(r, o.bbox) >= 0.8 * area for o in out):
+            continue
+        if any(cover(r, ph) >= 0.8 * area for ph in photos):
+            out.append(_BackdropEl(tuple(r), extracted=False, labels=[], axis=[], from_image=True))
+    return out
+
+
+class _BackdropEl(layout.ChartEl):
+    """A photo behind a passage of text (see _backdrop_pictures)."""
+
+
+class _LogoEl(layout.ChartEl):
+    """Small pictures set together (logos, badges): shown, but not what makes a page a picture
+    page (site.design_led_pages)."""
+
+
 def _combine_small_charts(charts: list[dict]) -> None:
     """Small charts on one page that share the same axis ("Snacks", "Spices", … each over
-    2020 2025 2030 2035) read as one table: a row per chart (its name), a column per axis label.
+    2020 2025 2030 2035) read as one table: a row per chart (its name), a column per axis label
+    — or, when the axis is the longer list, a row per axis label and a column per chart.
     The first chart carries it as `series_table`; the others point to it (`series_of`). Nothing
     is re-read: the cells are the charts' own value runs. Charts without a name, or whose
     values don't each sit over one distinct axis label, are left as they are."""
@@ -500,12 +985,125 @@ def _combine_small_charts(charts: list[dict]) -> None:
         if len(members) < 2:
             continue
         first = members[0]
-        first["series_table"] = {
-            "columns": [p["label"] for p in first["points"]],
-            "rows": [{"label": c["title"], "cells": [p["value"] for p in c["points"]]} for c in members],
-        }
+        if len(axis) > len(members):
+            # More categories than charts ("PBT", "PAT", "Market Cap." over eleven years): a row
+            # per category and a column per chart, so the table runs down the page, not across it.
+            first["series_table"] = {
+                "columns": [c["title"] for c in members],
+                "rows": [{"label": p["label"], "cells": [c["points"][k]["value"] for c in members]}
+                         for k, p in enumerate(first["points"])],
+            }
+        else:
+            first["series_table"] = {
+                "columns": [p["label"] for p in first["points"]],
+                "rows": [{"label": c["title"], "cells": [p["value"] for p in c["points"]]} for c in members],
+            }
         for c in members[1:]:
             c["series_of"] = first["id"]
+
+
+def _band_ornaments(pages: list[PageData]) -> dict[int, set[int]]:
+    """{page: {id(word)}} for the ornaments of a running header or footer: words with no letter
+    and no digit (Unicode categories L and N: only separators or symbols) in the page's top or bottom band
+    (layout.BAND) that recur at the same place on as many pages as a running footer does
+    (layout.header_footer_words: half of them). "The same place": centres apart by less than the
+    word's own height, so a "|" moved a little by a wider page number ("| 9 |", "| 19 |") still
+    counts. Elsewhere on a page such marks stay where they are."""
+    marks = {p.number: [w for w in p.words if not any(unicodedata.category(c)[0] in "LN" for c in w.text)
+                        and (w.bbox[3] < p.height * layout.BAND or w.bbox[1] > p.height * (1 - layout.BAND))]
+             for p in pages}
+    need = max(2, len(pages) // 2)
+    out: dict[int, set[int]] = {}
+    for n, ws in marks.items():
+        for w in ws:
+            same = sum(1 for m, others in marks.items()
+                       if any(abs(o.xc - w.xc) < w.h and abs(o.yc - w.yc) < w.h and o.text == w.text for o in others))
+            if len(pages) >= 2 and same >= need:
+                out.setdefault(n, set()).add(id(w))
+    return out
+
+
+FOOT = 0.15      # the foot of a page: its bottom 15% (twice the running header/footer band, layout.BAND)
+NOTE_SIZE = 0.85  # a note's type is a clear step down from the body text (as a heading's is a step up)
+
+
+def _footnotes(els: list, body: float, page_height: float) -> set[int]:
+    """{id(element)} of the page's source lines and footnotes: the text set at the foot of the
+    page, below everything else on it, in type clearly smaller than the report's body text, and
+    not a list item ("*Financial
+    Year: Apr-Mar  Source: IMF WEO", "^Annual Run rate basis GMV", "Exceptional items: CY: … LY:
+    …"). Read from the bottom of the page up, they end at the first thing that isn't such text.
+    Decided by type size and position only, never by what the words say."""
+    if not body:
+        return set()
+    out: set[int] = set()
+    for e in sorted(els, key=lambda e: -e.bbox[3]):
+        small = isinstance(e, layout.TextEl) and e.kind == "paragraph" and e.words and \
+            max(w.size for w in e.words) <= NOTE_SIZE * body and e.list_level is None and \
+            not layout.list_item(" ".join(w.text for w in e.lines[0]))
+        if not small or e.bbox[3] < (1 - FOOT) * page_height:
+            break
+        out.add(id(e))
+    return out
+
+
+def _reference_marks(els: list) -> set[str]:
+    """The marks a page uses to refer to a footnote: a punctuation mark or symbol (by its Unicode
+    category, not from a list of marks) set right after a word's letters or digits somewhere on
+    the page ("VAAP*", "ARR^"). A list's bullet only ever starts a line; brackets and dashes are
+    no references. The footnote that mark refers to is the foot line starting with it."""
+    words: list[str] = []
+    for e in els:
+        for ln in getattr(e, "lines", None) or []:
+            words += [w.text for w in ln]
+        for attr in ("labels", "axis", "title", "caption_words", "corner_words"):
+            words += [w.text for w in getattr(e, attr, None) or []]
+    out: set[str] = set()
+    for t in words:
+        for i in range(1, len(t)):
+            c = t[i]
+            if t[i - 1].isalnum() and not c.isalnum() and unicodedata.category(c)[0] in "PS" \
+                    and unicodedata.category(c) not in ("Ps", "Pe", "Pd"):
+                out.add(c)
+    return out
+
+
+def _marked_notes_off_charts(els: list, body: float, page_height: float) -> list:
+    """Footnotes the page reader took into a chart or a slide drawn as one picture ("*Owned by
+    ITC", "^Annual RunRate basis Q2 FY27" at its foot): a line at the foot of the page, in type
+    clearly smaller than the body text, that starts with a footnote mark. Taken out of the
+    chart's words as text elements of their own, so they are kept as notes (_footnotes)."""
+    if not body:
+        return []
+    out = []
+    marks = _reference_marks(els)
+    if not marks:
+        return []
+    for e in els:
+        if not isinstance(e, layout.ChartEl) or not e.axis:
+            continue
+        taken: set[int] = set()
+        foot = [w for w in e.axis if w.bbox[1] >= (1 - FOOT) * page_height and w.size <= NOTE_SIZE * body]
+        for ln in layout.group_lines(foot):
+            for seg in layout.split_segments(ln, max(14.0, 2.2 * statistics.median(w.h for w in ln))):
+                if seg.words and seg.words[0].text[:1] in marks and any(c.isalpha() for w in seg.words for c in w.text):
+                    out.append(layout.TextEl("paragraph", [list(seg.words)], max(w.size for w in seg.words)))
+                    taken |= {id(w) for w in seg.words}
+        if taken:
+            e.axis = [w for w in e.axis if id(w) not in taken]
+    return out
+
+
+def _read_off_a_photo(el: layout.TextEl, smallest: float) -> bool:
+    """OCR text read off a photo or screenshot on a scanned slide (a phone screen, a pack), not
+    the page's own words: set smaller than the smallest type of the document's own text layer
+    (see `extract`) and read uncertainly (under the confidence OCR read off a picture is trusted
+    at, noise.LOGO_TRUST_CONF), or too small to read at all (under half that type). A scanned
+    page of small but clear print keeps its words."""
+    if not smallest or not el.words:
+        return False
+    size = statistics.median(w.size for w in el.words)
+    return size < smallest / 2 or (size < smallest and statistics.mean(w.conf for w in el.words) < noise.LOGO_TRUST_CONF)
 
 
 def _excluded(w: Word, reason: str | None) -> dict:
@@ -515,11 +1113,31 @@ def _excluded(w: Word, reason: str | None) -> dict:
     return e
 
 
+def _legible(p: PageData, els: list, smallest: float = 0.0) -> list:
+    """The page's elements that can be its title: OCR read off a logo or a texture ("imX"), or
+    off a photo, is never one (it is dropped as the page is read), so a scanned page is titled
+    by its largest legible line instead."""
+    return [e for e in els if not (p.method == "ocr" and isinstance(e, layout.TextEl)
+                                   and (_ocr_garbage_text(e) or _read_off_a_photo(e, smallest)))]
+
+
+def _numbered_title(el: layout.TextEl) -> bool:
+    """A numbered section's title set as its own line: a section number ("5.", "1.2") then a
+    capitalised title of a few words, all in bold ("5. Loans", "1. Material Accounting Policies
+    (Contd.)"): a heading, though set at body size. A numbered sentence is longer, or not bold."""
+    if len(el.lines) != 1 or not 2 <= len(el.words) <= 8 or not all(w.bold for w in el.words):
+        return False
+    first, nxt = el.words[0].text, el.words[1].text
+    return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3})*\.?", first)) and nxt[:1].isupper()
+
+
 def _ocr_garbage_text(el: layout.TextEl) -> bool:
-    """An OCR heading that doesn't read as words, or a short paragraph (<= 4 words) that
-    doesn't read as words and was read with low confidence."""
+    """An OCR heading that doesn't read as words or was read with low confidence (a logo read
+    as "MENA"), or a short paragraph (<= 4 words) that doesn't read as words and was read with
+    low confidence."""
     if el.kind == "heading":
-        return not noise.plausible_ocr_heading(el.words)
+        return not noise.plausible_ocr_heading(el.words) or \
+            statistics.mean(w.conf for w in el.words) < noise.OCR_LOW_CONF
     ws = el.words
     return len(ws) <= 4 and statistics.mean(w.conf for w in ws) < 0.6 and not noise.plausible_ocr_heading(ws)
 
@@ -539,9 +1157,18 @@ def _slug(text: str) -> str:
 
 
 def _dedupe_slugs(sections: list[dict]) -> None:
+    """Unique slugs. A heading repeated in the report (the cover's "Q2 FY27 Results" and a
+    divider's) takes in its subheading's words ("q2-fy27-results-headline-financials-…") before
+    falling back to a counter."""
+    taken = {s["slug"] for s in sections}
     seen: dict[str, int] = {}
     for s in sections:
         base = s["slug"] or "section"
+        longer = _slug(f"{s.get('heading_text') or ''} {s.get('subheading_text') or ''}")
+        if base in seen and s.get("subheading_text") and longer and longer != base and longer not in taken:
+            s["slug"] = longer
+            taken.add(longer)
+            continue
         if base in seen:
             seen[base] += 1
             s["slug"] = f"{base}-{seen[base] + 1}"

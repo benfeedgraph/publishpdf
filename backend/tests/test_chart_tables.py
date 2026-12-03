@@ -72,9 +72,10 @@ def test_small_charts_sharing_an_axis_become_one_table():
         {"id": "b3", "type": "chart", "extracted": True, "points": [{"label": [], "label_text": "", "value": []}]}
     _combine_small_charts([a, b, lone])
     st = a["series_table"]
-    assert [c[0]["t"] for c in st["columns"]] == ["2020", "2025", "2030"]
+    # more axis labels than charts: a row per axis label, a column per chart
+    assert [c[0]["t"] for c in st["columns"]] == ["Snacks", "Spices"]
     assert [(r["label"][0]["t"], [c[0]["t"] for c in r["cells"]]) for r in st["rows"]] == \
-        [("Snacks", ["32", "56", "100"]), ("Spices", ["22", "39", "70"])]
+        [("2020", ["32", "22"]), ("2025", ["56", "39"]), ("2030", ["100", "70"])]
     assert b["series_of"] == "b1" and "series_table" not in lone
 
 
@@ -133,10 +134,13 @@ def _table_html(pdf: bytes) -> str:
     return next(v.decode() for k, v in files.items() if k.endswith("index.html"))
 
 
-def test_the_caption_says_periods_only_when_the_columns_are_periods():
-    assert "Periods:" in _table_html(_table_pdf(("FY2026", "FY2025"), None))
+def test_the_table_names_its_periods_only_when_the_columns_are_periods():
+    # machine-readable only (data-periods): no "Unit: … · Periods: …" line the PDF doesn't print
+    html = _table_html(_table_pdf(("FY2026", "FY2025"), None))
+    assert 'data-periods="FY2026|FY2025"' in html and "Periods:" not in html and "Unit:" not in html
+    assert 'data-unit="' in html
     html = _table_html(_table_pdf(("Retail", "Wholesale"), None))
-    assert "Periods:" not in html and "Retail" in html
+    assert "data-periods" not in html and "Retail" in html
 
 
 def test_the_first_column_carries_the_pdfs_own_label_or_nothing():

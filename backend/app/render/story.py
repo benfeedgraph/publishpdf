@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
+from app.extraction.pdf import lead_list_mark, lead_mark, list_mark
+
 def _fig_of(schema: dict, runs: list[dict]) -> dict | None:
     for r in runs:
         if "f" in r:
@@ -21,8 +23,9 @@ def _fig_of(schema: dict, runs: list[dict]) -> dict | None:
 
 # ------------------------------------------------------------------ FAQ-style reports
 
-_QMARK_TEXT = re.compile(r"^\s*(Q\s?\d{1,3}|\([a-z]\))")
-BULLETS = "•▪◦●‣–-·"
+# a numbered question: "Q1." "Q 2:" "Q3)" — the number is followed by its separator, so a
+# quarter ("Q2 FY27 Results") is never one (as layout._QMARK)
+_QMARK_TEXT = re.compile(r"^\s*(Q\s?\d{1,3}(?=\s*[.:)])|\([a-z]\))")
 
 
 def question_parts(schema: dict, sec: dict) -> tuple[list[dict], list[dict]] | None:
@@ -34,8 +37,10 @@ def question_parts(schema: dict, sec: dict) -> tuple[list[dict], list[dict]] | N
         return None
     first = runs[0]
     first_text = schema["figures"][first["f"]]["raw"] if "f" in first else first["t"]
-    m = _QMARK_TEXT.match(first_text)
-    if not m:
+    # the separator may be the next run ("Q1" read as a figure, then ". What is …")
+    probe = first_text + (runs[1].get("t", "") if "f" in first and len(runs) > 1 else "")
+    m = _QMARK_TEXT.match(probe)
+    if not m or m.end() > len(first_text):
         return None
     if "f" in first:
         marker, rest = [first], [dict(r) for r in runs[1:]]
@@ -56,13 +61,53 @@ def bullet_runs(b: dict) -> list[dict] | None:
     """A paragraph that starts with a list glyph, returned without the glyph (so the
     page can draw its own marker); None for ordinary paragraphs."""
     runs = b.get("runs") or []
-    if not runs or "t" not in runs[0]:
+    if not runs:
         return None
-    t = runs[0]["t"].lstrip()
-    if not t or t[0] not in BULLETS or (t[0] in "–-" and len(t) > 1 and not t[1].isspace()):
-        return None
+    t = runs[0]["t"].lstrip() if "t" in runs[0] else ""
+    # any mark the extractor read as a list item's bullet ("➢", "✓") is drawn by the page instead
+    marked = bool(t) and b.get("list") is not None and lead_mark(t[0])
+    if not t or (not (lead_list_mark(t) or len(t) == 1 and list_mark(t)) and not marked):
+        # a point the extractor found in a list (one nested under a bullet, whose own mark the
+        # PDF drew rather than typed) is a list item all the same
+        return runs if b.get("list") is not None else None
     head = t[1:].lstrip()
-    return ([{"t": head}] if head else []) + runs[1:]
+    return ([{**runs[0], "t": head}] if head else []) + runs[1:]
+
+
+def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset()) -> list[dict]:
+    """List items (paragraphs with the extractor's list level) as nested HTML lists: each item
+    gets the markup that opens it ("list_open", before its <li>) and closes it ("list_close",
+    after its text), so consecutive items read as one <ul> with their nesting (depths from
+    layout.list_depths). Blocks shown inside a picture (``apart``) are left as they are."""
+    from app.extraction.layout import list_depths
+    out = [dict(b) for b in blocks]
+
+    def item(b: dict) -> bool:
+        return b["type"] == "paragraph" and b.get("list") is not None and b["id"] not in apart and bullet_runs(b) is not None
+
+    i = 0
+    while i < len(out):
+        if not item(out[i]):
+            i += 1
+            continue
+        j = i
+        while j < len(out) and item(out[j]):
+            j += 1
+        run = out[i:j]
+        cur = 0
+        for k, (b, d) in enumerate(zip(run, list_depths([int(b["list"]) for b in run]))):
+            b["list_close"] = ""
+            if k == 0:
+                b["list_open"] = '<ul class="doc-list">'
+            elif d > cur:
+                b["list_open"] = "<ul>"
+            else:
+                b["list_open"] = ""
+                run[k - 1]["list_close"] += "</li>" + "</ul></li>" * (cur - d)
+            cur = d
+        run[-1]["list_close"] += "</li>" + "</ul></li>" * cur + "</ul>"
+        i = j
+    return out
 
 
 # ------------------------------------------------------------------ document layout
@@ -109,8 +154,13 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
     """Blocks per section in PDF reading order, except that a floated visual moves just
     before the first paragraph that wraps around it (a float must precede its text).
     ``apart``: blocks shown inside a picture (the cover, a graphic) — never joined with text
-    from another page, or that text would be hidden with them."""
-    out = {}
+    from another page, or that text would be hidden with them.
+
+    Every page opens a section of its own (schema_builder), so a sentence carried over a page
+    break can end the previous section: the first paragraph of an untitled page's section is
+    joined to it as it would be within one section."""
+    out: dict[str, list[dict]] = {}
+    prev: str | None = None
     for s in schema["sections"]:
         blocks = list(s["blocks"])
         for b in [x for x in blocks if layout.get(x["id"], {}).get("float")]:
@@ -121,7 +171,13 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
                 if p["type"] == "paragraph" and p["source"]["page"] == pg and bb and bb[1] < y1 - 6 and bb[3] > y0 + 6:
                     blocks.insert(j, blocks.pop(i))
                     break
-        out[s["id"]] = mend_lists(_join_across_pages(blocks, apart))
+        if prev is not None and out[prev] and blocks and not s.get("heading"):
+            joined = _join_across_pages([out[prev][-1], blocks[0]], apart)
+            if len(joined) == 1:
+                out[prev][-1] = joined[0]
+                blocks = blocks[1:]
+        out[s["id"]] = nest_lists(mend_lists(_join_across_pages(blocks, apart)), apart)
+        prev = s["id"]
     return out
 
 
@@ -146,7 +202,8 @@ def mend_lists(blocks: list[dict]) -> list[dict]:
       | "Results grew at CAGR of 27%") joins its bullet again."""
     split: list[dict] = []
     for b in blocks:
-        if b["type"] != "paragraph" or not any("t" in r and _INLINE_BULLET.search(r["t"]) for r in b.get("runs") or []):
+        if b["type"] != "paragraph" or b.get("footnote") or \
+                not any("t" in r and _INLINE_BULLET.search(r["t"]) for r in b.get("runs") or []):
             split.append(b)
             continue
         pieces: list[list[dict]] = [[]]
@@ -165,8 +222,9 @@ def mend_lists(blocks: list[dict]) -> list[dict]:
     out: list[dict] = []
     for b in split:
         prev = out[-1] if out else None
-        if prev and prev["type"] == b["type"] == "paragraph" and bullet_runs(prev) is not None \
-                and bullet_runs(b) is None and prev.get("runs") and b.get("runs") and not prev.get("_mended") \
+        if prev and prev["type"] == b["type"] == "paragraph" and not (prev.get("footnote") or b.get("footnote")) \
+                and bullet_runs(prev) is not None \
+                and bullet_runs(b) is None and b.get("list") is None and prev.get("runs") and b.get("runs") and not prev.get("_mended") \
                 and _directly_below(prev, b):
             last = prev["runs"][-1]
             tail = last.get("t", "x").rstrip() if "t" in last else "x"
@@ -189,7 +247,7 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
     out: list[dict] = []
     for b in blocks:
         prev = out[-1] if out else None
-        if prev and (prev["id"] in apart) == (b["id"] in apart) \
+        if prev and (prev["id"] in apart) == (b["id"] in apart) and not (prev.get("footnote") or b.get("footnote")) \
                 and prev["type"] == b["type"] == "paragraph" and bullet_runs(b) is None \
                 and b.get("source", {}).get("page") == (prev.get("source", {}).get("page") or 0) + 1 + prev.get("_extra_pages", 0):
             tail = _run_text(prev["runs"][-1]).rstrip() if prev["runs"] and "t" in prev["runs"][-1] else "x"
@@ -231,7 +289,7 @@ def lead_label(runs: list[dict]) -> tuple[str, list[dict]] | None:
     if not m or len(words) > 3 or not all(w[0].isupper() or w in ("&", "of", "and") for w in words):
         return None
     rest = runs[0]["t"][m.end():]
-    return m.group(2), ([{"t": rest}] if rest else []) + runs[1:]
+    return m.group(2), ([{**runs[0], "t": rest}] if rest else []) + runs[1:]
 
 
 _WRAP_HYPHEN = re.compile(r"(?<=[a-z])- (?=[a-z])")
@@ -245,13 +303,14 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     space. Figure runs stay whole; their text is untouched."""
     # A compound word the PDF broke at its hyphen ("pay- outs") is re-joined; the hyphen
     # stays, only the line-wrap space goes.
-    runs = [{"t": _WRAP_HYPHEN.sub("-", r["t"])} if "t" in r else r for r in runs]
+    runs = [{**r, "t": _WRAP_HYPHEN.sub("-", r["t"])} if "t" in r else r for r in runs]
     toks: list[dict] = []
     for r in runs:
+        style = {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}  # emphasis stays with its words
         if "f" in r:
-            toks.append({"f": r["f"], "s": figures[r["f"]]["raw"]})
+            toks.append({"f": r["f"], "s": figures[r["f"]]["raw"], "st": style})
         else:
-            toks += [{"t": p, "s": p} for p in re.split(r"(\s+)", r["t"]) if p]
+            toks += [{"t": p, "s": p, "st": style} for p in re.split(r"(\s+)", r["t"]) if p]
     if not any(_URL_START.match(t["s"]) for t in toks):
         return runs
     out: list[dict] = []
@@ -259,7 +318,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     while i < len(toks):
         t = toks[i]
         if not _URL_START.match(t["s"]):
-            out.append({"f": t["f"]} if "f" in t else {"t": t["s"]})
+            out.append({"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
             i += 1
             continue
         group, href, j = [t], t["s"], i + 1
@@ -292,9 +351,11 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
         i = j
     # Merge adjacent text runs back together.
     merged: list[dict] = []
+    def style(r: dict) -> dict:
+        return {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}
     for r in out:
-        if "t" in r and merged and "t" in merged[-1]:
-            merged[-1] = {"t": merged[-1]["t"] + r["t"]}
+        if "t" in r and merged and "t" in merged[-1] and style(r) == style(merged[-1]):
+            merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}
         else:
             merged.append(r)
     return merged

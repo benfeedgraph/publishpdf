@@ -396,8 +396,14 @@ def _pdfminer_words(pdf_bytes: bytes, page_numbers: list[int]) -> dict[int, list
     from pdfminer.high_level import extract_pages
     from pdfminer.layout import LAParams, LTChar, LTTextContainer, LTTextLine
 
+    from app.extraction.glyphs import drawn_characters
+
     out: dict[int, list[tuple[str, list[float]]]] = {}
     wanted = sorted(set(page_numbers))
+    # A sign a font draws on another character's key ("`" drawn as "₹") is read as drawn, as the
+    # extractor reads it (extraction.glyphs): from the font programs, not from either parser.
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+        drawn = {p: drawn_characters(doc[p - 1]) for p in wanted}
     for pno, layout in zip(wanted, extract_pages(_io.BytesIO(pdf_bytes), page_numbers=[p - 1 for p in wanted],
                                                    laparams=LAParams(char_margin=1.0, word_margin=0.1, all_texts=True))):
         h = layout.height
@@ -419,7 +425,7 @@ def _pdfminer_words(pdf_bytes: bytes, page_numbers: list[int]) -> dict[int, list
                     x1 = max(c.x1 for c in cur)
                     y0 = h - max(c.y1 for c in cur)
                     y1 = h - min(c.y0 for c in cur)
-                    words.append(("".join(c.get_text() for c in cur), [x0, y0, x1, y1]))
+                    words.append(("".join(drawn[pno].get(c.get_text(), c.get_text()) for c in cur), [x0, y0, x1, y1]))
                 cur.clear()
 
             for ch in ln:
@@ -916,15 +922,37 @@ def check_completeness(schema: dict, doc: pymupdf.Document, artifact: dict,
                                 f"Page {n}: {gap} of {total} numbers in the PDF text weren't captured.",
                                 None, n, None, None, expected=str(total), actual=str(covered[n])))
         del in_images
+    # One warning per picture (each points at its own picture on the page). When a page has
+    # several, each says which one it is — its number in reading order and where it sits — so
+    # the rows aren't identical.
+    missing: dict[int, list[tuple[dict, str]]] = {}
     for sec in schema["sections"]:
         for blk in sec["blocks"]:
             # the web edition shows pictures as crops of the printed page: nothing is lost
             if blk["type"] == "chart" and not blk.get("extracted") and blk["source"]["page"] not in with_art:
-                issues.append(Issue("completeness", "warning",
-                                    "An image on this page (a chart, photo or logo) isn't reproduced on the web page; if it "
-                                    "contains figures, they aren't included. The page links to the PDF for it.", None, blk["source"]["page"], sec["id"],
-                                    blk["source"]["bbox"]))
+                missing.setdefault(blk["source"]["page"], []).append((blk, sec["id"]))
+    sizes = {p.get("page"): (p.get("width"), p.get("height")) for p in schema.get("pages", [])}
+    for n, found in missing.items():
+        found.sort(key=lambda bs: (round((bs[0]["source"]["bbox"] or [0, 0])[1]), (bs[0]["source"]["bbox"] or [0])[0]))
+        for k, (blk, sec_id) in enumerate(found, 1):
+            which = "An image on this page (a chart, photo or logo)"
+            if len(found) > 1:
+                where = _where_on_page(blk["source"]["bbox"], *sizes.get(n, (None, None)))
+                which = f"Image {k} of {len(found)} on this page{f' ({where})' if where else ''}, a chart, photo or logo,"
+            issues.append(Issue("completeness", "warning",
+                                f"{which} isn't reproduced on the web page; if it contains figures, they aren't "
+                                "included. The page links to the PDF for it.", None, n, sec_id, blk["source"]["bbox"]))
     return issues
+
+
+def _where_on_page(bbox, width, height) -> str | None:
+    """Where a box sits on its page, in words ("top left", "middle", "bottom right")."""
+    if not bbox or not width or not height:
+        return None
+    cx, cy = (bbox[0] + bbox[2]) / 2 / width, (bbox[1] + bbox[3]) / 2 / height
+    v = "top" if cy < 1 / 3 else "bottom" if cy > 2 / 3 else "middle"
+    h = "left" if cx < 1 / 3 else "right" if cx > 2 / 3 else ""
+    return f"{v} {h}".strip() if h or v != "middle" else "middle"
 
 
 # ------------------------------------------------------------------ 7. low confidence

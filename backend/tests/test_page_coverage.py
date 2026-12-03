@@ -132,12 +132,16 @@ def test_a_full_sentence_title_still_opens_its_page():
     assert titles(s)[2].rstrip(".") == long.rstrip(".")
 
 
-def test_a_page_without_a_title_continues_the_section_before():
+def test_a_page_without_a_title_is_an_untitled_section_of_its_own():
+    """A page break ends a section: a page with no title isn't folded into the page before it
+    (its content stays with its page), it is a section of its own with no heading."""
     s = extract(pdf_of(dict(title="Management commentary", body=BODY), dict(body=BODY + BODY)))
     assert 2 not in opening(s)
     assert titles(s)[2] is None
     commentary = next(x for x in s["sections"] if x["heading_text"] == "Management commentary")
-    assert {b["source"]["page"] for b in commentary["blocks"]} == {1, 2}
+    assert {b["source"]["page"] for b in commentary["blocks"]} == {1}
+    page2 = [x for x in s["sections"] if (x.get("source") or {}).get("page") == 2]
+    assert len(page2) == 1 and not page2[0]["heading"] and {b["source"]["page"] for b in page2[0]["blocks"]} == {2}
 
 
 def test_a_running_title_on_every_page_is_no_pages_own_title():
@@ -193,7 +197,8 @@ def test_every_page_is_mapped_anchored_and_under_its_own_heading():
     assert [e["page"] for e in pm] == [1, 2, 3]
     assert all(e["own_section"] for e in pm), pm
     assert pm[1]["heading"] == "Scaling up presence in Value Added Agriculture"
-    assert set(re.findall(r'class="pa" id="p(\d+)"', html)) == {"1", "2", "3"}
+    # every page has its anchor (a cover's sits on the cover band that shows it)
+    assert set(re.findall(r'\bid="p(\d+)"', html)) == {"1", "2", "3"}
     assert validation.check_page_coverage(schema, artifact, pm) == []
 
 
@@ -333,3 +338,21 @@ def test_a_title_already_a_heading_is_left_alone():
     secs = [{"type": "heading", "level": 2, "ids": ["t1"]}, {"type": "paragraph", "ids": ["t2"]}]
     assert site.title_first(secs, els, "Outlook") == secs
     assert site.title_first(secs, els, None) == secs
+
+
+def test_a_title_bar_line_holding_the_title_and_the_phrase_beside_it_is_the_title():
+    """The title bar's one line holds the page's title and the phrase set beside it, which opens
+    the subheading: that line is the title's heading (shown once, as the chapter's h1), never
+    a second copy of the title on the rebuilt page. A paragraph that only starts with the
+    title's words, or a line with other words after it, is not the title."""
+    els = [El("t1", "ITC Hotels"), El("t2", "Strategy Refresh c.2018   Pivot to Asset Right"), El("t3", "Asset right")]
+    secs = [{"type": "cards", "cards": [{"ids": ["t1"]}, {"ids": ["t2"]}]}, {"type": "paragraph", "ids": ["t3"]}]
+    sub = "Pivot to Asset Right\nITC Hotels"
+    assert site._title_line(els, "Strategy Refresh c.2018", sub).id == "t2"
+    assert site._title_line(els, "Strategy Refresh c.2018", None) is None
+    assert site._title_line([El("t9", "Strategy Refresh c.2018 and what came after")], "Strategy Refresh c.2018", sub) is None
+    page = ('<section class="ai-page"><div class="ai-panel"><h1 class="ai-h">Strategy Refresh c.2018 Pivot to Asset Right'
+            '</h1></div><p>ITC Hotels</p></section>')
+    out = str(site._without_title(page, "Strategy Refresh c.2018", sub))
+    assert "Strategy Refresh" not in out and "ITC Hotels" in out
+    assert site._without_title(page, "Strategy Refresh c.2018", "Another phrase") is None

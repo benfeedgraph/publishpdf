@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, del, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
+import { api, del, DESIGN_SOURCE_LABEL, designSourceOf, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import DesignPicker, { type DesignDraft, type ThemeT } from "../../components/DesignPicker";
 import PreviewTab, { PublishPanel } from "./PreviewTab";
@@ -58,11 +58,22 @@ export default function ReportPage() {
   });
   const v = version.data;
   const blocked = !!v && (v.status === "validation_issues" || v.status === "failed");
-  const defaultStep: Step = !v || v.status === "processing" || blocked ? "verify" : v.published_at ? "publish" : "review";
+  // Opened fresh: Step 1 until it's done, then Design (Review only once you've been there).
+  const defaultStep: Step = !v || v.status === "processing" || blocked ? "verify" : v.published_at ? "publish"
+    : reachedStep(v.id) >= STEP_ORDER.indexOf("review") ? "review" : "design";
   // An unknown ?step= (an old link, say) opens the step this version is at.
   const asked = params.get("step") as Step | null;
   const step: Step = asked && STEP_ORDER.includes(asked) ? asked : defaultStep;
-  const go = (s: Step) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); setParams(n); window.scrollTo(0, 0); };
+  const go = (s: Step, tab?: string) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); if (tab) n.set("tab", tab); setParams(n); window.scrollTo(0, 0); };
+  // Once a step is on screen it stays there: a re-check finishing (a status change) never
+  // moves you to another step. The step goes into the address; you move on with the buttons.
+  const pinned = !!v && asked === step;
+  useEffect(() => {
+    if (!v || pinned) return;
+    const n = new URLSearchParams(params); n.set("step", step); if (versionId) n.set("v", versionId);
+    setParams(n, { replace: true });
+  }, [v, pinned, step, versionId, params, setParams]);
+  useEffect(() => { if (v) rememberStep(v.id, STEP_ORDER.indexOf(step)); }, [v, step]);
 
   if (report.isPending) return <><div className="sk sk-title" /><div className="sk sk-line" /><div className="sk sk-block" /></>;
   // A failed background refresh keeps the page as it was (the next poll retries); only a
@@ -76,10 +87,12 @@ export default function ReportPage() {
   const r = report.data;
   const verifyDone = !!v && !["processing", "failed", "validation_issues"].includes(v.status);
   const at = STEP_ORDER.indexOf(step);
-  // Design is optional: once you've moved past it, the workspace design is the choice.
+  // Design is optional: once you've moved past it, the workspace design is the choice. It is
+  // never shown done while Step 1 still has items to resolve.
+  const source = designSourceOf(v, r);
   const steps: { key: Step; sub: string; state: "done" | "blocked" | "" }[] = [
     { key: "verify", sub: v?.status === "processing" ? "In progress" : blocked ? (v?.status === "failed" ? "Failed" : `${v ? toDecide(v) : ""} to resolve`) : "All figures checked", state: verifyDone ? "done" : blocked ? "blocked" : "" },
-    { key: "design", sub: r.theme_override ? "Custom design" : "Workspace design", state: r.theme_override || (verifyDone && at > 1) ? "done" : "" },
+    { key: "design", sub: DESIGN_SOURCE_LABEL[source] ?? "Workspace design", state: verifyDone && (r.theme_override || at > 1) ? "done" : "" },
     { key: "review", sub: "Check it against the PDF", state: v?.published_at || (verifyDone && at > 2) ? "done" : "" },
     { key: "publish", sub: v?.is_live ? "Live" : r.live_version_id ? "Older version live" : "Not published", state: v?.is_live ? "done" : "" },
   ];
@@ -95,7 +108,7 @@ export default function ReportPage() {
         </div>
         <div className="btn-row">
           {isAdmin && (
-            <Button className="secondary danger" type="button" busy={remove.isPending} busyLabel="Deleting" onClick={() => {
+            <Button className="link danger-link small" type="button" busy={remove.isPending} busyLabel="Deleting" onClick={() => {
               const name = `${r.period_label} ${REPORT_TYPE_LABEL[r.report_type]}`;
               const live = r.live_version_id ? " It will also come off your public site." : "";
               if (confirm(`Delete ${name}?${live} The audit log keeps a record of this.`)) remove.mutate();
@@ -131,16 +144,26 @@ export default function ReportPage() {
       {!v && version.isError && <p className="error">{version.error.message}</p>}
       {!v && !version.isError && <Loading label="Loading this version" />}
       {v && step === "verify" && <VerifyStep tenantId={tenantId!} report={r} version={v} onContinue={() => go("design")} />}
-      {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
+      {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} versionId={v.id} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
       {v && step === "review" && <ReviewStep tenantId={tenantId!} report={r} version={v} back={back} onContinue={() => go("publish")} />}
-      {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} />}
+      {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} onGo={go} />}
     </>
   );
 }
 
+// The furthest step opened for each version, in this browser only (a fresh open of a report
+// whose Step 1 is done goes to Design unless Review was reached before).
+const reachedKey = (vid: string) => `ppdf:reached:${vid}`;
+function reachedStep(vid: string): number {
+  try { return Number(localStorage.getItem(reachedKey(vid)) ?? -1); } catch { return -1; }
+}
+function rememberStep(vid: string, at: number) {
+  try { if (at > reachedStep(vid)) localStorage.setItem(reachedKey(vid), String(at)); } catch { /* storage off: fine */ }
+}
+
 type Back = { label: string; onClick: () => void } | undefined;
 
-function DesignStep({ tenantId, report, isAdmin, back, onDone }: { tenantId: string; report: Report; isAdmin: boolean; back: Back; onDone: () => void }) {
+function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { tenantId: string; report: Report; versionId: string; isAdmin: boolean; back: Back; onDone: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const [err, setErr] = useState<string | null>(null);
@@ -175,9 +198,10 @@ function DesignStep({ tenantId, report, isAdmin, back, onDone }: { tenantId: str
   const changed = !!draft?.dirty;
   return (
     <div className="stack">
-      <p className="muted" style={{ margin: 0 }}>Choose where the look of this page should come from. Only colours, fonts and spacing change — the figures, tables and structure stay exactly the same.</p>
+      <p className="muted small" style={{ margin: 0 }}>Only colours, fonts and spacing change. The figures, tables and structure stay the same.</p>
       {err && <p className="error">{err}</p>}
-      <DesignPicker tenantId={tenantId} reportId={report.id} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
+      <DesignPicker tenantId={tenantId} reportId={report.id} versionId={versionId}
+        initialSource={!report.theme_override || report.design_source === "pdf" ? "pdf" : "current"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
         applyLabel="Use this design and rebuild the page" onApply={(theme, opts) => apply.mutate({ theme, ...opts })} />
       <WizardFooter back={back}
         hint={changed ? "Your changes are applied when you continue — the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
@@ -189,7 +213,12 @@ function DesignStep({ tenantId, report, isAdmin, back, onDone }: { tenantId: str
 }
 
 function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId: string; report: Report; version: VersionDetail; back: Back; onContinue: () => void }) {
-  const [tab, setTab] = useState<"page" | "issues" | "data">("page");
+  // Opens on the web page, or on the tab a link asked for (?tab=issues from Step 4's summary).
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<"page" | "issues" | "data">(() => {
+    const t = params.get("tab");
+    return t === "issues" || t === "data" ? t : "page";
+  });
   const rebuilding = version.status === "processing";
   const open = toDecide(version);
   return (
@@ -206,7 +235,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
       {tab === "issues" && <ValidationTab tenantId={tenantId} report={report} version={version} />}
       {tab === "data" && <SchemaTab tenantId={tenantId} report={report} version={version} />}
       <WizardFooter back={back}
-        hint={tab === "page" ? "Looks right? Continue to approve and publish." : "When you're happy with the page, continue to approve and publish."}
+        hint={tab === "page" ? "Check that headings, tables and key numbers match the PDF. Looks right? Continue to approve and publish." : "When you're happy with the page, continue to approve and publish."}
         next={{
           label: `Next: ${STEP.publish.title} →`, onClick: onContinue,
           disabled: rebuilding || open > 0, waiting: rebuilding,
@@ -216,7 +245,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
   );
 }
 
-function PublishStep({ tenantId, report, version, isAdmin, back }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back }) {
+function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back; onGo: (s: Step, tab?: string) => void }) {
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ site_origin: string }>(`/api/tenants/${tenantId}/settings`) });
   const [copied, setCopied] = useState(false);
   const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.path}` : null;
@@ -229,10 +258,10 @@ function PublishStep({ tenantId, report, version, isAdmin, back }: { tenantId: s
   return (
     <div className="stack">
       <PublishPanel tenantId={tenantId} report={report} version={version} isAdmin={isAdmin}
-        siteOrigin={settings.data?.site_origin} />
+        siteOrigin={settings.data?.site_origin} onGo={onGo} />
       <div className="card">
         <h2>Version history</h2>
-        <VersionsTab tenantId={tenantId} report={report} />
+        <VersionsTab tenantId={tenantId} report={report} current={version} />
       </div>
       {version.is_live ? (
         <WizardFooter back={back}

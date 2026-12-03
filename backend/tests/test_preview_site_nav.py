@@ -100,6 +100,24 @@ def test_design_preview_navigation_does_something_for_every_link(admin_client):
     # other site links (machine-readable files) still can't load the dashboard inside the preview
     footer = html[html.rfind('<footer class="site-footer">'):]
     assert 'data-preview-inert="1"' in footer.split("Machine-readable", 1)[1]
+    # the logo (the site's home) is this report's first page, never switched off
+    brand = re.search(r'<a class="brand" ([^>]*)>', html).group(1)
+    assert brand == 'href="#"', brand
+
+
+def test_design_preview_home_links_bring_back_the_first_page():
+    """On a chapter's page in the design preview, the logo and the breadcrumb's first step go back
+    to the report's first page (the dashboard draws the page a data-preview-page link names)."""
+    from app.api.settings_routes import _site_home_to_first_page
+    from app.render import site
+    o = site.ORIGIN_PLACEHOLDER
+    page = (f'<a class="brand" href="{o}/">ITC</a><p class="web-breadcrumb"><a href="{o}/">ITC</a></p>'
+            f'<a href="{o}/fy2026/q2/results/figures.csv">CSV</a>')
+    on_chapter = _site_home_to_first_page(page, "agri-business")
+    assert on_chapter.count('href="#" data-preview-page=""') == 2
+    assert f'href="{o}/fy2026/q2/results/figures.csv"' in on_chapter       # other links left for later rules
+    on_first = _site_home_to_first_page(page, "")
+    assert on_first.count('href="#"') == 2 and "data-preview-page" not in on_first
 
 
 def test_design_preview_archive_lists_the_companys_published_reports(admin_client):

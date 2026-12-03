@@ -35,8 +35,8 @@ export default function Domain() {
   const [err, setErr] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
   const add = useMutation({ mutationFn: () => post(`/api/tenants/${tenantId}/domain`, { hostname: host }), onSuccess: () => { setErr(null); refresh(); }, onError: (e: Error) => setErr(e.message) });
-  const check = useMutation({ mutationFn: () => post(`/api/tenants/${tenantId}/domain/check`), onSuccess: refresh, onError: (e: Error) => setErr(e.message) });
-  const remove = useMutation({ mutationFn: () => del(`/api/tenants/${tenantId}/domain`), onSuccess: refresh, onError: (e: Error) => setErr(e.message) });
+  const check = useMutation({ mutationFn: () => post(`/api/tenants/${tenantId}/domain/check`), onSuccess: () => { setErr(null); refresh(); }, onError: (e: Error) => setErr(e.message) });
+  const remove = useMutation({ mutationFn: () => del(`/api/tenants/${tenantId}/domain`), onSuccess: () => { setErr(null); refresh(); }, onError: (e: Error) => setErr(e.message) });
 
   if (q.isPending) return <><h1>Custom domain</h1><div className="sk sk-line" /><div className="sk sk-block" /></>;
   if (q.isError) return <p className="error">{q.error.message}</p>;

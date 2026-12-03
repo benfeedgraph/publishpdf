@@ -29,6 +29,7 @@ from app.models import Report, ReportVersion, ValidationIssue
 from app.render import site
 from app.reports import (
     bundle_prefix,
+    design_from_pdf_for_new_report,
     effective_disclaimer,
     effective_theme,
     enqueue_stage,
@@ -156,6 +157,9 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         audit.record(s, ctx, "pipeline.extracted", target_type="report_version", target_id=vid,
                      after={"figures": len(schema["figures"]), "sections": len(schema["sections"]),
                             "methods": methods, "schema_sha256": v.schema_sha256})
+        report = s.get(Report, v.report_id)
+        if report is not None:
+            design_from_pdf_for_new_report(s, ctx, report, v, pdf)
         enqueue_stage(s, ctx, v, "render")
     return {"figures": len(schema["figures"]), "sections": len(schema["sections"]), "methods": methods}
 

@@ -443,3 +443,113 @@ def test_a_japanese_legal_name():
     pages = ["2026年3月期第2四半期決算 皆様にサクラ電機株式会社", "サクラの販売台数", "サクラの営業利益", "サクラの見通し"]
     found = _legal_candidates(_Corpus(pages, pages), pages, [[] for _ in pages])
     assert [x[0] for x in found] == ["サクラ電機株式会社"]
+
+
+def _results_deck() -> bytes:
+    """A results deck whose name is only in its logo picture: the text calls the company "the
+    Company" (a defined term, always capitalised) and names it only in passing."""
+    cover = [(60, 250, "Q2 FY27 Results", 40), (60, 300, "2nd November, 2026", 16)]
+    disclaimer = _body("This presentation describes the Company's strategies and objectives,",
+                       "based on events over which the Company exercises no control.",
+                       "The Company undertakes no obligation to update them.",
+                       "businesses in the Company's portfolio and changes in regulations.")
+    pages = [_body("Segment revenue up 8% QoQ", "EBITDA margin expanded")] * 12
+    pages += [_body("Fresh food outlets", "*Owned by Acme"), _body("Acme Master Chef range")]
+    pages += [_body("^Acme IndiVision Ltd - the Company's wholly owned subsidiary")]
+    return _deck(cover, disclaimer, *pages)
+
+
+def test_the_company_as_a_defined_term_is_never_the_company_name():
+    """"the Company's" is never written in lower case, but it always follows the same ordinary
+    word: a defined term standing for the company, not its name."""
+    from app.extraction.detect import _Corpus
+    meta = detect_metadata(_results_deck(), filename="deck.pdf")
+    assert meta.get("company_name") != "Company"
+    # the name the file and the text agree on, as a suggestion
+    meta = detect_metadata(_results_deck(), filename="Acme-Quarterly-Result-Presentation-Q2-FY2027.pdf")
+    assert (meta["company_name"], meta["confidence"]["company_name"]) == ("Acme", "low")
+    pages = ["Over the years, the Company has invested", "The Company's portfolio", "the Company's brands",
+             "Acme's brands", "At Acme, we grow", "Tata Motors Limited", "Tata Motors grew", "Dr. Reddy's and Dr. Reddy"]
+    c = _Corpus(pages, pages)
+    assert not c.proper("Company")
+    assert c.proper("Acme") and c.proper("Motors") and c.proper("Reddy")
+
+
+def test_a_web_address_in_lower_case_does_not_make_a_name_an_ordinary_word():
+    """'www.acmeportal.com/about-acme/values' writes the name in lower case; prose never does."""
+    from app.extraction.detect import _Corpus
+    pages = ["Acme's vision", "Core values of Acme. Please refer https://www.acmeportal.com/about-acme/values",
+             "Acme's strategy", "Write to investors@acme"]
+    c = _Corpus(pages, pages)
+    assert c.proper("Acme")
+    assert not _Corpus(["Acme's vision", "an acme of quality", "acme again"], []).proper("Acme")
+
+
+def test_a_heading_read_into_the_legal_name_on_the_next_line():
+    """'Company Information' heads the page; the next line is 'Acme Limited' with its registration
+    number. The report writes 'Acme Limited' on every page: that is the name it states."""
+    pages = [_body("Acme Limited", "Notes to the standalone financial statements") for _ in range(6)]
+    pages[3] = _body("Company Information", "Acme Limited", "CIN : L16005WB1910PLC001985")
+    meta = detect_metadata(_deck(*pages, landscape=False))
+    assert (meta["company_name"], meta["confidence"]["company_name"]) == ("Acme Limited", "high")
+
+
+def test_a_word_that_only_ever_starts_a_title_is_not_the_company():
+    """The cover title is 'Creating Enduring Value …' and slide titles start 'Creating …' too:
+    the capital is the title's, not a name's. The slides name the company inside their lines."""
+    cover = [(60, 250, "Creating Enduring Value Through Responsible Competitiveness", 28),
+             (60, 320, "Investor Conference, September 2021", 14)]
+    pages = [[(60, 60, title, 24)] + _body("Strategic directions - Acme FMCG", "Deliver advantage to Acme's businesses")
+             for title in ("Creating Brand Love", "Creating Impactful Communications", "Creating Structural Advantage",
+                           "Creating, Capturing & Retaining Value in India")]
+    meta = detect_metadata(_deck(cover, *pages), filename="deck.pdf")
+    assert meta["company_name"] == "Acme"
+    from app.extraction.detect import _Corpus
+    c = _Corpus(["Creating Brand Love\nAt Infosys, we build", "Infosys AI Day"], [])
+    assert not c.inside_a_line("Creating") and c.inside_a_line("Infosys")
+
+
+def test_a_slogan_under_the_logo_is_not_the_company(monkeypatch):
+    """The cover's logo reads 'Enduring Value' (the slogan under it); the text writes that once,
+    as a tagline, while it names the company on page after page."""
+    from app.extraction import ocr
+    monkeypatch.setattr(ocr, "read_pictures", lambda page, rects, dpi=150: "Enduring Value" if page.number == 0 else "")
+    deck = _html_deck((True, [(250, "Announcing Strategic Acquisition of"), (300, "Century Pulp Undertaking")]),
+                      (True, [(100, "Acme Group"), (160, "Responsible Competitiveness | Enduring Value")]),
+                      *[(True, [(100, "Acme Paperboards & Specialty Papers Business"),
+                                (160, "The Undertaking will be part of Acme's Paperboards Segment")]) for _ in range(4)],
+                      images=(0,))
+    meta = detect_metadata(deck, filename="deck.pdf")
+    assert meta["company_name"] == "Acme"
+
+
+def test_a_title_in_capitals_is_not_part_of_the_legal_name():
+    """'KEY RATIOS FOR HILLTOP LTD (STANDALONE)': capitals show nothing about a word, so the PDF's
+    other uses decide. It writes 'for' in lower case ('Figures for the periods'), an ordinary
+    word, and 'HILLTOP' only ever in capitals: the name is 'Hilltop Ltd'."""
+    deck = _deck([(60, 60, "KEY RATIOS FOR HILLTOP LTD (STANDALONE)", 14), (60, 100, "Key Ratios", 12),
+                  (60, 130, "Hence, the metrics under Key Ratios are shown in ₹ crore", 10),
+                  (60, 160, "Figures for the periods prior to 2011 are re-grouped, adjusted for the bonus issue", 10)],
+                 landscape=False)
+    assert detect_metadata(deck, filename="ratios.pdf")["company_name"] == "Hilltop Ltd"
+
+
+def _legal_names(*pages: str) -> list[str]:
+    from app.extraction.detect import _Corpus, _legal_candidates
+    return [x[0] for x in _legal_candidates(_Corpus(list(pages), list(pages)), list(pages), [[] for _ in pages])]
+
+
+def test_a_signature_before_a_name_in_capitals_is_not_part_of_it():
+    """An auditor signs 'For S R B C & CO LLP' on two pages; the report writes 'for' in lower
+    case (an ordinary word), the firm's name only in capitals."""
+    sign = "Chartered Accountants For S R B C & CO LLP Firm Registration Number"
+    pages = [sign, sign, "Statement of profit and loss for the year, for the quarter and for the half year"]
+    assert _legal_names(*pages) == ["S R B C & CO LLP"]
+
+
+def test_an_ordinary_word_inside_a_legal_name_stays_in_it():
+    """'Aditya Birla Real Estate Limited': the report also writes 'real' in lower case, but the
+    words after it are written as names ('Estate'), not only in capitals: the name is whole."""
+    name = "the paper business acquired from Aditya Birla Real Estate Limited"
+    pages = [name, name, "real growth and real returns, a real advantage"]
+    assert _legal_names(*pages) == ["Aditya Birla Real Estate Limited"]

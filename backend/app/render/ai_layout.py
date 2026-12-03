@@ -20,14 +20,15 @@ import re
 from typing import Any
 
 from app.extraction.numbers import has_digit
-from app.render.elements import Element, is_bullet
+from app.extraction.pdf import lead_list_mark
+from app.render.elements import Element, is_bullet, kpi_line
 
-_LEAD_BULLET = re.compile(r"^(\s*)(?:[•▪●◦‣■□➢➤►▶✓✔]|[-–](?=\s))\s*")
 
 
 def _unbullet(h: str) -> str:
     """A list item without its printed bullet (the list draws one)."""
-    return _LEAD_BULLET.sub(r"\1", h, count=1)
+    n = lead_list_mark(h)
+    return h[:len(h) - len(h.lstrip())] + h[n:] if n else h
 
 
 # Bump when the prompt or the id→HTML mapping changes in a way that should re-ask cached pages.
@@ -156,7 +157,32 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
     """The model's sections, made safe: known ids only, each at most once, every text
     element present (left-outs are added back as paragraphs where they fall)."""
     by_id = {e.id: e for e in elements}
-    used: set[str] = set()
+
+    # The words a placed picture draws itself — its labels (laid over it, or listed with it) and
+    # its title (set over it) — are that picture's: they count as used, so a section naming them
+    # again (or a text element printed at the very same place with the very same words) would
+    # show them twice and is left out.
+    def key(s: str) -> str:
+        return " ".join(s.split()).casefold()
+
+    def named(x) -> set[str]:
+        if isinstance(x, str):
+            return {x}
+        if isinstance(x, dict):
+            return set().union(*(named(v) for v in x.values())) if x else set()
+        if isinstance(x, list):
+            return set().union(*(named(v) for v in x)) if x else set()
+        return set()
+    placed = named(layout.get("sections", []))
+    pictured = [w for e in elements if e.kind == "picture" and e.id in placed
+                for w in [*(e.meta.get("labels") or []), *([e.meta["title"]] if e.meta.get("title") is not None else [])]
+                if w.kind == "text" and w.text.strip()]
+
+    def same_place(e: Element) -> bool:
+        cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+        return e.kind == "text" and any(key(w.text) == key(e.text) and w.bbox[0] - 1 <= cx <= w.bbox[2] + 1
+                                        and w.bbox[1] - 1 <= cy <= w.bbox[3] + 1 for w in pictured)
+    used: set[str] = {w.id for w in pictured} | {e.id for e in elements if same_place(e)}
 
     def take(ids, kind: str | None = None) -> list[str]:
         out = []
@@ -230,7 +256,26 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
                     break
             sections.insert(at, {"type": "paragraph", "ids": [e.id]})
             used.add(e.id)
-    return sections
+    # A heading with nothing under it — no content before the next heading of its level or higher,
+    # or before the page's end — heads nothing. On a page with content of its own it is not drawn
+    # as a heading: left out when its words are a placed picture's own (shown with the picture
+    # already), else kept as a line of text, so no word is lost. (A page of headings only, a
+    # divider, and the page's level-1 title keep theirs.)
+    shown = {key(w.text) for w in pictured}
+    if any(s["type"] != "heading" for s in sections):
+        out: list[dict] = []
+        for k, s in enumerate(sections):
+            if s["type"] == "heading" and s["level"] > 1:
+                nxt = next((x for x in sections[k + 1:] if x["type"] != "heading" or x["level"] <= s["level"]), None)
+                if nxt is None or nxt["type"] == "heading":
+                    if key(" ".join(by_id[i].text for i in s["ids"])) in shown:
+                        continue
+                    s = {"type": "paragraph", "ids": s["ids"]}
+            out.append(s)
+        sections = out
+    # the PDF's coloured tiles are one card each, whatever the model made of them
+    from app.render.web_layout import structure
+    return structure(sections, elements)
 
 
 def _section_ids(sec: dict) -> list[str]:
@@ -253,7 +298,7 @@ def _section_ids(sec: dict) -> list[str]:
 # ------------------------------------------------------------------ HTML
 
 
-def render(sections: list[dict], elements: list[Element], *, crop_url, W: float, H: float) -> str:
+def render(sections: list[dict], elements: list[Element], *, crop_url, W: float, H: float, overlay=None) -> str:
     """The page as web HTML. Text comes from the elements' safe HTML (figures as data-fig);
     pictures, and any text block holding an unverified number, are crops of the printed page.
 
@@ -265,8 +310,138 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
     def crop(e: Element, cls: str = "ai-pic") -> str:
         x0, y0, x1, y1 = e.bbox
         w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
-        return (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
-                f'<img src="{html_mod.escape(crop_url(e))}" alt="" loading="lazy" decoding="async"></div>')
+        # its own title, above it as printed: one unit with the picture wherever it is placed
+        # (also over a callout or tiles made from it)
+        head = ""
+        if e.kind == "picture" and e.meta.get("title") is not None:
+            t = e.meta["title"]
+            head = f'<p class="ai-chart-t" style="--vw:{round(w * 1.6)}px">{t.html if t.safe else textcrop(t)}</p>'
+        # (a word holding a number that isn't a verified figure stays in the picture only)
+        # (a word of a chart the extractor read stays in its picture and "Chart values" table: elements.in_chart)
+        every = [lb for lb in e.meta.get("labels") or [] if any(ch.isalnum() for ch in lb.text)   # not a lone "(%)"
+                 and not lb.meta.get("in_chart")]
+        labels = [lb for lb in every if lb.safe]
+        if e.kind == "picture" and labels and e.meta.get("pair"):
+            # a picture and its label (elements._label_pairs): the label is the item's words, laid
+            # over the pair as printed, or under it where that can't be cut
+            form = ("words", "".join(f'<p class="ai-pic-words">{lb.html}</p>' for lb in labels))
+        elif e.kind == "picture" and labels:
+            form = picture_text(e, labels)
+            if form[0] in ("callout", "stats") and len(labels) < len(every):
+                form = ("words", form[1]) if form[0] == "stats" else ("words", "".join(
+                    f'<p class="ai-pic-words">{lb.html}</p>' for lb in labels))
+            # words that fill the picture were all it showed (a box, a photo backdrop): shown as
+            # text instead of the picture; under words that fill only part of it, the rest stays
+            # (a callout box is a few lines tall by its own rule)
+            fill = max(lb.bbox[3] for lb in labels) - min(lb.bbox[1] for lb in labels)
+            if form[0] == "callout" and overlay is not None:
+                # a box drawn for its words: the box as printed, without its words, the words laid
+                # over it as text (site._web_pages); as a text callout where that can't be cut
+                ov = overlay(e)
+                if ov is not None:
+                    url, words, (bx0, by0, bx1, by1) = ov
+                    bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+                    return head + (f'<div class="{cls} rf-vis ai-callout-pic" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px">'
+                            f'<img src="{html_mod.escape(url)}" alt="" loading="lazy" decoding="async" '
+                            f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
+            if form[0] == "callout" or (form[0] == "stats" and fill >= 0.5 * h):
+                return head + form[1]
+        else:
+            form = ("", "")
+        # what the picture shows, for screen readers: its own title (the line set over it), else
+        # the words set on it — never a number (an attribute never carries one)
+        alt = title_over(e) if e.kind == "picture" and not e.meta.get("pair") else ""
+        # (a pair's label carries its meaning as text: its picture's alt says nothing more)
+        if e.kind == "picture" and not alt and every and not e.meta.get("pair"):
+            alt = " ".join(t for lb in every for t in lb.text.split() if not has_digit(t))[:240].strip()
+        # a chart or map (a picture with its own title, or with words set on it) is never squeezed
+        # into a narrow card: its labels must stay readable (see .ai-chart in site.WEB_CSS)
+        if e.kind == "picture" and (alt or labels):
+            cls += " ai-chart"
+        ov = overlay(e) if overlay is not None and e.kind == "picture" and (labels or e.meta.get("backdrop")) else None
+        if ov is not None:
+            # the picture without its text, its words laid over it where printed (site._web_pages)
+            url, words, (bx0, by0, bx1, by1) = ov
+            bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
+            img = head + (f'<div class="{cls} rf-vis" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px">'
+                          f'<img src="{html_mod.escape(url)}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async" '
+                          f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
+            # its words are on it now: only the values paired with their categories follow
+            vals = form[1][form[1].find('<dl class="ai-chart-vals">'):] if '<dl class="ai-chart-vals">' in form[1] else ""
+            return img + (f'<div class="ai-pic-text" style="--vw:{round(bw * 1.6)}px">{vals}</div>' if vals else "")
+        img = head + (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
+               f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
+        return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")
+
+    def title_over(e: Element) -> str:
+        """The line of words set directly over a picture, within its width (its title), when it
+        holds no number (an attribute never carries one)."""
+        x0, y0, x1, _ = e.bbox
+        if e.meta.get("title") is not None:
+            t = e.meta["title"].text
+            return " ".join(t.split()) if not has_digit(t) else ""
+        best = None
+        for t in elements:
+            if t.kind != "text" or t.lines != 1:
+                continue
+            th = t.bbox[3] - t.bbox[1]
+            if y0 - 1.6 * th <= t.bbox[3] <= y0 + 0.5 * th and x0 <= (t.bbox[0] + t.bbox[2]) / 2 <= x1:
+                if best is None or t.bbox[3] > best.bbox[3]:
+                    best = t
+        return " ".join(best.text.split()) if best is not None and not has_digit(best.text) else ""
+
+    def picture_text(e: Element, labels: list[Element]) -> tuple[str, str]:
+        """The words set on a picture, as web text (they are the PDF's text layer, so crawlers
+        and screen readers get them):
+          - "callout": a box drawn as a picture round one block of words, hugging it — the
+            words are the content: a callout;
+          - "stats": highlight figures, each label over its value (schema_builder.kpi_tiles) —
+            stat tiles;
+          - otherwise a chart, map or photo with labels — the picture stays, its words listed
+            under it, each number with the label set under it (its category) where there is one."""
+        from app.extraction.schema_builder import kpi_tiles
+        x0, y0, x1, y1 = e.bbox
+        if len(labels) == 1:
+            # one block of words the box hugs: at most about three line heights of margin
+            # round it (a box drawn for its words), not a picture with a caption set on it
+            (lb,) = labels
+            lh = (lb.bbox[3] - lb.bbox[1]) / max(1, lb.lines)
+            if (y1 - y0) <= (lb.bbox[3] - lb.bbox[1]) + 3 * lh and (x1 - x0) <= (lb.bbox[2] - lb.bbox[0]) + 6 * lh:
+                return "callout", f'<p class="ai-callout">{lb.html}</p>'
+        tiles = kpi_tiles([([lb], lb.text) for lb in labels], box=lambda lb: lb.bbox, digit=lambda lb: has_digit(lb.text),
+                          height=lambda lb: lb.size)
+        if tiles:
+            return "stats", '<div class="ai-stats">' + "".join(
+                f'<div class="ai-stat"><span class="ai-stat-l">{" ".join(x.html for x in lab)}</span> '
+                f'{" ".join(x.html for x in val + chg)}</div>' for lab, val, chg in tiles) + "</div>"
+        # a value is a label that is a number ("11.4", "9.9%"), as the extractor reads a chart's
+        # data labels; a date ("Sep-26") names a category; a sentence with a number in it is the
+        # picture's text, listed as it reads
+        from app.extraction.layout import is_numeric_cell
+        values = [lb for lb in labels if is_numeric_cell(lb.text.strip().rstrip("%")) or is_numeric_cell(lb.text.strip())]
+        names = [lb for lb in labels if lb not in values]
+        pairs, used = [], set()
+        for v in sorted(values, key=lambda lb: (lb.bbox[0], lb.bbox[1])):
+            vx = (v.bbox[0] + v.bbox[2]) / 2
+            under = [c for c in names if c.bbox[1] >= v.bbox[3] - 1 and c.bbox[0] - 2 <= vx <= c.bbox[2] + 2
+                     and len(c.text.split()) <= 4]          # a category's name is a short label ("Sep-26"), not a sentence
+            cat = min(under, key=lambda c: c.bbox[1], default=None)
+            if cat is not None:
+                used.add(cat.id)
+            pairs.append((cat, v))
+        rest = [lb for lb in names if lb.id not in used]
+        out = "".join(f'<p class="ai-pic-words">{lb.html}</p>' for lb in rest)
+        if pairs:
+            out += '<dl class="ai-chart-vals">' + "".join(
+                f'<div><dt>{c.html if c is not None else ""}</dt><dd>{v.html}</dd></div>' for c, v in pairs) + "</dl>"
+        return "words", out
+
+    def kpis(ids: list[str]) -> str | None:
+        """Two or more highlight lines (elements.kpi_line) as tiles: each label with its figure."""
+        es = [by_id[i] for i in ids if i in by_id]
+        if len(es) < 2 or not all(e.kind == "text" and e.safe and kpi_line(e.text) for e in es):
+            return None
+        return '<div class="ai-stats">' + "".join(f'<div class="ai-stat">{e.html}</div>' for e in es) + "</div>"
 
     def text(ids: list[str], sep: str = " ", alt: str | None = None, pictured: bool = False) -> str:
         out = []
@@ -317,20 +492,47 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         return ' class="ai-list"'          # bullet colour and face come from the theme
 
     def items(ids: list[str]) -> str:
-        """Blocks one after another: each its own paragraph; bullet points as a list."""
+        """Blocks one after another: each its own paragraph; bullet points as a list, with the
+        nesting their indents give."""
         out, bullets = [], []
+
+        def flush() -> None:
+            if bullets:
+                out.append(nested_list(f"<ul{bullets_style(bullets)}>", [(_unbullet(text([b])), by_id[b]) for b in bullets]))
+                bullets.clear()
         for i in ids:
             e = by_id[i]
             if is_bullet(e):
                 bullets.append(i)
                 continue
-            if bullets:
-                out.append(f"<ul{bullets_style(bullets)}>" + "".join(f"<li>{_unbullet(text([b]))}</li>" for b in bullets) + "</ul>")
-                bullets = []
+            flush()
             out.append(crop(e) if e.kind == "picture" else f"<p{attrs('', [i])}>{text([i])}</p>")
-        if bullets:
-            out.append(f"<ul{bullets_style(bullets)}>" + "".join(f"<li>{_unbullet(text([b]))}</li>" for b in bullets) + "</ul>")
+        flush()
         return "".join(out)
+
+    def charted(sec: dict) -> bool:
+        """A section showing a chart, map or titled picture."""
+        pic = by_id.get(sec.get("picture") or "") if sec.get("type") in ("picture", "media") else None
+        return pic is not None and bool(pic.meta.get("title") is not None or pic.meta.get("labels"))
+
+    def one_chart_per_card(cards: list[dict]) -> list[dict]:
+        """A card whose flow holds two charts or more is cut into one card per chart (each
+        with what follows it): two unrelated charts never share a card."""
+        out = []
+        for c in cards:
+            flow = c.get("flow")
+            if not flow or sum(1 for f in flow if charted(f)) < 2:
+                out.append(c)
+                continue
+            chunk: list[dict] = []
+            first = True
+            for f in flow:
+                if charted(f) and any(charted(x) for x in chunk):
+                    out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
+                    first, chunk = False, []
+                chunk.append(f)
+            out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
+        return out
 
     def draw(secs: list[dict]) -> list[str]:
         parts = []
@@ -338,13 +540,22 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             t = sec["type"]
             if t == "heading":
                 tag = {1: "h2", 2: "h3", 3: "h4"}[sec["level"]]
-                parts.append(f'<{tag}{attrs("ai-h ai-h-" + "abc"[sec["level"] - 1], sec["ids"], True)}>{text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))}</{tag}>')
+                # a heading is emphasis already: a <strong> round all of its words (a block set
+                # wholly bold) is dropped, so it reads as the heading it is
+                h_html = text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))
+                m_ = re.fullmatch(r"<strong>(.*)</strong>", h_html, re.S)
+                if m_ and "<strong>" not in m_.group(1):
+                    h_html = m_.group(1)
+                parts.append(f'<{tag}{attrs("ai-h ai-h-" + "abc"[sec["level"] - 1], sec["ids"], True)}>{h_html}</{tag}>')
             elif t == "paragraph":
-                parts.append(f'<p{attrs("ai-p", sec["ids"])}>{text(sec["ids"])}</p>')
+                k = kpis(sec["ids"])
+                parts.append(k if k else f'<p{attrs("ai-p", sec["ids"])}>{text(sec["ids"])}</p>')
             elif t == "list":
                 flat = [i for it in sec["items"] for i in it]
                 cols = f' data-cols="{sec["cols"]}"' if sec.get("cols", 1) > 1 else ""
-                parts.append(f"<ul{bullets_style(flat)}{cols}>" + "".join(f"<li>{_unbullet(text(it))}</li>" for it in sec["items"]) + "</ul>")
+                parts.append(nested_list(f"<ul{bullets_style(flat)}{cols}>",
+                                         [(_unbullet(text(it)), by_id[it[0]]) for it in sec["items"]],
+                                         flat=sec.get("cols", 1) > 1))
             elif t == "chips":
                 bgs = {by_id[it[0]].meta.get("bg") for it in sec["items"]}
                 if len(bgs) == 1 and None not in bgs:      # one coloured bar, as printed
@@ -355,14 +566,17 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                         f'<li{attrs("", it)}>{text(it)}</li>' for it in sec["items"]) + "</ul>")
             elif t == "cards":
                 cards = []
-                for c in sec["cards"]:
+                for c in one_chart_per_card(sec["cards"]):
                     pic = crop(by_id[c["picture"]]) if c["picture"] else ""
                     title = f'<h4{attrs("ai-card-t", c["title"], True)}>{text(c["title"])}</h4>' if c["title"] else ""
                     body = "".join(draw(c["flow"])) if "flow" in c else items(c["body"])
                     # the label above or below the photo, as printed
                     above = c["title"] and c["picture"] and by_id[c["title"][0]].bbox[1] < by_id[c["picture"]].bbox[1]
-                    cards.append(f'<div class="ai-card">{title}{pic}{body}</div>' if above
-                                 else f'<div class="ai-card">{pic}{title}{body}</div>')
+                    # a tile's own colour from the PDF, as the card's accent
+                    accent = c.get("accent")
+                    tag = (f'<div class="ai-card ai-tile-card" style="border-top:6px solid {html_mod.escape(accent)}">'
+                           if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else '<div class="ai-card">')
+                    cards.append(f'{tag}{title}{pic}{body}</div>' if above else f'{tag}{pic}{title}{body}</div>')
                 parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}">' + "".join(cards) + "</div>")
             elif t == "stats":
                 parts.append('<div class="ai-stats">' + "".join(f'<div class="ai-stat">{text(it)}</div>' for it in sec["items"]) + "</div>")
@@ -372,14 +586,24 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     pic = crop(by_id[it["picture"]]) if it["picture"] else ""
                     cap = f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else ""
                     tiles.append(f'<figure class="ai-tile">{pic}{cap}</figure>')
-                parts.append(f'<div class="ai-gallery" style="--cols:{min(4, max(1, len(tiles)))}">' + "".join(tiles) + "</div>")
+                # (a grid of pairs keeps the PDF's column count: web_layout.pair_grid)
+                cols = sec.get("cols") or min(4, max(1, len(tiles)))
+                parts.append(f'<div class="ai-gallery{" ai-pairs" if sec.get("cols") else ""}" style="--cols:{cols}">'
+                             + "".join(tiles) + "</div>")
             elif t == "picture":
-                cap = f'<figcaption>{text(sec["caption"])}</figcaption>' if sec["caption"] else ""
+                k = kpis(sec["caption"]) if sec["caption"] else None
+                cap = k if k else (f'<figcaption>{text(sec["caption"])}</figcaption>' if sec["caption"] else "")
                 parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}{cap}</figure>')
             elif t == "media":
                 side = "left" if sec.get("side") == "left" else "right"
+                body = "".join(draw(sec["body"]))
+                if not body.strip():
+                    # nothing left beside the picture (its text went to the page's heading, or was
+                    # template furniture): the picture alone, full width — never beside an empty column
+                    parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}</figure>')
+                    continue
                 parts.append(f'<div class="ai-media ai-media-{side}"><figure class="ai-media-pic">{crop(by_id[sec["picture"]])}</figure>'
-                             f'<div class="ai-media-body">{"".join(draw(sec["body"]))}</div></div>')
+                             f'<div class="ai-media-body">{body}</div></div>')
         return parts
 
     parts = draw(sections)
@@ -415,6 +639,49 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         grouped.append('<div class="ai-panel">' + "".join(parts[i:j]) + "</div>")
         i = j
     return '<section class="ai-page">' + "".join(grouped) + "</section>"
+
+
+def list_levels(els: list[Element]) -> list[int]:
+    """Each list item's depth from where it starts on the page and the mark it opens with
+    (layout.list_indents: points with the same mark set a little apart are one indent), drawn by
+    layout.list_depths."""
+    from app.extraction.layout import list_depths, list_indents
+    if not els:
+        return []
+
+    def mark(e: Element) -> str | None:
+        n = lead_list_mark(e.text)
+        return e.text[:n].strip() or None if n else None
+    # points set in columns (a box's brands three across): a point that starts higher than the one
+    # before it begins the next column, a list of its own at the same depth — a column further
+    # right is no deeper indent
+    out: list[int] = []
+    start = 0
+    for k in range(1, len(els) + 1):
+        if k == len(els) or els[k].bbox[1] < els[k - 1].bbox[1] - 1:
+            col = els[start:k]
+            out += list_depths(list_indents([(e.bbox[0], mark(e), max(e.size, 1.0)) for e in col]))
+            start = k
+    return out
+
+
+def nested_list(open_tag: str, items: list[tuple[str, Element]], flat: bool = False) -> str:
+    """List items as one HTML list that keeps the PDF's nesting (a point indented under another
+    is a list inside that item)."""
+    levels = [0] * len(items) if flat else list_levels([e for _, e in items])
+    out, depth = [open_tag], 0
+    for k, ((h, _), lv) in enumerate(zip(items, levels)):
+        if k:
+            if lv > depth:
+                out.append("<ul>")
+            else:
+                out.append("</li>" + "</ul></li>" * (depth - lv))
+        depth = lv
+        out.append(f"<li>{h}")
+    if items:
+        out.append("</li>" + "</ul></li>" * depth)
+    out.append("</ul>")
+    return "".join(out)
 
 
 def credits_for(input_tokens: int, output_tokens: int) -> int:

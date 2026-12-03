@@ -177,6 +177,7 @@ class _Corpus:
 
     def __init__(self, page_texts: list[str], body_texts: list[str], more: list[str] | None = None):
         self.pages = [_norm(t) for t in page_texts]
+        self.lines = [ln for t in page_texts for ln in (_norm(x) for x in t.splitlines()) if ln]
         self.all = " ".join(self.pages)
         self.body_pages = [_norm(t) for t in body_texts]
         self.body = " ".join(self.body_pages)
@@ -222,6 +223,20 @@ class _Corpus:
                 out.append(w)
         return " ".join(out)
 
+    def inside_a_line(self, word: str) -> bool:
+        """The PDF writes it after another word on the same line somewhere, not only as the
+        first word of a line or title ('Creating Brand Love', 'Creating Structural Advantage')."""
+        rx = _word_re(word)
+        return self._cached("inside", word, lambda: any(m.start() > 0 for ln in self.lines for m in rx.finditer(ln)))
+
+    def in_a_sentence(self, phrase: str) -> bool:
+        """The PDF writes it next to an ordinary lower-case word on the same line ('Lotus Bank is
+        a leading bank', 'ICICI Bank undertakes'), not only on a line of its own or between
+        separators ('Responsible Competitiveness | Enduring Value')."""
+        rx = re.compile(r"(?:(?<![^\W\d_])[a-z]+[,;]?\s+)" + _word_re(phrase).pattern
+                        + r"|" + _word_re(phrase).pattern + r"(?:[,;]?\s+[a-z]+(?![^\W\d_]))")
+        return self._cached("sentence", phrase, lambda: any(rx.search(ln) for ln in self.lines))
+
     def count(self, phrase: str) -> int:
         return self._cached("count", phrase, lambda: len(_word_re(phrase).findall(self.all)))
 
@@ -231,22 +246,55 @@ class _Corpus:
     def proper(self, word: str) -> bool:
         return self._cached("proper", word, lambda: self._proper(word))
 
-    def _proper(self, word: str) -> bool:
-        """Used as a name, not an ordinary word: it (almost) never appears in lower case.
-        'Focus', 'Creating' and 'Engagement' do; 'Infosys', 'ITC' and 'Apple' don't. An
-        all-caps word says nothing either way ('ENGAGEMENT' in a section tab), so only a
-        short acronym that is never written in lower case counts in that form."""
+    def cases(self, word: str) -> tuple[int, int, int]:
+        """How often the PDF writes it in lower case, capitalised and in capitals."""
+        return self._uses(word)[:3]
+
+    def _uses(self, word: str):
+        return self._cached("uses", word, lambda: self._count_uses(word))
+
+    def _count_uses(self, word: str) -> tuple[int, int, int, Counter[str], set[str]]:
         title = caps = low = 0
+        before: Counter[str] = Counter()    # the word just before each capitalised use that ends its phrase
+        written_low: set[str] = set()
         for m in _word_re(word, re.I).finditer(self.all):
             s = m.group(0)
+            # a web address or file path isn't prose: it is lower case whatever the name
+            # ("itcportal.com/about-itc/values"), so it says nothing about how the word is used
+            end = self.all.find(" ", m.end())
+            token = self.all[self.all.rfind(" ", 0, m.start()) + 1:end if end >= 0 else len(self.all)]
+            if "/" in token or "@" in token:
+                continue
             if s.islower():
                 low += 1
             elif s.isupper():
                 caps += 1
             else:
                 title += 1
+                prev = re.search(r"(?<!\S)([^\W\d_]+)\s+$", self.all[max(0, m.start() - 40):m.start()])
+                if prev and not re.match(r"\s+" + _UP, self.all[m.end():m.end() + 2]):
+                    before[prev.group(1).lower()] += 1
+                    if prev.group(1).islower():
+                        written_low.add(prev.group(1))
+        return low, title, caps, before, written_low
+
+    def _proper(self, word: str) -> bool:
+        """Used as a name, not an ordinary word: it (almost) never appears in lower case.
+        'Focus', 'Creating' and 'Engagement' do; 'Infosys', 'ITC' and 'Apple' don't. An
+        all-caps word says nothing either way ('ENGAGEMENT' in a section tab), so only a
+        short acronym that is never written in lower case counts in that form."""
+        low, title, caps, before, written_low = self._uses(word)
         if word.isupper():
             return len(word) <= 5 and caps > 0 and low == 0
+        # A capitalised word the PDF (nearly) always writes after the same ordinary word, as the
+        # end of that phrase, is a defined term standing for the company ("the Company's
+        # strategies", "the Group", "the Bank"), not its name: a name is used in all kinds of
+        # sentences ("ITC's", "of ITC", "powering ITC"). The word before must be one the PDF
+        # writes in lower case, so "Dr. Reddy's" and "Tata Motors" aren't phrases of this kind.
+        if title >= 2 and before:
+            w, k = before.most_common(1)[0]
+            if w in written_low and k >= 0.8 * title:
+                return False
         # one stray lower-case use (an address OCR read without its dot: "mahindra com") is
         # forgiven a name used capitalised often; an ordinary word is lower case again and again
         return title > 0 and low <= max(1 if title + caps >= 5 else 0, 0.05 * (title + caps))
@@ -335,6 +383,36 @@ def _identity(page: str, start: int, end: int) -> bool:
     return bool(_ID_AFTER.search(after) or _CIN.search(after) or _ID_BEFORE.search(page[max(0, start - 24):start]))
 
 
+def _name_words(c: _Corpus, head: list[str]) -> list[str]:
+    """Which of the words a match read before the legal form are the name. Capitals show nothing
+    about a word ("KEY RATIOS FOR ITC LTD"), so how the PDF writes it elsewhere decides: when the
+    last words before the legal form are ones the PDF only ever writes in capitals ("ITC", an
+    acronym) and the word right before them is one it writes in lower case more often than not (an
+    ordinary word: "for"), the name is those last words: "ITC Ltd". A signature reads the same way
+    ("For S R B C & CO LLP" -> "S R B C & CO LLP"). A name's own ordinary words stay in it: the
+    words after them are written as names ("Aditya Birla Real Estate", not only in capitals). A
+    joiner ("of", "&") belongs inside a name, so a name never starts right after one; a letter on
+    its own ("S", "R") goes with the capitals round it. No word is looked up, only how this PDF
+    writes it."""
+    def single(w: str) -> bool:
+        return sum(ch.isalpha() for ch in w) < 2 and not any(ch.islower() for ch in w)
+
+    def capitals_only(w: str) -> bool:
+        low, title, caps = c.cases(w)
+        return caps > 0 and not low and not title
+    k = len(head)
+    while k and (single(head[k - 1]) or capitals_only(head[k - 1])):
+        k -= 1
+    run = head[k:]
+    if not k or not run or not run[0][:1].isupper() or all(single(w) for w in run):
+        return head
+    before = head[k - 1]
+    low, title, caps = c.cases(before)
+    if before.lower() in _JOINERS or single(before) or low <= title + caps:
+        return head
+    return run
+
+
 def _legal_matches(page: str):
     """(name as printed, start, end) for every legal name on a page."""
     spans = []
@@ -371,6 +449,9 @@ def _legal_candidates(c: _Corpus, pages: list[str], page_lines: list[list[Line]]
                 head = name[:suffix.start()].split()
                 if not head or sum(any(ch.isdigit() for ch in w) for w in head) > 1 or re.search(r"['’]\d", " ".join(head)):
                     continue                       # "Jun'25 Sep'25 CA SA": a table row, not a name
+                # (whether the words before say the name is the document's own is still read from
+                # where the match began: an auditor signs "For" too)
+                head = _name_words(c, head)
                 tails = [" ".join(head[k:]) for k in range(len(head)) if len(head) - k >= min(2, len(head))
                          and head[k][:1].isupper() and head[k][-1] not in "'’\""]
                 if not tails:
@@ -388,6 +469,16 @@ def _legal_candidates(c: _Corpus, pages: list[str], page_lines: list[list[Line]]
         longer = [m for m in found if m != n and m.startswith(n + " ") and _LEGAL_SUFFIX.search(m[len(n):])]
         if longer:
             to = max(longer, key=lambda m: found[m])
+            found[to] += found.pop(n)
+            ident[to] += ident.pop(n, 0)
+            first[to] = min(first[to], first.pop(n))
+    # "Company Information ITC Limited CIN ...": a heading read into the name on the next line.
+    # A legal name that ends with another the report writes more often is that one with words
+    # in front of it (what it says about itself counts for that one).
+    for n in sorted(found, key=len, reverse=True):
+        shorter = [m for m in found if m != n and n.endswith(" " + m) and found[m] > found[n]]
+        if shorter:
+            to = max(shorter, key=lambda m: found[m])
             found[to] += found.pop(n)
             ident[to] += ident.pop(n, 0)
             first[to] = min(first[to], first.pop(n))
@@ -514,10 +605,15 @@ def _logo_names(c: _Corpus, ocr_cover_texts: list[tuple[str, bool]], cover_layer
                 found = m.group(0).split()
                 # the first word a name, the rest capitalised as the report writes them ("Lotus
                 # Bank": "bank" is an ordinary word elsewhere, but not in the name)
+                # and the text uses it as a name: in a sentence, or on more than one page. The slogan
+                # under a logo ("Enduring Value") is written as a tagline, on a line of its own.
+                written = _norm(m.group(0))
+                if not (c.pages_with(written) >= 2 or c.in_a_sentence(written)):
+                    continue
                 if (len(found) >= 2 and found[0] not in _JOINERS and found[-1] not in _JOINERS and c.brand_word(found[0])
                         and all(w[:1].isupper() or w in _JOINERS for w in found)) \
                         or (len(found) == 1 and found[0].isupper() and 2 <= len(found[0]) <= 5 and c.brand_word(found[0])):
-                    out.append(_norm(m.group(0)))
+                    out.append(written)
         words = t.split()
         for a in set(re.findall(r"(?<![A-Za-z])[A-Z]{3,5}(?![A-Za-z])", c.body)):
             if c.body_count(a) >= 2 and c.brand_word(a) and sum(1 for w in words if w != a and a in w.upper()) >= 2:
@@ -539,7 +635,12 @@ def _brand_candidates(c: _Corpus, running: Counter[str], cover_lines: list[list[
     for lines in cover_lines:              # the cover title's first word ("Infosys AI Day"), read as one title
         title = " ".join(t for _, _, t in sorted(_big(lines), key=lambda ln: (round(ln[1][1]), ln[1][0])))
         w = re.split(r"[\s,:|]", title.strip(), maxsplit=1)[0] if title.strip() else ""
-        if c.brand_word(w) and c.pages_with(w) >= min(3, c.text_pages) and c.body_count(w) >= 2:
+        # A title capitalises its first word whatever it is: one the PDF writes only at the start
+        # of a line or title ("Creating Enduring Value", "Creating Brand Love") isn't shown to be a
+        # name by its capital; a name is also used inside a line ("At Infosys"). An acronym is
+        # written in capitals anywhere, so this says nothing about it.
+        if (c.brand_word(w) and c.pages_with(w) >= min(3, c.text_pages) and c.body_count(w) >= 2
+                and (w.isupper() or c.inside_a_line(w))):
             out.append((w, "cover"))
     # a possessive the report uses on more than one page: "ITC's", "Apple's" (not "the Company's" twice on one)
     poss = Counter(m.group(1) for m in re.finditer(r"(?<![A-Za-z])([A-Z][A-Za-z&]+)[’']s\b", c.all))

@@ -4,7 +4,8 @@ import { api, formatDateTime, post, toDecide, useTenantRole, type Report, type V
 import { useMe } from "../../App";
 import RebuildCard from "../../components/RebuildCard";
 import { Button } from "../../components/Spinner";
-import { stepLabel } from "../../steps";
+import ApprovalSummary from "./ApprovalSummary";
+import { STEP, stepLabel } from "../../steps";
 
 const DESKTOP_W = 1280;   // width the desktop preview is laid out at
 
@@ -146,8 +147,10 @@ function Comments({ base, sectionId, rows, readonly, onChange }: { base: string;
   );
 }
 
-export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin }: {
+export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, onGo }: {
   tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; siteOrigin?: string;
+  /** Opens another step (the wizard's links back to Review page and Design), on one of its tabs. */
+  onGo?: (step: "review" | "design", tab?: string) => void;
 }) {
   const qc = useQueryClient();
   const [confirmed, setConfirmed] = useState(false);
@@ -175,22 +178,35 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin }:
   if (!version.validated_current && version.status !== "processing") reasons.push("The latest changes haven't been checked yet.");
   if (version.disclaimer_problem) reasons.push(version.disclaimer_problem);
   const ready = reasons.length === 0;
+  // Why the button can't be used yet, said next to it.
+  const summary = <ApprovalSummary tenantId={tenantId} report={report} version={version} onGo={onGo}
+    previewUrl={`/api/tenants/${tenantId}/reports/${report.id}/versions/${version.id}/preview`} />;
+  const why = !ready ? (reasons.length === 1 ? reasons[0] : "Sort the items listed above first.") : !confirmed ? "Tick the box above first." : null;
   return (
     <div className="card publish">
       <h2>Approve and publish</h2>
       {!isAdmin ? (
-        <p className="muted">Only a workspace admin can publish. You can leave comments and flag issues.</p>
+        <>{summary}<p className="muted">Only a workspace admin can publish. You can leave comments and flag issues.</p></>
       ) : (
         <>
           {!ready && <ul className="reasons">{reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+          {summary}
           <label className="check">
             <input type="checkbox" checked={confirmed} disabled={!ready} onChange={(e) => setConfirmed(e.target.checked)} />
             I have reviewed the figures on this page against the PDF.
           </label>
           {err && <p className="error" role="alert">{err}</p>}
-          <Button className="primary" disabled={!ready || !confirmed} busy={publish.isPending} busyLabel="Publishing" onClick={() => publish.mutate()}>
-            Approve and publish
-          </Button>
+          <div className="btn-row">
+            <Button className="primary" disabled={!ready || !confirmed} busy={publish.isPending} busyLabel="Publishing" aria-describedby={why ? "publish-why" : undefined} onClick={() => publish.mutate()}>
+              Approve and publish
+            </Button>
+            {why && <span id="publish-why" className={`small ${ready ? "muted" : "error"}`}>{why}</span>}
+          </div>
+          {onGo && (
+            <p className="small btn-row">
+              <button type="button" className="link" onClick={() => onGo("design")}>Back to {STEP.design.title}</button>
+            </p>
+          )}
           <p className="muted small">Publishing creates a permanent, unchangeable version. Later changes become a new draft; you can roll back at any time.</p>
         </>
       )}

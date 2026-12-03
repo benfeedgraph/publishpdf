@@ -46,22 +46,36 @@
 </figure>
 {%- endmacro -%}
 
-{%- macro doc_block(b, figures, section) -%}
+{#- Highlight figures set on a picture (schema_builder.kpi_tiles): real tiles — label, value,
+    change. -#}
+{%- macro kpi_stats(b, figures) -%}
+<div class="kpi-tiles">{% for t in b.stats %}<div class="stat-tile"><span class="stat-label">{{ runs(t.label, figures) }}</span><span class="stat-value">{{ runs(t.value, figures) }}</span>{% if t.change %}<span class="stat-change">{{ runs(t.change, figures) }}</span>{% endif %}</div>{% endfor %}</div>
+{%- endmacro -%}
+
+{#- `sub`: the level of a heading-like line in the body — one below its section's heading; in the
+    front section (no heading of its own, right under the page's h1) it is the section level, h2,
+    so the outline skips no level. -#}
+{%- macro doc_block(b, figures, section, sub='h3') -%}
 {%- if graphic_start is defined and b.id in graphic_start and crops.get(b.id) -%}{{ vis_crop(crops[b.id]) }}
 {%- elif in_graphic is defined and b.id in in_graphic -%}
+{%- elif b.type == 'paragraph' and b.footnote -%}<p class="pdf-note">{{ runs(b.runs, figures) }}</p>
 {%- elif b.type == 'paragraph' -%}
   {%- set li = bullet_runs(b) -%}
   {%- set ll = lead_label(b.runs) -%}
-  {%- if b.id in heading_ids -%}<h3 class="doc-h">{{ runs(b.runs, figures) }}</h3>
+  {%- if li is not none and b.list_open is defined -%}{{ b.list_open|safe }}<li>{{ runs(li, figures) }}{{ b.list_close|safe }}
+  {%- elif b.id in heading_ids -%}<{{ sub }} class="doc-h">{{ runs(b.runs, figures) }}</{{ sub }}>
   {%- elif li is not none -%}<p class="li">{{ runs(li, figures) }}</p>
   {%- elif ll -%}<p><strong class="lead-label">{{ ll[0] }}</strong> {{ runs(ll[1], figures) }}</p>
   {%- else -%}<p>{{ runs(b.runs, figures) }}</p>{%- endif -%}
+{#- (no photo behind them: cut from the page, it brings the slide's bars and the marks drawn
+    over it, which the tiles now say) -#}
+{%- elif b.type == 'chart' and b.stats -%}{{ kpi_stats(b, figures) }}
 {%- elif b.type == 'chart' and crops is defined and crops.get(b.id) -%}
 {{ vis_crop(crops[b.id]) }}
 {%- if b.series_table %}{{ series_values(b, figures) }}
 {%- elif b.series_of or b.from_table %}
 {%- elif b.extracted and b.points|length > 1 %}
-<details class="chart-data"><summary>Chart values</summary><div class="table-wrap" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0"><table id="{{ b.id }}" class="chart-data"><caption id="{{ b.id }}-cap"><span class="cap-note">Values read from the chart's data labels in the PDF.</span></caption><thead><tr><th scope="col">Label</th><th scope="col">Value</th></tr></thead><tbody>{% for p in b.points %}<tr><th scope="row">{{ runs(p.label, figures) }}</th><td>{{ runs(p.value, figures) }}</td></tr>{% endfor %}</tbody></table></div></details>
+<details class="chart-data" open><summary>Chart values</summary><div class="table-wrap" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0"><table id="{{ b.id }}" class="chart-data"><caption id="{{ b.id }}-cap"><span class="cap-note">Values read from the chart's data labels in the PDF.</span></caption><thead><tr><th scope="col">Label</th><th scope="col">Value</th></tr></thead><tbody>{% for p in b.points %}<tr><th scope="row">{{ runs(p.label, figures) }}</th><td>{{ runs(p.value, figures) }}</td></tr>{% endfor %}</tbody></table></div></details>
 {%- endif %}
 {%- elif b.type == 'chart' and b.series_table -%}{{ series_values(b, figures) }}
 {%- elif b.type == 'chart' and (b.series_of or b.from_table) and crops is defined -%}
@@ -72,7 +86,9 @@
 {%- elif b.type == 'chart' -%}
 <figure class="chart-missing"><figcaption>This chart is an image in the PDF. <a href="{{ pdf_href }}#page={{ b.source.page }}">See it in the original PDF</a>.</figcaption></figure>
 {%- elif b.type == 'table' and index_links.get(b.id) -%}{% if not (crops is defined) %}{{ index_table(b, figures, index_links[b.id]) }}{% endif %}
-{%- elif b.type == 'table' -%}{{ chart_of(b, figures) }}{{ table(b, figures, section, m) }}
+{#- A table is shown as the table it is: no chart is drawn from it, since the PDF shows that data
+    as a table, not a chart (the web edition adds no visual the PDF doesn't have). -#}
+{%- elif b.type == 'table' -%}{{ table(b, figures, section, m) }}
 {%- elif b.type == 'stat' -%}<div class="stat-tile"><span class="stat-label">{{ runs(b.label, figures) }}</span><span class="stat-value">{{ runs(b.value, figures) }}</span></div>
 {%- endif -%}
 {%- endmacro -%}

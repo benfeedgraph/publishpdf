@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NavLink, useMatch, useNavigate } from "react-router-dom";
 import { post, ROLE_LABEL, type Me } from "../api";
-import { IconBuilding, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSparkle, IconUsers } from "./Icons";
+import { IconBuilding, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -15,6 +15,9 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
   const qc = useQueryClient();
 
   const [leaving, setLeaving] = useState(false);
+  // The sidebar can fold to its icons; the choice is remembered in this browser only.
+  const [collapsed, setCollapsed] = useState(() => { try { return window.localStorage.getItem("ppdf:sidebar") === "collapsed"; } catch { return false; } });
+  const toggle = () => setCollapsed((c) => { try { window.localStorage.setItem("ppdf:sidebar", c ? "open" : "collapsed"); } catch { /* private mode */ } return !c; });
   async function signOut() {
     setLeaving(true);
     try { await post("/api/auth/logout"); } finally { setLeaving(false); }
@@ -25,9 +28,15 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
   const initial = (me.user.name || me.user.email).slice(0, 1).toUpperCase();
 
   return (
-    <div className="shell">
+    <div className={`shell ${collapsed ? "collapsed" : ""}`}>
       <aside className="sidebar">
-        <div className="brand"><img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="148" height="32" /></div>
+        <div className="brand">
+          {collapsed
+            ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="PublishPDF" width="26" height="26" />
+            : <img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="148" height="32" />}
+          <button type="button" className="sidebar-toggle" onClick={toggle} aria-expanded={!collapsed}
+            aria-label={collapsed ? "Open the sidebar" : "Fold the sidebar"} title={collapsed ? "Open the sidebar" : "Fold the sidebar"}><IconSidebar /></button>
+        </div>
         {me.tenants.length > 1 && (
           <label className="ws-switch">
             <span className="sr-only">Workspace</span>
@@ -39,22 +48,22 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
         {me.tenants.length === 1 && tenant && <div className="ws-name" title={tenant.name}>{tenant.name}</div>}
         {tenantId && (
           <nav className="nav" aria-label="Workspace">
-            <NavLink end to={`/t/${tenantId}`}><IconReports /> Reports</NavLink>
-            <NavLink to={`/t/${tenantId}/theme`}><IconDesign /> Brand & design</NavLink>
-            <NavLink to={`/t/${tenantId}/domain`}><IconGlobe /> Domain</NavLink>
-            <NavLink to={`/t/${tenantId}/analytics`}><IconChart /> Analytics</NavLink>
-            <NavLink to={`/t/${tenantId}/team`}><IconUsers /> Team</NavLink>
-            <NavLink to={`/t/${tenantId}/credits`}><IconSparkle /> Credits &amp; plan</NavLink>
-            <NavLink to={`/t/${tenantId}/settings`}><IconGear /> Settings</NavLink>
-            {isAdmin && <NavLink to={`/t/${tenantId}/audit`}><IconShield /> Audit log</NavLink>}
+            <NavLink end to={`/t/${tenantId}`} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
+            <NavLink to={`/t/${tenantId}/theme`} title={collapsed ? "Brand & design" : undefined}><IconDesign /> <span className="nav-text">Brand & design</span></NavLink>
+            <NavLink to={`/t/${tenantId}/domain`} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
+            <NavLink to={`/t/${tenantId}/analytics`} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
+            <NavLink to={`/t/${tenantId}/team`} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
+            <NavLink to={`/t/${tenantId}/credits`} title={collapsed ? "Credits & plan" : undefined}><IconSparkle /> <span className="nav-text">Credits &amp; plan</span></NavLink>
+            <NavLink to={`/t/${tenantId}/settings`} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
+            {isAdmin && <NavLink to={`/t/${tenantId}/audit`} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
           </nav>
         )}
         {me.user.is_platform_admin && (
           <nav className="nav" aria-label="Platform admin">
             <div className="nav-label">Platform admin</div>
-            <NavLink to="/admin/tenants"><IconBuilding /> Tenants</NavLink>
-            <NavLink to="/admin/jobs"><IconList /> Job queue</NavLink>
-            <NavLink to="/admin/issues"><IconShield /> Validation quality</NavLink>
+            <NavLink to="/admin/tenants" title={collapsed ? "Tenants" : undefined}><IconBuilding /> <span className="nav-text">Tenants</span></NavLink>
+            <NavLink to="/admin/jobs" title={collapsed ? "Job queue" : undefined}><IconList /> <span className="nav-text">Job queue</span></NavLink>
+            <NavLink to="/admin/issues" title={collapsed ? "Validation quality" : undefined}><IconShield /> <span className="nav-text">Validation quality</span></NavLink>
           </nav>
         )}
         <div className="sidebar-foot">

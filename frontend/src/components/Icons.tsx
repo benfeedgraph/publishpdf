@@ -45,6 +45,7 @@ export const IconBuilding = ({ size = 18 }: { size?: number }) => svg(<>
 export const IconUpload = ({ size = 26 }: { size?: number }) => svg(<>
   <Tint d="M3 15h18v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
   <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12" /></>, size);
+export const IconSidebar = ({ size = 18 }: { size?: number }) => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M9 4v16" /></>, size);
 export const IconCheck = ({ size = 18 }: { size?: number }) => svg(<path d="M20 6 9 17l-5-5" strokeWidth={2.2} />, size);
 export const IconCheckCircle = ({ size = 18 }: { size?: number }) => svg(<>
   <Tint d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20z" />

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import uuid
 from copy import deepcopy
@@ -39,6 +40,8 @@ from app.render import site
 from app.render import theme as theming
 from app.validation import issue_key
 from app.tenancy import Context
+
+log = logging.getLogger(__name__)
 
 REPORT_TYPES = ("quarterly_results", "investor_presentation", "annual_report", "other")
 PERIODS = ("q1", "q2", "q3", "q4", "h1", "h2", "9m", "fy")
@@ -157,6 +160,97 @@ def design_for(st: TenantSettings, override: dict | None) -> tuple[str, dict, li
     report whose own design is `override`, as a build would make it now."""
     theme, adjustments = theming.enforce(theming.validate(theming.merge(st.theme or {}, override or {})))
     return design_key(theme, effective_disclaimer(st)), theme, adjustments
+
+
+PDF_DESIGN_VERSION = 1      # bump when analyze.analyze_pdf changes what it proposes
+
+
+def pdf_design_key(sha: str) -> str:
+    return f"sources/{sha}/design-proposal-v{PDF_DESIGN_VERSION}.json"
+
+
+def pdf_design_proposal(ctx: Context, sha: str, pdf: bytes | None = None) -> dict:
+    """The design read from a source PDF itself (analyze.analyze_pdf): the same answer as
+    uploading that PDF to /theme/analyze-references. Kept beside the PDF (by its SHA-256), so
+    asking again is a storage read. Raises analyze.FetchError for a PDF that can't be read."""
+    from app.render import analyze
+    key = pdf_design_key(sha)
+    try:
+        if storage.exists(ctx, key):
+            return json.loads(storage.get(ctx, key))
+    except Exception:  # noqa: BLE001 - a missing or unreadable cache is just worked out again
+        pass
+    proposal = analyze.analyze_pdf(pdf if pdf is not None else storage.get(ctx, source_key(sha)))
+    try:
+        storage.put(ctx, key, json.dumps(proposal).encode(), "application/json")
+    except Exception:  # noqa: BLE001 - not caching only costs time next time
+        log.warning("couldn't keep the PDF design proposal for %s", sha[:12])
+    return proposal
+
+
+_PDF_KEYS = ("primary", "secondary", "text", "background")
+
+
+def workspace_has_own_design(st: TenantSettings) -> bool:
+    """Whether the workspace saved colours or fonts of its own (a saved logo alone isn't a look)."""
+    if not st.theme:
+        return False
+    try:
+        t = theming.validate(st.theme)
+    except theming.ThemeError:
+        return True
+    d = theming.DEFAULT_THEME
+    return t["colors"] != d["colors"] or {k: t["typography"][k] for k in ("heading_font", "body_font")} \
+        != {k: d["typography"][k] for k in ("heading_font", "body_font")}
+
+
+def pdf_design_override(proposal: dict) -> dict:
+    """A report's own design made from its PDF's proposal: the colours and fonts only (the
+    logo, header and footer choices stay the workspace's)."""
+    return {"colors": dict(proposal["theme"]["colors"]), "typography": dict(proposal["theme"]["typography"])}
+
+
+def design_source(ctx: Context, report: Report, sha: str | None) -> str:
+    """Where the report's design comes from: "workspace" (no design of its own), "pdf" (its
+    colours and fonts are the ones read from its PDF) or "custom" (anything else)."""
+    o = report.theme_override
+    if not o:
+        return "workspace"
+    if not sha:
+        return "custom"
+    try:
+        key = pdf_design_key(sha)
+        if not storage.exists(ctx, key):
+            return "custom"
+        p = pdf_design_override(json.loads(storage.get(ctx, key)))
+    except Exception:  # noqa: BLE001
+        return "custom"
+    oc, ot = o.get("colors") or {}, o.get("typography") or {}
+    same = all((oc.get(k) or "").upper() == p["colors"][k].upper() for k in _PDF_KEYS) \
+        and all(ot.get(k) == p["typography"][k] for k in ("heading_font", "body_font"))
+    return "pdf" if same else "custom"
+
+
+def design_from_pdf_for_new_report(s: Session, ctx: Context, report: Report, v: ReportVersion, pdf: bytes) -> bool:
+    """A new report in a workspace that never saved a design of its own starts in its own
+    PDF's colours and fonts: set before its first page build, so no second build is needed.
+    A workspace with its own design keeps it; a report that already has one keeps that."""
+    if report.theme_override or v.version_no != 1 or workspace_has_own_design(settings_for(s, ctx)):
+        return False
+    from app.render import analyze
+    try:
+        proposal = pdf_design_proposal(ctx, v.source_sha256, pdf)
+        override = pdf_design_override(proposal)
+        theming.validate(override)
+    except Exception:  # noqa: BLE001 - the workspace design is always a safe page
+        log.warning("couldn't read a design from the PDF of report %s", report.id, exc_info=True)
+        return False
+    if override["colors"]["primary"] == analyze.FALLBACK_PRIMARY:
+        return False            # the PDF has no brand colour of its own (plain black text): keep the workspace's
+    report.theme_override = override
+    audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
+                 before={"theme_override": None}, after={"theme_override": override, "source": "pdf"})
+    return True
 
 
 def _pending(jobs_: list[Job], *kinds: str) -> list[Job]:
