@@ -409,7 +409,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # ...but pictures each set over a caption of their own (award photos over their name bars)
     # are items of a gallery: never joined to each other
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
-                           [_caption_block(b, text_blocks, pictures, fills) for b in pictures])
+                           [_caption_block(b, text_blocks, pictures, fills, photos) for b in pictures])
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -557,7 +557,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             or _area(p) >= PAGE_SIZED * W * H}
     largest = max((sp["size"] for b in text_blocks for ln in b.get("lines", ()) for sp in ln["spans"]
                    if sp["text"].strip()), default=0.0)
-    captions = _captions_under(pictures, texts, fills, skip, largest)
+    # (words set on a photo — a tile's name on its own tile — are that photo's, never a caption)
+    captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in photos)],
+                               fills, skip, largest)
     taken = {id(t) for cs in captions.values() for t in cs}
     texts = [e for e in texts if id(e) not in taken]
     for i, e in enumerate(texts, start=1):
@@ -1287,9 +1289,8 @@ def _reading_order(els: list[Element]) -> list[Element]:
 
 def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
     """A small picture set directly under a bigger one and within its width (a map's legend, a
-    chart's key) is part of it. A key is a strip under its picture, at most half as tall: a
-    picture taller than that hanging under a flat banner (a trophy under the title bar) is a
-    picture of its own."""
+    chart's key) is part of it. A key is never taller than the picture it hangs under: a picture
+    taller than a flat banner it hangs under (a trophy under the title bar) is a picture of its own."""
     out = [list(p) for p in pictures]
     changed = True
     while changed:
@@ -1299,7 +1300,7 @@ def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
                 if i == j or tuple(b) in keep_apart or tuple(a) in keep_apart:
                     continue
                 if _area(b) <= 0.25 * _area(a) and 0 <= b[1] - a[3] <= 0.1 * (a[3] - a[1]) \
-                        and b[0] >= a[0] - 2 and b[2] <= a[2] + 2 and b[3] - b[1] <= 0.5 * (a[3] - a[1]):
+                        and b[0] >= a[0] - 2 and b[2] <= a[2] + 2 and b[3] - b[1] <= a[3] - a[1]:
                     out[i] = [a[0], a[1], a[2], max(a[3], b[3])]
                     out.pop(j)
                     changed = True
@@ -1310,19 +1311,23 @@ def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
 
 
 def _label_bar(b, text_blocks: list[dict], photos: list[tuple]) -> bool:
-    """A plain bar drawn as an image for a short label: no photo (no detail, photo_boxes), one to
-    three lines of words on it that run across at least half of it, and no taller than those
-    lines plus two of them (the bar hugs its words; a picture with a caption set on it is taller)."""
+    """A plain caption bar drawn as an image under a photo: no photo itself (no detail,
+    photo_boxes), one or two lines of words on it that run across at least half of it, no taller
+    than those lines plus two of them (the bar hugs its words), and set against a photo above it
+    (its top at most a line and a half under the photo's bottom, its middle within the photo's
+    width). A tile of its own (a value under its name, a box under another box) is no such bar."""
     if any(_overlap(b, ph) >= 0.5 * _area(b) for ph in photos):
         return False
     lines = [ln["bbox"] for t in text_blocks for ln in t.get("lines", ())
              if _inside(ln["bbox"], b, pad=2.0) and _line_text(ln).strip()]
-    if not lines or len(lines) > 3:
+    if not lines or len(lines) > 2:
         return False
     x0, y0 = min(lb[0] for lb in lines), min(lb[1] for lb in lines)
     x1, y1 = max(lb[2] for lb in lines), max(lb[3] for lb in lines)
     lh = max(lb[3] - lb[1] for lb in lines)
-    return x1 - x0 >= 0.5 * (b[2] - b[0]) and b[3] - b[1] <= (y1 - y0) + 2 * lh
+    cx = (b[0] + b[2]) / 2
+    under_photo = any(-0.5 * lh <= b[1] - ph[3] <= 1.5 * lh and ph[0] <= cx <= ph[2] for ph in photos)
+    return under_photo and x1 - x0 >= 0.5 * (b[2] - b[0]) and b[3] - b[1] <= (y1 - y0) + 2 * lh
 
 
 def _containers(box, fills: list[tuple], own: tuple | None = None, text: bool = False) -> set:
@@ -1677,7 +1682,8 @@ def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:
     return False
 
 
-def _caption_block(pic, text_blocks: list[dict], pictures: list, fills: list[tuple]) -> int | None:
+def _caption_block(pic, text_blocks: list[dict], pictures: list, fills: list[tuple],
+                   photos: list[tuple] = ()) -> int | None:
     """The text block set directly under this picture as its own caption, by the same geometry as
     _captions_under (its first line, or the label bar it sits on, at most a line and a half under
     the picture, centred on it or across half of it, reaching under no other picture of the
@@ -1688,6 +1694,8 @@ def _caption_block(pic, text_blocks: list[dict], pictures: list, fills: list[tup
         lines = [ln for ln in t.get("lines", ()) if _line_text(ln).strip()]
         if not lines or len(lines) > 3:
             continue
+        if any(_on_picture(tuple(t["bbox"]), ph) for ph in photos):
+            continue                       # words set on a photo (a tile's name) are that photo's
         lb = lines[0]["bbox"]
         lh = lb[3] - lb[1]
         bar = _panel_for(tuple(t["bbox"]), fills)

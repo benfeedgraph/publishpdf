@@ -24,14 +24,17 @@ def test_a_plain_bar_round_its_label_is_no_picture():
     lines = [{"bbox": (55, 269, 174, 284), "spans": [{"text": "Inaugural UNDP-ICC", "chars": []}]},
              {"bbox": (90, 285, 140, 300), "spans": [{"text": "Award", "chars": []}]}]
     blocks = [{"bbox": (55, 269, 174, 300), "lines": lines}]
-    assert _label_bar((27, 259, 198, 313), blocks, photos=[])
-    # the same box as a photo, or a tall picture with a caption set on it, stays a picture
-    assert not _label_bar((27, 259, 198, 313), blocks, photos=[(27, 259, 198, 313)])
-    assert not _label_bar((27, 150, 198, 313), blocks, photos=[])
+    photo = (40, 134, 208, 247)
+    assert _label_bar((27, 259, 198, 313), blocks, photos=[photo])
+    # the same box as a photo, a tall picture with a caption set on it, or a tile under no photo
+    # (a box of its own under another box) stays a picture
+    assert not _label_bar((27, 259, 198, 313), blocks, photos=[photo, (27, 259, 198, 313)])
+    assert not _label_bar((27, 150, 198, 313), blocks, photos=[photo])
+    assert not _label_bar((27, 259, 198, 313), blocks, photos=[])
 
 
 def test_a_taller_picture_under_a_banner_is_no_key_of_it():
-    banner, trophy, key = (0, 0, 960, 99), (325, 103, 386, 254), (325, 102, 600, 120)
+    banner, trophy, key = (0, 0, 960, 99), (325, 103, 386, 254), (325, 102, 500, 180)
     assert trophy in _keys_under([banner, trophy], set())
     assert len(_keys_under([banner, key], set())) == 1
 
