@@ -121,9 +121,12 @@ def test_a_wide_table_uses_the_visual_width_and_scrolls_in_its_own_box_with_its_
     # table is as wide as its columns need (never narrower than the text, never wider than the column)
     sec = ".web .web-body>.doc-sec:has(.table-wrap):not(.ai-page)"
     assert _last(sec, "max-width") == "1040px"
-    text = ".web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page)"
+    text = ".web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap))"
     assert _last(text, "max-width") == "780px"
-    wrap = ".web .web-body>.doc-sec>.doc-body>.table-wrap"
+    # (also when the table sits in a block inside the section's body, with text round it)
+    assert _last(".web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:has(>.table-wrap)>:not(.table-wrap):not(.web-vis)"
+                 ":not(.web-page):not(:has(.table-wrap))", "max-width") == "780px"
+    wrap = ".web .web-body>.doc-sec .table-wrap"
     assert _last(wrap, "width") == "fit-content"
     assert _last(wrap, "min-width") == "min(100%,780px)" and _last(wrap, "max-width") == "100%"
     assert _last(".table-wrap", "overflow-x") == "auto"

@@ -1139,11 +1139,14 @@ WEB_CSS = """
    statement from a portrait page with seven columns of figures is not squeezed into the text
    measure. Its section runs that wide; the section's text keeps the 780px measure, and the table
    is centred on it. Wider still, the table scrolls in its own box (its row names stay in view). */
+/* (A block holding the table, a run of the section's text wrapped round it, runs wide too; its own
+   text keeps the measure.) */
 .web .web-body>.doc-sec:has(.table-wrap):not(.ai-page){max-width:1040px}
 .web .web-body>.doc-sec:has(.table-wrap)>:not(.doc-body),
-.web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page){max-width:780px;margin-left:auto;margin-right:auto}
-.web .web-body>.doc-sec:has(.table-wrap)>.doc-body>.rows-toggle-label{display:block}
-.web .web-body>.doc-sec>.doc-body>.table-wrap{width:fit-content;min-width:min(100%,780px);max-width:100%;margin-left:auto;margin-right:auto}
+.web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap)),
+.web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:has(>.table-wrap)>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap)){max-width:780px;margin-left:auto;margin-right:auto}
+.web .web-body>.doc-sec:has(.table-wrap) .rows-toggle-label{display:block}
+.web .web-body>.doc-sec .table-wrap{width:fit-content;min-width:min(100%,780px);max-width:100%;margin-left:auto;margin-right:auto}
 .web-body .web-vis:not(.kpi-photo){--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web .doc-sec{padding:clamp(34px,4.5vw,52px) 0}
 .web .doc-sec:first-of-type{border-top:0}
