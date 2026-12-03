@@ -108,7 +108,8 @@ def test_a_callout_box_drawn_as_a_picture_is_text():
     assert not [e for e in els if e.kind == "text"]           # its words are the picture's own
     assert [lb.text for lb in pic.meta["labels"]] == ["Agri Output | Inflation"]
     html = _render(els, [{"type": "picture", "picture": pic.id, "caption": []}])
-    assert '<p class="ai-callout">Agri Output | Inflation</p>' in html and "<img" not in html
+    # the PDF sets it in Helvetica-Bold, so it is bold on the web page too
+    assert '<p class="ai-callout"><strong>Agri Output | Inflation</strong></p>' in html and "<img" not in html
 
 
 def _label(id_, box, text, size=10.0):
