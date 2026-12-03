@@ -509,8 +509,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         bullet = _mark_for(bx, (first[1], first[3]), marks)
         panel = _panel_for(bx, fills)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
-        # chart's words, not a label bar: it stays with the chart
-        if panel and any(_inside(bx, g, pad=1.0) and _inside(panel[0], g, pad=2.0) for g in drawn_boxes):
+        # chart's words, not a label bar: it stays with the chart — and so for a chart the
+        # extractor read from a picture, a shape drawn over it (the trend arrow under its values)
+        if panel and any(_inside(bx, g, pad=1.0) and _inside(panel[0], g, pad=2.0) for g in [*drawn_boxes, *whole]):
             panel = None
         label = panel[1] if panel else None
         # a label bar or a bullet point is text, even where it overlaps a picture's box; a label
