@@ -233,3 +233,16 @@ def test_years_over_a_legend_are_dates_not_values():
     blk, _text = block(ws, (40, 40, 260, 200), drawn=True)
     assert not [p for p in blk["points"] if p["label_text"] in ("Value Added", "Exchequer")]
     assert layout.names_a_period("2009-10") and layout.names_a_period("15-16") and not layout.names_a_period("12-14")
+
+
+def test_a_name_cut_short_or_a_unit_line_names_no_value():
+    # values over the first line of longer names ("Paperboards &" / "Specialty Papers"), and over
+    # their unit's line ("billion Gross Revenue"): neither is a whole category name
+    # (the next lines set a little more than half a line under: not read as the same name)
+    ws = centred("31%", 60, 60) + line("Paperboards &", 40, 80) + line("Specialty Papers", 40, 95.5)
+    ws += centred("53%", 200, 60) + line("Branded &", 180, 80) + line("Packaged Foods", 180, 95.5)
+    blk, _text = block(ws, (20, 40, 300, 110), drawn=True)
+    assert blk["points"] == []
+    ws = centred("808.67", 60, 60) + centred("billion Revenue", 60, 80) + centred("202.86", 220, 60) + centred("billion Profit", 220, 80)
+    blk, _text = block(ws, (20, 40, 300, 110), drawn=True)
+    assert blk["points"] == []

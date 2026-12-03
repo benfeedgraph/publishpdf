@@ -428,7 +428,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         # a value is a label that is a number ("11.4", "9.9%"), as the extractor reads a chart's
         # data labels; a date ("Sep-26") names a category; a sentence with a number in it is the
         # picture's text, listed as it reads
-        from app.extraction.layout import CATEGORY_MAX_WORDS, category_pairs, is_numeric_cell, names_a_period, one_name
+        from app.extraction.layout import (CATEGORY_MAX_WORDS, _starts_lower, category_pairs, is_numeric_cell,
+                                           names_a_period, one_name)
         values = [lb for lb in labels if (is_numeric_cell(lb.text.strip().rstrip("%")) or is_numeric_cell(lb.text.strip()))
                   and not names_a_period(lb.text)]      # (a date names a category: never a value)
         names = [lb for lb in labels if lb not in values]
@@ -437,7 +438,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         # it reads — never a value under a name it merely lies near
         named = category_pairs([v.bbox for v in values],
                                [(c.bbox, (c.bbox[3] - c.bbox[1]) / max(1, c.lines),
-                                 len(c.text.split()) <= CATEGORY_MAX_WORDS * max(1, c.lines) and one_name(c.text), False)
+                                 len(c.text.split()) <= CATEGORY_MAX_WORDS * max(1, c.lines) and one_name(c.text)
+                                 and not _starts_lower(c.text), False)
                                 for c in names])
         pairs = sorted(((names[named[k]], v) for k, v in enumerate(values) if k in named),
                        key=lambda cv: (cv[1].bbox[0], cv[1].bbox[1]))
