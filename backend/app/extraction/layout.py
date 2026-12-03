@@ -1160,7 +1160,8 @@ def _heading_continues(b: TextEl, seg: Segment, size: float, boxes=()) -> bool:
     # statement's heading over its period)
     lb = (last[0].bbox[0], min(w.bbox[1] for w in last), last[-1].bbox[2], max(w.bbox[3] for w in last))
     box = box_round(lb, boxes)
-    centred = box is not None and abs((lb[0] + lb[2]) / 2 - (seg.x0 + seg.x1) / 2) <= 3 \
+    # (centred to within a quarter of a line: a layout program centres a line with its trailing space)
+    centred = box is not None and abs((lb[0] + lb[2]) / 2 - (seg.x0 + seg.x1) / 2) <= 0.25 * lh \
         and box == box_round((seg.x0, seg.y0, seg.x1, seg.y1), boxes) \
         and Counter(w.style[2] for w in last).most_common(1)[0][0] == Counter(w.style[2] for w in seg.words).most_common(1)[0][0]
     stacked = len(last) <= 2 and _letters(so_far) and _letters(seg.text) and abs(size - b.size) <= 0.5 \

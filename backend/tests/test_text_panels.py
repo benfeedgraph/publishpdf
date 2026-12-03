@@ -131,3 +131,12 @@ def test_a_card_title_at_the_top_left_of_its_tile_stays_a_heading():
         + line("Supply Chains", 510, 164, size=20, bold=True)
     els = layout.analyse_page(page(ws, boxes=[tile]), set(), BODY)
     assert ("heading", "Agile, Resilient and Efficient Supply Chains", None) in texts(els)
+
+
+def test_a_framed_label_centred_with_its_trailing_space_is_kept_whole():
+    # "PIONEERING" / "GREEN" / "BUILDINGS": the last line sits a few points off the others' centre
+    frame = (176, 414, 374, 507)
+    ws = centred("PIONEERING", 278, 421, size=23, bold=True) + centred("GREEN", 274.5, 446, size=23, bold=True) \
+        + centred("BUILDINGS", 278, 471, size=23, bold=True)
+    els = layout.analyse_page(page(ws, boxes=[frame]), set(), BODY)
+    assert [t for _, t, _ in texts(els)] == ["PIONEERING GREEN BUILDINGS"]
