@@ -871,7 +871,10 @@ def page_reference_marks(words: list[Word]) -> set[str]:
             j = len(t)
             while j > 0 and _note_mark(t[j - 1]):
                 j -= 1
-            if j < len(t) and ((j > 0 and (t[j - 1].isalnum() or t[j - 1] == ")")) or (j == 0 and k > 0)):
+            # (a mark standing alone counts where it ends its run of words — "(Rs.) *" before the
+            # row's values — not between two words, where it joins them: "Energy & Water")
+            alone_at_end = j == 0 and k > 0 and (k + 1 == len(ln) or ln[k + 1].bbox[0] - w.bbox[2] > 2 * (w.size or w.h))
+            if j < len(t) and ((j > 0 and (t[j - 1].isalnum() or t[j - 1] == ")")) or alone_at_end):
                 out.add(t[j:])
     return out
 
@@ -896,10 +899,12 @@ def opens_note(line: list[Word], refs: set[str] = frozenset()) -> bool:
 
 
 def _note_mark(ch: str) -> bool:
-    """A reference mark (_reference_mark) that is no quotation mark: a quote or an apostrophe
-    closes or opens a quoted phrase ("'Reasonable Level' as per …"), it refers to no note."""
+    """A reference mark (_reference_mark) that neither quotes nor joins words: a quote or an
+    apostrophe opens or closes a quoted phrase ("'Reasonable Level' as per …"), an ampersand or a
+    slash joins two words ("… Climate Action" / "& Sustainability", "and" / "/ or"); none refers
+    to a note. (Told by the Unicode name of the character, as _em_dash is.)"""
     return _reference_mark(ch) and unicodedata.category(ch) not in ("Pi", "Pf", "Ps") \
-        and not any(n in unicodedata.name(ch, "") for n in ("QUOTATION", "APOSTROPHE"))
+        and not any(n in unicodedata.name(ch, "") for n in ("QUOTATION", "APOSTROPHE", "AMPERSAND", "SOLIDUS"))
 
 
 def short_line(rights: list[float], next_right: float, first_width: float, next_text: str, size: float,

@@ -212,3 +212,12 @@ def test_a_letter_a_symbol_font_draws_as_a_bullet_marks_its_points():
     assert got == ["• Create multiple drivers of growth", "• Enhance the competitive power"]
     # one such letter alone is a letter
     assert layout.letter_marks(words[:6]) == words[:6]
+
+
+def test_a_joining_mark_opening_a_wrapped_line_is_no_note():
+    words = line("Revenue & Profit", 26, 40, size=9) + \
+        line("Building a climate resilient business through Climate Action", 26, 100, size=9) + \
+        line("& Sustainability", 26, 112, size=9)
+    got = texts(layout.analyse_page(page(words), set(), 9))
+    assert not any(t == "& Sustainability" for t in got)
+    assert "&" not in layout.page_reference_marks(words)
