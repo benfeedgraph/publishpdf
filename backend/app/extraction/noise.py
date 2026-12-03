@@ -284,9 +284,9 @@ def pictogram_words(p: PageData) -> list[Word]:
     a badge, a coin stack): a read that is not trusted (below LOGO_TRUST_CONF), stands taller than
     the page's confidently read text, has no confidently read word of its own height on its line
     (a word in a large heading has its line-mates), and is short and unsure (at most 2 letters or
-    digits, or at most 4 read below 0.6, or anything read at near-zero confidence). A token of two
-    or more characters holding a digit is never one (a figure, 'Q1'); a lone digit can be (an
-    icon's stroke), and a lone letter or digit right beside an icon is part of it."""
+    digits, or at most 4 read below 0.6, or anything read at near-zero confidence) and not spelt
+    as a word is. A figure or a code ('Q1', '9%') is never one; a lone digit can be (an icon's
+    stroke), and a lone letter or digit right beside an icon is part of it."""
     sure = [w.h for w in p.words if w.conf >= 0.9]
     if not sure:
         return []
@@ -301,8 +301,10 @@ def pictogram_words(p: PageData) -> list[Word]:
             continue
         if len(core) > 2 and w.conf >= 0.6:
             continue                           # a short word read fairly surely ('FY24', 'Asia') stays
-        if has_digit(t) and len(core) > 1:
-            continue                           # a figure or a code ('Q1', '25+') is never an icon
+        if wordlike(core):
+            continue                           # a word spelt as words are ('Sensory'), however unsure
+        if has_digit(t) and (len(core) > 1 or (t != core and try_parse_number(t.strip(",.;:")) is not None)):
+            continue                           # a figure or a code ('Q1', '25+', '9%') is never an icon
         # its line-mates: a confidently read word of its height right beside it (a heading's next
         # word, a word space away) — not text of that size in another column of the slide
         if any(o is not w and o.conf >= 0.9 and _same_line(w, o) and 0.7 * w.h <= o.h <= w.h / 0.7
