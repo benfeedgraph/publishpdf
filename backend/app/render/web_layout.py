@@ -302,8 +302,8 @@ def _reading(p: Element) -> tuple:
 
 
 def _charted(p: Element) -> bool:
-    """A chart, map or figure with its own title: never merged with other pictures."""
-    return p.meta.get("title") is not None or bool(p.meta.get("labels"))
+    """A chart, map or figure with its own title (or its own caption): never merged with other pictures."""
+    return p.meta.get("title") is not None or bool(p.meta.get("labels")) or bool(p.meta.get("caption"))
 
 
 class _Builder:
@@ -319,6 +319,9 @@ class _Builder:
                max(p.bbox[2] for p in pics), max(p.bbox[3] for p in pics))
         labels = [lb for p in pics for lb in p.meta.get("labels") or []]      # the words set on them
         g = Element(f"g{len(self.extra) + 1}", "picture", box, meta={"labels": labels} if labels else {})
+        caps = [c for p in pics for c in p.meta.get("caption") or []]          # (shown under the group)
+        if caps:
+            g.meta["caption"] = caps
         self.extra.append(g)
         return g.id
 
