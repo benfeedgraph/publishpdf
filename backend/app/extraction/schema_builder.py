@@ -415,8 +415,22 @@ class Builder:
                 out.append(a)
             return out
 
+        # The category each value stands over, where the geometry proves it (layout.category_pairs:
+        # a row of short names with no number among them, the value straight over one of them,
+        # the row naming two or more values); a value it doesn't prove has no name.
+        units = layout.label_units(el.axis)
+        named_by = layout.category_pairs(
+            [w.bbox for w in el.labels],
+            [((min(a.bbox[0] for a in u), min(a.bbox[1] for a in u), max(a.bbox[2] for a in u), max(a.bbox[3] for a in u)),
+              min(a.h for a in u),
+              all(len(ln) <= layout.CATEGORY_MAX_WORDS for ln in layout.group_lines(u))
+              and layout.one_name(" ".join(a.text for a in u)),
+              all(layout._is_label(a) for a in u)) for u in units])
+        slot = {id(w): k for k, w in enumerate(el.labels)}
+
         def under(w: Word) -> list[Word]:
-            return [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
+            k = named_by.get(slot.get(id(w), -1))
+            return units[k] if k is not None else []
 
         # Bars run across the page when each value has a name on its own row to its left and
         # not every value stands over a name: each value is then named by its row, read top to
@@ -429,6 +443,12 @@ class Builder:
         rows = layout.group_lines(el.labels)
         across = len(rows) >= 2 and all(len(r) == 1 for r in rows) and \
             all(beside(w) and ends_row(w) for w in el.labels) and not all(under(w) for w in el.labels)
+        # ...and the names of bars that run across are set in one column, flush against the bars
+        # (their right ends within a line's height of each other, as layout._bar_names reads
+        # them): names scattered left of the values are the page's words, naming nothing
+        if across:
+            ends = [beside(w)[0].bbox[2] for w in el.labels]
+            across = max(ends) - min(ends) <= min(w.h for w in el.labels)
 
         # A number set over a bar that already has its value, in a form no other number of the
         # chart has ("1.24x*" over the bar of "12505" with the trend arrow): the chart's note,
@@ -445,6 +465,10 @@ class Builder:
         points = []
         for w in sorted(values, key=lambda w: (w.yc, w.xc) if across else w.xc):
             axis = beside(w) if across else under(w)
+            if not axis:
+                # no name the page proves: the value is one of the chart's words (`texts`, in
+                # reading order), never a row of a "Chart values" table with a guessed name
+                continue
             axis_words = sorted(axis, key=lambda a: (round(a.yc), a.bbox[0]))
             axis_label = " ".join(a.text for a in axis_words)
             period = parse_period(axis_label) if axis_label else None

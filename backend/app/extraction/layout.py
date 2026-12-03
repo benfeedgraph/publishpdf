@@ -1094,7 +1094,13 @@ def _axis_ticks(labels: list[Word], chart: list[Word] = ()) -> list[Word]:
         rest = [w for w in labels if w not in low]
         if len(low) >= 2 and not any("%" in w.text for w in low) and max(w.bbox[3] for w in low) - min(w.bbox[3] for w in low) <= 0.25 * min(w.h for w in low) and \
                 all(w.bbox[3] <= min(a.bbox[1] for a in low) and any(a.bbox[0] <= w.xc <= a.bbox[2] for a in low) for w in rest):
-            if not any(w.bbox[1] >= max(a.bbox[3] for a in low) - 1 for w in chart if w not in low):
+            # ...and no name stands under one of them (a value set along the bar's foot has its
+            # category under it). A caption or a note set across the chart's foot, wider than
+            # any one of them, names none of them: the row stays the axis.
+            foot = max(a.bbox[3] for a in low)
+            below = [w for w in chart if w not in low and w.bbox[1] >= foot - 1]
+            if not any(any(a.bbox[0] - a.h <= min(w.bbox[0] for w in u) and max(w.bbox[2] for w in u) <= a.bbox[2] + a.h
+                           for a in low) for u in label_units(below)):
                 out = list(low)
     return out if len(out) < len(labels) else []
 
@@ -1107,6 +1113,121 @@ def _chart_title(axis: list[Word], labels: list[Word]) -> list[Word]:
     above = [w for w in axis if w.yc < top and not any(ch.isdigit() for ch in w.text)]
     lines = group_lines(above)
     return lines[0] if lines and _letters(" ".join(w.text for w in lines[0])) else []
+
+
+# A chart's value is named by a category only where the page's own geometry shows the pairing:
+# the category axis is a row of short names set side by side on one line, with no number on that
+# line among them (numbers set among names make a table's row or a list, not an axis), and the
+# value stands straight over one of them — over its bar, with nothing else set between the two.
+# One coincidence proves nothing: a row names values only when two or more of its names, and at
+# least half of them, each have a value over them. A value no such row names is listed with no
+# name (or not at all); its name is never guessed from the words that happen to lie near it.
+CATEGORY_MAX_WORDS = 4     # a category is a short name ("FY21", "Handwash & Bodywash", "Q2 FY25"),
+                           # a line of a sentence or a passage is longer (as ai_layout's label rule)
+CATEGORY_MAX_LINES = 3     # ...set on a line or two (a third for a long name), never a paragraph
+WORD_SPACE = 0.6           # words this close (in their type size) are one name; a category's
+                           # neighbours on the axis stand further apart than a word space
+
+
+def one_name(text: str) -> bool:
+    """Words that can be one category's name: a short name (CATEGORY_MAX_WORDS in all, over its
+    lines) with at most one number or period among them — "Q2
+    FY25", "FY24 Gross Revenue" are one name each; "2009-10 2010-11 2011-12" (axis labels the
+    PDF stored as one run of text) are several, never one name for a value."""
+    return len(text.split()) <= CATEGORY_MAX_WORDS and sum(1 for t in text.split() if is_numeric_cell(t) or _period_word(t)) < 2
+
+
+def label_units(words: list[Word]) -> list[list[Word]]:
+    """A chart's words as the names it sets: on each line the words a word space apart are one
+    name ("Handwash & Bodywash"), names further apart are two ("FY20" "FY21"); a name's second
+    line ("Q2" over "FY20", "Global" over "Average"), set right under it (within half a line)
+    and centred within its width, is the same name."""
+    units: list[list[Word]] = []
+    for ln in group_lines(words):
+        ln = sorted(ln, key=lambda w: w.bbox[0])
+        cur = [ln[0]]
+        for a, b in zip(ln, ln[1:]):
+            if b.bbox[0] - a.bbox[2] <= WORD_SPACE * min(a.size or a.h, b.size or b.h):
+                cur.append(b)
+            else:
+                units.append(cur)
+                cur = [b]
+        units.append(cur)
+    out: list[list[Word]] = []
+    for u in sorted(units, key=lambda u: min(w.bbox[1] for w in u)):
+        x0, x1 = min(w.bbox[0] for w in u), max(w.bbox[2] for w in u)
+        y0 = min(w.bbox[1] for w in u)
+        h = min(w.h for w in u)
+        xc = (x0 + x1) / 2
+        host = next((o for o in out
+                     if -0.25 * h <= y0 - max(w.bbox[3] for w in o) <= 0.5 * h
+                     and min(w.bbox[0] for w in o) - 0.25 * h <= xc <= max(w.bbox[2] for w in o) + 0.25 * h
+                     and len(group_lines(o)) < CATEGORY_MAX_LINES), None)
+        if host is not None:
+            host.extend(u)
+        else:
+            out.append(list(u))
+    return out
+
+
+def category_pairs(values: list[tuple], units: list[tuple]) -> dict[int, int]:
+    """{index of a value: index of its category} — only the pairings the geometry proves (see
+    CATEGORY_MAX_WORDS). `values` are the values' boxes; `units` are (box, line height, short,
+    numeric) for each name the chart sets (`short`: a category's length, CATEGORY_MAX_WORDS;
+    `numeric`: the name is a bare number, as a category row's "08-09" may be — a row mixing
+    bare numbers with words is a table's row, not an axis). The extractor (words, label_units)
+    and the web page builder (text blocks) use this one rule."""
+    def xc(b) -> float:
+        return (b[0] + b[2]) / 2
+
+    # rows: names whose first lines start on one line (tops within half a line)
+    order = sorted(range(len(units)), key=lambda i: units[i][0][1])
+    rows: list[list[int]] = []
+    for i in order:
+        b, lh = units[i][0], units[i][1]
+        row = next((r for r in rows if abs(units[r[0]][0][1] - b[1]) <= 0.5 * min(lh, units[r[0]][1])), None)
+        if row is None:
+            rows.append([i])
+        else:
+            row.append(i)
+
+    def axis(r: list[int]) -> bool:
+        if len(r) < 2 or not all(units[i][2] for i in r) or len({bool(units[i][3]) for i in r}) > 1:
+            return False
+        top = min(units[i][0][1] for i in r)
+        bottom = max(units[i][0][1] + units[i][1] for i in r)
+        left, right = min(units[i][0][0] for i in r), max(units[i][0][2] for i in r)
+        return not any(left <= xc(v) <= right and top <= (v[1] + v[3]) / 2 <= bottom for v in values)
+    axes = [r for r in rows if axis(r)]
+
+    pairs: dict[int, int] = {}
+    for vi, v in enumerate(values):
+        vh = v[3] - v[1]
+        # a number with a name set right beside it on its line ("1 Identification of", "15 Data
+        # Security") is that name's number — a step's, a list item's — not a bar's value
+        if any(b[1] <= (v[1] + v[3]) / 2 <= b[1] + lh and max(b[0] - v[2], v[0] - b[2]) <= lh for b, lh, *_r in units):
+            continue
+        below = sorted((r for r in axes if min(units[i][0][1] for i in r) >= v[3] - 0.25 * vh),
+                       key=lambda r: min(units[i][0][1] for i in r))
+        for r in below:
+            if not min(units[i][0][0] for i in r) - vh <= xc(v) <= max(units[i][0][2] for i in r) + vh:
+                continue                     # a row beside the value, not under it
+            hits = [i for i in r if abs(xc(v) - xc(units[i][0])) <= 0.5 * max(units[i][0][2] - units[i][0][0], v[2] - v[0])
+                    + 0.5 * units[i][1]]
+            top = min(units[i][0][1] for i in r)
+            # nothing set between the value and its name: no other name across the value's column
+            between = any(j not in r and units[j][0][1] >= v[3] - 0.25 * vh and units[j][0][3] <= top + 0.25 * units[j][1]
+                          and units[j][0][0] <= xc(v) <= units[j][0][2] for j in range(len(units)))
+            if len(hits) == 1 and not between:
+                pairs[vi] = hits[0]
+            break                            # the row right under the value names it, or nothing does
+    # a row names its values only when two or more of its names, and half of them, have one
+    proven: dict[int, int] = {}
+    for r in axes:
+        named = {pairs[vi] for vi in pairs if pairs[vi] in r}
+        if len(named) >= 2 and 2 * len(named) >= len(r):
+            proven.update({vi: ui for vi, ui in pairs.items() if ui in r})
+    return proven
 
 
 def box_round(bb: tuple, boxes) -> tuple | None:

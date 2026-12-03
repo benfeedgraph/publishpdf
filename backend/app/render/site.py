@@ -2411,12 +2411,13 @@ def render_markdown(schema: dict, base: str) -> str:
                     for t in b["stats"]:
                         chg = f" · {_md_runs(t['change'], f)}" if t.get("change") else ""
                         out += [f"**{_md_runs(t['label'], f)}:** {_md_runs(t['value'], f)}{chg}", ""]
-                elif b.get("extracted"):
+                elif b.get("extracted") and b.get("points"):
+                    # (only values the page names: schema_builder lists no value with a guessed name)
                     out += ["Chart data (from the chart's data labels):", "", "| Label | Value |", "|---|---|"]
                     for p in b["points"]:
                         out.append(f"| {_md_runs(p['label'], f)} | {_md_runs(p['value'], f)} |")
                     out.append("")
-                else:
+                elif not b.get("extracted"):
                     out += ["_Chart shown as an image in the PDF; values not reproduced._", ""]
     return "\n".join(out) + "\n"
 

@@ -79,10 +79,13 @@
 {%- endif %}
 {%- elif b.type == 'chart' and b.series_table -%}{{ series_values(b, figures) }}
 {%- elif b.type == 'chart' and (b.series_of or b.from_table) and crops is defined -%}
-{%- elif b.type == 'chart' and b.extracted and not b.series_of -%}
+{%- elif b.type == 'chart' and b.extracted and b.points and not b.series_of -%}
 <div class="table-wrap" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0"><table id="{{ b.id }}" class="chart-data"><caption id="{{ b.id }}-cap"><span class="cap-title">Chart data</span><span class="cap-note">Values read from the chart's data labels in the PDF.</span></caption><thead><tr><th scope="col">Label</th><th scope="col">Value</th></tr></thead><tbody>{% for p in b.points %}<tr><th scope="row">{{ runs(p.label, figures) }}</th><td>{{ runs(p.value, figures) }}</td></tr>{% endfor %}</tbody></table></div>
 {%- elif b.type == 'chart' and crops is defined -%}
 {#- web edition: a chart with no cut-out sits on a page shown as designed -#}
+{#- words read off a drawing whose values the page names no category for (schema_builder): its
+    words in reading order, no table of guessed pairs -#}
+{%- elif b.type == 'chart' and b.extracted and b.texts -%}<div class="chart-words">{% for t in b.texts %}<p>{{ runs(t, figures) }}</p>{% endfor %}</div>
 {%- elif b.type == 'chart' -%}
 <figure class="chart-missing"><figcaption>This chart is an image in the PDF. <a href="{{ pdf_href }}#page={{ b.source.page }}">See it in the original PDF</a>.</figcaption></figure>
 {%- elif b.type == 'table' and index_links.get(b.id) -%}{% if not (crops is defined) %}{{ index_table(b, figures, index_links[b.id]) }}{% endif %}
