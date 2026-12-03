@@ -679,6 +679,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # a line set between two pictures, nearer the one above (its caption) than the one below (as
     # its title), is the caption of the one above
     for k, t in list(titles.items()):
+        # (the last line of a text set right above it — a caption's third line, set as its own
+        # text — is that text's, never a title of the picture under it)
+        if any(u is not t and u.kind == "text" and 0 <= t.bbox[1] - u.bbox[3] <= 0.5 * (u.bbox[3] - u.bbox[1]) / max(1, u.lines)
+               and min(t.bbox[2], u.bbox[2]) - max(t.bbox[0], u.bbox[0]) > 0 for u in texts):
+            del titles[k]
+            continue
         under = _captions_under(pictures, [t], fills, skip | {k}, largest)
         if any(t.bbox[1] - pictures[j][3] < pictures[k][1] - t.bbox[3] for j in under):
             del titles[k]
@@ -700,6 +706,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         e.id = f"t{i}"
     out = texts
     n_text = len(out)
+    # (a picture is cut short of every caption's words too, as of the page's other text)
+    cap_boxes = [c.bbox for cs in captions.values() for c in cs]
     for k, p in enumerate(pictures, start=1):
         # a caption set on two lines is one label; each caption is read whole, lines in order
         labels = reading_order(_join_captions(on_picture.get(k - 1, [])))
@@ -726,7 +734,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             meta["caption"] = captions[k - 1]       # the text set right under it, in reading order
         # a drawing of pieces is kept whole: its pieces are what it draws (a wheel's round rim
         # under a callout's words beside it is no edge to pull back), its own words are on it
-        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else _trim(p, [e.bbox for e in texts]), meta=meta))
+        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else _trim(p, [e.bbox for e in texts] + cap_boxes), meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
     _mark_diagram(out, nodes, fills, W, H)
@@ -1684,23 +1692,30 @@ def _label_bar(b, text_blocks: list[dict], photos: list[tuple]) -> bool:
     return under_photo and x1 - x0 >= 0.5 * (b[2] - b[0]) and b[3] - b[1] <= (y1 - y0) + 2 * lh
 
 
-def _containers(box, fills: list[tuple], own: tuple | None = None, text: bool = False) -> set:
-    """The filled panels a box lies in (not its own label bar `own`, nor, round a text, a bar no
-    taller than three times the text): a caption belongs to a picture in the same panels."""
-    h = box[3] - box[1]
-    return {tuple(round(v) for v in f) for f, _c in fills
-            if _inside(box, f, pad=2.0) and (own is None or tuple(f) != tuple(own))
-            and (not text or f[3] - f[1] > 3 * h)}
+def _apart(pic, box, fills: list[tuple], pictures: list) -> bool:
+    """A filled panel stands between a picture and a text under it: a fill holding one of the two
+    (nine-tenths of it or more) but not the other, that also holds another picture — a panel of
+    pictures, whose edge a caption never crosses. A fill round the text alone (its caption bar,
+    however tall) or round the picture alone (its frame) parts nothing, and a backdrop a few
+    points short of a picture still holds it."""
+    def holds(f, b) -> bool:
+        return _overlap(b, f) >= 0.9 * _area(b)
+    for f, _c in fills:
+        if holds(f, pic) == holds(f, box):
+            continue
+        if any(tuple(o) != tuple(pic) and holds(f, o) for o in pictures):
+            return True
+    return False
 
 
 def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tuple],
                     skip: set[int], largest: float = 0.0) -> dict[int, list[Element]]:
     """{picture index: its caption, as the texts that make it}: a text of at most three lines set
-    directly under the picture — its top, or the top of the label bar it sits on, at most a line
-    and a half below the picture's bottom (a bar set against it may overlap it a little) —
+    directly under the picture — its top, or the top of the label bar it sits on, at most two
+    of its lines below the picture's bottom (a bar set against it may overlap it a little) —
     centred within the picture's width or across half of it, reaching under no other picture of
     its row (a caption is set to its picture, not to the column), with no other picture between,
-    and in the same filled panels as the picture (a caption never crosses a panel's edge). A text
+    and with no filled panel of pictures between them (_apart: a caption never crosses a panel's edge). A text
     near two pictures is the nearer one's. A second line of the caption set as its own text right
     under the first (on the same bar, or within half a line) joins it.
     Never a caption: a text in the page's largest type (`largest`: a cover's or divider's own
@@ -1724,8 +1739,8 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         return (abs(cx - (p[0] + p[2]) / 2) <= 0.25 * pw or across >= 0.5 * pw) \
             and not any(j != k and o[1] < p[3] and p[1] < o[3] <= top(t) + 1 and o[0] < t.bbox[2] and t.bbox[0] < o[2]
                         for j, o in enumerate(pictures)) \
-            and -0.5 * lh(t) <= top(t) - ref <= 1.5 * lh(t) \
-            and _containers(t.bbox, fills, t.meta.get("bg_box"), text=True) == _containers(p, fills)
+            and -0.5 * lh(t) <= top(t) - ref <= 2 * lh(t) \
+            and not _apart(p, t.bbox, fills, pictures)
 
     nearest: dict[int, tuple[float, int]] = {}
     for ti, t in enumerate(texts):
@@ -1741,8 +1756,10 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
             gap = top(t) - p[3]
             if ti not in nearest or gap < nearest[ti][0]:
                 nearest[ti] = (gap, k)
+    # each picture's caption starts at the topmost of the texts nearest it (a bar's first line,
+    # even when a lower line of the bar was measured from the bar's top)
     out: dict[int, list[Element]] = {}
-    for ti, (gap, k) in sorted(nearest.items(), key=lambda kv: kv[1][0]):
+    for ti, (gap, k) in sorted(nearest.items(), key=lambda kv: texts[kv[0]].bbox[1]):
         if k not in out:
             out[k] = [texts[ti]]
     # the caption's next line, set as its own text: on the same bar, or right under it
@@ -1751,11 +1768,16 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         while True:
             last = cs[-1]
             bar = last.meta.get("bg_box")
+            # (on the same bar; or right under it — within half a line — set alike or centred on
+            # the same middle, as a centred caption's lines are, whatever their size)
+            def centred(t, last=last) -> bool:
+                w = max(t.bbox[2] - t.bbox[0], last.bbox[2] - last.bbox[0])
+                return abs((t.bbox[0] + t.bbox[2]) - (last.bbox[0] + last.bbox[2])) / 2 <= 0.25 * w
             nxt = next((t for t in texts if id(t) not in used and t.kind == "text" and t.lines <= 3
                         and t.bbox[1] >= last.bbox[3] - 1
                         and ((bar is not None and t.meta.get("bg_box") == bar)
-                             or (bar is None and t.bbox[1] - last.bbox[3] <= 0.5 * lh(last)
-                                 and abs(t.size - last.size) < 0.5))
+                             or (t.bbox[1] - last.bbox[3] <= 0.5 * lh(last)
+                                 and (abs(t.size - last.size) < 0.5 or centred(t))))
                         and min(t.bbox[2], last.bbox[2]) - max(t.bbox[0], last.bbox[0]) > 0), None)
             if nxt is None or len(cs) >= 3:
                 break

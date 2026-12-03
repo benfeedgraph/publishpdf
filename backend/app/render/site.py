@@ -602,6 +602,11 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     rw, rh = x1 - x0, y1 - y0
                     # (a photo behind a passage: the passage is the page's text, nothing is laid over)
                     inside = [] if e.meta.get("backdrop") else pages_mod.words_on(own, _pieces)
+                    # (its own caption is HTML text under it: never laid over it as well)
+                    caps = [c.bbox for c in e.meta.get("caption") or []]
+                    inside = [q for q in inside if not any(c[0] - 1 <= (q.x0 + q.x1) / 2 <= c[2] + 1
+                                                           and c[1] - 1 <= q.baseline - 0.3 * q.size <= c[3] + 1
+                                                           for c in caps)]
                     inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))

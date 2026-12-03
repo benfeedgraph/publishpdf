@@ -53,13 +53,32 @@ def test_each_picture_takes_the_text_set_right_under_it_as_its_caption():
 
 
 def test_a_caption_never_crosses_a_panel_edge():
-    # the picture lies in a filled panel; the text under it lies outside that panel
-    pics = [(100, 100, 200, 200)]
+    # the picture lies in a filled panel of pictures; the text under it lies outside that panel
+    pics = [(100, 100, 200, 200), (210, 100, 300, 200)]
     texts = [_t("t1", (110, 210, 190, 224), "Outside the panel")]
-    panel = ((90, 60, 210, 205), "#eeeeee")
+    panel = ((90, 60, 310, 205), "#eeeeee")
     assert _captions_under(pics, texts, fills=[panel], skip=set()) == {}
-    inside = ((90, 60, 210, 240), "#eeeeee")
+    inside = ((90, 60, 310, 240), "#eeeeee")
     assert list(_captions_under(pics, texts, fills=[inside], skip=set())) == [0]
+
+
+def test_a_caption_bar_or_a_backdrop_just_short_of_the_picture_parts_nothing():
+    # a tall dark bar round the caption's three lines, and a backdrop ending 2pt short of the photo
+    pics = [(222, 101, 401, 236), (36, 100, 215, 235)]
+    texts = [_t("t1", (257, 245, 367, 276), "Afforestation Over 875,000 acres", lines=2)]
+    fills = [((227, 234, 397, 302), "#1f3864"), ((0, 0, 399, 540), "#f2f2f2")]
+    assert list(_captions_under(pics, texts, fills=fills, skip=set())) == [0]
+
+
+def test_a_centred_caption_keeps_its_lines_whatever_their_size():
+    pics = [(775, 103, 948, 238)]
+    texts = [_t("t1", (787, 242, 936, 256), "Solid Waste Management"),
+             _t("t2", (802, 258, 924, 284), "Well-being Out of Waste programme covers", lines=2),
+             _t("t3", (818, 287, 905, 299), "15 million citizens")]
+    texts[1].size = texts[2].size = 12.0
+    caps = _captions_under(pics, texts, fills=[], skip=set())
+    assert [c.text for c in caps[0]] == ["Solid Waste Management", "Well-being Out of Waste programme covers",
+                                         "15 million citizens"]
 
 
 def test_a_text_reaching_under_the_next_picture_is_no_caption():
