@@ -114,7 +114,8 @@ clearly designed — not as a PDF forced onto the web.
 
 def fingerprint(elements: list[Element]) -> str:
     """What the layout depends on: the page's elements (not how figures are reviewed)."""
-    sig = [(e.id, e.kind, [round(v) for v in e.bbox], e.text[:140]) for e in elements]
+    sig = [(e.id, e.kind, [round(v) for v in e.bbox], e.text[:140],
+            " ".join(c.text for c in e.meta.get("caption") or [])[:140]) for e in elements]
     return hashlib.sha256(json.dumps([LAYOUT_VERSION, sig]).encode()).hexdigest()[:16]
 
 
@@ -124,7 +125,9 @@ def describe(elements: list[Element], W: float, H: float) -> str:
         x0, y0, x1, y1 = e.bbox
         box = f"x{100 * x0 / W:.0f} y{100 * y0 / H:.0f} w{100 * (x1 - x0) / W:.0f} h{100 * (y1 - y0) / H:.0f}"
         if e.kind == "picture":
-            rows.append(f"{e.id} picture {box}")
+            # (its caption is shown under it whatever the layout: named so the layout knows it)
+            cap = " ".join(c.text for c in e.meta.get("caption") or [])
+            rows.append(f"{e.id} picture {box}" + (f" | captioned: {cap[:140]}" if cap else ""))
         else:
             style = f"size {e.size:g}{' bold' if e.bold else ''} {e.color}"
             rows.append(f"{e.id} text {box} {style} | {e.text[:140]}")
@@ -309,6 +312,69 @@ def _section_ids(sec: dict) -> list[str]:
 # ------------------------------------------------------------------ HTML
 
 
+def caption_rows(sections: list[dict], by_id: dict) -> list[dict]:
+    """Pictures with their own captions (elements._captions_under) shown as the PDF sets them:
+    each picture over its caption. A run of such pictures placed one after another (picture or
+    gallery sections next to each other, never across another section, so never across a panel
+    or past a heading) becomes galleries, one per row of the PDF (tops within half the shorter
+    picture's height), rows top to bottom and each row left to right, as many columns as the row
+    holds. A captioned picture shown on its own keeps its caption under it."""
+    def cap_ids(pid) -> list[str]:
+        pic = by_id.get(pid) if pid else None
+        return [c.id for c in (pic.meta.get("caption") or [])] if pic is not None and pic.kind == "picture" else []
+
+    def captioned(sec: dict) -> bool:
+        if sec.get("type") == "picture":
+            return bool(cap_ids(sec.get("picture")))
+        if sec.get("type") == "gallery" and not sec.get("cols"):
+            return any(cap_ids(it.get("picture")) for it in sec.get("items", []))
+        return False
+
+    def flush(run: list[dict], out: list[dict]) -> None:
+        items = []
+        for sec in run:
+            if sec["type"] == "picture":
+                items.append({"picture": sec["picture"], "caption": list(sec.get("caption") or [])})
+            else:
+                items += [dict(it) for it in sec["items"]]
+        for it in items:
+            own = [i for i in cap_ids(it.get("picture")) if i not in it["caption"]]
+            it["caption"] = own + it["caption"]
+        if len(items) == 1 and items[0].get("picture"):
+            out.append({"type": "picture", "picture": items[0]["picture"], "caption": items[0]["caption"]})
+            return
+        pics = [it for it in items if it.get("picture") in by_id]
+        rest = [it for it in items if it.get("picture") not in by_id]
+        rows: list[list[dict]] = []
+        for it in sorted(pics, key=lambda it: by_id[it["picture"]].bbox[1]):
+            b = by_id[it["picture"]].bbox
+            if rows:
+                r = by_id[rows[-1][0]["picture"]].bbox
+                if b[1] - r[1] <= 0.5 * min(b[3] - b[1], r[3] - r[1]):
+                    rows[-1].append(it)
+                    continue
+            rows.append([it])
+        for row in rows:
+            row.sort(key=lambda it: by_id[it["picture"]].bbox[0])
+            out.append({"type": "gallery", "items": row, "cols": len(row)})
+        if rest:
+            out.append({"type": "gallery", "items": rest})
+
+    out: list[dict] = []
+    run: list[dict] = []
+    for sec in sections:
+        if captioned(sec):
+            run.append(sec)
+            continue
+        if run:
+            flush(run, out)
+            run = []
+        out.append(sec)
+    if run:
+        flush(run, out)
+    return out
+
+
 def render(sections: list[dict], elements: list[Element], *, crop_url, W: float, H: float, overlay=None) -> str:
     """The page as web HTML. Text comes from the elements' safe HTML (figures as data-fig);
     pictures, and any text block holding an unverified number, are crops of the printed page.
@@ -317,8 +383,22 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
     file to be produced): each picture or kept line is its own small file, so the reader isn't
     waiting on a full-page image to decode before anything appears."""
     by_id = {e.id: e for e in elements}
+    for e in elements:
+        for c in e.meta.get("caption") or [] if e.kind == "picture" else []:
+            by_id[c.id] = c
+    sections = caption_rows(sections, by_id)
+    capped = {it["picture"] for s in sections if s["type"] == "gallery" for it in s["items"] if it.get("picture")} | \
+             {s["picture"] for s in sections if s["type"] == "picture"}
 
     def crop(e: Element, cls: str = "ai-pic") -> str:
+        inner = _crop(e, cls)
+        cap = e.meta.get("caption") if e.kind == "picture" and e.id not in capped else None
+        if not cap:
+            return inner
+        # a picture placed in a card or beside text still carries its caption under it
+        return f'<figure class="ai-figure">{inner}<figcaption>{" ".join(c.html for c in cap)}</figcaption></figure>'
+
+    def _crop(e: Element, cls: str = "ai-pic") -> str:
         x0, y0, x1, y1 = e.bbox
         w, h = max(1.0, x1 - x0), max(1.0, y1 - y0)
         # its own title, above it as printed: one unit with the picture wherever it is placed
@@ -592,7 +672,10 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 tiles = []
                 for it in sec["items"]:
                     pic = crop(by_id[it["picture"]]) if it["picture"] else ""
-                    cap = f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else ""
+                    # (a picture's own caption reads as one line of text under it, not as label pills)
+                    own = {c.id for c in by_id[it["picture"]].meta.get("caption") or []} if it["picture"] else set()
+                    cap = (f'<figcaption>{text(it["caption"])}</figcaption>' if it["caption"] and set(it["caption"]) <= own
+                           else f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else "")
                     tiles.append(f'<figure class="ai-tile">{pic}{cap}</figure>')
                 # (a grid of pairs keeps the PDF's column count: web_layout.pair_grid)
                 cols = sec.get("cols") or min(4, max(1, len(tiles)))

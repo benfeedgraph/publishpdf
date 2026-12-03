@@ -891,6 +891,7 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
             pool += [x for x in (e.meta.get("labels") or []) if x.kind == "text"]
             if e.meta.get("title") is not None:
                 pool.append(e.meta["title"])
+            pool += [c for c in e.meta.get("caption") or []]
     pool = reading_order(pool)
 
     def size_of(e) -> float:
