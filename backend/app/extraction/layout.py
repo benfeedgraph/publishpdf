@@ -302,6 +302,7 @@ class TextEl:
     lines: list[list[Word]]
     size: float
     list_level: int | None = None            # a list item: 0 for the outer list, 1 for one nested in it, …
+    tile: int | None = None                  # a scanned slide's tile: its place, row by row (ocr_tiles)
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -699,6 +700,20 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # where it stands, never merged into the lines read across the page.
     elements += [TextEl("paragraph", [[w]], w.size) for w in words if w.turned]
     words = [w for w in words if not w.turned]
+    # A scanned slide's tiles (a figure with its label under it, three to a row): each tile is
+    # read whole, tile by tile along each row — never line by line straight across the page,
+    # which would put one tile's label after another tile's figure.
+    # (A tile is set in the type of its label, its smallest line: its figure, set larger, never
+    # makes it the page's title.)
+    if p.method == "ocr":
+        tile_els = []
+        for k, t in enumerate(ocr_tiles(words)):
+            lines = group_lines(t)
+            tile_els.append(TextEl("paragraph", lines, min(statistics.median(w.size or w.h for w in ln) for ln in lines),
+                                   tile=k))
+        tiled = {id(w) for t in tile_els for w in t.words}
+        elements += tile_els
+        words = [w for w in words if id(w) not in tiled]
     if not words:
         return _order(elements, p.dividers, p.boxes)
 
@@ -876,6 +891,68 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _demote_labels(blocks, elements, p.boxes)
     elements.extend(blocks)
     return _order(elements, p.dividers, p.boxes)
+
+
+# A tile's lines sit closer than this many text heights; the rows of tiles are set further apart.
+TILE_ROW_GAP = 1.5
+# Tiles side by side are set further apart than this many text heights (wider than a word space).
+TILE_GUTTER = 2.0
+# A tile is short: a figure and a label of a few lines — more is a column of text or a table's.
+TILE_MAX_LINES = 5
+TILE_MAX_WORDS = 15
+
+
+def ocr_tiles(words: list[Word]) -> list[list[Word]]:
+    """The tiles of a scanned slide, row by row and left to right: the words cut apart by the
+    page's blank space alone — rows of tiles by the blank bands across them, the tiles of a row by
+    the blank gutters down between them. A row is tiles only when it holds two or more, each a
+    few short lines, mostly words (not a column of numbers, as a table's are), and at least
+    one holds a figure (two figures side by side, each over its note, are tiles too)."""
+    if len(words) < 4:
+        return []
+    h = statistics.median(w.h for w in words)
+
+    def cuts(ws, lo, hi, gap):
+        spans = sorted(((lo(w), hi(w), w) for w in ws), key=lambda t: (t[0], t[1]))
+        groups, end = [], None
+        for a, b, w in spans:
+            if end is not None and a - end > gap:
+                groups.append([])
+            if not groups:
+                groups.append([])
+            groups[-1].append(w)
+            end = b if end is None else max(end, b)
+        return groups
+
+    def digits(w) -> bool:
+        return any(ch.isdigit() for ch in w.text)
+
+    def tile(ws) -> bool:
+        # (a column of a small table is mostly numbers; a tile is mostly words: its label)
+        lines = group_lines(ws)
+        letters = sum(ch.isalpha() for w in ws for ch in w.text)
+        return len(lines) <= TILE_MAX_LINES and len(ws) <= TILE_MAX_WORDS and letters >= 3 \
+            and 2 * sum(1 for w in ws if digits(w)) <= len(ws)
+
+    out: list[list[Word]] = []
+    for band in cuts(words, lambda w: w.bbox[1], lambda w: w.bbox[3], TILE_ROW_GAP * h):
+        cols = cuts(band, lambda w: w.bbox[0], lambda w: w.bbox[2], TILE_GUTTER * h)
+        if len(cols) >= 2 and all(tile(c) for c in cols) and any(digits(w) for c in cols for w in c):
+            out += cols
+    return out
+
+
+def _tiles_in_turn(order: list) -> list:
+    """A scanned slide's tiles read in their own order (row by row, ocr_tiles) in the places the
+    page's reading order gives them."""
+    tiles = sorted((e for e in order if getattr(e, "tile", None) is not None), key=lambda e: e.tile)
+    if not tiles:
+        return order
+    ids = {id(t) for t in tiles}
+    slots = [i for i, e in enumerate(order) if id(e) in ids]
+    for i, t in zip(slots, tiles):
+        order[i] = t
+    return order
 
 
 WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
@@ -1693,7 +1770,7 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
             nearest[id(c)] = i
     titles = {i: c for i, c in titles.items() if nearest.get(id(c)) == i}
     order = _panels_first(elements, boxes or [], lambda es, extra=(): _read_order(es, dividers, keys, key, extra), keys, key)
-    return _titles_before(_captions_after(order, captions), titles)
+    return _tiles_in_turn(_titles_before(_captions_after(order, captions), titles))
 
 
 class _Panel:
