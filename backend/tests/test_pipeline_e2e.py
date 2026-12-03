@@ -201,7 +201,8 @@ def test_clean_pdf_goes_all_the_way_to_a_public_page(admin_client):
     assert pub.get("/latest/", headers={"host": host}).status_code == 200
     assert "Disallow: /" in pub.get("/robots.txt", headers={"host": host}).text          # preview: never indexed
     sm = pub.get("/sitemap.xml", headers={"host": host}).text
-    assert "/fy2026/q2/results/</loc>" in sm and "/statement-of-profit-and-loss/" not in sm
+    # the front page and each chapter page are listed for crawlers
+    assert "/fy2026/q2/results/</loc>" in sm and "/fy2026/q2/results/statement-of-profit-and-loss/</loc>" in sm
     assert "report.md" in pub.get("/llms.txt", headers={"host": host}).text
     assert pub.get("/fy2026/q2/results/figures.json", headers={"host": host}).json()["figures"]
     pdf = pub.get("/fy2026/q2/results/source.pdf", headers={"host": host})
@@ -222,7 +223,9 @@ def test_clean_pdf_goes_all_the_way_to_a_public_page(admin_client):
         by_path = client.get(f"/sites/{t.slug}/fy2026/q2/results/")
         assert by_path.status_code == 200 and by_path.headers["x-robots-tag"].startswith("noindex")
         assert f'<link rel="canonical" href="{base}/fy2026/q2/results/">' in by_path.text
-        assert "localhost" not in by_path.text and ">1,234.56<" in by_path.text
+        # the figures are on the report's chapter page, served by path the same way
+        chapter = client.get(f"/sites/{t.slug}/fy2026/q2/results/statement-of-profit-and-loss/")
+        assert "localhost" not in by_path.text and "localhost" not in chapter.text and ">1,234.56<" in chapter.text
         assert client.get(f"/sites/{t.slug}/fy2026/q2/results/source.pdf").content.startswith(b"%PDF-")
         assert client.get(f"/sites/{t.slug}", follow_redirects=False).headers["location"] == f"/sites/{t.slug}/"
         assert client.get("/sites/no-such-workspace/").status_code == 404
