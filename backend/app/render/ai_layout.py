@@ -173,8 +173,9 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
         if isinstance(x, list):
             return set().union(*(named(v) for v in x)) if x else set()
         return set()
-    placed = named(layout.get("sections", []))
-    pictured = [w for e in elements if e.kind == "picture" and e.id in placed
+    # Every picture is shown: one the model left out is added back where it falls in reading
+    # order (below), so its labels and title are its own here too, placed or not.
+    pictured = [w for e in elements if e.kind == "picture"
                 for w in [*(e.meta.get("labels") or []), *([e.meta["title"]] if e.meta.get("title") is not None else [])]
                 if w.kind == "text" and w.text.strip()]
 
@@ -255,6 +256,16 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
                     at = k
                     break
             sections.insert(at, {"type": "paragraph", "ids": [e.id]})
+            used.add(e.id)
+    # ...and so is every picture: the page's pictures carry its content as much as its words do
+    # (a photo beside a divider's title, tiles whose words are only pixels), and a page left with
+    # its title alone makes no sense
+    for e in elements:
+        if e.kind == "picture" and e.id not in used:
+            pos = order.index(e.id)
+            at = next((k for k, sec in enumerate(sections)
+                       if (ids := _section_ids(sec)) and min(order.index(i) for i in ids) > pos), len(sections))
+            sections.insert(at, {"type": "picture", "picture": e.id, "caption": []})
             used.add(e.id)
     # A heading with nothing under it — no content before the next heading of its level or higher,
     # or before the page's end — heads nothing. On a page with content of its own it is not drawn
