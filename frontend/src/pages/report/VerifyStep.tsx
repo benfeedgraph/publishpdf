@@ -196,7 +196,8 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
               <Button className="primary" onClick={toReview}>Review {open} item{open === 1 ? "" : "s"} ↓</Button>
             </div>
           )}
-          {!processing && open === 0 && s.blocking === 0 && (
+          {/* (once Step 1 is finished, the one green "All figures are checked." below says it) */}
+          {!processing && open === 0 && s.blocking === 0 && !finished && (
             <div className="callout ok next-step" role="status">
               <div><strong>{allConfirmed ? "All checks passed." : "Nothing left to decide."}</strong>{" "}
                 {allConfirmed ? "Every figure matches the PDF."
@@ -218,7 +219,8 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             </div>
           ) : finished ? (
             <div className="callout ok next-step" role="status">
-              <div><strong>All figures are checked.</strong></div>
+              <div><strong>All figures are checked.</strong>
+                {notConfirmed ? ` ${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you — look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}</div>
               <Button className="primary" onClick={onContinue}>Continue to {STEP.design.title} →</Button>
             </div>
           ) : null}
