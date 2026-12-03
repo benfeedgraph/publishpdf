@@ -57,6 +57,27 @@ def is_bullet(e: "Element") -> bool:
     return e.kind == "text" and (bool(e.meta.get("bullet")) or bool(lead_list_mark(e.text)))
 
 
+def stray(e: "Element") -> bool:
+    """A text element that is no content of the page: the page's furniture (its page number or a
+    running header/footer line, as the extractor set them aside) or a mark with no letter or digit
+    in it ("|", "•"). Everything else — however short ("30", "12", "3X", "80%") — is the page's text."""
+    return e.kind == "text" and (bool(e.meta.get("furniture")) or not any(ch.isalnum() for ch in e.text))
+
+
+def _mark_furniture(texts: list["Element"], schema: dict, n: int) -> None:
+    """Tag the text elements that hold nothing but words the extractor set aside as the page's
+    furniture (a running header/footer word, the page number), so no layout shows them."""
+    page = next((p for p in schema.get("pages") or [] if p.get("page") == n), None) or {}
+    furn = [x for x in page.get("excluded_header_footer") or [] if x.get("reason") in (None, "page_number")]
+    if not furn:
+        return
+    for e in texts:
+        aside = {t for x in furn if _inside(x["bbox"], e.bbox, pad=2.0) for t in re.findall(r"\w+", x["text"])}
+        mine = re.findall(r"\w+", e.text)
+        if mine and all(t in aside for t in mine):
+            e.meta["furniture"] = True
+
+
 
 
 _BODY_COLOUR: dict[tuple[int, int], int] = {}
@@ -573,6 +594,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
     # into one paragraph element, so the web page reads as prose, not one line per row.
     texts = _join_wrapped(_join_node_labels(_rows_across([e for e in out if e.kind == "text"]), nodes))
+    _mark_furniture(texts, schema, n)
     for i, e in enumerate(texts, start=1):
         e.id = f"t{i}"
     out = texts

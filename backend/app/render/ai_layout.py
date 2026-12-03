@@ -21,7 +21,7 @@ from typing import Any
 
 from app.extraction.numbers import has_digit
 from app.extraction.pdf import lead_list_mark
-from app.render.elements import Element, is_bullet, kpi_line
+from app.render.elements import Element, is_bullet, kpi_line, stray
 
 
 
@@ -241,13 +241,13 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
             if pic:
                 sections.append({"type": "picture", "picture": pic, "caption": take(sec.get("caption", []), "text")})
         elif t == "skip":
-            # only what can't be content: page numbers, stray characters
-            take([i for i in sec.get("ids", []) if isinstance(i, str) and i in by_id
-                  and by_id[i].kind == "text" and len(by_id[i].text.strip()) <= 3])
+            # only what can't be content: the page's furniture (its page number, a running
+            # header), stray marks — never a short value or label ("30", "3X", "12")
+            take([i for i in sec.get("ids", []) if isinstance(i, str) and i in by_id and stray(by_id[i])])
     # nothing is lost: text the model left out goes back where it falls in reading order
     order = [e.id for e in elements]
     for e in elements:
-        if e.kind == "text" and e.id not in used and len(e.text.strip()) > 3:
+        if e.kind == "text" and e.id not in used and not stray(e):
             pos = order.index(e.id)
             at = len(sections)
             for k, sec in enumerate(sections):
