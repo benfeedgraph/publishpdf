@@ -56,6 +56,24 @@ def test_page_numbers_in_side_margin_and_two_up_spreads():
     assert all(len(new[p.number]) == 2 for p in pages)
 
 
+def test_a_number_that_only_completes_a_spread_pairing_of_plain_page_numbers_is_kept():
+    """Page numbers 1..6 at the foot of a press release also pair up as two-up spreads (pages 3
+    and 4 share 2n-3 / 2n-4); a "9" opening page 6's first line ("Till date, 9 units of the
+    Company...", inside the top margin) would complete that pairing. The plain sequence explains
+    every footer number, so the spread pairing is never taken and the 9 stays the page's text."""
+    pages = []
+    for n in range(1, 7):
+        ws = [word(str(n), 533, 797, w=6), word("Revenue", 64, 400), word("1,234", 400, 400)]
+        if n == 6:
+            ws += [word("date,", 64, 79), word("9", 88, 79, w=5), word("units", 94, 79)]
+        pages.append(page(n, ws))
+    new = noise.page_number_words(pages)
+    for p in pages:
+        assert id(next(w for w in p.words if w.text == str(p.number))) in new[p.number]
+    nine = next(w for w in pages[5].words if w.text == "9")
+    assert id(nine) not in new[6]
+
+
 def test_margin_number_that_does_not_follow_the_page_sequence_is_kept():
     pages = [page(n, [word(str(v), 520, 790)]) for n, v in enumerate([7, 42, 3, 19, 88], start=1)]
     assert not any(noise.page_number_words(pages).values())

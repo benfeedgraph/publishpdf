@@ -72,19 +72,34 @@ def page_number_words(pages: list[PageData]) -> dict[int, set[int]]:
             if v is not None and _in_margin(w, p):
                 cs.append((w, v))
         cands[p.number] = cs
-    support: dict[tuple[int, int], set[int]] = defaultdict(set)
-    for n, cs in cands.items():
-        for _w, v in cs:
-            support[(1, v - n)].add(n)
-            off2 = v - 2 * n                      # spreads: left = 2n+c, right = 2n+c+1
-            support[(2, off2)].add(n)
-            support[(2, off2 - 1)].add(n)
     if len(pages) < 2:
         return {p.number: set() for p in pages}
     # Real page numbers run through most pages; list markers or note numbers in a margin
     # line up with the page index only by accident, on a few pages.
     need = len(pages) if len(pages) <= 3 else max(3, math.ceil(0.3 * len(pages)))
-    keys = {k for k, ns in support.items() if len(ns) >= (need if k[0] == 1 else max(3, need))}
+
+    def fits(k: tuple[int, int], v: int, n: int) -> bool:
+        # spreads: left = 2n+c, right = 2n+c+1
+        return v - n == k[1] if k[0] == 1 else k[1] in (v - 2 * n, v - 2 * n - 1)
+    # The sequences are found one at a time, best supported first (a plain one before a spread
+    # one as well supported), each from the numbers no sequence found so far explains: running
+    # page numbers 3, 4, 5 also fit a two-up spread pairing (pages 3+4 as one sheet), and a "9"
+    # in the first line of page 6's text would complete that pairing — it is no page number.
+    left = {n: list(cs) for n, cs in cands.items()}
+    keys: set[tuple[int, int]] = set()
+    while True:
+        support: dict[tuple[int, int], set[int]] = defaultdict(set)
+        for n, cs in left.items():
+            for _w, v in cs:
+                support[(1, v - n)].add(n)
+                support[(2, v - 2 * n)].add(n)
+                support[(2, v - 2 * n - 1)].add(n)
+        ok = [k for k, ns in support.items() if len(ns) >= (need if k[0] == 1 else max(3, need))]
+        if not ok:
+            break
+        best = max(ok, key=lambda k: (len(support[k]), k[0] == 1, -abs(k[1])))
+        keys.add(best)
+        left = {n: [(w, v) for w, v in cs if not fits(best, v, n)] for n, cs in left.items()}
     out: dict[int, set[int]] = {}
     for p in pages:
         ex: set[int] = set()
