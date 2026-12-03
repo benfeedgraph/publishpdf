@@ -601,6 +601,13 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         flush()
         return "".join(out)
 
+    def over(pid, ids) -> bool:
+        """The caption lies wholly over its picture in the PDF (its bottom at or above the picture's
+        top): shown before it, as the reader meets it."""
+        pic = by_id.get(pid) if pid else None
+        cs = [by_id[i] for i in ids or [] if i in by_id]
+        return pic is not None and bool(cs) and all(c.bbox[3] <= pic.bbox[1] + 2 for c in cs)
+
     def charted(sec: dict) -> bool:
         """A section showing a chart, map or titled picture."""
         pic = by_id.get(sec.get("picture") or "") if sec.get("type") in ("picture", "media") else None
@@ -676,7 +683,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     own = {c.id for c in by_id[it["picture"]].meta.get("caption") or []} if it["picture"] else set()
                     cap = (f'<figcaption>{text(it["caption"])}</figcaption>' if it["caption"] and set(it["caption"]) <= own
                            else f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else "")
-                    tiles.append(f'<figure class="ai-tile">{pic}{cap}</figure>')
+                    # (a caption the PDF sets over its picture — a panel's name — stays over it)
+                    tiles.append(f'<figure class="ai-tile">{cap}{pic}</figure>' if over(it["picture"], it["caption"])
+                                 else f'<figure class="ai-tile">{pic}{cap}</figure>')
                 # (a grid of pairs keeps the PDF's column count: web_layout.pair_grid)
                 cols = sec.get("cols") or min(4, max(1, len(tiles)))
                 parts.append(f'<div class="ai-gallery{" ai-pairs" if sec.get("cols") else ""}" style="--cols:{cols}">'
@@ -684,7 +693,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             elif t == "picture":
                 k = kpis(sec["caption"]) if sec["caption"] else None
                 cap = k if k else (f'<figcaption>{text(sec["caption"])}</figcaption>' if sec["caption"] else "")
-                parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}{cap}</figure>')
+                parts.append(f'<figure class="ai-figure">{cap}{crop(by_id[sec["picture"]])}</figure>'
+                             if over(sec["picture"], sec["caption"]) else
+                             f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}{cap}</figure>')
             elif t == "media":
                 side = "left" if sec.get("side") == "left" else "right"
                 body = "".join(draw(sec["body"]))
