@@ -279,12 +279,32 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
     photos = photo_boxes(page)
     W, H = page.rect.width, page.rect.height
     tol_x, tol_y = EDGE_SPAN * W, EDGE_SPAN * H
+    # A panel hides the photo only when it is opaque: an image with no transparency mask, or a
+    # see-through image over a shape filled at its place (a navy panel). A see-through image with
+    # nothing filled under it is a scrim that darkens the photo for its caption: the photo still
+    # shows through it whole. (A fill covering the page is the page's background, under the photo.)
+    try:
+        masked = {img[0]: bool(img[1]) for img in page.get_images(full=True)}
+        infos = page.get_image_info(xrefs=True)
+        fills = [r for r, f in vector_paths(page) if f is not None and r.width * r.height < PAGE_SIZED * W * H]
+    except Exception:  # noqa: BLE001 - unreadable: nothing is taken for a panel
+        return []
+
+    def opaque(t) -> bool:
+        clip = (max(0, t[0]), max(0, t[1]), min(W, t[2]), min(H, t[3]))
+        mine = [i for i in infos if all(abs(a - b) <= 2 for a, b in zip(
+            (max(0, i["bbox"][0]), max(0, i["bbox"][1]), min(W, i["bbox"][2]), min(H, i["bbox"][3])), clip))]
+        if any(i.get("xref") and not masked.get(i["xref"], False) for i in mine):
+            return True
+        return any(_overlap(clip, (f.x0, f.y0, f.x1, f.y1)) >= 0.9 * _area(clip) for f in fills)
     out = []
     for b in page_sized:
         if not any(_overlap(b, ph) >= 0.9 * _area(b) for ph in photos):
             continue
         x0, y0, x1, y1 = max(0, b[0]), max(0, b[1]), min(W, b[2]), min(H, b[3])
         for t in on_top:
+            if not opaque(t):
+                continue
             if t[1] <= y0 + tol_y and t[3] >= y1 - tol_y:          # down the whole height
                 if (t[0] + t[2]) / 2 > (x0 + x1) / 2:
                     x1 = min(x1, t[0])

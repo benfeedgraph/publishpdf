@@ -80,3 +80,17 @@ def test_the_extractor_keeps_the_uncovered_photo_as_a_picture_region():
     regions = read_page(_divider()).image_regions
     assert any(r[0] <= 5 and r[2] >= 690 and r[3] - r[1] >= 500 for r in regions), regions
     assert not any(r[0] <= 5 and r[2] >= 690 for r in read_page(_divider(words_on_photo=True)).image_regions)
+
+
+def test_see_through_scrims_over_a_full_page_photo_do_not_crop_it():
+    # a full-page photo darkened top and bottom by see-through images (for a caption): the photo
+    # still shows whole through them, so nothing is cut out of it
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_image(page.rect, pixmap=_photo())
+    scrim = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 10), True)
+    scrim.set_rect(scrim.irect, (0, 0, 0, 90))
+    page.insert_image(pymupdf.Rect(0, 0, 960, 114), pixmap=scrim)
+    page.insert_image(pymupdf.Rect(0, 345, 960, 540), pixmap=scrim)
+    from app.extraction.pdf import read_page
+    assert not any(r[1] >= 100 and r[3] <= 360 and r[2] - r[0] >= 900 for r in read_page(page).image_regions)
