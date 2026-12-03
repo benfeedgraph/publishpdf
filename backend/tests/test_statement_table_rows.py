@@ -264,3 +264,16 @@ def test_group_name_set_between_columns_stays_its_own_row():
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
     assert [c for c, _ in header(t)[-1]] == list(years)
     assert len(t.header_rows) == 2 and any(c == "Previous GAAP" for c, _ in header(t)[0])
+
+
+def test_name_line_ending_on_a_comma_carries_on_into_the_next_line_whatever_its_first_letter():
+    ws = line("2026", 0, 60, right=430) + line("2025", 0, 60, right=520)
+    ws += line("Purchase of current investments", 50, 72) + line("(59977.83)", 0, 72, right=430) + \
+        line("(59302.87)", 0, 72, right=520)
+    ws += line("Purchase of property, plant and equipment, Intangibles,", 50, 84)
+    ws += line("ROU asset etc.", 50, 93) + line("(2069.30)", 0, 93, right=430) + line("(1788.64)", 0, 93, right=520)
+    ws += line("Sale of investments", 50, 105) + line("1500.00", 0, 105, right=430) + line("1400.00", 0, 105, right=520)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert names(t) == ["Purchase of current investments",
+                        "Purchase of property, plant and equipment, Intangibles, ROU asset etc.", "Sale of investments"]
+    assert not layout._open_ended("Total Assets") and layout._open_ended("Investments (at fair value")

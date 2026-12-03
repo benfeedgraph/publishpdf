@@ -2145,6 +2145,14 @@ def _letter_mark(token: str) -> bool:
     return t.endswith(".") and len(body) == 1
 
 
+def _open_ended(text: str) -> bool:
+    """A name's line that stops where the name can't end: on a comma, a dash or a slash, or with
+    a bracket still open ("Purchase of property, plant and equipment, Intangibles," over "ROU
+    asset etc."). Punctuation only: the next line carries it on, whatever its first letter."""
+    t = text.strip()
+    return bool(_UNFINISHED.search(t)) or t.count("(") > t.count(")")
+
+
 def _join_wrapped_names(body: list, stray_rows: list[int], med_h: float) -> tuple[list, list[int]]:
     """A row name wrapped over two or more lines is one row. A line with a name and no values is
     the start of the next row's name when the next line carries on from it (starts in lower case)
@@ -2218,7 +2226,8 @@ def _join_wrapped_names(body: list, stray_rows: list[int], med_h: float) -> tupl
                 rows[k + 1] = joined(rows[k], nxt, lab, nxt[1], nxt[2])
                 del rows[k]
                 continue
-            if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (_continues(txt(nxt[0])) or tight(rows[k], nxt)):
+            if nxt and nxt[0] and x0(nxt[0]) >= x0(lab) - 2 and (_continues(txt(nxt[0])) or tight(rows[k], nxt)
+                                                                  or _open_ended(txt(lab))):
                 rows[k + 1] = joined(rows[k], nxt, lab + nxt[0], nxt[1], nxt[2])
                 del rows[k]
                 continue
