@@ -423,6 +423,40 @@ def title_apart(secs: list[dict], els: list, title: str | None, sub: str | None 
     return out
 
 
+def inner_pictures(els: list, overlaid=None) -> list[str]:
+    """The ids of the pictures with words set on them that lie inside another picture of the
+    page with words of its own: cut from the page with its words laid over it (`overlaid(o)`,
+    `_web_pages`), the outer one shows the inner one and every word inside its box, the inner
+    one's among them. Inside: its words within the outer picture's box with its words (what its
+    cut-out takes), most of its own box too (a pill drawn a little wider than its word), and
+    smaller than it."""
+    def region(e) -> tuple:
+        lbs = e.meta.get("labels") or []
+        return (min([e.bbox[0]] + [lb.bbox[0] for lb in lbs]), min([e.bbox[1]] + [lb.bbox[1] for lb in lbs]),
+                max([e.bbox[2]] + [lb.bbox[2] for lb in lbs]), max([e.bbox[3]] + [lb.bbox[3] for lb in lbs]))
+
+    def words(e) -> set[str]:
+        return {w for lb in e.meta.get("labels") or [] for w in lb.text.split()}
+    pics = [e for e in els if e.kind == "picture"]
+    out = []
+    for e in pics:
+        if not words(e):
+            continue
+        r = region(e)
+        area = (r[2] - r[0]) * (r[3] - r[1])
+        own = max(1e-6, (e.bbox[2] - e.bbox[0]) * (e.bbox[3] - e.bbox[1]))
+        for o in pics:
+            R = region(o)
+            if o is e or (R[2] - R[0]) * (R[3] - R[1]) <= area or not words(o):
+                continue
+            covered = max(0.0, min(e.bbox[2], R[2]) - max(e.bbox[0], R[0])) * max(0.0, min(e.bbox[3], R[3]) - max(e.bbox[1], R[1]))
+            if all(R[0] - 1 <= lb.bbox[0] and lb.bbox[2] <= R[2] + 1 and R[1] - 1 <= lb.bbox[1] and lb.bbox[3] <= R[3] + 1
+                   for lb in e.meta.get("labels") or []) and covered >= 0.5 * own and (overlaid is None or overlaid(o)):
+                out.append(e.id)
+                break
+    return out
+
+
 def hub_html(pieces: list, labels: list, words) -> str:
     """The words laid over a picture (`words(pieces)` is their positioned HTML). When the
     picture is a hub-and-spoke diagram — one block of its words set larger than every other,
@@ -455,7 +489,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                titled: set[int] | None = None,
                title_only: set[int] | None = None,
                subtitles: dict[int, str] | None = None,
-               tops: dict[int, float] | None = None, doc=None) -> tuple[dict[int, Markup], dict[str, bytes]]:
+               tops: dict[int, float] | None = None, doc=None,
+               overlays: dict[int, list] | None = None) -> tuple[dict[int, Markup], dict[str, bytes]]:
     """Design-led pages rebuilt as web sections. A paid-for AI layout is used when it was
     made for exactly these elements (same fingerprint); every other page gets the built-in
     layout (no AI, no credits). A page that can't be read keeps its designed look.
@@ -548,6 +583,15 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     # a picture bled past the page's edge (a side panel set from -2 to 543 on a
                     # 540-high slide) is the part of it on the page
                     x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(_W, x1), min(_H, y1)
+                    # a picture run into the page's running header or footer band (merged with the
+                    # footer bar it touches) is the part of it in the drawn part of the page: the
+                    # band is page furniture, left out of every page. Most of it must be there (and
+                    # all of its words), else it is cut from the page as printed, as before.
+                    d1 = _c0 + _art.height / _ax
+                    cy0, cy1 = max(y0, _c0), min(y1, d1)
+                    if cy1 - cy0 >= max(20.0, 0.5 * (y1 - y0)) and \
+                            all(_c0 - 0.5 <= lb.bbox[1] and lb.bbox[3] <= d1 + 0.5 for lb in labels):
+                        y0, y1 = cy0, cy1
                     box = (max(0, int(x0 * _ax)), max(0, int((y0 - _c0) * _ax)),
                            min(_art.width, int(round(x1 * _ax))), min(_art.height, int(round((y1 - _c0) * _ax))))
                     if y0 < _c0 - 0.5 or (y1 - _c0) * _ax > _art.height + 1 or box[2] <= box[0] or box[3] <= box[1]:
@@ -561,8 +605,16 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
+                    if overlays is not None:
+                        overlays.setdefault(_n, []).append((x0, y0, x1, y1))
                     return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
 
+            # a picture set inside another picture of the page (a label's pill drawn over a photo
+            # strip, its word among the strip's) is shown by that one, pill and word, when that one
+            # is cut out with its words laid over it: never a second time on its own
+            if overlay is not None:
+                for eid in inner_pictures(drawn, lambda o, _ov=overlay: _ov(o) is not None):
+                    secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
             out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
     finally:
         if own:
@@ -627,18 +679,30 @@ def whole_pages(schema: dict) -> set[int]:
     return design_led_pages(schema) | sparse
 
 
-def _cover_title(sections: list[dict], cover: dict | None, m: dict) -> dict | None:
+def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[str, float] | None = None) -> dict | None:
     """The title the cover prints, when it has one of its own: the heading of the section that
     page opens, found as that page's title (its top line in its largest type, page_titles), and
-    more than the company's name. {"runs": its runs, "kind_shown": whether the report's period and
+    more than the company's name. A cover whose title is set lower than where pages carry their
+    titles (centred under a picture, so the page has no title of its own) is titled by its
+    heading in the largest type, given `sizes` (section id -> its heading's type size in the
+    PDF, `heading_sizes`). {"runs": its runs, "kind_shown": whether the report's period and
     kind add words the title doesn't already say}. None: the hero names the report by its period
     and kind, as before."""
     from app.extraction.page_titles import key
     if not cover:
         return None
     # the section the cover's own title opens (other lines on the cover open sections after it)
-    sec = next((x for x in sections if x.get("page_title") and x.get("heading")
-                and (x.get("source") or {}).get("page") == cover["n"]), None)
+    on_cover = [x for x in sections if x.get("heading") and (x.get("source") or {}).get("page") == cover["n"]]
+    sec = next((x for x in on_cover if x.get("page_title")), None)
+    if not sec and sizes:
+        from app.extraction.page_titles import is_the_company
+        # (a phrase: a lone word on a cover is a fragment of a title set over several lines, or a label)
+        heads = [x for x in on_cover if sizes.get(x["id"]) and not _is_junk_heading(x.get("heading_text") or "")
+                 and not is_the_company(x.get("heading_text") or "", m.get("company"))
+                 and sum(1 for w in (x.get("heading_text") or "").split() if sum(c.isalpha() for c in w) >= 2) >= 2]
+        if heads:
+            big = max(sizes[x["id"]] for x in heads)
+            sec = next(x for x in heads if sizes[x["id"]] >= big - 0.5)
     if not sec:
         return None
     text = key(sec.get("heading_text") or "")
@@ -1520,30 +1584,42 @@ def _clean_heading_chapters(heads: list[dict], page_count: int | None = None) ->
     return out
 
 
+def heading_sizes(pdf_bytes: bytes | None, secs: list[dict]) -> tuple[dict[str, float], int]:
+    """({section id: the largest type size of the text in its heading's box}, the PDF's page
+    count), read from the PDF's text layer; a heading with no text there (a scanned page) has
+    no size. ({}, 0) when the PDF can't be read."""
+    if not pdf_bytes:
+        return {}, 0
+    import pymupdf
+    size: dict[str, float] = {}
+    try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:  # noqa: BLE001
+        return {}, 0
+    page_count = doc.page_count
+    try:
+        for x in secs:
+            src = x.get("source") or {}
+            if not src.get("page") or not src.get("bbox") or src["page"] > doc.page_count:
+                continue
+            spans = [sp for b in doc[src["page"] - 1].get_text("dict", clip=pymupdf.Rect(src["bbox"]))["blocks"]
+                     for ln in b.get("lines", []) for sp in ln["spans"] if sp["text"].strip()]
+            if spans:
+                size[x["id"]] = max(sp["size"] for sp in spans)
+    finally:
+        doc.close()
+    return size, page_count
+
+
 def _largest_headings(starts: list[tuple[str, str]], pdf_bytes: bytes | None,
                       by_id: dict[str, dict]) -> list[tuple[str, str]]:
     """Chapter titles are set larger than the sub-headings inside a chapter: keep the headings
     within a point of the largest size, when that still leaves at least two chapters."""
     if not pdf_bytes or len(starts) < 3:
         return starts
-    import pymupdf
-    size: dict[str, float] = {}
-    try:
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    except Exception:  # noqa: BLE001
+    size, page_count = heading_sizes(pdf_bytes, [by_id[sid] for sid, _t in starts])
+    if not page_count:
         return starts
-    page_count = doc.page_count
-    try:
-        for sid, _t in starts:
-            src = by_id[sid].get("source") or {}
-            if not src.get("page") or not src.get("bbox") or src["page"] > doc.page_count:
-                continue
-            spans = [sp for b in doc[src["page"] - 1].get_text("dict", clip=pymupdf.Rect(src["bbox"]))["blocks"]
-                     for ln in b.get("lines", []) for sp in ln["spans"] if sp["text"].strip()]
-            if spans:
-                size[sid] = max(sp["size"] for sp in spans)
-    finally:
-        doc.close()
     if len(size) < len(starts) / 2:
         return starts
     top = max(size.values())
@@ -1652,6 +1728,31 @@ def _without_title(page_html, title: str, sub: str):
             out = re.sub(r'<div class="ai-panel">\s*</div>', "", out)
             return Markup(out)
     return None
+
+
+_OVERLAY = re.compile(r'<div class="rf-vis-t">(.*?)</div>', re.S)
+
+
+def overlay_words(page_html) -> str:
+    """The words laid over the pictures in this HTML (.rf-vis-t: a picture cut from the page
+    without its text, its words set on it as real text where they are printed), as one
+    comparison key (page_titles.key), the overlays one after another."""
+    from app.extraction.page_titles import key as _key
+    return " | ".join(_key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(1)))) for m in _OVERLAY.finditer(str(page_html)))
+
+
+def on_overlay(text: str, words: str, bbox=None, boxes=None) -> bool:
+    """`text` (a heading) is laid over a picture whose words are `words` (overlay_words): the
+    same words, in the same order, as one phrase of one overlay — and, given the heading's box
+    and the boxes of the cut-outs those words are laid over, printed inside one of them (the
+    same words elsewhere on the picture, a table's row label "Segment Revenue" under the page's
+    title "Segment Revenue", are another line)."""
+    from app.extraction.page_titles import key as _key
+    k = _key(text)
+    if not k or not any(f" {k} " in f" {part.strip()} " for part in words.split(" | ")):
+        return False
+    return boxes is None or (bbox is not None and any(
+        b[0] - 1.5 <= bbox[0] and bbox[2] <= b[2] + 1.5 and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes))
 
 
 def _shown_in(b: dict, page_html: str) -> bool:
@@ -2171,6 +2272,33 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             else:
                 in_graphic.difference_update(bid for bid in members if page_of_block.get(bid) not in picture_pages)
         quiet = quiet_sections()
+        # The words laid over the cut-outs each text page shows (a chart or a graphic cut from the
+        # page without its text, its words set on it): a heading whose words are among them is on
+        # the page already, where it is printed, and is never shown a second time. A section with
+        # nothing else to show is left out (its anchors stay); one with more keeps its heading for
+        # screen readers and the page outline only (overlaid_heads), as a page shown as a picture
+        # does (hidden_heading).
+        drawn_crops = set(region_at) | {b["id"] for x in sections for b in x["blocks"]
+                                        if b["type"] == "chart" and b["id"] not in in_graphic and crops.get(b["id"])}
+        overlaid: dict[int, str] = {}
+        drawn_ids = set(region_at.values()) | drawn_crops
+        cut_boxes = {pg: [box for cid, box in bx if cid in drawn_ids] for pg, bx in vis_boxes.items()}
+        for x in sections:
+            for b in x["blocks"]:
+                if b["id"] in drawn_crops and (b.get("source") or {}).get("page"):
+                    pg = b["source"]["page"]
+                    overlaid[pg] = (overlaid.get(pg, "") + " | " + overlay_words(
+                        f'<div class="rf-vis-t">{crops[b["id"]].get("html") or ""}</div>')).strip(" |")
+        overlaid_heads: set[str] = set()
+        for x in sections:
+            pg = (x.get("source") or {}).get("page")
+            if x["id"] in quiet or not x.get("heading") or not on_overlay(
+                    x.get("heading_text") or "", overlaid.get(pg, ""), (x.get("source") or {}).get("bbox"), cut_boxes.get(pg, [])):
+                continue
+            if all(b["id"] in in_graphic and b["id"] not in region_at for b in x["blocks"]):
+                quiet.add(x["id"])
+            else:
+                overlaid_heads.add(x["id"])
         # "#p12" links (from the PDF's own links) land on where page 12's content starts.
         anchors: dict[str, list[int]] = {}
         for pg, sid in sorted(first.items()):
@@ -2191,15 +2319,18 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             ai_pages, ai_crops = dict(reuse["web_pages"]), dict(reuse["web_crops"])
             ai_titled: set[int] = set(reuse["ai_titled"])
             title_only: set[int] = set(reuse.get("title_only") or [])
+            ai_overlays: dict[int, list] = {int(k): v for k, v in (reuse.get("ai_overlays") or {}).items()}
         else:
-            ai_titled, title_only = set(), set()
+            ai_titled, title_only, ai_overlays = set(), set(), {}
             ai_pages, ai_crops = _web_pages(schema, pdf_bytes, [p["n"] for ps in pictures.values() for p in ps], layouts, base, art,
                                             titles=opening_title, titled=ai_titled, title_only=title_only,
                                             subtitles=opening_sub,
-                                            tops={p["n"]: p["c0"] for p in page_list if "c0" in p}, doc=open_pdf)
+                                            tops={p["n"]: p["c0"] for p in page_list if "c0" in p}, doc=open_pdf,
+                                            overlays=ai_overlays)
             if key:
                 memo["artwork"] = (key, {**drawn, "web_pages": dict(ai_pages), "web_crops": dict(ai_crops),
-                                         "ai_titled": sorted(ai_titled), "title_only": sorted(title_only)})
+                                         "ai_titled": sorted(ai_titled), "title_only": sorted(title_only),
+                                         "ai_overlays": dict(ai_overlays)})
         if open_pdf is not None:
             open_pdf.close()
         files.update({base.lstrip("/") + k: v for k, v in ai_crops.items()})
@@ -2233,7 +2364,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                         and (b.get("source") or {}).get("page") == cover["n"]],
             # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
             # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
-            cover_title=_cover_title(sections, cover, m),
+            cover_title=_cover_title(sections, cover, m, heading_sizes(
+                pdf_bytes, [x for x in sections if cover and x.get("heading")
+                            and (x.get("source") or {}).get("page") == cover["n"]])[0]),
             ai_pages=ai_pages, pictures=pictures, anchors=anchors, og_cover=og, picture_anchors=picture_anchors,
             # a page shown as a picture carries its small charts' combined values under it
             page_series={pg: [b for b in bl if b.get("series_table")] for pg, bl in page_blocks.items()
@@ -2242,7 +2375,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # layout doesn't show (set in the footer band it leaves out) follow it as small notes
             page_notes={pg: [b for b in bl if b.get("footnote") and not _shown_in(b, ai_pages[pg])]
                         for pg, bl in page_blocks.items() if pg in ai_pages},
-            titled_starts=set(), entry_heads=set(),
+            titled_starts=set(), entry_heads=set(), overlaid_heads=overlaid_heads,
             # a section kept quiet because its page is shown as a picture still has its heading,
             # for screen readers, search and the page outline (the picture shows it to the eye);
             # a page rebuilt as web sections carries its title as its own heading instead, unless
@@ -2283,7 +2416,18 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 st = sections_by_id[c["start_id"]]
                 n = (st.get("source") or {}).get("page")
                 if n not in ai_pages:
+                    # a text page whose title is laid over one of its cut-outs: the <h1> is for
+                    # screen readers and the outline only
+                    if st["id"] in overlaid_heads or (st["id"] in quiet and on_overlay(
+                            st.get("heading_text") or "", overlaid.get(n, ""), (st.get("source") or {}).get("bbox"), cut_boxes.get(n, []))):
+                        web_ctx["titled_starts"].add(st["id"])
                     continue
+                if not (n in title_only and first.get(n) == st["id"]) and on_overlay(
+                        st.get("heading_text") or "", overlay_words(ai_pages[n]), (st.get("source") or {}).get("bbox"), ai_overlays.get(n, [])):
+                    # the page's title is laid over one of its pictures as text, where the PDF prints
+                    # it (a divider's name on its panel): shown there, the <h1> is for screen readers
+                    # and the outline only
+                    web_ctx["titled_starts"].add(st["id"])
                 if n in title_only and first.get(n) == st["id"]:
                     for sid in pictures:
                         pictures[sid] = [p for p in pictures[sid] if p["n"] != n]

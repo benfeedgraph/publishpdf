@@ -298,6 +298,7 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
     beside it names the page however large it is set: `is_the_company`)."""
     tx0, ty0, tx1, ty1 = title.bbox
     tsize = max(w.size for w in title.words)
+    th = statistics.median(w.h for w in title.words)
     out: list[TextEl] = []
     for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines),
                     key=lambda e: e.bbox[1]):
@@ -305,6 +306,9 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
         over = e.kind == "heading" and y1 <= ty0 + 1
         # a phrase printed over or under the title (`on_top`): its own run, whatever its size
         printed = printed_over(e, title)
+        if not out and second_line(e, title, tsize, th):
+            out.append(e)
+            continue
         if not over and not printed and not (x0 >= tx1 or x1 <= tx0):
             continue                                  # under the title: not beside it
         level = over or printed or (y0 < ty1 and y1 > ty0)
@@ -316,6 +320,26 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
                 and len(e.words) <= MAX_WORDS and is_wordy(" ".join(w.text for w in e.words), e.words):
             out.append(e)
     return out
+
+
+def _ink(words: list) -> int:
+    """The colour most of the words are set in."""
+    return Counter(w.style[2] for w in words).most_common(1)[0][0]
+
+
+def second_line(e: TextEl, title: TextEl, tsize: float, th: float) -> bool:
+    """`e` is the title bar's second line: one line set right under the title (no more than half
+    a line of its type below it, in its columns), in the title's type size and weight but in a
+    colour of its own ("ITC Today : Contributing to all sectors of the economy" over a yellow
+    "Agriculture, Manufacturing & Services"). A line in the title's colour carries the title on
+    (`title_continuation`); one in other type is the page's text."""
+    x0, y0, x1, _y1 = e.bbox
+    tx0, _ty0, tx1, ty1 = title.bbox
+    bold = sum(w.bold for w in title.words) * 2 >= len(title.words)
+    return len(e.lines) == 1 and x0 < tx1 and x1 > tx0 and 0 <= y0 - ty1 <= 0.5 * th \
+        and abs(max(w.size for w in e.words) - tsize) <= 0.5 and (sum(w.bold for w in e.words) * 2 >= len(e.words)) == bold \
+        and _ink(e.words) != _ink(title.words) and e.list_level is None and len(e.words) <= MAX_WORDS \
+        and not any(w.turned for w in e.words) and is_wordy(" ".join(w.text for w in e.words), e.words)
 
 
 def is_the_company(text: str, company: str | None) -> bool:

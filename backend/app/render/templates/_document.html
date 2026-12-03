@@ -102,7 +102,7 @@
 {%- set qp = qparts.get(s.id) %}
 <section id="{{ s.slug }}" class="doc-sec sec sec-{{ s.type }}{% if qp %} is-q{% endif %}" data-section="{{ s.id }}"{% if show_heading and (qp or s.heading) %} aria-labelledby="{{ s.slug }}-h"{% endif %}{% if qp %} itemscope itemprop="mainEntity" itemtype="https://schema.org/Question"{% endif %}>
   {%- if show_heading and (qp or s.heading or hlevel == 'h1') %}
-  <{{ hlevel }} id="{{ s.slug }}-h" class="doc-q"{% if qp %} itemprop="name"{% endif %}>{% if qp %}<span class="q-mark">{{ runs(qp[0], figures) }}{% if not (qp[0]|last).t is defined or not (qp[0]|last).t.endswith(')') %}.{% endif %}</span><span class="q-text">{{ runs(qp[1], figures) }}</span>{% else %}{{ runs(s.heading, figures) or section_type_label(s.type) }}{% endif %}</{{ hlevel }}>
+  <{{ hlevel }} id="{{ s.slug }}-h" class="doc-q{% if overlaid_heads is defined and s.id in overlaid_heads %} sr-only{% endif %}"{% if qp %} itemprop="name"{% endif %}>{% if qp %}<span class="q-mark">{{ runs(qp[0], figures) }}{% if not (qp[0]|last).t is defined or not (qp[0]|last).t.endswith(')') %}.{% endif %}</span><span class="q-text">{{ runs(qp[1], figures) }}</span>{% else %}{{ runs(s.heading, figures) or section_type_label(s.type) }}{% endif %}</{{ hlevel }}>
   {%- endif %}
   {%- if s.subheading %}<p class="subheading doc-sub">{{ runs(s.subheading, figures) }}</p>{% endif %}
   <div class="doc-body"{% if qp %} itemscope itemprop="acceptedAnswer" itemtype="https://schema.org/Answer"{% endif %}><div{% if qp %} itemprop="text"{% endif %}>
