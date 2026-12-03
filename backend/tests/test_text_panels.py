@@ -104,6 +104,19 @@ def test_centred_lines_in_different_boxes_stay_apart():
     assert [t for _, t, _ in texts(els)] == ["Revenue", "Growth"]
 
 
+def test_centred_lines_with_no_box_or_another_colour_stay_apart():
+    # a company name centred over a statement's title, no box round them
+    ws = centred("ACME LIMITED", 480, 40, size=24, bold=True) + centred("Segment Revenue and Results", 480, 68, size=24, bold=True)
+    els = layout.analyse_page(page(ws), set(), BODY)
+    assert [t for _, t, _ in texts(els)] == ["ACME LIMITED", "Segment Revenue and Results"]
+    # a title over its subtitle in another colour, in one banner
+    ws = centred("RESPONSIBLE GROWTH", 480, 28, size=23, bold=True) + centred("CHAMPIONING THREE GOALS", 480, 54, size=23, bold=True)
+    for w in ws[2:]:
+        w.style = (True, False, 0xFFFF00)
+    els = layout.analyse_page(page(ws, boxes=[(15, 13, 945, 100)]), set(), BODY)
+    assert [t for _, t, _ in texts(els)] == ["RESPONSIBLE GROWTH", "CHAMPIONING THREE GOALS"]
+
+
 def test_list_points_are_not_graphic_labels():
     from app.render import site
     paras = [{"type": "paragraph", "runs": [{"t": t}], **({"list": lv} if lv is not None else {})}

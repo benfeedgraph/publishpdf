@@ -1154,11 +1154,15 @@ def _heading_continues(b: TextEl, seg: Segment, size: float, boxes=()) -> bool:
     # a title set large over several lines ("Regulatory" / "Developments", "Quarterly" /
     # "Financial" / "Snapshots"): a one- or two-word line with a line set exactly like it, at
     # the same left edge, tight under it
-    # (or centred on the line above, when no frame or panel edge runs between them: the lines of
-    # one framed statement, "BUSINESS" / "CANNOT" / "SUCCEED", or of a label set on a bar)
+    # (or centred on the line above inside one drawn frame or bar, the same colour: the lines of
+    # one framed statement, "BUSINESS" / "CANNOT" / "SUCCEED", or of a label set on a bar. Not a
+    # title over a subtitle in another colour, nor centred lines with no box round them, such as a
+    # statement's heading over its period)
     lb = (last[0].bbox[0], min(w.bbox[1] for w in last), last[-1].bbox[2], max(w.bbox[3] for w in last))
-    centred = abs((lb[0] + lb[2]) / 2 - (seg.x0 + seg.x1) / 2) <= 3 \
-        and box_round(lb, boxes) == box_round((seg.x0, seg.y0, seg.x1, seg.y1), boxes)
+    box = box_round(lb, boxes)
+    centred = box is not None and abs((lb[0] + lb[2]) / 2 - (seg.x0 + seg.x1) / 2) <= 3 \
+        and box == box_round((seg.x0, seg.y0, seg.x1, seg.y1), boxes) \
+        and Counter(w.style[2] for w in last).most_common(1)[0][0] == Counter(w.style[2] for w in seg.words).most_common(1)[0][0]
     stacked = len(last) <= 2 and _letters(so_far) and _letters(seg.text) and abs(size - b.size) <= 0.5 \
         and (abs(last[0].bbox[0] - seg.x0) <= 3 or centred) and -0.3 * lh <= gap <= 0.3 * lh     # words, never a number ("100.00%")
     if not (stacked or DANGLING.search(so_far) or _UNFINISHED.search(so_far) or seg.text[:1].islower()):
@@ -1208,11 +1212,12 @@ def _demote_labels(blocks: list[TextEl], others: list, boxes=()) -> None:
     texts = [b for b in blocks if b.words]
     first = min(texts, key=lambda b: b.bbox[1], default=None)
     title = first if first is not None and first.kind == "heading" else None
-    # A heading that is the only text in the drawn box round it, with nothing of its own under
-    # it (a framed statement beside a photo, "BUSINESS CANNOT SUCCEED IN SOCIETIES THAT FAIL"),
-    # heads nothing: it is that box's text
+    # A statement of several lines that is the only text in the drawn box round it, with nothing
+    # of its own under it (a framed statement beside a photo, "BUSINESS" / "CANNOT" / "SUCCEED" /
+    # "IN SOCIETIES THAT FAIL"), heads nothing: it is that box's text. (A one-line label in a tile
+    # is left to the label rules above.)
     for h in heads:
-        box = box_round(h.bbox, boxes) if h.kind == "heading" and h is not title else None
+        box = box_round(h.bbox, boxes) if h.kind == "heading" and h is not title and len(h.lines) >= 2 else None
         if box and not _introduces(h, others + blocks) and not any(
                 e is not h and e.bbox[0] >= box[0] - 1 and e.bbox[1] >= box[1] - 1 and e.bbox[2] <= box[2] + 1
                 and e.bbox[3] <= box[3] + 1 for e in texts + list(others)):
