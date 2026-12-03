@@ -803,13 +803,13 @@ def _names_value(text: str) -> bool:
     return not layout._starts_lower(text) and not layout.unfinished(text)
 
 
-def _one_figure(e, figures: dict) -> bool:
+def _one_figure(e, figures: dict, value_html: str | None = None) -> bool:
     """A value is one number (and the change printed after it, "4452 cr. ▲12.0%"): its first
     figure an amount that is no period or span (a year set large, "2030", is a date), any
     second one a percentage. Two amounts side by side ("2.5 3.0 lac acres") are a comparison no
     single label names."""
     from app.extraction import layout
-    fids = _FIG_ID.findall(e.html)
+    fids = _FIG_ID.findall(e.html if value_html is None else value_html)
     if not fids or len(fids) > 2:
         return False
     first = figures.get(fids[0]) or {}
@@ -967,7 +967,7 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     for i, e in enumerate(pool):
         if i in values or sizes[i] < KEY_FIGURE_SIZE * body or (both := _named_in_line(e, figures, sizes[i])) is None:
             continue
-        if not _names_value(_visible(both[1])):
+        if not _names_value(_visible(both[1])) or not _one_figure(e, figures, both[0]):
             continue
         shown |= set(_FIG_ID.findall(e.html))
         out.append({"page": n, "ratio": round(sizes[i] / body, 3), "order": i, "value": both[0], "label": both[1],
@@ -1004,7 +1004,8 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     # one block): its runs, rendered like the report's (runs())
     for s in stats:
         vf = {r["f"] for r in s.get("value") or [] if "f" in r}
-        if not vf or vf & shown or not s.get("label") \
+        vh = " ".join(f'<span data-fig="{r["f"]}"></span>' for r in s.get("value") or [] if "f" in r)
+        if not vf or vf & shown or not s.get("label") or not _one_figure(None, figures, vh) \
                 or not _names_value(s.get("label_text") or "".join(r.get("t", "0") for r in s["label"])):
             continue
         size = max((sizes[i] for i, e in enumerate(pool) if set(_FIG_ID.findall(e.html)) & vf), default=0.0)

@@ -233,6 +233,7 @@ def test_years_over_a_legend_are_dates_not_values():
     blk, _text = block(ws, (40, 40, 260, 200), drawn=True)
     assert not [p for p in blk["points"] if p["label_text"] in ("Value Added", "Exchequer")]
     assert layout.names_a_period("2009-10") and layout.names_a_period("15-16") and not layout.names_a_period("12-14")
+    assert layout.names_a_period("FY24") and not layout.names_a_period("2000")      # a bare 2000 may be an amount
 
 
 def test_a_name_cut_short_or_a_unit_line_names_no_value():
@@ -246,3 +247,16 @@ def test_a_name_cut_short_or_a_unit_line_names_no_value():
     ws = centred("808.67", 60, 60) + centred("billion Revenue", 60, 80) + centred("202.86", 220, 60) + centred("billion Profit", 220, 80)
     blk, _text = block(ws, (20, 40, 300, 110), drawn=True)
     assert blk["points"] == []
+
+
+def test_a_contents_lines_page_span_is_no_key_figure():
+    FIGS["r"] = {"kind": "number", "raw": "68-135", "value": 68}
+    els = [text("t1", (20, 100, 420, 140), "Economic Value 68-135", 36, "Economic Value: " + fig("r"))]
+    assert picked(els) == []
+
+
+def test_a_kpi_tile_whose_value_is_a_span_is_no_key_figure():
+    FIGS["r2"] = {"kind": "identifier", "raw": "68-135", "value": None}
+    stat = {"label": [{"t": "Economic Value"}], "label_text": "Economic Value", "value": [{"f": "r2"}]}
+    els = [text("t1", (20, 100, 220, 140), "68-135", 36, '<span data-fig="r2">68-135</span>')]
+    assert site._page_key_figures(els, FIGS, 12.0, [stat], 2) == []
