@@ -311,6 +311,12 @@ DESIGNED_MAX_WORDS = 300           # never a page of prose with a photo on it
 GRAPHIC_FRAGMENT_WORDS = 5   # a "paragraph" this short, among many, is a label inside a graphic
 
 
+def graphic_labels(paras: list[dict]) -> list[dict]:
+    """The paragraphs short enough to be a graphic's loose labels. A list's points are a list,
+    however short (the extractor found them nested under one another), never a graphic's labels."""
+    return [b for b in paras if 0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS and b.get("list") is None]
+
+
 def _drop_id(sec: dict, eid: str) -> dict | None:
     """The layout section without element `eid` (wherever it sits, nested ones included), or
     None when nothing is left of it."""
@@ -1945,7 +1951,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 continue
             charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox")]
             paras = [b for b in bl if b["type"] == "paragraph" and b["source"].get("bbox")]
-            frags = [b for b in paras if 0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS]
+            frags = graphic_labels(paras)
             # (a table shown as it looks in the PDF is a table area, not part of a graphic: its
             # page keeps its text, the table cut out on its own)
             # (or: the page's only text is a few labels between two or more diagrams. Separator
