@@ -120,7 +120,7 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
                         _as_text(c)
                     if "flow" in c:
                         c["flow"] = visit(c["flow"])
-                    if c["title"] and not c["body"] and not c["picture"]:
+                    if c["title"] and not c["body"] and not c["picture"] and not c.get("flow"):
                         empty.append(("card", c))
             elif t == "media":
                 s["body"] = visit(s["body"], beside_picture=True)
@@ -523,7 +523,7 @@ def _without(sec: dict, drop: set[str]) -> dict | None:
                  "picture": None if c["picture"] in drop else c["picture"]}
             if "flow" in c:
                 c["flow"] = [x for x in (_without(f, drop) for f in c["flow"]) if x]
-            if c["title"] or c["body"] or c["picture"]:
+            if c["title"] or c["body"] or c["picture"] or c.get("flow"):
                 cards.append(c)
         s["cards"] = cards
         return s if cards else None
@@ -772,11 +772,91 @@ def pair_grid(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
+def diagram_cards(secs: list[dict], els: list[Element]) -> list[dict]:
+    """A diagram's boxes (elements._mark_diagram: a framework's columns, a value chain's stages)
+    shown as one unit wherever the layout scattered them: one card per group — its name as the
+    card's title, its boxes' labels as a list in the drawing's order — set where the diagram's
+    first word was placed. Only words the layout placed are moved; nothing is added."""
+    marked = {e.id: e.meta["dg"] for e in els if e.kind == "text" and e.meta.get("dg")}
+    node = {e.id: e.meta.get("node") for e in els if e.kind == "text"}
+    placed = list(dict.fromkeys(i for s in secs for i in _section_ids(s) if i in marked))
+    if not placed:
+        return secs
+    drop = set(placed)
+    out: list[dict] = []
+    at = None
+    for s in secs:
+        if at is None and drop & set(_section_ids(s)):
+            at = len(out)
+        rest = _without(s, drop)
+        if rest is not None:
+            out.append(rest)
+    groups: dict[int, dict[str, list]] = {}
+    for i in placed:
+        g, role, k = marked[i]
+        groups.setdefault(g, {"head": [], "item": []})[role].append((k, i))
+    cards = []
+    for g in sorted(groups):
+        head = [i for _k, i in sorted(groups[g]["head"])]
+        items = [i for _k, i in sorted(groups[g]["item"])]
+        card = {"title": head, "body": [], "picture": None}
+        if items:
+            # one item a box (a box's title and its note together), each at one level: the boxes
+            # stand side by side in the drawing, not indented under each other
+            rows: list[list[str]] = []
+            for i in items:
+                n = node.get(i)
+                if rows and n is not None and node.get(rows[-1][-1]) == n:
+                    rows[-1].append(i)
+                else:
+                    rows.append([i])
+            card["flow"] = [{"type": "list", "items": rows, "flat": True}]
+        cards.append(card)
+    out.insert(at if at is not None else len(out), {"type": "cards", "cards": cards})
+    return out
+
+
+def node_cards(secs: list[dict], els: list[Element]) -> list[dict]:
+    """A box's label is its own unit (elements._join_node_labels): a card whose title is one box's
+    label never carries in its body the label of another box set as large as that title (a peer
+    box, not the title's explanation) — that label becomes its own card, right after it, as the
+    two boxes stand in the PDF."""
+    node = {e.id: e.meta.get("node") for e in els if e.kind == "text"}
+    by_id = {e.id: e for e in els}
+    out = []
+    for s in secs:
+        if s["type"] != "cards":
+            out.append(s)
+            continue
+        cards = []
+        for c in s["cards"]:
+            own = {node.get(i) for i in c["title"]} - {None}
+            if len(own) != 1 or "flow" in c or not all(i in by_id for i in c["title"]):
+                cards.append(c)
+                continue
+            size = max(by_id[i].size for i in c["title"])
+            other: dict = {}
+            for i in c["body"]:
+                n = node.get(i)
+                if n is not None and n not in own and by_id[i].size >= size - 0.5:
+                    other.setdefault(n, []).append(i)
+            if not other:
+                cards.append(c)
+                continue
+            moved = {i for ids in other.values() for i in ids}
+            cards.append({**c, "body": [i for i in c["body"] if i not in moved]})
+            for ids in other.values():
+                head = title_like([by_id[i] for i in ids])
+                cards.append({"title": ids if head else [], "body": [] if head else ids, "picture": None})
+        out.append({**s, "cards": cards})
+    return out
+
+
 def structure(secs: list[dict], els: list[Element]) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
-    side-by-side boxes as groups, pictures with their labels as one grid, and a list cut into
-    pieces joined again."""
-    return join_lists(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els)
+    side-by-side boxes as groups, pictures with their labels as one grid, a list cut into
+    pieces joined again, and a diagram's boxes as one unit, group by group."""
+    return diagram_cards(node_cards(join_lists(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
