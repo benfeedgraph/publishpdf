@@ -220,3 +220,14 @@ def test_a_charts_own_words_are_laid_over_its_picture_as_text():
                             W=960, H=540, overlay=lambda e: ("clean/p1", words, e.bbox))
     assert 'src="clean/p1"' in html and "15 years" in html and "crop/p1" not in html
     assert html.count("15 years") == 1 and "ai-pic-words" not in html
+
+
+def test_a_page_number_mark_in_the_edge_band_is_furniture_a_row_of_years_is_not():
+    schema = {"pages": [{"page": 4, "height": 540.0, "excluded_header_footer": []}]}
+    num = _t("t1", (939, 525, 952, 537), "| 4 |")
+    years = _t("t2", (100, 500, 400, 512), "2019 2020 2021")
+    year = _t("t3", (100, 520, 140, 532), "2026")
+    mid = _t("t4", (300, 250, 320, 262), "4")
+    _mark_furniture([num, years, year, mid], schema, 4)
+    assert num.meta.get("furniture")
+    assert not any(x.meta.get("furniture") for x in (years, year, mid))

@@ -85,7 +85,10 @@ def _mark_furniture(texts: list["Element"], schema: dict, n: int, H: float | Non
         aside = {t for x in furn if _inside(x["bbox"], e.bbox, pad=2.0) for t in re.findall(r"\w+", x["text"])}
         mine = re.findall(r"\w+", e.text)
         edge = bool(H) and (e.bbox[3] <= H * pages_mod.BAND or e.bbox[1] >= H * (1 - pages_mod.BAND))
-        if (mine and all(t in aside for t in mine)) or (edge and pages_mod.page_mark(e.text)):
+        # (one mark: a single run of up to three digits or a roman numeral — a row of years or a
+        # year set low on a slide is no page number)
+        one = len(mine) == 1 and (len(mine[0]) <= 3 or not mine[0].isdigit())
+        if (mine and all(t in aside for t in mine)) or (edge and one and pages_mod.page_mark(e.text)):
             e.meta["furniture"] = True
 
 
