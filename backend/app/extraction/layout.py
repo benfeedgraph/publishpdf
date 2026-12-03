@@ -1133,11 +1133,13 @@ _SPAN = re.compile(r"^[(]?(\d{2}|\d{4})[-–](\d{2})[)*]?$")
 
 
 def names_a_period(text: str) -> bool:
-    """A year, a period ("FY24", "Sep-25") or a span of two years one after the other ("15-16",
-    "2009-10", the second the first year's next): a date names a category, it is never a value."""
+    """A period ("FY24", "Sep-25") or a span of two years one after the other ("15-16", "2009-10",
+    the second the first year's next): a date names a category, it is never a value. (A bare
+    four-digit number, "2000", may be an amount — a market's size in crores — so it is not taken
+    for a year here.)"""
     t = text.strip()
     m = _SPAN.match(t)
-    return _period_word(t) or bool(m and (int(m.group(1)) + 1) % 100 == int(m.group(2)))
+    return (_period_word(t) and not t.isdigit()) or bool(m and (int(m.group(1)) + 1) % 100 == int(m.group(2)))
 
 
 def one_name(text: str) -> bool:
