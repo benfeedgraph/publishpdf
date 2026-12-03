@@ -588,11 +588,17 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     block_no = 0
     page_info = []
 
-    def new_section(heading_runs: list[dict] | None, heading_text: str, page: int, bbox) -> dict:
+    # the type size each section's heading is set in (not part of the schema: used to merge
+    # an empty heading into the one under it, below)
+    head_size: dict[str, float] = {}
+
+    def new_section(heading_runs: list[dict] | None, heading_text: str, page: int, bbox, size: float = 0.0) -> dict:
         s = {"id": f"s{len(sections) + 1}", "type": "other", "heading": heading_runs or [],
              "heading_text": heading_text, "source": {"page": page, "bbox": _bbox(bbox) if bbox else None},
              "blocks": []}
         sections.append(s)
+        if size:
+            head_size[s["id"]] = size
         return s
 
     page_charts: list[dict] = []
@@ -727,7 +733,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             if isinstance(el, layout.TextEl) and el.kind == "heading":
                 sid = f"s{len(sections) + 1}"
                 runs = b.emphasised_runs(el.words, p.number, emphasis=False, section_id=sid, role="heading")
-                current = new_section(runs, " ".join(w.text for w in el.words), p.number, el.bbox)
+                current = new_section(runs, " ".join(w.text for w in el.words), p.number, el.bbox, el.size)
                 opened = True
                 if src is titles.get(p.number):
                     page_info[-1]["title"] = current["heading_text"]
@@ -772,11 +778,22 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 and not merged[-1].get("subheading") and not layout._QMARK.match(s["heading_text"]) \
                 and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page"):
             prev = merged[-1]
-            if page_titles.is_the_company(prev["heading_text"], metadata.get("company_name")):
+            # a small line set over a heading in clearly larger type (a logo's tagline over a divider
+            # slide's name, "Enduring Value" over "Agri Business"; a kicker over a title), on a page
+            # whose own title isn't the small line: the larger heading names the section, as the
+            # step that makes a page's title (page_titles.TITLE_SIZE), and the small line stays
+            # under it
+            larger = not prev.get("page_title") and not s.get("subheading") and \
+                head_size.get(s["id"], 0.0) >= page_titles.TITLE_SIZE * head_size.get(prev["id"], float("inf"))
+            if page_titles.is_the_company(prev["heading_text"], metadata.get("company_name")) or larger:
                 # a letterhead naming the company ("ITC LIMITED" over "Statement of Standalone
                 # Financial Results …"): the line under it names the section, the name stays under it
                 prev["subheading"], prev["subheading_text"] = prev["heading"], prev["heading_text"]
                 prev["heading"], prev["heading_text"] = s["heading"], s["heading_text"]
+                if larger:
+                    prev["source"] = {**prev["source"], "bbox": (s["source"] or {}).get("bbox")}
+                    if s.get("page_title"):
+                        prev["page_title"] = True
             else:
                 prev["subheading"] = s["heading"]
                 prev["subheading_text"] = s["heading_text"]
