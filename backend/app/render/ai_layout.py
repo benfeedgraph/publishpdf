@@ -284,9 +284,74 @@ def validate(layout: dict, elements: list[Element]) -> list[dict]:
                     s = {"type": "paragraph", "ids": s["ids"]}
             out.append(s)
         sections = out
+    sections = in_reading_order(sections, elements)
     # the PDF's coloured tiles are one card each, whatever the model made of them
     from app.render.web_layout import structure
     return structure(sections, elements)
+
+
+def in_reading_order(sections: list[dict], elements: list[Element]) -> list[dict]:
+    """The model groups the page's elements; it never re-orders them. Its sections, and the
+    items, cards and lines inside each, are put back in the page's reading order (the order of
+    `elements`, elements.page_elements): each by the first of its elements the PDF reads, so the
+    web page reads in the PDF's sequence ("Foods, Personal Care, …" as the slide sets them, not
+    as the model listed them). Only the order changes: every grouping the model made stays."""
+    pos = {e.id: k for k, e in enumerate(elements)}
+    end = len(pos)
+
+    def at(ids) -> int:
+        return min((pos.get(i, end) for i in ids if i), default=end)
+
+    def ids_sorted(ids: list[str]) -> list[str]:
+        return sorted(ids, key=lambda i: pos.get(i, end))
+
+    out = []
+    for sec in sections:
+        s = dict(sec)
+        t = s["type"]
+        if t in ("heading", "paragraph"):
+            s["ids"] = ids_sorted(s["ids"])
+        elif t in ("list", "stats"):
+            s["items"] = sorted((ids_sorted(it) for it in s["items"]), key=at)
+        elif t == "cards":
+            cards = [{**c, "title": ids_sorted(c["title"]), "body": ids_sorted(c["body"])} for c in s["cards"]]
+            s["cards"] = sorted(cards, key=lambda c: at(c["title"] + c["body"] + [c["picture"]]))
+        elif t == "gallery":
+            items = [{**it, "caption": ids_sorted(it["caption"])} for it in s["items"]]
+            s["items"] = sorted(items, key=lambda it: at([it["picture"]] + it["caption"]))
+        elif t == "picture":
+            s["caption"] = ids_sorted(s["caption"])
+        out.append(s)
+    # A row of cards (or a list, stats, a gallery) never runs across what the PDF reads between
+    # its items: where another section's element is read between two of its items, it is two
+    # rows, one before that section and one after (a card grid the model made of a left panel's
+    # box and a right panel's boxes reads the left panel, then what follows it, then the right).
+    parts = {"list": "items", "stats": "items", "cards": "cards", "gallery": "items"}
+
+    def item_ids(t: str, it) -> list[str]:
+        if t == "cards":
+            return it["title"] + it["body"] + ([it["picture"]] if it["picture"] else [])
+        if t == "gallery":
+            return ([it["picture"]] if it["picture"] else []) + it["caption"]
+        return it
+    split: list[dict] = []
+    for s in out:
+        t = s["type"]
+        if t not in parts or len(s[parts[t]]) < 2:
+            split.append(s)
+            continue
+        mine = set(_section_ids(s))
+        others = sorted(pos[i] for x in out if x is not s for i in _section_ids(x) if i in pos and i not in mine)
+        runs: list[list] = [[]]
+        for it in s[parts[t]]:
+            if runs[-1]:
+                lo = max(at(item_ids(t, p)) for p in runs[-1])
+                hi = at(item_ids(t, it))
+                if any(lo < k < hi for k in others):
+                    runs.append([])
+            runs[-1].append(it)
+        split.extend({**s, parts[t]: r} for r in runs)
+    return sorted(split, key=lambda s: at(_section_ids(s)))
 
 
 def _section_ids(sec: dict) -> list[str]:
