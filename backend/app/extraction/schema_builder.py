@@ -172,8 +172,7 @@ class Builder:
             return []
         # set apart from the passage or from the document's running text, either way: a bold phrase
         # in a plain sentence, and a bold point on a page of plain points
-        doc_bold, doc_italic = self.body_style or (True, True)
-        own_bold = doc_bold and max(weight(lambda w: w.style[0]).items(), key=lambda kv: kv[1])[0]
+        _doc_bold, doc_italic = self.body_style or (True, True)
         own_italic = doc_italic and max(weight(lambda w: w.style[1]).items(), key=lambda kv: kv[1])[0]
         own_color = max(weight(lambda w: w.style[2]).items(), key=lambda kv: kv[1])[0]
 
@@ -191,11 +190,13 @@ class Builder:
             bold, italic, color = w.style
             if w.text and all(direction_mark(ch) for ch in w.text):
                 return {"c": f"#{color:06x}"} if color not in (0, 0xFFFFFF) else {}
-            if not any(ch.isalnum() for ch in w.text) or not emphasis:
+            if not any(ch.isalnum() for ch in w.text):
                 return {}                                  # a mark or a bracket carries no emphasis
-            m = {}
-            if bold and not own_bold:
-                m["b"] = True
+            # a word is bold exactly where the PDF sets it bold (a table cell's too), so the web page
+            # shows the PDF's weight and never one of its own
+            m = {"b": True} if bold else {}
+            if not emphasis:
+                return m
             if italic and not own_italic:
                 m["i"] = True
             if color != own_color and color not in (0, 0xFFFFFF) or own_colour(color):
@@ -268,18 +269,18 @@ class Builder:
             cells = []
             for cell in hr:
                 cells.append({"colspan": cell.colspan,
-                              "runs": self.runs(tokenize(cell.words, header=True), page,
+                              "runs": self.emphasised_runs(cell.words, page, tok={"header": True}, emphasis=False,
                                                 section_id=section_id, table_id=bid, role="header")})
             header_rows.append(cells)
         caption = self.runs(tokenize(el.caption_words), page, section_id=section_id, table_id=bid,
                             role="caption") if el.caption_words else []
-        corner = self.runs(tokenize(el.corner_words, header=True), page, section_id=section_id, table_id=bid,
+        corner = self.emphasised_runs(el.corner_words, page, tok={"header": True}, emphasis=False, section_id=section_id, table_id=bid,
                            role="header") if el.corner_words else []
         rows = []
         for i, (label_words, cells) in enumerate(el.rows):
             label_text = " ".join(w.text for w in label_words)
             row_unit, row_cur = _row_unit(label_text, unit, currency)
-            label_runs = self.runs(tokenize(label_words), page, section_id=section_id, table_id=bid,
+            label_runs = self.emphasised_runs(label_words, page, emphasis=False, section_id=section_id, table_id=bid,
                                    role="row_label") if label_words else []
             out_cells = []
             for c in range(ncols):
@@ -302,7 +303,7 @@ class Builder:
         # on its first row, spans its rows; the rows under it are marked as covered
         for start, span, gw in el.row_groups:
             gtext = " ".join(w.text for w in gw)
-            rows[start]["group"] = {"runs": self.runs(tokenize(gw), page, section_id=section_id, table_id=bid,
+            rows[start]["group"] = {"runs": self.emphasised_runs(gw, page, emphasis=False, section_id=section_id, table_id=bid,
                                                        role="row_label"), "rowspan": span, "text": gtext}
             for k in range(start + 1, start + span):
                 rows[k]["in_group"] = True
@@ -326,8 +327,8 @@ class Builder:
     def stat_block(self, el: layout.StatEl, page: int, section_id: str, bid: str) -> dict:
         label_text = " ".join(w.text for w in el.label)
         return {"id": bid, "type": "stat",
-                "label": self.runs(tokenize(el.label), page, section_id=section_id, role="text"),
-                "value": self.runs(tokenize(el.value), page, section_id=section_id, row_label=label_text,
+                "label": self.emphasised_runs(el.label, page, emphasis=False, section_id=section_id, role="text"),
+                "value": self.emphasised_runs(el.value, page, emphasis=False, section_id=section_id, row_label=label_text,
                                    unit=self.meta["reporting_unit_canonical"], currency=self.meta["currency"], role="text"),
                 "label_text": label_text, "source": {"page": page, "bbox": _bbox(el.bbox)}}
 
@@ -392,10 +393,10 @@ class Builder:
                 label_text = " ".join(w.text for w in label)
                 kw = dict(section_id=section_id, table_id=bid, row_label=label_text,
                           unit=self.meta["reporting_unit_canonical"], currency=self.meta["currency"], role="chart_label")
-                stats.append({"label": self.runs(tokenize(label, header=True), page, section_id=section_id,
+                stats.append({"label": self.emphasised_runs(label, page, tok={"header": True}, emphasis=False, section_id=section_id,
                                                  table_id=bid, role="chart_axis"),
-                              "label_text": label_text, "value": self.runs(tokenize(value), page, **kw),
-                              "change": self.runs(tokenize(change), page, **kw) if change else []})
+                              "label_text": label_text, "value": self.emphasised_runs(value, page, emphasis=False, **kw),
+                              "change": self.emphasised_runs(change, page, emphasis=False, **kw) if change else []})
             out = {"id": bid, "type": "chart", "extracted": True, "points": [], "stats": stats,
                    "note": "highlight figures set on a picture: each label over its value",
                    "source": {"page": page, "bbox": _bbox(el.bbox)}}
@@ -462,7 +463,7 @@ class Builder:
         if el.from_image:
             out["from_image"] = True
         if el.title:
-            out["title"] = self.runs(tokenize(el.title, header=True), page, section_id=section_id, table_id=bid,
+            out["title"] = self.emphasised_runs(el.title, page, tok={"header": True}, emphasis=False, section_id=section_id, table_id=bid,
                                      role="chart_axis")
             out["title_text"] = " ".join(w.text for w in el.title)
             used.update(id(w) for w in el.title)
@@ -686,14 +687,14 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 if beside:
                     pic_sub, ws = beside[1:] + [ws], beside[0]
             sid = f"s{len(sections) + 1}"
-            current = new_section(b.runs(tokenize(ws), p.number, section_id=sid, role="heading"),
+            current = new_section(b.emphasised_runs(ws, p.number, emphasis=False, section_id=sid, role="heading"),
                                   " ".join(w.text for w in ws), p.number,
                                   (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws),
                                    max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
             if pic_sub:
                 sub: list[dict] = []
                 for k, line in enumerate(pic_sub):
-                    sub += ([{"t": "\n"}] if k else []) + b.runs(tokenize(line), p.number, section_id=sid, role="heading")
+                    sub += ([{"t": "\n"}] if k else []) + b.emphasised_runs(line, p.number, emphasis=False, section_id=sid, role="heading")
                 current["subheading"] = sub
                 current["subheading_text"] = "\n".join(" ".join(w.text for w in line) for line in pic_sub)
             page_info[-1]["title"] = current["heading_text"]
@@ -725,7 +726,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 el = layout.TextEl("heading", el.lines, el.size)
             if isinstance(el, layout.TextEl) and el.kind == "heading":
                 sid = f"s{len(sections) + 1}"
-                runs = b.runs(tokenize(el.words), p.number, section_id=sid, role="heading")
+                runs = b.emphasised_runs(el.words, p.number, emphasis=False, section_id=sid, role="heading")
                 current = new_section(runs, " ".join(w.text for w in el.words), p.number, el.bbox)
                 opened = True
                 if src is titles.get(p.number):
@@ -736,7 +737,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                     # Navigating Tax Increase" over "Agri: Robust growth"): never run together
                     sub: list[dict] = []
                     for k, t in enumerate(tags):
-                        sub += ([{"t": "\n"}] if k else []) + b.runs(tokenize(t.words), p.number, section_id=sid,
+                        sub += ([{"t": "\n"}] if k else []) + b.emphasised_runs(t.words, p.number, emphasis=False, section_id=sid,
                                                                     role="heading")
                     current["subheading"] = sub
                     current["subheading_text"] = "\n".join(" ".join(w.text for w in t.words) for t in tags)

@@ -301,11 +301,6 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     paired = {tuple(x) for lg, lb, _u in pairs for x in (lg, lb)}
     boxes = [b for b in boxes if tuple(b) not in paired]
     body = body_colour(page.parent)
-    # the page's running text is plain when most of its letters are not bold: a block set wholly
-    # bold on it is then emphasis, as the PDF sets it
-    chars = [(len(sp["text"].strip()), bool(sp["flags"] & 16)) for b in text_blocks for ln in b.get("lines", ())
-             for sp in ln["spans"]]
-    page_plain = 2 * sum(k for k, b in chars if b) < sum(k for k, _ in chars)
     across_up = [0, 0]                 # characters set across the page, and running up or down it
     for b in text_blocks:
         for ln in b.get("lines", ()):
@@ -476,8 +471,6 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                      f'{_join(rest, figures, bold=bold and not mixed, color=color, italic=fit, body=body)}</span>')
         else:
             html_ = _join(mine, figures, bold=bold and not mixed, color=color, italic=fit, body=body)
-        if bold and not mixed and page_plain and html_ and not html_.startswith("<strong>"):
-            html_ = f"<strong>{html_}</strong>"
         # every number printed in the block must have reached the HTML as a figure
         shown_digits = sum(len(_DIGIT.findall(figures[p.fid]["raw"])) for p in mine if p.fid)
         safe = len(_DIGIT.findall(text)) <= shown_digits and bool(mine)
@@ -1933,8 +1926,9 @@ def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool, body: 
     if not any(ch.isalnum() for ch in p.text):
         return html_                                   # a mark or a bracket carries no emphasis
     pc = body is not None and own_colour(p.color, body)
-    strong = (p.weight >= 600 and not bold) or \
-        (not pc and color is not None and p.color != color and p.color not in (0, 0xFFFFFF))
+    # bold exactly where the PDF sets the word bold: never for another reason (a colour of its own
+    # is shown as that colour, not as bold)
+    strong = p.weight >= 600
     if p.italic and not italic:
         html_ = f"<em>{html_}</em>"
     if strong:

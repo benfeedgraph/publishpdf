@@ -65,7 +65,7 @@
   {%- if li is not none and b.list_open is defined -%}{{ b.list_open|safe }}<li>{{ runs(li, figures) }}{{ b.list_close|safe }}
   {%- elif b.id in heading_ids -%}<{{ sub }} class="doc-h">{{ runs(b.runs, figures) }}</{{ sub }}>
   {%- elif li is not none -%}<p class="li">{{ runs(li, figures) }}</p>
-  {%- elif ll -%}<p><strong class="lead-label">{{ ll[0] }}</strong> {{ runs(ll[1], figures) }}</p>
+  {%- elif ll -%}<p>{% if b.runs[0].b %}<strong class="lead-label">{{ ll[0] }}</strong>{% else %}<span class="lead-label">{{ ll[0] }}</span>{% endif %} {{ runs(ll[1], figures) }}</p>
   {%- else -%}<p>{{ runs(b.runs, figures) }}</p>{%- endif -%}
 {#- (no photo behind them: cut from the page, it brings the slide's bars and the marks drawn
     over it, which the tiles now say) -#}

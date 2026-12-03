@@ -146,7 +146,7 @@ def test_the_strip_shows_the_pdfs_own_value_and_label_linking_to_its_page():
     assert href.endswith("#p2") and 'id="p2"' in "".join(v.decode() for k, v in files.items() if k.endswith(".html"))
     fid = re.search(r'data-fig="([^"]+)"', value).group(1)
     assert schema["figures"][fid]["raw"] == "4452" and re.sub(r"<[^>]+>", "", value).strip() == "4452 cr."
-    assert label == "Segment Revenue"
+    assert label == "<strong>Segment Revenue</strong>"           # set bold in the PDF (Helvetica-Bold): bold
     assert "Agri Business" in s                                   # the page's own title says whose figure
     # the strip comes under the cover band, before the report's first section
     assert home.index('class="web-hero"') < home.index('class="web-keyfigs"') < home.index('class="doc-sec')

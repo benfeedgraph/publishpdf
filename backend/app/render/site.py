@@ -199,12 +199,11 @@ caption{text-align:left;padding:16px 18px;background:var(--c-surface);border-bot
 caption>span{display:block}.cap-title{font-weight:750;font-size:1.05em;font-family:var(--font-heading)}.cap-note,.cap-meta{color:var(--c-muted);font-size:.86em}
 caption.cap-sr{padding:0;border:0;height:0}
 th.corner{text-align:left;text-transform:none;letter-spacing:0}
-tr.grp th{font-weight:700;padding-top:.9em}tbody th.rgroup{font-weight:700;vertical-align:middle;background:var(--c-surface);border-right:1px solid var(--c-border)}tr.sep>*{border-top:2px solid var(--c-border)}
+tr.grp th{padding-top:.9em}tbody th.rgroup{vertical-align:middle;background:var(--c-surface);border-right:1px solid var(--c-border)}tr.sep>*{border-top:2px solid var(--c-border)}
 th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-border);vertical-align:top}
 thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
 tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}
 tbody tr:hover{background:var(--c-primary-soft)}
-tbody tr[data-emph] th,tbody tr[data-emph] td{font-weight:750}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 data.neg{color:var(--c-negative)}
 .rows-toggle{position:absolute;opacity:0;width:1px;height:1px}
@@ -257,7 +256,7 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .doc-body ul.doc-list li{margin-bottom:.5em}.doc-body ul.doc-list li::marker{color:var(--c-link)}
 .doc-body p.li{position:relative;padding-left:1.5em;margin-bottom:.65em}
 .doc-body p.li::before{content:"";position:absolute;left:.3em;top:.74em;width:.42em;height:.42em;border-radius:1px;background:var(--c-primary);transform:rotate(45deg)}
-.lead-label{color:var(--c-text);font-weight:750}
+.lead-label{color:var(--c-text)}
 .doc-h{font-size:1.3em;margin:.2em 0 .7em;text-align:center}
 .doc .ext{color:var(--c-link);word-break:break-word;overflow-wrap:anywhere;font-style:italic}
 .dv{width:var(--w);max-width:100%;margin:22px auto 24px}
@@ -291,6 +290,14 @@ details.chart-data{margin:-.6em 0 1.6em}details.chart-data summary{cursor:pointe
 .doc-sec.is-q>.doc-q{display:grid;grid-template-columns:var(--qm) minmax(0,1fr);gap:0}
 .lead-label{display:block;margin-bottom:.15em}
 @media (max-width:640px){.doc{--qm:2.6em}}
+/* Weight follows the PDF: text taken from the PDF (section and page headings, tables, tiles, key
+   figures, captions, labels) is set in the regular weight, and only words the PDF sets bold (its
+   runs marked bold: <strong>) are bold. Heading tags stay for structure; never their own weight. A
+   piece of text set over a page's or picture's artwork (.w, pages.py) already carries its PDF font's
+   own weight (its face class). */
+:is(.doc-sec,.ai-page,.web-sec-title,.kf-value,.kf-label){font-weight:400}
+:is(.doc-sec,.ai-page,.web-sec-title,.kf-value,.kf-label) :not(strong,b,.w){font-weight:inherit}
+:is(.doc-sec,.ai-page,.web-sec-title,.kf-value,.kf-label) :is(strong,b){font-weight:700}
 """
 
 
@@ -809,6 +816,11 @@ def _bare(h: str) -> str:
     return m.group(1) if m and "<strong>" not in m.group(1) else h
 
 
+def _rebold(h: str, parts: tuple[str, str]) -> tuple[str, str]:
+    """The parts split out of a box set wholly bold (`h`) stay bold, as the PDF sets them."""
+    return tuple(f"<strong>{x}</strong>" if x and _bare(h) != h else x for x in parts)
+
+
 def _own_words(v) -> tuple[str, str] | None:
     """A value set with its name in the same line of text ("150+ Hotels"): the number part and the
     words after it, when those read as a name (three letters or more) rather than a unit ("cr.")."""
@@ -818,7 +830,7 @@ def _own_words(v) -> tuple[str, str] | None:
     rest = html.unescape(re.sub(r"<[^>]+>", "", m.group(2))).strip()
     if sum(ch.isalpha() for ch in rest) < 3:
         return None
-    return m.group(1), m.group(2).strip()
+    return _rebold(v.html, (m.group(1), m.group(2).strip()))
 
 
 _FIRST_FIG = re.compile(r'(?:<(?:strong|em)>|<span class="pc" data-pc="#[0-9a-f]{6}">)*<(?:data|span data-fig|span class="dir"|time)')
@@ -846,7 +858,7 @@ def _named_in_line(e, figures: dict, size: float) -> tuple[str, str] | None:
     if not tail_ok:
         return None
     if (e.lines == 1 and kpi_line(e.text)) or (e.lines == 2 and size > e.size):
-        return value, re.sub(r"\s*:\s*$", "", label)
+        return _rebold(e.html, (value, re.sub(r"\s*:\s*$", "", label)))
     return None
 
 
@@ -1059,8 +1071,8 @@ WEB_CSS = """
 .web-keyfigs a{display:flex;flex-direction:column;gap:8px;height:100%;box-sizing:border-box;padding:clamp(12px,1.6vw,16px) clamp(14px,1.8vw,18px);border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-surface);color:var(--c-text);text-decoration:none;box-shadow:inset 0 3px 0 var(--c-primary),var(--shadow-1);transition:transform .15s,box-shadow .15s}
 .web-keyfigs a:hover{transform:translateY(-1px);box-shadow:inset 0 3px 0 var(--c-primary),var(--shadow-2)}
 .web-keyfigs a:focus-visible{outline:2px solid var(--c-focus);outline-offset:2px}
-.kf-value{font-family:var(--font-heading);font-weight:800;font-size:clamp(1.25em,2.4vw,1.8em);line-height:1.15;color:var(--c-link);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.kf-label{font-size:.95em;line-height:1.4;color:var(--c-text);font-weight:650;overflow-wrap:anywhere}
+.kf-value{font-family:var(--font-heading);font-size:clamp(1.25em,2.4vw,1.8em);line-height:1.15;color:var(--c-link);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.kf-label{font-size:.95em;line-height:1.4;color:var(--c-text);overflow-wrap:anywhere}
 .kf-page{order:-1;font-size:.74em;line-height:1.3;color:var(--c-muted);font-weight:700;letter-spacing:.06em;text-transform:uppercase;overflow-wrap:anywhere}
 /* ---- long report split into one page per section: sidebar + section pages ---- */
 .web-shell{max-width:1320px;margin:0 auto;padding:clamp(20px,3vw,36px) 24px 0;display:grid;grid-template-columns:248px minmax(0,1fr);gap:clamp(28px,4vw,56px);align-items:start}
@@ -1184,14 +1196,14 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-card>.ai-pic{margin:0 0 10px}
 .ai-card-t{margin:0 0 .6em;font-size:1.02em;color:var(--c-text)}
 /* a value set over its label (elements._value_over_label): stacked as printed, the value larger */
-.ai-page .tv{display:block;line-height:1.15;font-weight:800}.ai-page .tl{display:block;margin-top:.2em}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
+.ai-page .tv{display:block;line-height:1.15}.ai-page .tl{display:block;margin-top:.2em}.ai-card-t.ai-lbl{color:var(--c-on-primary)}
 .ai-card .ai-p,.ai-card li{font-size:.95em;line-height:1.55}.ai-card .ai-p{margin:0 0 .7em}
 .ai-card .ai-h{font-size:1em;margin:.8em 0 .4em}
 .ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:14px 0 26px}
 .ai-stat{background:var(--c-primary-soft);border:1px solid var(--c-primary-line);border-left:4px solid var(--c-primary);
   border-radius:12px;padding:14px 16px;line-height:1.5;font-weight:550}
 /* the figure inside a KPI tile is the headline — make it stand out */
-.ai-stat data,.ai-stat time{font-family:var(--font-heading);font-weight:800;font-size:1.25em;color:var(--c-link);
+.ai-stat data,.ai-stat time{font-family:var(--font-heading);font-size:1.25em;color:var(--c-link);
   font-variant-numeric:tabular-nums}
 /* up to --cols tiles a row, but a tile never narrower than 9em (a caption stays readable): in a
    narrow box (a card, beside a picture) the row wraps instead of shrinking its tiles */
@@ -1204,7 +1216,7 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-tile figcaption,.ai-figure figcaption{font-size:.92em;line-height:1.5;color:var(--c-muted)}
 .ai-figure{margin:20px 0 26px}
 .ai-chips{list-style:none;display:flex;flex-wrap:wrap;gap:10px;padding:0;margin:14px 0 24px}
-.ai-chips li{padding:8px 16px;border-radius:999px;background:var(--c-primary-soft);color:var(--c-link);font-weight:650;
+.ai-chips li{padding:8px 16px;border-radius:999px;background:var(--c-primary-soft);color:var(--c-link);
   font-size:.95em;border:1px solid var(--c-primary-line)}
 .ai-chips li.ai-lbl{background:var(--c-primary);color:var(--c-on-primary);border:0}
 .ai-bar{gap:0;background:var(--c-primary);border-radius:0 22px 0 0;padding:6px 10px;justify-content:space-around}
@@ -1231,7 +1243,7 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-gallery.ai-pairs{grid-template-columns:repeat(var(--cols),minmax(0,1fr));align-items:center}
 @media (max-width:600px){.ai-gallery.ai-pairs{grid-template-columns:1fr}}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
-.ai-chart-vals dt{font-weight:600}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
+.ai-chart-vals dt{}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
 .ai-stat-l{display:block;font-size:.9em;color:var(--c-muted)}
 /* Tables of amounts get a bar chart above them, drawn from the table's own figures */
 .tchart{margin:22px 0 10px;padding:18px 20px 14px;border:1px solid var(--c-border);border-radius:16px;background:var(--c-surface)}
