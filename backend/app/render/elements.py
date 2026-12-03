@@ -265,7 +265,7 @@ def _overlap(a, b) -> float:
     return max(0.0, w) * max(0.0, h)
 
 
-def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list) -> list[list[float]]:
+def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: list | None = None) -> list[list[float]]:
     """The part of a page-sized photo left uncovered by the panels laid over it, when that part
     is a picture of the page: a slide whose photo fills the page under a side panel that holds
     the title ("ITC's Sustainability Vision" on a panel down the right, the photo on the left).
@@ -274,7 +274,8 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list) -> list[l
     it leaves free is the photo as the reader sees it. That part is a picture only when no word of
     the text layer sits on it — words set over a page-sized image make it the slide's background
     (the template rule above). A page-sized image with no detail (a plain or graded fill) is a
-    background whatever lies on it."""
+    background whatever lies on it. `words`: the boxes of the page's words, in the frame the
+    boxes are in (the extractor's upright page); else read from the page."""
     photos = photo_boxes(page)
     W, H = page.rect.width, page.rect.height
     tol_x, tol_y = EDGE_SPAN * W, EDGE_SPAN * H
@@ -297,8 +298,9 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list) -> list[l
         left = (x0, y0, x1, y1)
         if x1 <= x0 or y1 <= y0 or _area(left) >= PAGE_SIZED * W * H:
             continue                                   # nothing covers it, or nothing is left
-        if any(left[0] <= (w[0] + w[2]) / 2 <= left[2] and left[1] <= (w[1] + w[3]) / 2 <= left[3]
-               for w in page.get_text("words") if w[4].strip()):
+        if words is None:
+            words = [w[:4] for w in page.get_text("words") if w[4].strip()]
+        if any(left[0] <= (w[0] + w[2]) / 2 <= left[2] and left[1] <= (w[1] + w[3]) / 2 <= left[3] for w in words):
             continue
         out.append(list(left))
     return out

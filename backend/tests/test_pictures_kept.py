@@ -73,3 +73,10 @@ def test_a_page_sized_image_with_words_set_on_it_stays_the_background():
 def test_a_plain_page_sized_fill_under_a_panel_is_no_picture():
     pics = _pictures(_divider(photo=False))
     assert not any(b[0] <= 5 and b[2] >= 690 for b in pics), pics
+
+
+def test_the_extractor_keeps_the_uncovered_photo_as_a_picture_region():
+    from app.extraction.pdf import read_page
+    regions = read_page(_divider()).image_regions
+    assert any(r[0] <= 5 and r[2] >= 690 and r[3] - r[1] >= 500 for r in regions), regions
+    assert not any(r[0] <= 5 and r[2] >= 690 for r in read_page(_divider(words_on_photo=True)).image_regions)

@@ -675,7 +675,11 @@ def _classify(page: pymupdf.Page):
         strips = all(r[2] - r[0] >= 0.9 * page.rect.width or r[3] - r[1] >= 0.9 * page.rect.height
                      for r in image_regions if r not in page_sized)
         if page_sized and on_top:
-            image_regions = on_top
+            # ...except the part of a page-sized photo the panels laid over it leave uncovered,
+            # with no words on it: that is the photo as the reader sees it (the same rule the web
+            # page reads pictures by, render.elements._shown_through)
+            from app.render.elements import _shown_through
+            image_regions = on_top + [tuple(b) for b in _shown_through(page, page_sized, on_top, [w.bbox for w in words])]
         elif page_sized or strips:
             reason = "text layer over a full-page image (previously OCR'd scan)"
             image_regions = []
