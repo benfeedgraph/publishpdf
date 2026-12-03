@@ -131,8 +131,8 @@ def test_a_wide_table_uses_the_visual_width_and_scrolls_in_its_own_box_with_its_
     assert _last(wrap, "min-width") == "min(100%,780px)" and _last(wrap, "max-width") == "100%"
     assert _last(".table-wrap", "overflow-x") == "auto"
     # past that it scrolls inside its box, the row names stuck to its left edge on their own background
-    names = ".table-wrap table:not(:has(.rgroup)) :is(tbody th,thead th.corner)"
-    assert _last(names, "position") == "sticky" and _last(names, "left") == "0"
+    sticky = re.search(r"\.table-wrap table:not\(:has\(\.rgroup\)\) :is\(tbody th,thead th\.corner\)\{([^}]*)\}", CSS)
+    assert sticky and "position:sticky" in sticky.group(1) and "left:0" in sticky.group(1)
     assert _last(".table-wrap table:not(:has(.rgroup)) tbody th", "background") == "var(--c-background)"
     # figures stay right-aligned on one line
     assert _last("td", "text-align") == "right" and _last("td", "white-space") == "nowrap"

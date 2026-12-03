@@ -280,16 +280,18 @@ def test_name_line_ending_on_a_comma_carries_on_into_the_next_line_whatever_its_
 
 
 def test_a_wider_line_printed_under_a_name_is_that_names_next_line_not_a_group_over_it():
-    """"As at" right over a year's total column, "31st March, 2026" under it over the year's three
-    columns: one name, "As at 31st March, 2026", over the three — not "31st March" above "As at"."""
-    ws = line("Note", 0, 70, right=250)
+    """"As at" right over a year's total column, "31st March, 2026" under it over the year's sub-item
+    and total columns: one name, "As at 31st March, 2026", over both — not "31st March" above "As at"."""
+    ws = []
     for yr, right in (("2026", 400), ("2025", 550)):
-        ws += line("As at", 0, 60, right=right) + line(f"31st March, {yr}", right - 110, 70)
-    cols26, cols25 = (320, 360, 400), (470, 510, 550)
-    for k, (name, note, c) in enumerate((("(a) Property, Plant and Equipment", "3A", 1), ("(b) Goodwill", "3B", 1),
-                                         ("(c) Other non-current assets", "7", 2))):
+        ws += line("As at", 0, 60, right=right) + line(f"31st March, {yr}", right - 60, 70)
+    cols26, cols25 = (360, 400), (510, 550)
+    for k, (name, c) in enumerate((("(i) Investments", 0), ("(ii) Loans", 0), ("(a) Property, Plant and Equipment", 1),
+                                   ("(b) Goodwill", 1))):
         y = 84 + 10 * k
-        ws += line(name, 40, y) + line(note, 0, y, right=250) + line(f"{1000 + k}.50", 0, y, right=cols26[c]) + \
-            line(f"{900 + k}.25", 0, y, right=cols25[c])
+        ws += line(name, 40, y) + line(f"{1000 + k}.50", 0, y, right=cols26[c]) + line(f"{900 + k}.25", 0, y, right=cols25[c])
+        if k == 1:              # the sub-items' subtotal, set in the total column on their last row
+            ws += line("2001.00", 0, y, right=cols26[1]) + line("1801.25", 0, y, right=cols25[1])
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
-    assert [c for c, _ in header(t)[-1]] == ["Note", "As at 31st March, 2026", "As at 31st March, 2025"]
+    assert [c for c, _ in header(t)[-1] if c] == ["As at 31st March, 2026", "As at 31st March, 2025"]
+    assert not any(c == "31st March, 2026" for row in header(t) for c, _ in row)
