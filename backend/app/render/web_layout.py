@@ -91,6 +91,26 @@ def _as_text(c: dict) -> None:
     c["title"] = []
 
 
+def one_title(ids: list[str], by_id: dict) -> tuple[list[str], list[str]]:
+    """A heading's lines split where the PDF sets them apart: (the title, the rest). The title is
+    its first line and the lines stacked under it in the same type (size, weight and colour); a
+    line set in other type ("Addressable Market Expansion Potential :" over a yellow "Amongst the
+    highest in Indian FMCG space"), or beside it rather than under it, is the text that follows
+    the title, not more of it — as a title bar's second phrase is its subheading
+    (page_titles.first_phrase)."""
+    els = [by_id[i] for i in ids if i in by_id]
+    if len(els) < 2 or len(els) != len(ids):
+        return ids, []
+
+    def same_type(a, b) -> bool:
+        return abs((a.size or 0) - (b.size or 0)) <= 0.5 and a.bold == b.bold and a.color == b.color
+    k = 1
+    # (stacked: the next line starts below the one before, give or take half a line)
+    while k < len(els) and same_type(els[k], els[0]) and els[k].bbox[1] >= els[k - 1].bbox[3] - 0.5 * (els[k - 1].size or 1):
+        k += 1
+    return ids[:k], ids[k:]
+
+
 def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
     """The headings of a page rebuilt as web sections, whichever layout made them (built-in or
     AI), held to one rule before they are drawn: a heading or card title that isn't
@@ -113,11 +133,22 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
             t = s["type"]
             if t == "heading" and not ok(s["ids"]):
                 s = {"type": "paragraph", "ids": s["ids"]}
+            elif t == "heading":
+                head, rest = one_title(s["ids"], by_id)
+                if rest:
+                    out += [{**s, "ids": head}, {"type": "paragraph", "ids": rest}]
+                    continue
             elif t == "cards":
                 s["cards"] = [dict(c) for c in s["cards"]]
                 for c in s["cards"]:
                     if c["title"] and not ok(c["title"]):
                         _as_text(c)
+                    elif c["title"]:
+                        head, rest = one_title(c["title"], by_id)
+                        if rest:
+                            c["title"], c["body"] = head, rest + c["body"]
+                            if "flow" in c:
+                                c["flow"] = [{"type": "paragraph", "ids": rest}] + c["flow"]
                     if "flow" in c:
                         c["flow"] = visit(c["flow"])
                     if c["title"] and not c["body"] and not c["picture"] and not c.get("flow"):

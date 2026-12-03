@@ -365,9 +365,13 @@ def _title_line(els: list, title: str | None, sub: str | None = None):
     tk = key(title or "")
     if not tk:
         return None
+    sk = key(sub or "")
     return next((e for e in els if e.kind == "text" and key(e.text) and (
         key(e.text) == tk or (tk.startswith(key(e.text) + " ") and len(key(e.text)) >= 0.5 * len(tk))
-        or _title_then_sub(key(e.text), tk, key(sub or "")))), None)
+        or _title_then_sub(key(e.text), tk, sk)
+        # (or the subheading set over the title, read as one line with it: "ITC Hotels" over
+        # "Poised for Next Horizon of Growth")
+        or (sk and key(e.text) == f"{sk} {tk}"))), None)
 
 
 def _title_then_sub(k: str, tk: str, sk: str) -> bool:
@@ -423,8 +427,24 @@ def title_apart(secs: list[dict], els: list, title: str | None, sub: str | None 
     return out
 
 
+def alts_unrepeated(page_html: str, also: str = "") -> str:
+    """The page's HTML with each picture's alt text keeping only the words the page doesn't
+    show as text (`also`: its title and subheading, shown over it): words laid over the picture,
+    set under it or anywhere else on the page are read there already, so an alt never repeats
+    them. An alt left with fewer than two words is empty (alt=""): the picture says nothing the
+    page's text doesn't."""
+    from app.extraction.page_titles import key as _key
+    shown = set(_key(html.unescape(re.sub(r"<[^>]+>", " ", page_html)) + " " + (also or "")).split())
+
+    def fix(m) -> str:
+        rest = [w for w in html.unescape(m.group(1)).split() if _key(w) and not all(t in shown for t in _key(w).split())]
+        return f'alt="{html.escape(" ".join(rest)) if len(rest) >= 2 else ""}"'
+    return re.sub(r'alt="([^"]*)"', fix, page_html)
+
+
 def inner_pictures(els: list, overlaid=None) -> list[str]:
-    """The ids of the pictures with words set on them that lie inside another picture of the
+    """The ids of the elements an overlaid picture already shows: the pictures with words set
+    on them that lie inside another picture of the
     page with words of its own: cut from the page with its words laid over it (`overlaid(o)`,
     `_web_pages`), the outer one shows the inner one and every word inside its box, the inner
     one's among them. Inside: its words within the outer picture's box with its words (what its
@@ -454,7 +474,37 @@ def inner_pictures(els: list, overlaid=None) -> list[str]:
                    for lb in e.meta.get("labels") or []) and covered >= 0.5 * own and (overlaid is None or overlaid(o)):
                 out.append(e.id)
                 break
+    # text the layout shows on its own (a caption, a label) set wholly inside such a picture's
+    # cut-out is laid over that picture, word for word: shown there, not a second time under it
+    # (a photo behind a passage lays nothing over itself: its passage stays the page's text)
+    for t in els:
+        if t.kind != "text":
+            continue
+        for o in pics:
+            R = region(o)
+            if words(o) and not o.meta.get("backdrop") and not o.meta.get("pair") and \
+                    R[0] - 1 <= t.bbox[0] and t.bbox[2] <= R[2] + 1 and R[1] - 1 <= t.bbox[1] and t.bbox[3] <= R[3] + 1 \
+                    and (overlaid is None or overlaid(o)):
+                out.append(t.id)
+                break
     return out
+
+
+def captions_laid_over(els: list, overlaid) -> None:
+    """A picture's own caption (elements: the text set right under it) printed inside the
+    picture's cut-out is laid over that picture with its other words when it is cut out with
+    them (`overlaid(o)`): it is no caption under it as well. Such captions are taken off the
+    picture (its meta), in place."""
+    for o in els:
+        caps = o.meta.get("caption") if o.kind == "picture" else None
+        lbs = o.meta.get("labels") or []
+        if not caps or not lbs or o.meta.get("backdrop") or o.meta.get("pair"):
+            continue
+        R = (min([o.bbox[0]] + [lb.bbox[0] for lb in lbs]), min([o.bbox[1]] + [lb.bbox[1] for lb in lbs]),
+             max([o.bbox[2]] + [lb.bbox[2] for lb in lbs]), max([o.bbox[3]] + [lb.bbox[3] for lb in lbs]))
+        inside = [c for c in caps if R[0] - 1 <= c.bbox[0] and c.bbox[2] <= R[2] + 1 and R[1] - 1 <= c.bbox[1] and c.bbox[3] <= R[3] + 1]
+        if inside and overlaid(o):
+            o.meta["caption"] = [c for c in caps if not any(c is i for i in inside)]
 
 
 def hub_html(pieces: list, labels: list, words) -> str:
@@ -615,7 +665,9 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             if overlay is not None:
                 for eid in inner_pictures(drawn, lambda o, _ov=overlay: _ov(o) is not None):
                     secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
-            out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
+                captions_laid_over(drawn, lambda o, _ov=overlay: _ov(o) is not None)
+            out[n] = Markup(alts_unrepeated(str(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay)),
+                                            f"{(titles or {}).get(n) or ''} {(subtitles or {}).get(n) or ''}"))
     finally:
         if own:
             doc.close()
@@ -1718,7 +1770,7 @@ def _without_title(page_html, title: str, sub: str):
     """The rebuilt page's HTML without the heading that repeats its section's title (with or
     without its subheading), or None when it has no such heading."""
     from app.extraction.page_titles import key as _key
-    want = {_key(title), _key(f"{title} {sub}")} - {""}
+    want = {_key(title), _key(f"{title} {sub}"), _key(f"{sub} {title}")} - {""}
     for m in re.finditer(r'<h([1-6]) class="ai-h[^"]*"[^>]*>(.*?)</h\1>', str(page_html), flags=re.S):
         k = _key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(2))))
         # (or the title with the subheading's opening phrase beside it: the rest of that
@@ -1749,10 +1801,27 @@ def on_overlay(text: str, words: str, bbox=None, boxes=None) -> bool:
     title "Segment Revenue", are another line)."""
     from app.extraction.page_titles import key as _key
     k = _key(text)
-    if not k or not any(f" {k} " in f" {part.strip()} " for part in words.split(" | ")):
+    if not k:
         return False
-    return boxes is None or (bbox is not None and any(
-        b[0] - 1.5 <= bbox[0] and bbox[2] <= b[2] + 1.5 and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes))
+    if boxes is None:
+        return any(f" {k} " in f" {part.strip()} " for part in words.split(" | "))
+    # given where it is: printed inside a cut-out, every one of its words among the words laid
+    # over the page's cut-outs (an overlay reads row by row, so a heading set over two lines
+    # beside another column comes out interleaved with it: "Well-established player in One stop
+    # shop packaging Paperboards & Specialty Papers solutions provider")
+    laid = set(" ".join(part for part in words.split(" | ")).split())
+    return bbox is not None and set(k.split()) <= laid and any(
+        b[0] - 1.5 <= bbox[0] and bbox[2] <= b[2] + 1.5 and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes)
+
+
+def laid_over(b: dict, part_html: str) -> bool:
+    """Every word and figure of block `b` is laid over a picture as text in `part_html` (its
+    words in its text, its figures by their ids); a block with neither is not."""
+    runs = b.get("runs") or []
+    figs = [r["f"] for r in runs if r.get("f")]
+    has_words = any((r.get("t") or "").strip() for r in runs)
+    return bool(figs or has_words) and (not has_words or _shown_in(b, part_html)) \
+        and all(f'data-fig="{f}"' in str(part_html) for f in figs)
 
 
 def _shown_in(b: dict, page_html: str) -> bool:
@@ -2290,6 +2359,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     overlaid[pg] = (overlaid.get(pg, "") + " | " + overlay_words(
                         f'<div class="rf-vis-t">{crops[b["id"]].get("html") or ""}</div>')).strip(" |")
         overlaid_heads: set[str] = set()
+        overlay_quiet: set[str] = set()       # left out whole: no screen-reader heading either
+        overlaid_subs: set[str] = set()
+        from app.extraction.page_titles import key as _key_of
         for x in sections:
             pg = (x.get("source") or {}).get("page")
             if x["id"] in quiet or not x.get("heading") or not on_overlay(
@@ -2297,8 +2369,13 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 continue
             if all(b["id"] in in_graphic and b["id"] not in region_at for b in x["blocks"]):
                 quiet.add(x["id"])
+                overlay_quiet.add(x["id"])
             else:
                 overlaid_heads.add(x["id"])
+                # its subheading, set with it, laid over the same cut-out: for screen readers only too
+                sub_words = set(_key_of(x.get("subheading_text") or "").split())
+                if sub_words and sub_words <= set(overlaid.get(pg, "").replace(" | ", " ").split()):
+                    overlaid_subs.add(x["id"])
         # "#p12" links (from the PDF's own links) land on where page 12's content starts.
         anchors: dict[str, list[int]] = {}
         for pg, sid in sorted(first.items()):
@@ -2360,8 +2437,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             graphic_start=set(region_at), in_graphic=in_graphic, cover=cover, quiet=quiet,
             # the cover's own lines of text (its date, its tagline) as text in the cover band:
             # the cover picture alone would carry them only in its artwork
+            # (a line whose words are laid over the cover picture is there already, as text)
             cover_text=[b for x in sections for b in x["blocks"] if cover and b["type"] == "paragraph"
-                        and (b.get("source") or {}).get("page") == cover["n"]],
+                        and (b.get("source") or {}).get("page") == cover["n"] and not laid_over(b, cover.get("html") or "")],
             # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
             # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
             cover_title=_cover_title(sections, cover, m, heading_sizes(
@@ -2375,13 +2453,15 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # layout doesn't show (set in the footer band it leaves out) follow it as small notes
             page_notes={pg: [b for b in bl if b.get("footnote") and not _shown_in(b, ai_pages[pg])]
                         for pg, bl in page_blocks.items() if pg in ai_pages},
-            titled_starts=set(), entry_heads=set(), overlaid_heads=overlaid_heads,
+            titled_starts=set(), entry_heads=set(), overlaid_heads=overlaid_heads, overlaid_subs=overlaid_subs,
             # a section kept quiet because its page is shown as a picture still has its heading,
             # for screen readers, search and the page outline (the picture shows it to the eye);
             # a page rebuilt as web sections carries its title as its own heading instead, unless
             # the title is only inside one of its pictures
+            # (a heading laid over a cut-out where it is printed is there already, as text: no second
+            # copy for screen readers, which would read it twice and stack headings in a row)
             hidden_heading={x["id"] for x in sections if x["id"] in quiet and x.get("heading")
-                            and (x.get("source") or {}).get("page") not in ai_titled},
+                            and (x.get("source") or {}).get("page") not in ai_titled and x["id"] not in overlay_quiet},
             # (the cover's title is in the hero: no hidden heading of its own on the page)
             cover_heads={x["id"] for x in sections if cover and (x.get("source") or {}).get("page") == cover["n"]})
         tmpl = _ENV.get_template("web.html")
