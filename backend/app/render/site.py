@@ -201,7 +201,7 @@ caption.cap-sr{padding:0;border:0;height:0}
 th.corner{text-align:left;text-transform:none;letter-spacing:0}
 tr.grp th{padding-top:.9em}tbody th.rgroup{vertical-align:middle;background:var(--c-surface);border-right:1px solid var(--c-border)}tr.sep>*{border-top:2px solid var(--c-border)}
 th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-border);vertical-align:top}
-thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
+thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:pre-line;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
 tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}
 tbody tr:hover{background:var(--c-primary-soft)}
 /* a table wider than its box scrolls inside it with the row names kept in view: the names column
@@ -210,6 +210,9 @@ tbody tr:hover{background:var(--c-primary-soft)}
 .table-wrap table:not(:has(.rgroup)) :is(tbody th,thead th.corner){position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 var(--c-border)}
 .table-wrap table:not(:has(.rgroup)) tbody th{background:var(--c-background)}
 .table-wrap table:not(:has(.rgroup)) tbody tr:hover th{background:var(--c-primary-soft)}
+/* nine columns or more (a ten-year summary, an equity statement): the cells' side padding alone
+   would take a third of the page's width, so it is tighter and the table fits instead of scrolling */
+.table-wrap table:has(tr>:nth-child(9)) :is(th,td){padding-left:6px;padding-right:6px}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 data.neg{color:var(--c-negative)}
 .rows-toggle{position:absolute;opacity:0;width:1px;height:1px}
@@ -1423,6 +1426,9 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .to-top{position:fixed;right:20px;bottom:20px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--c-primary);color:var(--c-on-primary);text-decoration:none;font-weight:700;box-shadow:0 8px 20px -8px rgba(0,0,0,.45)}
 /* the back-to-top button (44px, 20px from the edge) stays out of the content column: from tablet
    width up, the column's right gutter is at least 76px (wider screens already have it) */
+/* narrower than that there is no gutter for it: it is the last thing on the page, never floating
+   over the text, a table's figures or a picture */
+@media (max-width:640px){.to-top{position:static;margin:28px auto 0}}
 @media (min-width:641px){.web-shell{padding-right:max(24px,calc(76px - max(0px,(100% - 1320px) / 2)))}
   .web-body{padding-right:max(24px,calc(76px - max(0px,(100% - 1088px) / 2)))}}
 @media (min-width:641px) and (max-width:1120px){.web-shell{padding-right:max(24px,calc(76px - max(0px,(100% - 900px) / 2)))}}
@@ -2608,7 +2614,8 @@ def render_markdown(schema: dict, base: str) -> str:
                 out += [_md_runs(b["runs"], f), ""]
             elif b["type"] == "table":
                 ncols = len(b["columns"])
-                head = [""] + ([_md_runs(c["runs"], f) for c in _expand(b["header_rows"][-1])] if b["header_rows"] else [""] * ncols)
+                head = [""] + ([_md_runs(c["runs"], f).replace("\n", " ") for c in _expand(b["header_rows"][-1])]
+                               if b["header_rows"] else [""] * ncols)
                 head = (head + [""] * (ncols + 1))[: ncols + 1]
                 grouped = bool(b.get("row_groups"))       # a column of row groups before the row names
                 if grouped:

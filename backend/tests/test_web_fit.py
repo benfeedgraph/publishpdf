@@ -136,3 +136,16 @@ def test_a_wide_table_uses_the_visual_width_and_scrolls_in_its_own_box_with_its_
     assert _last(".table-wrap table:not(:has(.rgroup)) tbody th", "background") == "var(--c-background)"
     # figures stay right-aligned on one line
     assert _last("td", "text-align") == "right" and _last("td", "white-space") == "nowrap"
+
+
+def test_nothing_floats_over_content_a_many_column_table_fits_and_the_top_button_keeps_clear():
+    # a table of nine columns or more has tighter cell sides, so a fifteen-column summary fits the
+    # 1040px column instead of running on, scrolled out of view, under the back-to-top button
+    assert re.search(r"\.table-wrap table:has\(tr>:nth-child\(9\)\) :is\(th,td\)\{padding-left:6px;padding-right:6px\}", CSS)
+    # a column's name keeps its printed lines and wraps; it never widens its column to one long line
+    assert "white-space:pre-line" in re.search(r"(?<![\w.-])thead th\{[^}]*\}", site.BASE_CSS).group(0)
+    # on a phone there is no gutter for the button: it is not fixed over the content there
+    m = re.search(r"@media \(max-width:640px\)\{\.to-top\{([^}]*)\}\}", CSS)
+    assert m and "position:static" in m.group(1)
+    # from 641px up it is fixed in a gutter at least as wide as it and its margin (20 + 44 + 12 px)
+    assert ".web-body{padding-right:max(24px,calc(76px - " in CSS and ".to-top{position:fixed;right:20px;bottom:20px;width:44px" in CSS

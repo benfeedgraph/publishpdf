@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import re
+
 from app.extraction import layout
 from app.extraction.pdf import PageData, Word
 
@@ -295,3 +297,25 @@ def test_a_wider_line_printed_under_a_name_is_that_names_next_line_not_a_group_o
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
     assert [c for c, _ in header(t)[-1] if c] == ["As at 31st March, 2026", "As at 31st March, 2025"]
     assert not any(c == "31st March, 2026" for row in header(t) for c, _ in row)
+
+
+def test_a_stacked_column_name_keeps_its_printed_lines_on_the_web_page():
+    """The web header cell breaks where the PDF's name does, so the column is as narrow as printed
+    (run into one line, seven such names made the table twice the page's width)."""
+    from app.extraction.schema_builder import Builder
+    from app.render import site
+    words = results_header_words()
+    p = page(words)
+    t = tables(layout.analyse_page(p, set(), S))[0]
+    meta = {"company_name": "Acme Ltd", "report_type": "annual_report", "fiscal_year": 2026, "period": "fy",
+            "currency": "INR", "reporting_unit": "₹ crore", "reporting_unit_canonical": "crore"}
+    b = Builder(meta, [p])
+    block = b.table_block(t, 1, "s1", "b1")
+    last = block["header_rows"][-1]
+    texts = ["".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in c["runs"]) for c in last]
+    assert texts[1] == "Corresponding\n3 Months\nended\n30.09.2025\n(Unaudited)"
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    html = site._ENV.from_string(src).render(b=block, figures=b.figures, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert "Corresponding\n3 Months\nended\n30.09.2025\n(Unaudited)" in re.sub(r"<[^>]+>", "", html)
+    # the header cell honours those breaks and wraps a long line rather than widening its column
+    assert "white-space:pre-line" in re.search(r"thead th\{[^}]*\}", site.BASE_CSS).group(0)

@@ -268,9 +268,14 @@ class Builder:
         for hr in el.header_rows:
             cells = []
             for cell in hr:
-                cells.append({"colspan": cell.colspan,
-                              "runs": self.emphasised_runs(cell.words, page, tok={"header": True}, emphasis=False,
-                                                section_id=section_id, table_id=bid, role="header")})
+                # a column's name printed over several lines keeps its lines ("3 Months" / "ended" /
+                # "30.09.2026" / "(Unaudited)"): the web cell breaks where the PDF does, so its column
+                # is as narrow as the PDF's, not as wide as the name run into one line
+                runs: list[dict] = []
+                for k, ln in enumerate(_printed_lines(cell.words)):
+                    runs += ([{"t": "\n"}] if k else []) + self.emphasised_runs(
+                        ln, page, tok={"header": True}, emphasis=False, section_id=section_id, table_id=bid, role="header")
+                cells.append({"colspan": cell.colspan, "runs": runs})
             header_rows.append(cells)
         caption = self.runs(tokenize(el.caption_words), page, section_id=section_id, table_id=bid,
                             role="caption") if el.caption_words else []
@@ -1014,6 +1019,18 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
             continue
         if any(cover(r, ph) >= 0.8 * area for ph in photos):
             out.append(_BackdropEl(tuple(r), extracted=False, labels=[], axis=[], from_image=True))
+    return out
+
+
+def _printed_lines(words: list) -> list[list]:
+    """Words in reading order cut into the lines they are printed on: a word that starts below the
+    middle of the word before it starts a new line (the next line of a name set over several)."""
+    out: list[list] = []
+    for w in words:
+        if out and w.bbox[1] < (out[-1][-1].bbox[1] + out[-1][-1].bbox[3]) / 2:
+            out[-1].append(w)
+        else:
+            out.append([w])
     return out
 
 
