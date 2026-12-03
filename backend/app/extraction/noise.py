@@ -303,7 +303,10 @@ def pictogram_words(p: PageData) -> list[Word]:
             continue                           # a short word read fairly surely ('FY24', 'Asia') stays
         if has_digit(t) and len(core) > 1:
             continue                           # a figure or a code ('Q1', '25+') is never an icon
+        # its line-mates: a confidently read word of its height right beside it (a heading's next
+        # word, a word space away) — not text of that size in another column of the slide
         if any(o is not w and o.conf >= 0.9 and _same_line(w, o) and 0.7 * w.h <= o.h <= w.h / 0.7
+               and max(o.bbox[0] - w.bbox[2], w.bbox[0] - o.bbox[2]) < max(w.h, o.h)
                for o in p.words):
             continue
         out.append(w)
