@@ -522,7 +522,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 ax = artwork.width / W
                 pieces = pages_mod._merge_adjacent(pages_mod.page_pieces(page, schema, n))
 
-                def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces):
+                def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces, _W=W, _H=H):
                     labels = e.meta.get("labels") or []
                     if e.kind != "picture" or not (labels or e.meta.get("backdrop")):
                         return None
@@ -530,6 +530,9 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     y0 = min([e.bbox[1]] + [lb.bbox[1] for lb in labels])
                     x1 = max([e.bbox[2]] + [lb.bbox[2] for lb in labels])
                     y1 = max([e.bbox[3]] + [lb.bbox[3] for lb in labels])
+                    # a picture bled past the page's edge (a side panel set from -2 to 543 on a
+                    # 540-high slide) is the part of it on the page
+                    x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(_W, x1), min(_H, y1)
                     box = (max(0, int(x0 * _ax)), max(0, int((y0 - _c0) * _ax)),
                            min(_art.width, int(round(x1 * _ax))), min(_art.height, int(round((y1 - _c0) * _ax))))
                     if y0 < _c0 - 0.5 or (y1 - _c0) * _ax > _art.height + 1 or box[2] <= box[0] or box[3] <= box[1]:
