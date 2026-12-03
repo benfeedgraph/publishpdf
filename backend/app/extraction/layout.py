@@ -2016,12 +2016,27 @@ def _stack_header(header_rows: list[list["TableCell"]], spans: list[list[list[in
             out_rows.append(header_rows[band[0]])
             out_spans.append(spans[band[0]])
             continue
-        names: dict[tuple, list] = {}
+        names: dict[tuple, list] = {}          # columns -> [(line, words)]
         for i in band:
             for cell, cols in zip(header_rows[i], spans[i]):
                 if len(cols) == 1 and not lined_up(cell, cols[0]):
                     return header_rows, spans
-                names.setdefault(tuple(sorted(cols)), []).extend(cell.words)
+                names.setdefault(tuple(sorted(cols)), []).append((i, cell.words))
+        # a name over more columns is a group's name over the narrower ones only when it is printed
+        # above all of them; one printed level with or under them is the same name's other line
+        # ("As at" right over the year's last column, "31st March, 2026" under it over all three)
+        merged = True
+        while merged:
+            merged = False
+            for a in list(names):
+                for b in list(names):
+                    if a != b and set(a) < set(b) and max(i for i, _ in names[b]) >= min(i for i, _ in names[a]):
+                        names[b] = sorted(names[b] + names.pop(a), key=lambda t: t[0])
+                        merged = True
+                        break
+                if merged:
+                    break
+        names = {key: [w for _, ws in parts for w in ws] for key, parts in names.items()}
         keys = list(names)
         if any(set(a) & set(b) and not (set(a) <= set(b) or set(b) <= set(a)) for a in keys for b in keys if a != b):
             return header_rows, spans

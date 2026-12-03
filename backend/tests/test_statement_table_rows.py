@@ -277,3 +277,19 @@ def test_name_line_ending_on_a_comma_carries_on_into_the_next_line_whatever_its_
     assert names(t) == ["Purchase of current investments",
                         "Purchase of property, plant and equipment, Intangibles, ROU asset etc.", "Sale of investments"]
     assert not layout._open_ended("Total Assets") and layout._open_ended("Investments (at fair value")
+
+
+def test_a_wider_line_printed_under_a_name_is_that_names_next_line_not_a_group_over_it():
+    """"As at" right over a year's total column, "31st March, 2026" under it over the year's three
+    columns: one name, "As at 31st March, 2026", over the three — not "31st March" above "As at"."""
+    ws = line("Note", 0, 70, right=250)
+    for yr, right in (("2026", 400), ("2025", 550)):
+        ws += line("As at", 0, 60, right=right) + line(f"31st March, {yr}", right - 110, 70)
+    cols26, cols25 = (320, 360, 400), (470, 510, 550)
+    for k, (name, note, c) in enumerate((("(a) Property, Plant and Equipment", "3A", 1), ("(b) Goodwill", "3B", 1),
+                                         ("(c) Other non-current assets", "7", 2))):
+        y = 84 + 10 * k
+        ws += line(name, 40, y) + line(note, 0, y, right=250) + line(f"{1000 + k}.50", 0, y, right=cols26[c]) + \
+            line(f"{900 + k}.25", 0, y, right=cols25[c])
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert [c for c, _ in header(t)[-1]] == ["Note", "As at 31st March, 2026", "As at 31st March, 2025"]
