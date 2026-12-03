@@ -1,0 +1,214 @@
+"""Reading order and lists follow the PDF (app/extraction/layout.py, app/extraction/pdf.py,
+app/render/elements.py, app/render/ai_layout.py):
+
+  - a panel the PDF draws (a framed or filled box) is read whole: two grey panels side by side
+    are read panel by panel, never line by line across both (text pages and web pages alike);
+  - a list set in columns (a point opening on each side of the gap, line after line) is read
+    column by column, and a bullet's indent before its text is no column gutter;
+  - a picture has one title, the line nearest over it: a list's points above a chart stay in
+    their order, never pulled down to the chart one by one;
+  - a list dash the font draws under a combining stroke's code, or sets as a minus sign, marks
+    its line as a point;
+  - a line that ends short (the next line's first word would have fitted on it) ends its
+    paragraph: definitions and notes set one a line stay one a line; wrapped lines stay one
+    paragraph;
+  - the AI layout groups the page's elements but never re-orders them.
+
+Pure-function tests on word boxes and element lists: no PDF, no database."""
+
+from __future__ import annotations
+
+from app.extraction import layout
+from app.extraction.pdf import PageData, Word, lead_list_mark, list_mark
+from app.render import ai_layout
+from app.render import elements as E
+
+W, H = 960.0, 540.0
+BODY = 16.0
+
+
+def word(text, x, y, *, size=BODY, bold=False):
+    return Word(text, (x, y, x + 0.5 * size * len(text), y + size), 1.0, size, bold)
+
+
+def line(text, x, y, *, size=BODY, bold=False):
+    out, cx = [], x
+    for t in text.split():
+        out.append(word(t, cx, y, size=size, bold=bold))
+        cx += 0.5 * size * len(t) + 0.3 * size
+    return out
+
+
+def page(words, *, boxes=(), images=()):
+    return PageData(1, W, H, "text_layer", words, "usable text layer", image_regions=list(images),
+                    boxes=list(boxes))
+
+
+def texts(els):
+    return [layout._text(e) for e in els if isinstance(e, layout.TextEl)]
+
+
+def test_two_panels_side_by_side_are_read_panel_by_panel():
+    left = line("▪ Global growth remains below trend", 50, 380) + \
+        line("▪ Energy shock offset by tech momentum", 50, 410) + \
+        line("- Heightened uncertainty from conflict", 72, 450) + \
+        line("▪ Geopolitical risks remain", 50, 490)
+    right = line("▪ Real GDP growth expected at 6.4%", 570, 412) + \
+        line("▪ Key monitorable: West Asia disruptions", 570, 440)
+    els = layout.analyse_page(page(left + right, boxes=[(36, 370, 523, 511), (556, 370, 924, 511)]), set(), BODY)
+    got = texts(els)
+    assert [t.split()[1] for t in got] == ["Global", "Energy", "Heightened", "Geopolitical", "Real", "Key"]
+    # the sub-point stays under its own parent, one level deeper
+    lv = {layout._text(e).split()[1]: e.list_level for e in els if isinstance(e, layout.TextEl)}
+    assert lv["Heightened"] == lv["Energy"] + 1 and lv["Key"] == lv["Real"]
+
+
+def test_without_their_frames_the_same_lines_read_down_the_page():
+    left = line("▪ Global growth remains below trend", 50, 380) + line("▪ Energy shock offset", 50, 410)
+    right = line("▪ Real GDP growth expected at 6.4%", 570, 395)
+    got = [t.split()[1] for t in texts(layout.analyse_page(page(left + right), set(), BODY))]
+    assert got == ["Global", "Real", "Energy"]
+
+
+def test_a_list_set_in_columns_reads_column_by_column():
+    words = []
+    for k, (a, b, c) in enumerate([("Gold Flake", "Classic Longs", "Wave Deluxe"),
+                                   ("Classic", "Gold Longs", "Indie Deluxe"),
+                                   ("Bristol", "Club Longs", "Flake Premium")]):
+        y = 100 + 40 * k
+        # the bullet's indent (23 pt) is wider than the gap that splits a line's pieces
+        words += [word("•", 60, y), *line(a, 83, y), word("•", 350, y), *line(b, 373, y),
+                  word("•", 630, y), *line(c, 653, y)]
+    got = texts(layout.analyse_page(page(words), set(), BODY))
+    assert got == ["• Gold Flake", "• Classic", "• Bristol", "• Classic Longs", "• Gold Longs", "• Club Longs",
+                   "• Wave Deluxe", "• Indie Deluxe", "• Flake Premium"]
+
+
+def test_a_list_over_a_chart_keeps_its_order():
+    words = line("▪ EBITDA Margin expands 55 bps", 33, 88, size=20) + \
+        line("- Sharp cost increase in fuel and packaging inputs amid conflict", 61, 127) + \
+        line("• Strategic inventory covers", 82, 153) + \
+        line("• Focused cost management initiatives and smart revenue management", 82, 178) + \
+        line("- Trade and marketing investments sustained at competitive levels", 61, 212) + \
+        line("Q1 Trends", 435, 244)
+    els = layout.analyse_page(page(words, images=[(256, 263, 698, 511)]), set(), BODY)
+    order = [layout._text(e).split()[1] if isinstance(e, layout.TextEl) else "chart" for e in els]
+    assert order == ["EBITDA", "Sharp", "Strategic", "Focused", "Trade", "Trends", "chart"]
+
+
+def test_a_combining_stroke_opening_a_line_is_its_list_dash():
+    assert list_mark("̶") and lead_list_mark("̶ Dairy, Snacks") == 2
+    words = line("▪ FMCG Others delivers robust performance", 15, 98, size=20)
+    for k, t in enumerate(["Dairy and Snacks growth", "Atta performance tempered", "Strong rebound in Notebook sales"]):
+        y = 159 + 40 * k
+        words += [Word("̶", (49, y, 58, y + 18), 1.0, 18), *line(t, 72, y, size=18)]
+    els = layout.analyse_page(page(words), set(), 18)
+    got = [(layout._text(e).split()[1], e.list_level) for e in els if isinstance(e, layout.TextEl)]
+    assert got == [("FMCG", 0), ("Dairy", 1), ("Atta", 1), ("Strong", 1)]
+
+
+def test_a_minus_sign_is_a_list_dash_only_before_words():
+    assert lead_list_mark("⁻ Sustained investments") == 2
+    assert lead_list_mark("\u2212 12%") == 0 and lead_list_mark("\u221212") == 0
+    assert lead_list_mark("\u2212Horizon 1") == 1         # set right against a word
+
+
+def test_lines_set_one_a_line_stay_apart_and_wrapped_lines_stay_together():
+    defs = ["Average denotes average of opening and closing balance",
+            "EBITDA: Earnings before interest, tax, depreciation & amortisation",
+            "PAT: Profit after tax",
+            "Net Worth = Equity Share Capital + Other Equity, as reported in the balance sheet of the year"]
+    words = [w for k, t in enumerate(defs) for w in line(t, 26, 100 + 12 * k, size=9)]
+    got = texts(layout.analyse_page(page(words), set(), 9))
+    assert got == defs
+    # a paragraph's wrapped lines (each full: the next word wouldn't fit) and a line that goes on
+    # in lower case stay one paragraph
+    para = ["The Company continued to invest in brands and", "distribution, and its Revenue grew 12% over",
+            "Last Year."]
+    words = [w for k, t in enumerate(para) for w in line(t, 26, 100 + 12 * k, size=9)]
+    assert texts(layout.analyse_page(page(words), set(), 9)) == [" ".join(para)]
+
+
+def test_short_line_rule():
+    # "Water Stewardship" | "Afforestation": the next word fits on the line above: a new line
+    assert layout.short_line([150.0], 300.0, 60.0, "Afforestation", 10.0, "Water Stewardship")
+    # the line above was full: a wrap
+    assert not layout.short_line([295.0], 300.0, 60.0, "Afforestation", 10.0, "Water Stewardship")
+    # lower case goes on; an unfinished line goes on
+    assert not layout.short_line([150.0], 300.0, 40.0, "and growth", 10.0, "Water Stewardship")
+    assert not layout.short_line([150.0], 300.0, 40.0, "Growth", 10.0, "Revenue,")
+
+
+def _el(i, kind, bbox, text="x", size=12.0):
+    return E.Element(i, kind, bbox, text=text, html=text, size=size)
+
+
+def test_web_page_panels_side_by_side_are_read_panel_by_panel():
+    a1, a2 = _el("a1", "text", (60, 100, 300, 115), "Left one"), _el("a2", "text", (60, 160, 300, 175), "Left two")
+    b1, b2 = _el("b1", "text", (420, 92, 700, 107), "Right one"), _el("b2", "text", (420, 130, 700, 145), "Right two")
+    got = E.panel_order([b1, a1, b2, a2], [(50, 90, 310, 190), (410, 85, 710, 150)])
+    assert [e.id for e in got] == ["a1", "a2", "b1", "b2"]
+    # a grid of tiles, each its own panel, reads row by row
+    t = [_el(f"t{r}{c}", "text", (60 + 200 * c, 100 + 80 * r, 200 + 200 * c, 115 + 80 * r)) for r in range(2) for c in range(3)]
+    v = [_el(f"v{r}{c}", "text", (60 + 200 * c, 120 + 80 * r, 200 + 200 * c, 135 + 80 * r)) for r in range(2) for c in range(3)]
+    boxes = [(55 + 200 * c, 95 + 80 * r, 205 + 200 * c, 140 + 80 * r) for r in range(2) for c in range(3)]
+    got = [e.id for e in E.panel_order(t + v, boxes)]
+    assert got == ["t00", "v00", "t01", "v01", "t02", "v02", "t10", "v10", "t11", "v11", "t12", "v12"]
+
+
+def test_web_block_lines_set_one_a_line_are_split():
+    def ln(text, x, y, size=10.0):
+        chars, cx = [], x
+        for ch in text:
+            chars.append({"c": ch, "bbox": (cx, y, cx + 0.5 * size, y + size)})
+            cx += 0.5 * size
+        return {"bbox": (x, y, cx, y + size), "spans": [{"text": text, "size": size, "chars": chars}]}
+    items = ["Water Stewardship", "Afforestation", "Climate Smart Villages", "Benchmarked Energy & Water Consumption"]
+    blk = {"type": 0, "bbox": (0, 0, 0, 0), "lines": [ln(t, 40, 100 + 12 * k) for k, t in enumerate(items)]}
+    parts = E._split_short(blk)
+    assert [[E._line_text(x) for x in p["lines"]] for p in parts] == [[t] for t in items]
+    wrapped = ["Robust growth in the packaging and", "paperboards businesses drove the segment"]
+    blk = {"type": 0, "bbox": (0, 0, 0, 0), "lines": [ln(t, 40, 100 + 12 * k) for k, t in enumerate(wrapped)]}
+    assert len(E._split_short(blk)) == 1
+
+
+def test_the_ai_layout_never_reorders_the_page():
+    els = [_el("t1", "text", (0, 0, 10, 10), "Title"), _el("t2", "text", (0, 20, 10, 30), "Foods"),
+           _el("t3", "text", (40, 20, 50, 30), "Personal Care"), _el("t4", "text", (0, 40, 10, 50), "Note"),
+           _el("t5", "text", (40, 60, 50, 70), "Later card")]
+    secs = [{"type": "cards", "cards": [{"title": ["t3"], "body": [], "picture": None},
+                                        {"title": ["t2"], "body": [], "picture": None},
+                                        {"title": ["t5"], "body": [], "picture": None}]},
+            {"type": "heading", "level": 1, "ids": ["t1"]},
+            {"type": "paragraph", "ids": ["t4"]}]
+    got = ai_layout.in_reading_order(secs, els)
+    assert [s["type"] for s in got] == ["heading", "cards", "paragraph", "cards"]
+    assert [c["title"] for c in got[1]["cards"]] == [["t2"], ["t3"]] and got[3]["cards"][0]["title"] == ["t5"]
+
+
+def test_a_note_opened_by_the_pages_own_reference_mark_is_a_line_of_its_own():
+    words = line("Net Worth Per Share *", 26, 60, size=9) + line("12.13", 300, 60, size=9) + \
+        line("Figures for earlier years are restated as per the standard and", 26, 100, size=9) + \
+        line("* To facilitate comparison", 26, 112, size=9) + \
+        line("adjusted for the Bonus Issue in the year and", 26, 140, size=9) + \
+        line("^^ Figures are restated", 26, 152, size=9)
+    got = texts(layout.analyse_page(page(words), set(), 9))
+    assert "* To facilitate comparison" in got
+    # "^^" is set after nothing on the page: it is no reference mark there, so the line runs on
+    assert "adjusted for the Bonus Issue in the year and ^^ Figures are restated" in got
+    assert layout.opens_note(line("(ii) Cash flow hedges", 0, 0)) and layout.opens_note(line("3. Net Cash Flow", 0, 0))
+    assert not layout.opens_note(line("& Personal Wash", 0, 0), {"*"})
+
+
+def test_a_letter_a_symbol_font_draws_as_a_bullet_marks_its_points():
+    def mark(x, y):
+        return Word("z", (x, y, x + 7, y + 9), 1.0, 9.0, font="Dingbats", style=(False, False, 0x45559C))
+
+    def text(t, x, y):
+        return [Word(w.text, w.bbox, 1.0, 9.0, font="Body", style=(False, False, 0)) for w in line(t, x, y, size=9)]
+    words = [mark(51, 100), *text("Create multiple drivers of growth", 63, 100),
+             mark(51, 112), *text("Enhance the competitive power", 63, 112)]
+    got = texts(layout.analyse_page(page(words), set(), 9))
+    assert got == ["• Create multiple drivers of growth", "• Enhance the competitive power"]
+    # one such letter alone is a letter
+    assert layout.letter_marks(words[:6]) == words[:6]
