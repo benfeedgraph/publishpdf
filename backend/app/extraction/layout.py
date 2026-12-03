@@ -418,8 +418,33 @@ def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) ->
                 y1 = min(y1, lo - 1)
             elif above:
                 y0 = max(y0, hi + 1)
+    # A line a heading or passage wraps onto, set at the region's top right under its long first
+    # line outside it ("Q7. What has been ... over the last" / "decade?" over a chart), is that
+    # line's: set in the same type (size, weight), starting where one of its words starts, at most
+    # half a line below it, and holding no value. It stays the page's text with the line it ends.
+    outside = group_lines([w for w in words if id(w) not in held])
+    wrapped = 0.0
+    for ln in group_lines(inside):
+        mine = [w for w in ln if id(w) not in out_ids]
+        if not mine or any(_is_label(w) for w in mine):
+            continue
+        top, h = min(w.bbox[1] for w in mine), max(w.h for w in mine)
+        if top - region[1] > h:
+            continue                                     # only a line at the region's top
+        first = min(mine, key=lambda w: w.bbox[0])
+        over = [o for o in outside if -0.25 * h <= top - max(w.bbox[3] for w in o) <= 0.5 * h]
+        for o in over:
+            lead = min(o, key=lambda w: w.bbox[0])
+            if abs((lead.size or lead.h) - (first.size or first.h)) <= 0.5 and lead.bold == first.bold \
+                    and max(w.bbox[2] for w in o) - lead.bbox[0] >= 0.6 * (region[2] - region[0]) \
+                    and any(abs(w.bbox[0] - first.bbox[0]) <= h for w in o):
+                out_ids.update(id(w) for w in mine)
+                wrapped = max(wrapped, max(w.bbox[3] for w in mine) + 1)
+                break
     if picture and (y0, y1) != (region[1], region[3]) and y1 - y0 >= (region[3] - region[1]) / 3:
         region = (x0, y0, x1, y1)
+    if wrapped > region[1] and region[3] - wrapped >= (region[3] - region[1]) / 3:
+        region = (region[0], wrapped, region[2], region[3])     # (its area starts under that line)
     return region, [w for w in inside if id(w) not in out_ids]
 
 
@@ -599,6 +624,15 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             # the picture, and text set at heading size, stays the page's text.
             near = [w for w in words if _inside(w, region) and not _inside(w, own) and not any(_inside(w, o) for o in others)
                     and not (body_size and (w.size or w.h) >= 1.25 * body_size)]
+            # ...and only a run of words wholly in that margin: the end of a passage's line that
+            # reaches into it ("...a progressive | improvement in margins during FY26." over the
+            # chart) is set across its edge, and stays the page's text, whole (_whole_lines)
+            near_ids = {id(w) for w in near}
+            across = {id(w) for ln in group_lines([w for w in words if not _inside(w, own)])
+                      for sg in split_segments(ln, seg_gap)
+                      if any(id(w) in near_ids for w in sg.words) and not all(id(w) in near_ids for w in sg.words)
+                      for w in sg.words}
+            near = [w for w in near if id(w) not in across]
             taken_near = []
             name_taken = False
             for ln in group_lines(near):
@@ -608,6 +642,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                     taken_near += ln
                     name_taken = True
             inside = [w for w in _whole_lines(own, words, False, seg_gap)[1] if not any(_inside(w, o) for o in others)] + taken_near
+            # its area is the picture and the words it took round it — never the margin it looked
+            # in, where the page's own text left round it would be cut into its picture too
+            region = (min([own[0]] + [w.bbox[0] for w in taken_near]), min([own[1]] + [w.bbox[1] for w in taken_near]),
+                      max([own[2]] + [w.bbox[2] for w in taken_near]), max([own[3]] + [w.bbox[3] for w in taken_near]))
         if not is_image and inside:
             # a chart drawn with shapes holds the words it took whole (its name, a value past
             # its last bar): its cut-out never clips them
