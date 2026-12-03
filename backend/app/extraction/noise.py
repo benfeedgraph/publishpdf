@@ -275,6 +275,49 @@ def _has_solid_neighbour(w: Word, words: list[Word], med_h: float) -> bool:
     return False
 
 
+PICTOGRAM_TALL = 1.4      # a pictogram read as letters is taller than the page's text: an icon is drawn
+                          # bigger than the words beside it (a money bag, a target beside a figure)
+
+
+def pictogram_words(p: PageData) -> list[Word]:
+    """On an OCR page, the "words" OCR reads off icons ('la', 'LX', '<>', '@Q=z' off a money bag,
+    a badge, a coin stack): a read that is not trusted (below LOGO_TRUST_CONF), stands taller than
+    the page's confidently read text, has no confidently read word of its own height on its line
+    (a word in a large heading has its line-mates), and is short and unsure (at most 2 letters or
+    digits, or at most 4 read below 0.6, or anything read at near-zero confidence). A token of two
+    or more characters holding a digit is never one (a figure, 'Q1'); a lone digit can be (an
+    icon's stroke), and a lone letter or digit right beside an icon is part of it."""
+    sure = [w.h for w in p.words if w.conf >= 0.9]
+    if not sure:
+        return []
+    text_h = statistics.median(sure)
+    out = []
+    for w in p.words:
+        t = w.text.strip()
+        core = re.sub(r"[^0-9A-Za-z]", "", t)
+        if w.conf >= LOGO_TRUST_CONF or w.h < PICTOGRAM_TALL * text_h:
+            continue
+        if len(core) > 4 and w.conf >= 0.3:
+            continue
+        if len(core) > 2 and w.conf >= 0.6:
+            continue                           # a short word read fairly surely ('FY24', 'Asia') stays
+        if has_digit(t) and len(core) > 1:
+            continue                           # a figure or a code ('Q1', '25+') is never an icon
+        if any(o is not w and o.conf >= 0.9 and _same_line(w, o) and 0.7 * w.h <= o.h <= w.h / 0.7
+               for o in p.words):
+            continue
+        out.append(w)
+    # a single letter or digit read right beside such an icon is another stroke of it ('S' '7' off a globe)
+    for w in p.words:
+        core = re.sub(r"[^0-9A-Za-z]", "", w.text)
+        if w in out or len(core) > 1 or w.conf >= LOGO_TRUST_CONF:
+            continue
+        if any(_same_line(w, o) and max(o.bbox[0] - w.bbox[2], w.bbox[0] - o.bbox[2]) < max(w.h, o.h)
+               for o in out):
+            out.append(w)
+    return out
+
+
 def ocr_junk_words(p: PageData) -> set[int]:
     """OCR words to drop on an OCR page. A digit-bearing word goes when it has a CONTENT
     signal (low confidence, or a degenerate string) AND a CONTEXT signal (no solid
@@ -284,7 +327,7 @@ def ocr_junk_words(p: PageData) -> set[int]:
     if p.method != "ocr" or not p.words:
         return set()
     med_h = statistics.median(w.h for w in p.words)
-    out: set[int] = set()
+    out: set[int] = {id(w) for w in pictogram_words(p)}
     for w in p.words:
         t = w.text.strip()
         if not has_digit(t):
