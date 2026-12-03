@@ -831,9 +831,11 @@ SHORT_ROOM = 0.5   # room for a word space and a little more, in type sizes, bef
 def ends_short(rights: list[float], nxt: list[Word], size: float, last_text: str, reach: float = 0.0) -> bool:
     if not nxt:
         return False
-    first = min(nxt, key=lambda w: w.bbox[0])
-    return short_line(rights, max([w.bbox[2] for w in nxt] + [reach]), first.bbox[2] - first.bbox[0],
-                      " ".join(w.text for w in nxt), size, last_text)
+    ws = sorted(nxt, key=lambda w: w.bbox[0])
+    # (the next line's first two words: a layout program that balances a paragraph's lines may
+    # carry one word over to the next line, never two)
+    return short_line(rights, max([w.bbox[2] for w in nxt] + [reach]), ws[min(1, len(ws) - 1)].bbox[2] - ws[0].bbox[0],
+                      " ".join(w.text for w in ws), size, last_text)
 
 
 def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
@@ -911,12 +913,13 @@ def short_line(rights: list[float], next_right: float, first_width: float, next_
                last_text: str) -> bool:
     """The line above (its right edge `rights[-1]`; `rights` are the right edges of its
     paragraph's lines so far) ended short of where its paragraph's lines reach — the widest of
-    them and of the next line `nxt` — by more than the next line's first word and a word space
-    (SHORT_ROOM): that word would have fitted on it, so the PDF broke the line on purpose and the
+    them and of the next line `nxt` — by more than the next line's first words (`first_width`) and
+    a word space (SHORT_ROOM): they would have fitted on it, so the PDF broke the line on purpose and the
     next line is no wrap of it but a line of its own (a definition, a note, an item of a list set
     one a line). Not when the next line goes on in lower case, nor when the line above stops
     unfinished (on a connector, a comma, an open bracket): a line broken by hand mid-phrase."""
-    if not rights or not next_text.strip() or _starts_lower(next_text) or unfinished(last_text) \
+    lead = next((ch for ch in next_text if ch.isalpha()), "")
+    if not rights or not next_text.strip() or lead.islower() or unfinished(last_text) \
             or not any(ch.isalnum() for ch in last_text):
         return False                      # (a mark set alone, raised over its note's first line, opens it)
     return max(rights + [next_right]) - rights[-1] > first_width + SHORT_ROOM * size

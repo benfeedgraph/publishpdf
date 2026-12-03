@@ -928,7 +928,7 @@ def _ends_short(a: Element, b: Element, reach: dict[int, float]) -> bool:
     if tight is not None and b.bbox[1] - a.bbox[3] >= tight + PARA_GAP * (b.size or 10.0):
         return True
     per_line = max(1, len(b.text) // max(1, b.lines))           # the first line's characters, about
-    first_w = (b.bbox[2] - b.bbox[0]) * len(words[0]) / per_line
+    first_w = (b.bbox[2] - b.bbox[0]) * min(per_line, len(" ".join(words[:2]))) / per_line
     # (measured in widths, so lines centred on one axis are judged as lines at one left edge are)
     widest = max(reach.get(id(a), 0.0), reach.get(id(b), 0.0), b.bbox[2] - b.bbox[0])
     return layout.short_line([a.meta.get("last_w", a.bbox[2] - a.bbox[0])], widest, first_w, b.text, b.size or 10.0, a.text)
@@ -1252,12 +1252,17 @@ def _split_short(b: dict) -> list[dict]:
         chars = [c for sp in ln["spans"] for c in sp.get("chars", []) if not c["c"].isspace()]
         first_w = 0.0
         if words and chars:
-            # the first word's width, from its characters (up to the first space)
-            k, x1 = 0, chars[0]["bbox"][2]
+            # the width of the first two words, from their characters (up to the second space:
+            # a layout program balancing a paragraph may carry one word over, never two)
+            k, x1, spaces = 0, chars[0]["bbox"][2], 0
             allc = [c for sp in ln["spans"] for c in sp.get("chars", [])]
             for c in allc:
                 if c["c"].isspace() and k:
-                    break
+                    spaces += 1
+                    if spaces == 2:
+                        break
+                    k = 0
+                    continue
                 if not c["c"].isspace():
                     k += 1
                     x1 = c["bbox"][2]

@@ -163,7 +163,7 @@ def test_web_block_lines_set_one_a_line_are_split():
             chars.append({"c": ch, "bbox": (cx, y, cx + 0.5 * size, y + size)})
             cx += 0.5 * size
         return {"bbox": (x, y, cx, y + size), "spans": [{"text": text, "size": size, "chars": chars}]}
-    items = ["Water Stewardship", "Afforestation", "Climate Smart Villages", "Benchmarked Energy & Water Consumption"]
+    items = ["Water Stewardship", "Afforestation", "Green Buildings", "Benchmarked Energy & Water Consumption"]
     blk = {"type": 0, "bbox": (0, 0, 0, 0), "lines": [ln(t, 40, 100 + 12 * k) for k, t in enumerate(items)]}
     parts = E._split_short(blk)
     assert [[E._line_text(x) for x in p["lines"]] for p in parts] == [[t] for t in items]
