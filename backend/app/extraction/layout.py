@@ -1212,13 +1212,14 @@ def _demote_labels(blocks: list[TextEl], others: list, boxes=()) -> None:
     texts = [b for b in blocks if b.words]
     first = min(texts, key=lambda b: b.bbox[1], default=None)
     title = first if first is not None and first.kind == "heading" else None
-    # A statement of several lines that is the only text in the drawn box round it, with nothing
-    # of its own under it (a framed statement beside a photo, "BUSINESS" / "CANNOT" / "SUCCEED" /
-    # "IN SOCIETIES THAT FAIL"), heads nothing: it is that box's text. (A one-line label in a tile
-    # is left to the label rules above.)
+    # A statement of several lines set centred in the drawn box round it, the only text in it,
+    # with nothing of its own under it (a framed statement beside a photo, "BUSINESS" / "CANNOT" /
+    # "SUCCEED" / "IN SOCIETIES THAT FAIL"), heads nothing: it is that box's text. (A card's title
+    # set at the top left of its tile, and a one-line label, are left to the rules above.)
     for h in heads:
         box = box_round(h.bbox, boxes) if h.kind == "heading" and h is not title and len(h.lines) >= 2 else None
-        if box and not _introduces(h, others + blocks) and not any(
+        if box and all(abs((ln[0].bbox[0] + ln[-1].bbox[2]) / 2 - (box[0] + box[2]) / 2) <= 0.5 * h.size for ln in h.lines) \
+                and not _introduces(h, others + blocks) and not any(
                 e is not h and e.bbox[0] >= box[0] - 1 and e.bbox[1] >= box[1] - 1 and e.bbox[2] <= box[2] + 1
                 and e.bbox[3] <= box[3] + 1 for e in texts + list(others)):
             h.kind = "paragraph"

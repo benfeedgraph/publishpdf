@@ -122,3 +122,12 @@ def test_list_points_are_not_graphic_labels():
     paras = [{"type": "paragraph", "runs": [{"t": t}], **({"list": lv} if lv is not None else {})}
              for t, lv in [("Carbon Sequestration", 1), ("Top Soil Retention", 1), ("Ghee & RTE", None)]]
     assert [b["runs"][0]["t"] for b in site.graphic_labels(paras)] == ["Ghee & RTE"]
+
+
+def test_a_card_title_at_the_top_left_of_its_tile_stays_a_heading():
+    tile = (500, 110, 650, 240)
+    ws = line("Page title here", 30, 20, size=24)
+    ws += line("Agile, Resilient", 510, 120, size=20, bold=True) + line("and Efficient", 510, 142, size=20, bold=True) \
+        + line("Supply Chains", 510, 164, size=20, bold=True)
+    els = layout.analyse_page(page(ws, boxes=[tile]), set(), BODY)
+    assert ("heading", "Agile, Resilient and Efficient Supply Chains", None) in texts(els)
