@@ -408,8 +408,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
     # ...but pictures each set over a caption of their own (award photos over their name bars)
     # are items of a gallery: never joined to each other
+    # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
+    spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
-                           [_caption_block(b, text_blocks, pictures, fills, photos) for b in pictures])
+                           [_caption_block(b, text_blocks, pictures, fills, spots) for b in pictures])
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -558,7 +560,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     largest = max((sp["size"] for b in text_blocks for ln in b.get("lines", ()) for sp in ln["spans"]
                    if sp["text"].strip()), default=0.0)
     # (words set on a photo — a tile's name on its own tile — are that photo's, never a caption)
-    captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in photos)],
+    captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots)],
                                fills, skip, largest)
     taken = {id(t) for cs in captions.values() for t in cs}
     texts = [e for e in texts if id(e) not in taken]
