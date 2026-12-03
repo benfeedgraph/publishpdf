@@ -28,7 +28,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFont
 
-from app.extraction.pdf import vector_paths, direction_mark
+from app.extraction.pdf import declared_styles, vector_paths, direction_mark
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 BG_SCALE = 2.0            # background pixels per PDF point (sharp on high-density screens)
@@ -136,6 +136,9 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     """The page's text as positioned pieces, in the PDF's reading order."""
     figs = _figure_index(schema, page_no)
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    # a font whose program doesn't flag it bold can still declare it (its descriptor's weight):
+    # the piece is set in the weight the PDF declares, so the web page shows it bold too
+    styles = declared_styles(page)
     pieces: list[Piece] = []
     placed: set[str] = set()
     for block in raw["blocks"]:
@@ -151,7 +154,7 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                     and any(direction_mark(ch["c"]) for ch in span["chars"])
                 if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only):
                     continue
-                fam, weight, italic, stem = face_for(span["font"], span["flags"])
+                fam, weight, italic, stem = face_for(span["font"], span["flags"] | (16 if styles.get(span["font"], (False, False))[0] else 0))
                 base = span["origin"][1]
                 # words of this span
                 words, cur = [], []

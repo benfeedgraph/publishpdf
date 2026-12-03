@@ -540,12 +540,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             t = sec["type"]
             if t == "heading":
                 tag = {1: "h2", 2: "h3", 3: "h4"}[sec["level"]]
-                # a heading is emphasis already: a <strong> round all of its words (a block set
-                # wholly bold) is dropped, so it reads as the heading it is
+                # its words keep the PDF's weight: bold where the PDF sets them bold (<strong>),
+                # regular where it doesn't (the heading tag carries no weight of its own)
                 h_html = text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))
-                m_ = re.fullmatch(r"<strong>(.*)</strong>", h_html, re.S)
-                if m_ and "<strong>" not in m_.group(1):
-                    h_html = m_.group(1)
                 parts.append(f'<{tag}{attrs("ai-h ai-h-" + "abc"[sec["level"] - 1], sec["ids"], True)}>{h_html}</{tag}>')
             elif t == "paragraph":
                 k = kpis(sec["ids"])
