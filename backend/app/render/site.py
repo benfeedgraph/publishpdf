@@ -417,12 +417,13 @@ def title_apart(secs: list[dict], els: list, title: str | None, sub: str | None 
     return out
 
 
-def inner_pictures(els: list) -> list[str]:
+def inner_pictures(els: list, overlaid=None) -> list[str]:
     """The ids of the pictures with words set on them that lie inside another picture of the
-    page whose words include every one of theirs: the outer one is cut from the page with the
-    inner one in it and its words laid over it (`_web_pages`). Inside: its words within the
-    outer picture's box with its words (what its cut-out takes), most of its own box too (a
-    pill drawn a little wider than its word), and smaller than it."""
+    page with words of its own: cut from the page with its words laid over it (`overlaid(o)`,
+    `_web_pages`), the outer one shows the inner one and every word inside its box, the inner
+    one's among them. Inside: its words within the outer picture's box with its words (what its
+    cut-out takes), most of its own box too (a pill drawn a little wider than its word), and
+    smaller than it."""
     def region(e) -> tuple:
         lbs = e.meta.get("labels") or []
         return (min([e.bbox[0]] + [lb.bbox[0] for lb in lbs]), min([e.bbox[1]] + [lb.bbox[1] for lb in lbs]),
@@ -440,11 +441,11 @@ def inner_pictures(els: list) -> list[str]:
         own = max(1e-6, (e.bbox[2] - e.bbox[0]) * (e.bbox[3] - e.bbox[1]))
         for o in pics:
             R = region(o)
-            if o is e or (R[2] - R[0]) * (R[3] - R[1]) <= area or not words(e) <= words(o):
+            if o is e or (R[2] - R[0]) * (R[3] - R[1]) <= area or not words(o):
                 continue
             covered = max(0.0, min(e.bbox[2], R[2]) - max(e.bbox[0], R[0])) * max(0.0, min(e.bbox[3], R[3]) - max(e.bbox[1], R[1]))
             if all(R[0] - 1 <= lb.bbox[0] and lb.bbox[2] <= R[2] + 1 and R[1] - 1 <= lb.bbox[1] and lb.bbox[3] <= R[3] + 1
-                   for lb in e.meta.get("labels") or []) and covered >= 0.5 * own:
+                   for lb in e.meta.get("labels") or []) and covered >= 0.5 * own and (overlaid is None or overlaid(o)):
                 out.append(e.id)
                 break
     return out
@@ -520,13 +521,6 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 secs, drawn = ai_layout.validate({"sections": lay.get("sections") or []}, els), els
             else:
                 secs, drawn = web_layout.auto_layout(els, bands.get(n))
-            if not secs:
-                continue
-            # a picture set inside another picture of the page (a label's pill drawn over a photo
-            # strip whose words, the pill's among them, are laid over it) is shown by that one,
-            # pill and words: never a second time on its own
-            for eid in inner_pictures(drawn):
-                secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
             if not secs:
                 continue
             # one heading rule for both layouts; the page's own title then stays its heading
@@ -608,6 +602,12 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                         overlays.setdefault(_n, []).append((x0, y0, x1, y1))
                     return f"{ORIGIN_PLACEHOLDER}{base}{name}", html_, (x0, y0, x1, y1)
 
+            # a picture set inside another picture of the page (a label's pill drawn over a photo
+            # strip, its word among the strip's) is shown by that one, pill and word, when that one
+            # is cut out with its words laid over it: never a second time on its own
+            if overlay is not None:
+                for eid in inner_pictures(drawn, lambda o, _ov=overlay: _ov(o) is not None):
+                    secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
             out[n] = Markup(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay))
     finally:
         if own:
@@ -688,8 +688,11 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
     on_cover = [x for x in sections if x.get("heading") and (x.get("source") or {}).get("page") == cover["n"]]
     sec = next((x for x in on_cover if x.get("page_title")), None)
     if not sec and sizes:
+        from app.extraction.page_titles import is_the_company
+        # (a phrase: a lone word on a cover is a fragment of a title set over several lines, or a label)
         heads = [x for x in on_cover if sizes.get(x["id"]) and not _is_junk_heading(x.get("heading_text") or "")
-                 and key(x.get("heading_text") or "") != key(m.get("company") or "")]
+                 and not is_the_company(x.get("heading_text") or "", m.get("company"))
+                 and sum(1 for w in (x.get("heading_text") or "").split() if sum(c.isalpha() for c in w) >= 2) >= 2]
         if heads:
             big = max(sizes[x["id"]] for x in heads)
             sec = next(x for x in heads if sizes[x["id"]] >= big - 0.5)

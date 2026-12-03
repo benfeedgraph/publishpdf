@@ -38,13 +38,16 @@ def _pic(eid, bbox, *labels):
 
 
 def test_a_labelled_pill_inside_a_photo_strip_with_the_same_words_is_shown_once():
-    strip = _pic("p1", (20.0, 135.0, 525.0, 250.0), ("WATER", (60.0, 262.0, 115.0, 274.0)),
-                 ("AFFORESTATION", (215.0, 262.0, 330.0, 274.0)), ("BIODIVERSITY", (385.0, 262.0, 495.0, 274.0)))
+    # the strip's own word is WATER; the overlay lays every word inside its box over it
+    strip = _pic("p1", (20.0, 135.0, 525.0, 250.0), ("WATER", (60.0, 262.0, 115.0, 274.0)))
     pill = _pic("p2", (205.0, 258.0, 335.0, 279.0), ("AFFORESTATION", (215.0, 262.0, 330.0, 274.0)))
     other = _pic("p3", (205.0, 300.0, 335.0, 330.0), ("AFFORESTATION", (215.0, 305.0, 330.0, 318.0)))   # below the strip
-    own = _pic("p4", (380.0, 140.0, 520.0, 245.0), ("Heron", (400.0, 230.0, 440.0, 240.0)))            # a word of its own
+    wide = _pic("p4", (400.0, 255.0, 560.0, 280.0), ("BIODIVERSITY", (500.0, 262.0, 555.0, 274.0)))   # word past its edge
     bare = _pic("p5", (30.0, 140.0, 100.0, 200.0))                                                      # no words
-    assert site.inner_pictures([strip, pill, other, own, bare]) == ["p2"]
+    assert site.inner_pictures([strip, pill, other, wide, bare]) == ["p2"]
+    # only where the strip is cut out with its words laid over it
+    assert site.inner_pictures([strip, pill], lambda o: False) == []
+    assert site.inner_pictures([strip, pill], lambda o: o.id == "p1") == ["p2"]
 
 
 def _cover(*heads):
@@ -61,3 +64,6 @@ def test_a_cover_without_a_page_title_is_titled_by_its_largest_heading():
     assert got and got["runs"][0]["t"] == "Creating Value Through Responsible Growth"   # the company's name is no title
     assert site._cover_title(secs, {"n": 1}, META_SITE) is None                          # sizes unknown: as before
     assert site._cover_title(_cover("Acme"), {"n": 1}, META_SITE, {"s1": 40.0}) is None
+    assert site._cover_title(_cover("Acme Limited"), {"n": 1}, META_SITE, {"s1": 40.0}) is None   # with its legal form
+    assert site._cover_title(_cover("Shaping", "Annual Meet"), {"n": 1}, META_SITE,
+                             {"s1": 40.0, "s2": 12.0})["runs"][0]["t"] == "Annual Meet"   # a lone word is no title
