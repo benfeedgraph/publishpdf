@@ -1689,9 +1689,11 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None) -> li
         while members and _period_row(rows[members[0]]):
             members.pop(0)
         numeric_rows = [k for k in members if rows[k].numeric]
-        # (a table holds figures: rows whose only "values" are dashes, "FMCG : Cigarettes  -
+        # (a table holds figures: named rows whose only "values" are dashes, "FMCG : Cigarettes  -
         # Cigarettes, Cigars etc.", are a list of names and descriptions set with a dash between)
-        if len(numeric_rows) >= 2 and sum(1 for k in numeric_rows if any(not sg.is_nil for sg in rows[k].numeric)) >= 2:
+        listed = sum(1 for k in numeric_rows if any(not sg.is_nil for sg in rows[k].numeric)) < 2 and \
+            all(_letters(rows[k].segments[0].text) for k in numeric_rows)
+        if len(numeric_rows) >= 2 and not listed:
             anchors = _anchors([s for k in numeric_rows for s in rows[k].numeric])
             if anchors and members:
                 groups = _group_over_first_row(rows, members[0], anchors, med_h)
@@ -1759,7 +1761,8 @@ def _name_only_run(rows: list[Row], core: list, start: int, members: list[int], 
         if k > start and row.y0 - rows[k - 1].y1 > 2.8 * med_h:
             return []
         if row.numeric or any(sg.is_nil for sg in row.segments[1:]):
-            return run if run and _row_is_tabular(row) else []
+            # (values all nil, "Mandi Samitis) (cost ₹ 6000.00)  …  …", end the name as well)
+            return run if run and (_row_is_tabular(row) or _nil_row(row, rows, members)) else []
         # a piece reaches the value columns when it ends past where the values start; a long name
         # that ends just short of them ("(B) total outstanding dues of creditors other" against the
         # Note column) is still the row's name, set in the row-name column
@@ -1901,10 +1904,15 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     # close together as the lines of one block; a wider gap above a line than the header's own
     # line gap so far (by half a line) ends the header (a title or a note set above it).
     head_gap = None
+    # where the value columns are across the page, for a name set over all of them
+    span_lo, span_hi = min(col_left), anchors[-1]
     while k >= 0:
         row = rows[k]
         gap = rows[k + 1].y0 - row.y1
-        if gap > 2.2 * med_h or (head_gap is not None and gap > head_gap + 0.5 * med_h):
+        if gap > 2.2 * med_h:
+            break
+        apart = head_gap is not None and gap > head_gap + 0.5 * med_h
+        if apart and not _over_all_columns(row, span_lo, span_hi, colw):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
         # label column's left edge is not a header.
@@ -1924,6 +1932,8 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             if not span_cols:
                 c = _col_of(s, anchors, colw)
                 span_cols = [c] if c is not None else []
+            if len(segs) == 1 and len(anchors) > 1 and _over_all_columns(Row([s]), span_lo, span_hi, colw):
+                span_cols = list(range(len(anchors)))     # "CONSOLIDATED" centred over every column
             hr.append(TableCell(s.words, colspan=max(1, len(span_cols))))
             spans.append(span_cols)
             for c in span_cols:
@@ -1931,9 +1941,12 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         header_rows.insert(0, hr)
         header_spans.insert(0, spans)
         extra.append(k)
-        if k + 1 != top:                      # (the gap over the first values is the header band's, not a line gap)
+        # (the gap over the first values is the header band's, not a line gap; nor is the space
+        # that sets a name over all the columns apart from the names under it)
+        if k + 1 != top and not apart:
             head_gap = gap if head_gap is None else max(head_gap, gap)
         k -= 1
+    header_rows, header_spans = _stack_header(header_rows, header_spans, anchors, col_left)
     header_rows = _place_header_cells(header_rows, header_spans, col_words, len(anchors))
     # Caption (unit line) just above the header, left-aligned.
     caption: list[Word] = []
@@ -1949,6 +1962,79 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
                    stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
+
+
+def _over_all_columns(row: "Row", lo: float, hi: float, colw: float) -> bool:
+    """A short name set alone over a table's value columns and centred on them ("CONSOLIDATED",
+    "STANDALONE" over every period column): one piece of at most four words, within the columns'
+    reach across the page, its centre within half a column of theirs. It names them all, even when
+    a rule or a little more space sets it apart from the column names under it."""
+    if len(row.segments) != 1 or row.numeric:
+        return False
+    sg = row.segments[0]
+    return len(sg.words) <= 4 and sg.x0 >= lo - colw / 2 and sg.x1 <= hi + 4 \
+        and abs((sg.x0 + sg.x1) / 2 - (lo + hi) / 2) <= colw / 2
+
+
+def _stack_header(header_rows: list[list["TableCell"]], spans: list[list[list[int]]], anchors: list[float],
+                  col_left: list[float]):
+    """A column's name set over several lines ("Corresponding" / "3 Months" / "ended" /
+    "30.09.2025" / "(Unaudited)"; "Face Value ₹" / "(Fully Paid" / "unless stated" / "otherwise)")
+    is one name: the lines over the same columns are stacked into one header cell, in reading
+    order, instead of a header row per printed line (where a line holding one column's name alone
+    would be spread over its neighbours). A name over several columns ("As at 31st March, 2026"
+    over Number and ₹ in Crores) is a row above the names under it. A line that states the unit
+    ("(₹ in Crores)") stays a row of its own where it is printed. The names' columns must nest (two
+    names either over the same columns, over separate ones, or one within the other); otherwise,
+    or when a name sits over no column, the lines stay as printed."""
+    from app.extraction.tokens import detect_unit
+    if len(header_rows) < 2 or any(not cols for row in spans for cols in row):
+        return header_rows, spans
+
+    def unit(cell: "TableCell") -> bool:        # "(₹ in Crores)" whole: not "Crores)", the end of one
+        t = " ".join(w.text for w in cell.words)
+        return bool(detect_unit(t)[0]) and len(cell.words) <= 4 and t.count("(") == t.count(")")
+
+    def lined_up(cell: "TableCell", c: int) -> bool:
+        """A one-column name set where its column is: ending at the column's right edge, as its
+        values do, or centred on them. A name set between columns ("Previous GAAP" centred over
+        a block of eight years) is a group's name, not this column's."""
+        x0, x1 = cell.words[0].bbox[0], cell.words[-1].bbox[2]
+        return abs(x1 - anchors[c]) <= 3 or col_left[c] - 3 <= (x0 + x1) / 2 <= anchors[c] + 3
+
+    bands: list[list[int]] = [[]]          # runs of lines between unit lines; a unit line alone
+    for i, row in enumerate(header_rows):
+        if all(unit(c) for c in row):
+            bands += [[i], []]
+        else:
+            bands[-1].append(i)
+    out_rows, out_spans = [], []
+    for band in bands:
+        if not band:
+            continue
+        if len(band) == 1:
+            out_rows.append(header_rows[band[0]])
+            out_spans.append(spans[band[0]])
+            continue
+        names: dict[tuple, list] = {}
+        for i in band:
+            for cell, cols in zip(header_rows[i], spans[i]):
+                if len(cols) == 1 and not lined_up(cell, cols[0]):
+                    return header_rows, spans
+                names.setdefault(tuple(sorted(cols)), []).extend(cell.words)
+        keys = list(names)
+        if any(set(a) & set(b) and not (set(a) <= set(b) or set(b) <= set(a)) for a in keys for b in keys if a != b):
+            return header_rows, spans
+
+        def height(key) -> int:
+            inner = [o for o in keys if o != key and set(o) < set(key)]
+            return 1 + max(height(o) for o in inner) if inner else 0
+        top = max(height(key) for key in keys)
+        for level in range(top, -1, -1):
+            row_keys = sorted((key for key in keys if height(key) == level), key=lambda key: key[0])
+            out_rows.append([TableCell(names[key], colspan=len(key)) for key in row_keys])
+            out_spans.append([list(key) for key in row_keys])
+    return out_rows, out_spans
 
 
 def _group_starts(body: list, med_h: float, rules: list, bbox) -> list[int]:

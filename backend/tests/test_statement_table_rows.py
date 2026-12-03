@@ -192,3 +192,75 @@ def test_numbered_note_and_dash_separated_descriptions_are_text_not_a_table():
     flat = " | ".join(text)
     assert flat.index("FMCG : Cigarettes") < flat.index("Cigarettes, Cigars etc.") < flat.index("Agri Business") \
         < flat.index("Agri commodities")
+
+
+def header(t):
+    return [[(" ".join(w.text for w in c.words), c.colspan) for c in hr] for hr in t.header_rows]
+
+
+def results_header_words(group_gap: float = 6.0):
+    """A results statement's column names, each over four or five lines, under a unit line and
+    a name set over all the columns ("CONSOLIDATED", a little apart from the names)."""
+    rights = (300, 360, 420, 480)
+    ws = line("(₹ in Crores)", 0, 40, right=480)
+    ws += line("CONSOLIDATED", 330, 50)                       # centred over 260..480
+    y = 58 + group_gap
+    ws += line("Corresponding", 0, y, right=360)
+    ws += line("Particulars", 50, y + 9)
+    for r in rights:
+        ws += line("3 Months", 0, y + 9, right=r) + line("ended", 0, y + 18, right=r)
+    ws += line("30.09.2026", 0, y + 27, right=300) + line("30.09.2025", 0, y + 27, right=360) + \
+        line("30.06.2026", 0, y + 27, right=420) + line("31.03.2026", 0, y + 27, right=480)
+    for r in rights:
+        ws += line("(Unaudited)", 0, y + 36, right=r)
+    yb = y + 50
+    for k, name in enumerate(("Revenue from operations", "Other income", "Total income")):
+        ws += line(name, 50, yb + 10 * k)
+        for j, r in enumerate(rights):
+            ws += line(f"{1000 + 37 * k + j}.25", 0, yb + 10 * k, right=r)
+    return ws
+
+
+def test_a_column_name_over_several_lines_is_one_header_cell():
+    t = tables(layout.analyse_page(page(results_header_words()), set(), S))[0]
+    assert layout.table_problems(t) == []
+    assert header(t) == [
+        [("(₹ in Crores)", 4)],
+        [("CONSOLIDATED", 4)],
+        [("3 Months ended 30.09.2026 (Unaudited)", 1), ("Corresponding 3 Months ended 30.09.2025 (Unaudited)", 1),
+         ("3 Months ended 30.06.2026 (Unaudited)", 1), ("3 Months ended 31.03.2026 (Unaudited)", 1)]]
+    assert " ".join(w.text for w in t.corner_words) == "Particulars"
+
+
+def test_name_over_two_columns_heads_the_names_stacked_under_it():
+    ws = line("As at 31st March, 2026", 0, 60, right=430) + line("As at 31st March, 2025", 0, 60, right=560)
+    ws += line("Face Value", 0, 60, right=290) + line("(Fully Paid", 0, 69, right=290)
+    ws += line("(₹ in", 0, 69, right=430) + line("(₹ in", 0, 69, right=560)
+    ws += line("Number", 0, 73, right=370) + line("Number", 0, 73, right=500)
+    ws += line("otherwise)", 0, 78, right=290) + line("Crores)", 0, 78, right=430) + line("Crores)", 0, 78, right=560)
+    for k, (name, a, b, c, d) in enumerate((("Zero Coupon Stock 2026", "31,17,000", "28.84", "31,17,000", "27.01"),
+                                            ("Zero Coupon Stock 2027", "48,54,400", "44.22", "48,54,400", "41.37"),
+                                            ("Government Stock 2035", "25,00,000", "24.01", "–", "–"))):
+        y = 92 + 10 * k
+        ws += line(name, 40, y) + line("100", 0, y, right=290) + line(a, 0, y, right=370) + line(b, 0, y, right=430) + \
+            line(c, 0, y, right=500) + line(d, 0, y, right=560)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert header(t) == [
+        [("", 1), ("As at 31st March, 2026", 2), ("As at 31st March, 2025", 2)],
+        [("Face Value (Fully Paid otherwise)", 1), ("Number", 1), ("(₹ in Crores)", 1), ("Number", 1), ("(₹ in Crores)", 1)]]
+
+
+def test_group_name_set_between_columns_stays_its_own_row():
+    """"Previous GAAP" centred over a block of years, lined up with none of them, names the block:
+    it is not stacked onto one year's name."""
+    ws = line("Previous GAAP", 330, 50)
+    years = ("2012", "2013", "2014", "2015")
+    for k, yr in enumerate(years):
+        ws += line(yr, 0, 60, right=300 + 60 * k)
+    for j, name in enumerate(("Net Worth", "EBITDA", "PAT")):
+        ws += line(name, 40, 72 + 10 * j)
+        for k in range(4):
+            ws += line(f"{100 + 7 * j + k}.5", 0, 72 + 10 * j, right=300 + 60 * k)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert [c for c, _ in header(t)[-1]] == list(years)
+    assert len(t.header_rows) == 2 and any(c == "Previous GAAP" for c, _ in header(t)[0])
