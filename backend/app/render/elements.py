@@ -530,7 +530,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
     spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
-                           [_caption_block(b, text_blocks, pictures, fills, spots) for b in pictures])
+                           [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures])
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -671,6 +671,17 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         cy = (b[1] + b[3]) / 2
         return next((k for k, s in enumerate(strips) if s[1] - 1 <= cy <= s[3] + 1), None)
     titles = {k: t for k, t in titles.items() if strip_of(t.bbox) == strip_of(pictures[k])}
+    skip = {k for k, p in enumerate(pictures) if tuple(p) in backdrops or tuple(p) in pair_boxes
+            or tuple(p) in drawn_boxes or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
+            or _area(p) >= PAGE_SIZED * W * H}
+    largest = max((sp["size"] for b in text_blocks for ln in b.get("lines", ()) for sp in ln["spans"]
+                   if sp["text"].strip()), default=0.0)
+    # a line set between two pictures, nearer the one above (its caption) than the one below (as
+    # its title), is the caption of the one above
+    for k, t in list(titles.items()):
+        under = _captions_under(pictures, [t], fills, skip | {k}, largest)
+        if any(t.bbox[1] - pictures[j][3] < pictures[k][1] - t.bbox[3] for j in under):
+            del titles[k]
     taken = {id(t) for t in titles.values()}
     texts = [e for e in texts if id(e) not in taken]
     for i, e in enumerate(texts, start=1):
@@ -680,11 +691,6 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A picture's caption — the short text set directly under it (on a bar against it, or just
     # below it), within its width and in its panel — is one unit with it: shown under it as its
     # caption, wherever the web page puts the picture, never apart from it.
-    skip = {k for k, p in enumerate(pictures) if tuple(p) in backdrops or tuple(p) in pair_boxes
-            or tuple(p) in drawn_boxes or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
-            or _area(p) >= PAGE_SIZED * W * H}
-    largest = max((sp["size"] for b in text_blocks for ln in b.get("lines", ()) for sp in ln["spans"]
-                   if sp["text"].strip()), default=0.0)
     # (words set on a photo — a tile's name on its own tile — are that photo's, never a caption)
     captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots)],
                                fills, skip, largest)
@@ -2038,14 +2044,16 @@ def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:
     return False
 
 
-def _caption_block(pic, text_blocks: list[dict], pictures: list, fills: list[tuple],
-                   photos: list[tuple] = ()) -> int | None:
-    """The text block set directly under this picture as its own caption, by the same geometry as
-    _captions_under (its first line, or the label bar it sits on, at most a line and a half under
-    the picture, centred on it or across half of it, reaching under no other picture of the
-    row), as the block's index; None: no caption of its own."""
-    pw = pic[2] - pic[0]
-    best = None
+def _caption_set(pic, text_blocks: list[dict], pictures: list, fills: list[tuple],
+                 photos: list[tuple] = ()) -> frozenset:
+    """The text blocks set directly under this picture as a caption (each of one to three lines,
+    not set on a photo of its own), as their indices: the nearest tier of blocks whose top — or
+    the top of the label bar it sits on — lies under the picture's bottom by at most a line and a
+    half plus half the picture's height (a short pack in a row of taller ones sits further above
+    the row's captions), that run under at least 30% of the narrower of the two, with no other
+    picture between them. Pictures over the same caption (packs of one product) share a set;
+    pictures over different captions are different items."""
+    found = []
     for i, t in enumerate(text_blocks):
         lines = [ln for ln in t.get("lines", ()) if _line_text(ln).strip()]
         if not lines or len(lines) > 3:
@@ -2057,29 +2065,31 @@ def _caption_block(pic, text_blocks: list[dict], pictures: list, fills: list[tup
         bar = _panel_for(tuple(t["bbox"]), fills)
         top = min(lb[1], bar[0][1]) if bar else lb[1]
         tb = t["bbox"]
-        cx = (tb[0] + tb[2]) / 2
         across = min(tb[2], pic[2]) - max(tb[0], pic[0])
-        if not -0.5 * lh <= top - pic[3] <= 1.5 * lh or not (abs(cx - (pic[0] + pic[2]) / 2) <= 0.25 * pw or across >= 0.5 * pw):
+        if not -0.5 * lh <= top - pic[3] <= 1.5 * lh + 0.5 * (pic[3] - pic[1]) \
+                or across < 0.3 * min(pic[2] - pic[0], tb[2] - tb[0]):
             continue
-        if any(tuple(o) != tuple(pic) and o[1] < pic[3] and pic[1] < o[3] <= top + 1 and o[0] < tb[2] and tb[0] < o[2]
+        if any(tuple(o) != tuple(pic) and o[1] >= pic[3] - 2 and o[3] <= top + 1 and o[0] < tb[2] and tb[0] < o[2]
                for o in pictures):
-            continue
-        if best is None or top < best[0]:
-            best = (top, i)
-    return best[1] if best else None
+            continue                       # another picture between them
+        found.append((top, lh, i))
+    if not found:
+        return frozenset()
+    first = min(f[0] for f in found)
+    return frozenset(i for top, lh, i in found if top <= first + 0.5 * lh)
 
 
 def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
-                captions: list[int | None] | None = None) -> list[tuple]:
+                captions: list[frozenset] | None = None) -> list[tuple]:
     """Join pictures that sit in one horizontal row — similar height, same vertical band, a
     small gap between them — into a single strip, the way a row of product packs reads as one
     image in the PDF. Conservative: only near-equal-height neighbours that nearly touch. Two
     pictures that each carry their own title (`titled`, _own_title) are separate figures — a
     map and a chart side by side — and are never joined; nor are two pictures over different
-    captions of their own (`captions`, _caption_block): each is an item of a gallery."""
+    captions of their own (`captions`, _caption_set): each is an item of a gallery."""
     rows = [list(b) for b in boxes]
     named = list(titled) if titled else [False] * len(rows)
-    caps = list(captions) if captions else [None] * len(rows)
+    caps = list(captions) if captions else [frozenset()] * len(rows)
     changed = True
     while changed:
         changed = False
@@ -2088,7 +2098,7 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 a, b = rows[i], rows[j]
                 if named[i] and named[j]:
                     continue
-                if (caps[i] is not None or caps[j] is not None) and caps[i] != caps[j]:
+                if (caps[i] or caps[j]) and caps[i] != caps[j]:
                     continue                    # (a captioned picture joins only one over the same caption)
                 ha, hb = a[3] - a[1], b[3] - b[1]
                 lo, hi = min(ha, hb), max(ha, hb)
@@ -2109,7 +2119,7 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                     nj = named.pop(j)
                     named[i] = named[i] or nj
                     cj = caps.pop(j)
-                    caps[i] = caps[i] if caps[i] is not None else cj
+                    caps[i] = caps[i] | cj
                     changed = True
                     break
             if changed:

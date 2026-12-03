@@ -132,8 +132,17 @@ def test_a_gallery_shows_each_caption_as_one_line_of_text():
 def test_pictures_over_their_own_captions_are_never_joined_into_one_strip():
     from app.render.elements import _merge_rows
     turbine, hotel_a, hotel_b = (58, 108, 221, 261), (258, 114, 442, 267), (442, 114, 624, 267)
-    # the turbine is over its own caption (block 0); the two hotel photos share one (none each)
-    out = _merge_rows([turbine, hotel_a, hotel_b], [False] * 3, [0, None, None])
+    # the turbine is over its own caption (block 0); the two hotel photos share one (block 1)
+    out = _merge_rows([turbine, hotel_a, hotel_b], [False] * 3, [frozenset({0}), frozenset({1}), frozenset({1})])
     assert turbine in out and (258, 114, 624, 267) in out
     # with no captions the row is one strip, as before
     assert _merge_rows([turbine, hotel_a, hotel_b]) == [(58, 108, 624, 267)]
+
+
+def test_a_caption_set_over_its_picture_is_shown_over_it():
+    head = _t("t1", (40, 100, 200, 120), "Hygiene & Safety")
+    pic = Element("p1", "picture", (40, 130, 200, 260))
+    html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": ["t1"]}], [pic, head],
+                            crop_url=lambda e: "x.webp", W=960, H=540)
+    assert html.index("Hygiene") < html.index("x.webp")
+
