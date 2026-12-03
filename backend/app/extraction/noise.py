@@ -100,12 +100,20 @@ def page_number_words(pages: list[PageData]) -> dict[int, set[int]]:
         best = max(ok, key=lambda k: (len(support[k]), k[0] == 1, -abs(k[1])))
         keys.add(best)
         left = {n: [(w, v) for w, v in cs if not fits(best, v, n)] for n, cs in left.items()}
+    # A page number sits where the page numbers sit: where a page has two words of one value that
+    # fit (its page number "7" at the foot and "Notebooks: 7 nos." in its text), only the one
+    # nearest the height the sequence's numbers keep on the other pages is the page number.
+    fitting = {n: [(w, v) for w, v in cands[n] if any(fits(k, v, n) for k in keys)] for n in cands}
+    ys = sorted(w.yc for cs in fitting.values() for w, _v in cs)
+    usual = ys[len(ys) // 2] if ys else None
     out: dict[int, set[int]] = {}
     for p in pages:
         ex: set[int] = set()
-        for w, v in cands[p.number]:
-            if (1, v - p.number) in keys or (2, v - 2 * p.number) in keys or (2, v - 2 * p.number - 1) in keys:
-                ex.add(id(w))
+        for w, v in fitting[p.number]:
+            same = [x for x, u in fitting[p.number] if u == v]
+            if len(same) > 1 and usual is not None and w is not min(same, key=lambda x: abs(x.yc - usual)):
+                continue
+            ex.add(id(w))
         out[p.number] = ex
     return out
 

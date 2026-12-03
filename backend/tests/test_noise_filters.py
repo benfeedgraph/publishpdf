@@ -74,6 +74,23 @@ def test_a_number_that_only_completes_a_spread_pairing_of_plain_page_numbers_is_
     assert id(nine) not in new[6]
 
 
+def test_a_value_equal_to_the_page_number_in_the_text_is_kept_and_the_page_number_set_aside():
+    """A report set as two-up spreads numbers each sheet's pages 2n-4 and 2n-3 at its foot; page 5
+    (printed 6 and 7) also says "Notebooks: 7 nos." low in its text, inside the bottom margin. Only
+    the 7 where the page numbers sit is the page number; the other is the page's text."""
+    pages = []
+    for n in range(3, 9):
+        ws = [word(str(2 * n - 4), 40, 808, w=6), word(str(2 * n - 3), 1146, 808, w=6), word("Revenue", 64, 400)]
+        if n == 5:
+            ws += [word("Notebooks:", 560, 742), word("7", 646, 742, w=6), word("nos.", 655, 742)]
+        pages.append(PageData(n, 1191.0, 842.0, "text_layer", ws, "test"))
+    new = noise.page_number_words(pages)
+    five = next(p for p in pages if p.number == 5)
+    foot, text = [w for w in five.words if w.text == "7"]
+    assert id(foot) in new[5] and id(text) not in new[5]
+    assert all(len(new[p.number]) == 2 for p in pages)
+
+
 def test_margin_number_that_does_not_follow_the_page_sequence_is_kept():
     pages = [page(n, [word(str(v), 520, 790)]) for n, v in enumerate([7, 42, 3, 19, 88], start=1)]
     assert not any(noise.page_number_words(pages).values())
