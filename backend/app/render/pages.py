@@ -532,6 +532,7 @@ def running_bands(doc: pymupdf.Document, pages: range) -> dict[int, tuple[float,
         H = doc[n - 1].rect.height
         top, bottom = 0.0, H
         prev = {(b, t) for b, _a, _c, t, _s in lines.get(n - 1, [])}
+        own = []                                    # the page's own lines in its edge bands
         for band, y0, y1, t, size in lines[n]:
             running = seen_t.get((band, t), 0) >= need \
                 or re.fullmatch(r"[\d\s.\-–|]+|[ivxlc]+", t) is not None \
@@ -541,11 +542,16 @@ def running_bands(doc: pymupdf.Document, pages: range) -> dict[int, tuple[float,
                     top = max(top, y1 + 3)
                 else:
                     bottom = min(bottom, y0 - 3)
+            else:
+                own.append((band, y0, y1))
         # Repeated edge artwork counts only where it sits clear of the page's own text in
         # that band (above the first content line / below the last), so a repeated table
-        # rule can never take a table's header row with it.
-        content_top = min([y0 for b, y0, _y1, _t, _s in lines[n] if b == "top" and y0 >= top] + [H * BAND])
-        content_bottom = max([y1 for b, _y0, y1, _t, _s in lines[n] if b == "bottom" and y1 <= bottom] + [H * (1 - BAND)])
+        # rule can never take a table's header row with it — nor a footer bar set beside the
+        # page's last line (a footnote or a banner's last line level with the bar) that line.
+        # A line counts as the page's while it starts inside the band's limits so far (how a
+        # layout keeps an element: web_layout.auto_layout), even where it ends past them.
+        content_top = min([y0 for b, y0, y1 in own if b == "top" and y1 > top] + [H * BAND])
+        content_bottom = max([y1 for b, y0, y1 in own if b == "bottom" and y0 < bottom] + [H * (1 - BAND)])
         for band, r, y0, y1 in art[n]:
             if seen_a.get((band, r), 0) < ART_REPEAT:
                 continue
