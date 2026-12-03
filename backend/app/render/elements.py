@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from app.extraction import layout
+from app.extraction import pdf as pdf_mod
 from app.extraction.pdf import (MIN_VISIBLE_PT, PAGE_SIZED, declared_styles, direction_mark, lead_list_mark,
                                unseen_span, vector_paths)
 from app.render import pages as pages_mod
@@ -567,8 +568,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         bullet = _mark_for(bx, (first[1], first[3]), marks)
         panel = _panel_for(bx, fills)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
-        # chart's words, not a label bar: it stays with the chart
-        if panel and any(_inside(bx, g, pad=1.0) and _inside(panel[0], g, pad=2.0) for g in drawn_boxes):
+        # chart's words, not a label bar: it stays with the chart — and so for a chart the
+        # extractor read from a picture, a shape drawn over it (the trend arrow under its values)
+        if panel and any(_inside(bx, g, pad=1.0) and _inside(panel[0], g, pad=2.0) for g in [*drawn_boxes, *whole]):
             panel = None
         label = panel[1] if panel else None
         # a label bar or a bullet point is text, even where it overlaps a picture's box; a label
@@ -1807,6 +1809,14 @@ def _filled_paths(page: pymupdf.Page) -> list[tuple]:
         rects = sum(1 for it in items if it[0] in ("re", "qu"))
         sides = sum(1 for it in items if it[0] in ("l", "c"))
         r = d["rect"]
+        # A path that draws several shapes standing apart (a series' bars, filled in one go) is
+        # those shapes, each with its own box, as the extractor counts them (pdf._filled_marks):
+        # the box round the whole series is no shape of the page (it is as large as a panel, and
+        # would be read as one).
+        parts = pdf_mod._subpath_boxes(items) if rects + sides // 4 > 1 else []
+        if len(parts) >= 2 and not any(a.intersects(b) for i, a in enumerate(parts) for b in parts[i + 1:]):
+            out.extend(((b.x0, b.y0, b.x1, b.y1), _rgb_hex(fill), 1) for b in parts)
+            return
         out.append(((r[0], r[1], r[2], r[3]), _rgb_hex(fill), max(1, rects + sides // 4)))
     try:
         page.get_cdrawings(callback=take)

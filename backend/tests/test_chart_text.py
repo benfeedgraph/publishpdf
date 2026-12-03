@@ -48,8 +48,12 @@ def test_highlight_figures_on_a_photo_are_tiles_label_value_change():
 
 def test_a_charts_data_labels_under_its_name_stay_a_chart():
     ws = line("Revenue", 40, 100, 16) + line("120", 50, 130, 10) + line("135", 120, 130, 10) + line("150", 190, 130, 10)
-    _b, blk = chart_block(ws, (30, 110, 260, 300))
-    assert "stats" not in blk and len(blk["points"]) == 3
+    b, blk = chart_block(ws, (30, 110, 260, 300))
+    # not tiles; no category names its values, so none is listed under a guessed name: they stay
+    # the chart's words (test_chart_pairs_proven)
+    assert "stats" not in blk and blk["points"] == []
+    said = ["".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in ln) for ln in blk["texts"]]
+    assert "120 135 150" in " ".join(said)
 
 
 def test_two_tiles_side_by_side_are_not_read_as_a_value_and_its_change():

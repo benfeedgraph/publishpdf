@@ -798,6 +798,50 @@ def _label_like(e, figures: dict) -> bool:
         and sum(ch.isalpha() for w in _plain_words(e.text) for ch in w) >= 3
 
 
+def _names_value(text: str) -> bool:
+    """Words that can be a figure's name ("Segment Revenue", "FY24 Gross Revenue"): any number in
+    them is a period, not another figure ("From 6 million" is a comparison, not a name); they
+    start as a name starts, not in lower case ("over 1.2 million acres of land…", "lac acres"
+    carry on a sentence or a unit); and they don't stop mid-phrase ("… equivalent to")."""
+    from app.extraction import layout
+    toks = text.split()
+    if not toks or any(_DIGIT_RE.search(t) and not layout._period_word(t.strip(",.:;")) for t in toks):
+        return False
+    return not layout._starts_lower(text) and not layout.unfinished(text)
+
+
+def _one_figure(e, figures: dict, value_html: str | None = None) -> bool:
+    """A value is one number (and the change printed after it, "4452 cr. ▲12.0%"): its first
+    figure an amount that is no period or span (a year set large, "2030", is a date), any
+    second one a percentage. Two amounts side by side ("2.5 3.0 lac acres") are a comparison no
+    single label names."""
+    from app.extraction import layout
+    fids = _FIG_ID.findall(e.html if value_html is None else value_html)
+    if not fids or len(fids) > 2:
+        return False
+    first = figures.get(fids[0]) or {}
+    raw = (first.get("raw") or "").strip("'’")
+    # (nor a span of two numbers, "2-21", "68-135": a range of pages or years, not one figure)
+    if layout._period_word(raw) or re.search(r"\d\s*[-–—]\s*\d", raw):
+        return False
+    return len(fids) == 1 or (figures.get(fids[1]) or {}).get("kind") == "percent"
+
+
+def _counted(i: int, values: list[int], pool: list, sizes: dict, figures: dict) -> bool:
+    """A value that is one of a run of counting numbers set alike on its page ("1" … "5", each in
+    its step's badge): it numbers a step or an item, it is no headline figure. A whole number is
+    counted when the number one below or above it is also set at its size (within a tenth)."""
+    def whole(k: int) -> int | None:
+        fids = _FIG_ID.findall(pool[k].html)
+        f = figures.get(fids[0]) or {} if fids else {}
+        raw = (f.get("raw") or "").strip()
+        return int(raw) if raw.isdigit() and len(fids) == 1 and pool[k].text.strip() == raw else None
+    n = whole(i)
+    if n is None:
+        return False
+    return any(j != i and whole(j) in (n - 1, n + 1) and abs(sizes[j] - sizes[i]) <= 0.1 * sizes[i] for j in values)
+
+
 def _label_gap(v, lab, vsize: float = 0.0) -> tuple[str, float] | None:
     """Where a label sits right next to a value, and how far (in the smaller type's size): "stack"
     (over or under it — the same reach as elements.reading_order's stacked pieces), "after" (on its
@@ -908,6 +952,8 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
                     and e.bbox[1] - 1 <= (bb[1] + bb[3]) / 2 <= e.bbox[3] + 1), default=e.size)
     sizes = {i: size_of(e) for i, e in enumerate(pool)}
     values = [i for i, e in enumerate(pool) if _value_like(e, figures) and sizes[i] >= KEY_TILE_SIZE * body]
+    # (a value is one number, and no step's or item's count: _one_figure, _counted)
+    values = [i for i in values if _one_figure(pool[i], figures) and not _counted(i, values, pool, sizes, figures)]
     labels = [i for i, e in enumerate(pool) if _label_like(e, figures)]
     pairs = sorted((g, kind != "stack", vi, li, kind) for vi in values for li in labels
                    if pool[li].size <= sizes[vi] and (k := _label_gap(pool[vi], pool[li], sizes[vi])) is not None
@@ -929,6 +975,8 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     for i, e in enumerate(pool):
         if i in values or sizes[i] < KEY_FIGURE_SIZE * body or (both := _named_in_line(e, figures, sizes[i])) is None:
             continue
+        if not _names_value(_visible(both[1])) or not _one_figure(e, figures, both[0]):
+            continue
         shown |= set(_FIG_ID.findall(e.html))
         out.append({"page": n, "ratio": round(sizes[i] / body, 3), "order": i, "value": both[0], "label": both[1],
                     "figs": sorted(set(_FIG_ID.findall(e.html)))})
@@ -940,13 +988,20 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
         if sizes[vi] < KEY_FIGURE_SIZE * body and stat is None:
             continue
         value, side = v.html, beside.get(vi)
+        # its label is the words set right over, under or beside it on its page, when they name it
+        # (_names_value); a value whose nearest words don't name it is left out, never given a
+        # name from further away
         if vi in stacked:
+            if not _names_value(stacked[vi].text):
+                continue
             label = _label_html(stacked[vi])
             if side and side[0] == "after":
                 value = f"{v.html} {_label_html(side[1])}"
         elif side:
+            if not _names_value(side[1].text):
+                continue
             label = _label_html(side[1])
-        elif (own := _own_words(v)) is not None:
+        elif (own := _own_words(v)) is not None and _names_value(_visible(own[1])):
             value, label = own
         else:
             continue
@@ -957,7 +1012,9 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     # one block): its runs, rendered like the report's (runs())
     for s in stats:
         vf = {r["f"] for r in s.get("value") or [] if "f" in r}
-        if not vf or vf & shown or not s.get("label"):
+        vh = " ".join(f'<span data-fig="{r["f"]}"></span>' for r in s.get("value") or [] if "f" in r)
+        if not vf or vf & shown or not s.get("label") or not _one_figure(None, figures, vh) \
+                or not _names_value(s.get("label_text") or "".join(r.get("t", "0") for r in s["label"])):
             continue
         size = max((sizes[i] for i, e in enumerate(pool) if set(_FIG_ID.findall(e.html)) & vf), default=0.0)
         if size >= KEY_TILE_SIZE * body:
@@ -1027,14 +1084,17 @@ def linked_key_figures(ranked: list[dict], shown_at: dict[int, str], sections: l
     title: dict[int, list] = {}
     for x in sections:
         n = (x.get("source") or {}).get("page")
-        if n and x.get("heading") and n not in title:
+        # the heading set on the figure's own page, when it is a name: never one carried over from
+        # an earlier page, nor a line holding another figure ("41.2% Pioneer in…" read as a title)
+        if n and x.get("heading") and n not in title and _names_value(x.get("heading_text") or _visible(
+                "".join(r.get("t", "0") for r in x["heading"]))):
             title[n] = x["heading"]
     out = []
     for k in ranked:
         n = k["page"]
         if n not in shown_at:
             continue
-        head = title.get(n) or next((title[m] for m in sorted(title, reverse=True) if m < n), None)
+        head = title.get(n)
         out.append({**k, "href": shown_at[n], "page_runs": head})
         if len(out) >= KEY_FIGURES_MAX:
             break
@@ -2431,12 +2491,13 @@ def render_markdown(schema: dict, base: str) -> str:
                     for t in b["stats"]:
                         chg = f" · {_md_runs(t['change'], f)}" if t.get("change") else ""
                         out += [f"**{_md_runs(t['label'], f)}:** {_md_runs(t['value'], f)}{chg}", ""]
-                elif b.get("extracted"):
+                elif b.get("extracted") and b.get("points"):
+                    # (only values the page names: schema_builder lists no value with a guessed name)
                     out += ["Chart data (from the chart's data labels):", "", "| Label | Value |", "|---|---|"]
                     for p in b["points"]:
                         out.append(f"| {_md_runs(p['label'], f)} | {_md_runs(p['value'], f)} |")
                     out.append("")
-                else:
+                elif not b.get("extracted"):
                     out += ["_Chart shown as an image in the PDF; values not reproduced._", ""]
     return "\n".join(out) + "\n"
 

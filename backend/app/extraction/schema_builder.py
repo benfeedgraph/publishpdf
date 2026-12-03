@@ -415,8 +415,40 @@ class Builder:
                 out.append(a)
             return out
 
+        # The category each value stands over, where the geometry proves it (layout.category_pairs:
+        # a row of short names with no number among them, the value straight over one of them,
+        # the row naming two or more values); a value it doesn't prove has no name.
+        units = layout.label_units(el.axis)
+        # (a value written as a date, "15-16" over a legend, names a category: it is no value)
+        dated = [w for w in el.labels if not layout.names_a_period(w.text)]
+
+        # (the page's words: a name may run on past the chart's region)
+        page_words = self.pages[page].words if page in self.pages else el.axis
+
+        def whole(u: list[Word]) -> bool:
+            """A name read whole: no line of it left under it (the rest of "Paperboards &" set on
+            the next line, at its left edge, maybe past the chart's region), and it doesn't start
+            in lower case — "billion Gross Revenue" carries on its value's line (the unit), it
+            names nothing by itself."""
+            x0, x1 = min(a.bbox[0] for a in u), max(a.bbox[2] for a in u)
+            foot, h = max(a.bbox[3] for a in u), min(a.h for a in u)
+            text = " ".join(a.text for a in sorted(u, key=lambda a: (round(a.yc), a.bbox[0])))
+            mine = {id(a) for a in u}
+            return not layout._starts_lower(text) and not any(
+                id(a) not in mine and -0.25 * h <= a.bbox[1] - foot <= 0.6 * h and a.bbox[0] < x1 and a.bbox[2] > x0
+                for a in page_words)
+        named_by = layout.category_pairs(
+            [w.bbox for w in dated],
+            [((min(a.bbox[0] for a in u), min(a.bbox[1] for a in u), max(a.bbox[2] for a in u), max(a.bbox[3] for a in u)),
+              min(a.h for a in u),
+              all(len(ln) <= layout.CATEGORY_MAX_WORDS for ln in layout.group_lines(u))
+              and layout.one_name(" ".join(a.text for a in u)) and whole(u),
+              all(layout._is_label(a) for a in u)) for u in units])
+        slot = {id(w): k for k, w in enumerate(dated)}
+
         def under(w: Word) -> list[Word]:
-            return [a for a in el.axis if abs(a.xc - w.xc) < 40 and a.yc > w.yc]
+            k = named_by.get(slot.get(id(w), -1))
+            return units[k] if k is not None else []
 
         # Bars run across the page when each value has a name on its own row to its left and
         # not every value stands over a name: each value is then named by its row, read top to
@@ -429,6 +461,12 @@ class Builder:
         rows = layout.group_lines(el.labels)
         across = len(rows) >= 2 and all(len(r) == 1 for r in rows) and \
             all(beside(w) and ends_row(w) for w in el.labels) and not all(under(w) for w in el.labels)
+        # ...and the names of bars that run across are set in one column, flush against the bars
+        # (their right ends within a line's height of each other, as layout._bar_names reads
+        # them): names scattered left of the values are the page's words, naming nothing
+        if across:
+            ends = [beside(w)[0].bbox[2] for w in el.labels]
+            across = max(ends) - min(ends) <= min(w.h for w in el.labels)
 
         # A number set over a bar that already has its value, in a form no other number of the
         # chart has ("1.24x*" over the bar of "12505" with the trend arrow): the chart's note,
@@ -445,6 +483,10 @@ class Builder:
         points = []
         for w in sorted(values, key=lambda w: (w.yc, w.xc) if across else w.xc):
             axis = beside(w) if across else under(w)
+            if not axis:
+                # no name the page proves: the value is one of the chart's words (`texts`, in
+                # reading order), never a row of a "Chart values" table with a guessed name
+                continue
             axis_words = sorted(axis, key=lambda a: (round(a.yc), a.bbox[0]))
             axis_label = " ".join(a.text for a in axis_words)
             period = parse_period(axis_label) if axis_label else None
