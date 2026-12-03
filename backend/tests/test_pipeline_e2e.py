@@ -185,7 +185,11 @@ def test_clean_pdf_goes_all_the_way_to_a_public_page(admin_client):
     assert page.status_code == 200
     assert page.headers["x-robots-tag"].startswith("noindex")
     assert f'<link rel="canonical" href="https://{host}/fy2026/q2/results/">' in page.text
-    assert 'class="web"' in page.text and ">1,234.56<" in page.text and ">(12.30)<" in page.text  # web edition
+    # web edition: every report is a page per chapter, so its figures are on one of the report's pages
+    import re as _re
+    chapter_urls = sorted(set(_re.findall(r'href="(?:https?://[^/"]+)?(/fy2026/q2/results/[a-z0-9-]+/)"', page.text)))
+    site_text = " ".join([page.text] + [pub.get(u, headers={"host": host}).text for u in chapter_urls])
+    assert 'class="web"' in page.text and ">1,234.56<" in site_text and ">(12.30)<" in site_text
     art = pub.get("/fy2026/q2/results/pages/p0001.webp", headers={"host": host})
     assert art.status_code == 200 and art.headers["content-type"] == "image/webp"
     assert pub.get("/fy2026/q2/results/full/", headers={"host": host}).status_code == 404   # no second page

@@ -271,15 +271,17 @@ def test_a_report_splits_even_when_the_contents_table_cannot_be_parsed():
     assert validation.check_bundle(schema, files) == []
 
 
-def test_a_report_without_a_contents_page_stays_a_single_page():
-    # The FAQ PDF has headed sections but no contents TABLE, so it is not split.
+def test_a_short_report_is_split_into_chapters_like_a_long_one():
+    # Every report reads the same way: the FAQ PDF (short, no contents table) is a page per
+    # chapter, its headed sections being its chapters, as a long report is.
     schema, _ = extract(_faq_pdf(), META)
-    assert site.report_chapters(schema["sections"], _faq_pdf(), story.index_links(schema, None),
-                                set(), False, None) is None
+    chapters = site.report_chapters(schema["sections"], _faq_pdf(), story.index_links(schema, None),
+                                    set(), False, None)
+    assert chapters and len(chapters) >= 2
     files = site.render_report(schema, theme=theming.validate({}), disclaimer="d", pdf_bytes=_faq_pdf())
     base = site.report_base_path(schema["metadata"]).lstrip("/")
-    pages = [k for k in files if k.endswith("index.html")]
-    assert pages == [base + "index.html"]                     # exactly one web page
+    pages = [k for k in files if k.startswith(base) and k.endswith("index.html")]
+    assert base + "index.html" in pages and len(pages) >= 2   # a front page and its chapter pages
 
 
 def _long_pdf_without_contents(chapters: list[str], pages_each: int = 3) -> bytes:

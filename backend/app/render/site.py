@@ -1676,7 +1676,6 @@ def _outline_chapters(pdf_bytes: bytes | None, sections: list[dict], page_count:
     return out
 
 
-CHAPTER_MIN_PAGES = 12      # a report this long is split into chapters even with no contents page
 MAX_HEADING_CHAPTERS = 25   # more heading-chapters than this: only those that open a page
 
 
@@ -1690,8 +1689,8 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
     section ids only — titles are always the PDF's heading text), else cleaned headings — so the
     sidebar lists real chapters, not every bold line. Sections between two starts (and the junk headings dropped by the cleaner)
     fold into the preceding chapter, and sections before the first start open the first chapter, so no
-    content is lost (``skip_ids`` — the intro lead and a true cover's title — never start a chapter). A report with no contents page and only
-    a handful of plain sections (a results statement, an FAQ) is not split."""
+    content is lost (``skip_ids`` — the intro lead and a true cover's title — never start a chapter). Every report
+    with two or more chapters is split the same way, short or long; one with fewer has nothing to split."""
     heads = [s for s in sections if s.get("heading") and s.get("slug") and s["id"] not in skip_ids]
     by_id_all = {s["id"]: s for s in sections}
     if len(heads) < 2:
@@ -1706,7 +1705,9 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
                   if sid in head_ids and sid in by_id_all]
     from_headings = False
-    if not starts and (has_contents_page or (page_count or 0) >= CHAPTER_MIN_PAGES):
+    # every report reads the same way: a page per chapter, whatever its length (its headings are
+    # its chapters when it has no outline, contents table or AI-picked starts)
+    if not starts:
         from_headings = True
         starts = _clean_heading_chapters(heads, page_count)
         # chapters open pages: of several on one page (a list of directors, a run of
