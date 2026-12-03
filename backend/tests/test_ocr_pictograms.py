@@ -54,3 +54,48 @@ def test_a_text_layer_page_is_left_alone():
     p = _page(TILES)
     p.method = "text_layer"
     assert noise.ocr_junk_words(p) == set()
+
+
+# ---- tiles: a scanned slide is read tile by tile, each figure with its label
+
+from app.extraction import layout  # noqa: E402
+
+
+def _grid():
+    """Three rows of three tiles, a figure over its label, as OCR reads such a slide."""
+    ws = []
+    for r, y in enumerate((110, 265, 425)):
+        for c, x in enumerate((118, 444, 763)):
+            ws.append(_w(f"{r}{c},481", (x, y, x + 70, y + 22), 0.95))
+            ws.append(_w("cr.", (x + 80, y + 4, x + 100, y + 18), 0.96))
+            ws.append(_w("Gross", (x, y + 32, x + 44, y + 45), 0.97))
+            ws.append(_w(f"Label{r}{c}", (x + 50, y + 32, x + 117, y + 45), 0.96))
+    return ws
+
+
+def test_a_scanned_tile_grid_is_read_tile_by_tile_row_by_row():
+    tiles = layout.ocr_tiles(_grid())
+    assert len(tiles) == 9
+    texts = [" ".join(w.text for ln in layout.group_lines(t) for w in ln) for t in tiles]
+    assert texts[0] == "00,481 cr. Gross Label00" and texts[1] == "01,481 cr. Gross Label01"
+    assert texts[3].startswith("10,481") and texts[8].startswith("22,481")
+    els = layout.analyse_page(_page(_grid()), set(), 14.0)
+    paras = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl)]
+    assert paras[:3] == texts[:3]                 # the page's reading order keeps them tile by tile
+
+
+def test_a_small_scanned_table_is_not_tiles():
+    # a label column and two columns of numbers under their years: columns of numbers, not tiles
+    ws = []
+    for k, lab in enumerate(("FY23", "Revenue", "EBITDA", "PAT")):
+        y = 100 + 20 * k
+        ws.append(_w(lab, (100, y, 160, y + 12), 0.95))
+        ws.append(_w("2023" if not k else f"{k},234", (300, y, 340, y + 12), 0.95))
+        ws.append(_w("2024" if not k else f"{k},567", (400, y, 440, y + 12), 0.95))
+    assert layout.ocr_tiles(ws) == []
+
+
+def test_running_text_in_one_column_is_not_tiles():
+    ws = [_w(t, (100 + 60 * i, 100 + 16 * r, 150 + 60 * i, 112 + 16 * r), 0.95)
+          for r in range(6) for i, t in enumerate(("Our", "revenue", "grew", "12%", "this", "year"))]
+    assert layout.ocr_tiles(ws) == []
