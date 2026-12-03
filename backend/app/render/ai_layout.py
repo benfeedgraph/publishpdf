@@ -552,7 +552,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 cols = f' data-cols="{sec["cols"]}"' if sec.get("cols", 1) > 1 else ""
                 parts.append(nested_list(f"<ul{bullets_style(flat)}{cols}>",
                                          [(_unbullet(text(it)), by_id[it[0]]) for it in sec["items"]],
-                                         flat=sec.get("cols", 1) > 1))
+                                         flat=sec.get("cols", 1) > 1 or bool(sec.get("flat"))))
             elif t == "chips":
                 bgs = {by_id[it[0]].meta.get("bg") for it in sec["items"]}
                 if len(bgs) == 1 and None not in bgs:      # one coloured bar, as printed
