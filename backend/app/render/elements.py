@@ -590,6 +590,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     "text", bx, text=text, html=html_, size=size, bold=bold,
                     color=_hex(color), safe=safe, lines=len(blk["lines"]),
                     meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed),
+                                            ("after_break", blk.get("_after_break")),
                                             ("unseen", all(unseen_span(s) for s in spans)),
                                             ("bg_box", tuple(panel[0]) if panel else None),
                                             ("face", pages_mod.face_class(fam, fw, fit))) if v}))
@@ -691,7 +692,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
     # (a picture with its own title reads from where its title starts; tops within half a line are one row)
-    out = reading_order(out)
+    # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
+    from app.extraction.pdf import _boxes
+    out = panel_order(out, [tuple(b) for b in _boxes(page)])
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
 
@@ -811,6 +814,80 @@ def reading_order(els: list[Element]) -> list[Element]:
     return out
 
 
+def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
+    """Elements in reading order with each drawn panel read whole (layout._panels_first, on the web
+    page's elements): the outermost boxes holding two or more elements, and not all of them, are
+    one block each. Blocks are read in bands down the page (pieces whose heights overlap are one
+    band), a band cut down a panel's edge where every piece lies wholly on one side of it (panels
+    side by side: the left one, then the right); a band no edge cuts reads as reading_order reads
+    it, its panels opened up. Then each panel's own contents are read the same way. A grid of tiles, each its own panel,
+    still reads row by row: its rows are bands."""
+    if len(els) < 3 or not boxes:
+        return reading_order(els)
+    held = []
+    for b in boxes:
+        ms = [e for e in els if layout._in_panel(e, b)]
+        # (a box that text runs out of doesn't hold its contents: no panel)
+        if 2 <= len(ms) < len(els) and not any(
+                not layout._in_panel(e, b) and e.kind == "text" and b[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= b[2]
+                and b[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= b[3] for e in els):
+            held.append((b, ms))
+    held.sort(key=lambda t: -_area(t[0]))
+    units: list[Element] = []
+    taken: set[int] = set()
+    for b, ms in held:
+        if any(id(m) in taken for m in ms) or any(_overlap(b, u.meta["box"]) > 0 for u in units):
+            continue
+        bb = (min([b[0]] + [m.bbox[0] for m in ms]), min([b[1]] + [m.bbox[1] for m in ms]),
+              max([b[2]] + [m.bbox[2] for m in ms]), max([b[3]] + [m.bbox[3] for m in ms]))
+        units.append(Element("", "panel", bb, meta={"box": b, "members": ms}))
+        taken |= {id(m) for m in ms}
+    if not units:
+        return reading_order(els)
+
+    def cut(items: list[Element]) -> list[Element]:
+        """Bands down the page, each cut at a panel's edge when it can be."""
+        bands: list[list[Element]] = []
+        bottom = None
+        for e in sorted(items, key=lambda e: (e.bbox[1], e.bbox[3])):
+            if bands and e.bbox[1] < bottom - 1:
+                bands[-1].append(e)
+                bottom = max(bottom, e.bbox[3])
+            else:
+                bands.append([e])
+                bottom = e.bbox[3]
+        out: list[Element] = []
+        for band in bands:
+            done = False
+            if len(band) > 1:
+                for u in sorted((x for x in band if x.kind == "panel"), key=lambda u: u.bbox[0]):
+                    for x in (u.bbox[0], u.bbox[2]):
+                        left = [e for e in band if e.bbox[2] <= x + 1]
+                        right = [e for e in band if e.bbox[0] >= x - 1 and e not in left]
+                        if left and right and len(left) + len(right) == len(band):
+                            out += cut(left) + cut(right)
+                            done = True
+                            break
+                    if done:
+                        break
+            if not done:
+                # (no panel edge parts this band — a picture or a line runs across the panels: it
+                # reads as before, piece by piece, its panels opened up)
+                flat = [m for e in band for m in (e.meta["members"] if e.kind == "panel" else [e])]
+                out += reading_order(flat) if any(e.kind == "panel" for e in band) else \
+                    (reading_order(band) if len(band) > 1 else band)
+        return out
+    out: list[Element] = []
+    for e in cut([e for e in els if id(e) not in taken] + units):
+        if e.kind == "panel":
+            b = e.meta["box"]
+            inner = [q for q in boxes if q != b and _inside(q, b, pad=1.0)]
+            out += panel_order(e.meta["members"], inner)
+        else:
+            out.append(e)
+    return out
+
+
 def _lines_inside(box, text_blocks: list[dict]) -> list[list[str]]:
     """The words of each text line wholly inside `box`."""
     return ["".join(c["c"] for s in ln["spans"] for c in s.get("chars", [])).split() or
@@ -818,19 +895,22 @@ def _lines_inside(box, text_blocks: list[dict]) -> list[list[str]]:
             for t in text_blocks if _inside(t["bbox"], box) for ln in t["lines"]]
 
 
-def _join_wrapped(texts: list[Element]) -> list[Element]:
+def _join_wrapped(texts: list[Element], short: bool = True) -> list[Element]:
     """Merge text elements that are consecutive wrapped lines of ONE paragraph: directly
     below one another in the same column, same size/weight/colour/face, neither a bullet nor a
     label bar. Figures (data-fig) are preserved in reading order; unverified crops are never
     merged so they stay as crops."""
     items = list(texts)
+    # (a line the PDF ended short starts a line of its own: _ends_short; a picture's own labels,
+    # broken to fit their place on it, are joined whole however their lines end)
+    reach = _reaches(items) if short else None
     changed = True
     while changed:
         changed = False
         for i, a in enumerate(items):
             best, gap = None, 1e9
             for j, b in enumerate(items):
-                if i != j and _wraps(a, b):
+                if i != j and _wraps(a, b) and not (reach is not None and _ends_short(a, b, reach)):
                     g = b.bbox[1] - a.bbox[3]
                     if g < gap:
                         best, gap = j, g
@@ -840,6 +920,63 @@ def _join_wrapped(texts: list[Element]) -> list[Element]:
                 changed = True
                 break
     return items
+
+
+def _reaches(texts: list[Element]) -> dict[int, float]:
+    """{id(text): how far right its block of lines reaches}: lines set one under the other at one
+    left edge in one type size, each within one and a half lines of the one above, are one block
+    (layout._measures, on the web page's text pieces)."""
+    runs: list[list] = []
+    for e in sorted(texts, key=lambda e: e.bbox[1]):
+        size = e.size or 10.0
+        run = next((r for r in reversed(runs) if _aligned(r[4][-1], e) and abs(r[1] - size) <= 0.5
+                    and -0.3 * size <= e.bbox[1] - r[2] <= 1.5 * size), None)
+        if run is None:
+            run = [e.bbox[0], size, e.bbox[3], 0.0, []]
+            runs.append(run)
+        run[2], run[3] = e.bbox[3], max(run[3], e.bbox[2] - e.bbox[0])
+        run[4].append(e)
+    # (a block of one or two lines — a box's label broken to fit it — is no list of lines: never split)
+    out = {}
+    for r in runs:
+        if len(r[4]) < SHORT_MIN_LINES:
+            continue
+        # the block's own line spacing: the tightest gap between two of its lines (a wrap)
+        gaps = [b.bbox[1] - a.bbox[3] for a, b in zip(r[4], r[4][1:]) if b.bbox[1] - a.bbox[3] >= 0]
+        for e in r[4]:
+            out[id(e)] = r[3]
+            out[(id(e), "gap")] = min(gaps) if gaps else None
+    return out
+
+
+def _aligned(a, b) -> bool:
+    """Two pieces (or two lines, as dicts) set at one left edge or centred on one axis."""
+    ab, bb = (a.bbox, b.bbox) if hasattr(a, "bbox") and not isinstance(a, dict) else (a["bbox"], b["bbox"])
+    size = getattr(b, "size", 0.0) or 10.0
+    return abs(ab[0] - bb[0]) <= 0.5 * size or abs((ab[0] + ab[2]) - (bb[0] + bb[2])) / 2 <= 0.5 * size
+
+
+SHORT_MIN_LINES = 3    # lines set one a line are told apart only in a block of this many lines: a label's two lines stay one label
+PARA_GAP = 0.3         # a gap this share of a line wider than a block's wrapped lines' gap is a paragraph's space
+
+
+def _ends_short(a: Element, b: Element, reach: dict[int, float]) -> bool:
+    """a's last line ended short of its block's reach by more than b's first word (layout.short_line):
+    the PDF broke the line there, so b is a line of its own, not a's next line."""
+    words = b.text.split()
+    if not words or id(b) not in reach or not _aligned(a, b):
+        return False
+    # a gap clearly wider than the block's tightest (PARA_GAP of a line more) is the space the PDF
+    # sets between two paragraphs or items, not a wrap ("Water Stewardship" / "Afforestation" set
+    # apart, "Benchmarked Energy &" / "Water Consumption" set close)
+    tight = reach.get((id(b), "gap"))
+    if tight is not None and b.bbox[1] - a.bbox[3] >= tight + PARA_GAP * (b.size or 10.0):
+        return True
+    per_line = max(1, len(b.text) // max(1, b.lines))           # the first line's characters, about
+    first_w = (b.bbox[2] - b.bbox[0]) * min(per_line, len(" ".join(words[:2]))) / per_line
+    # (measured in widths, so lines centred on one axis are judged as lines at one left edge are)
+    widest = max(reach.get(id(a), 0.0), reach.get(id(b), 0.0), b.bbox[2] - b.bbox[0])
+    return layout.short_line([a.meta.get("last_w", a.bbox[2] - a.bbox[0])], widest, first_w, b.text, b.size or 10.0, a.text)
 
 
 def _rows_across(texts: list[Element]) -> list[Element]:
@@ -904,14 +1041,15 @@ def _join_captions(labels: list[Element]) -> list[Element]:
     """The words set on a picture with each caption's wrapped lines joined ("River Sub-basin" /
     "Rejuvenation"), as _join_wrapped joins a paragraph's; a chart's numbers stay one a label."""
     words = [e for e in labels if layout._letters(e.text)]
-    return _join_wrapped(words) + [e for e in labels if not layout._letters(e.text)]
+    return _join_wrapped(words, short=False) + [e for e in labels if not layout._letters(e.text)]
 
 
 def _wraps(a: Element, b: Element) -> bool:
     """b is the next wrapped line directly under a, in the same paragraph. Weight and face may
     differ (a paragraph can carry bold or differently-set phrases); size and colour must match,
     so a heading or a coloured label never merges into body text."""
-    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg") or a.meta.get("row") or b.meta.get("row"):
+    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg") or a.meta.get("row") or b.meta.get("row") \
+            or b.meta.get("after_break"):
         return False
     if a.meta.get("node") != b.meta.get("node"):       # two boxes of a drawing, or a box and text outside it
         return False
@@ -939,7 +1077,7 @@ def _combine_text(a: Element, b: Element) -> Element:
                    size=a.size, bold=a.bold, color=a.color, safe=True,
                    lines=a.lines + b.lines,
                    # a bold line joined with a plain one is a sentence with emphasis, not a heading
-                   meta={**{k: v for k, v in a.meta.items() if k != "unseen"},
+                   meta={**{k: v for k, v in a.meta.items() if k != "unseen"}, "last_w": b.meta.get("last_w", b.bbox[2] - b.bbox[0]),
                          **({"unseen": True} if a.meta.get("unseen") and b.meta.get("unseen") else {}),
                          **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {})})
 
@@ -1082,7 +1220,8 @@ def _split_columns(blocks: list[dict], *, fills: list[tuple] = (), pictures: lis
     out = []
     around = [(tuple(ln["bbox"]), id(b)) for b in blocks for ln in b.get("lines", [])] + \
         [(tuple(p), None) for p in pictures]
-    blocks = [nb for b in blocks for sb in _side_by_side(b, fills=fills, around=around) for nb in _split_bullets(sb)]
+    blocks = [nb for b in blocks for sb in _side_by_side(b, fills=fills, around=around) for pb in _split_bullets(sb)
+              for nb in _split_short(pb)]
     for b in blocks:
         if len(b["lines"]) != 1:
             out.append(_with_text(b))
@@ -1138,6 +1277,55 @@ def _split_bullets(b: dict) -> list[dict]:
         return [b]
     return [{**b, "lines": pl, "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
                                         max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for pl in parts]
+
+
+def _split_short(b: dict) -> list[dict]:
+    """A block whose lines the PDF broke on purpose holds one line each: a line that ends short
+    (layout.short_line: the next line's first word would have fitted on it, within the block's
+    width) is the last of its piece, and the next line, at the same left edge, starts a piece of
+    its own. A column of items set one a line ("Water Stewardship" / "Afforestation" / "Climate
+    Smart Villages") stays one item a line; a paragraph's wrapped lines (each ending where the next
+    word no longer fits) and a label broken over lines in a narrow box stay together."""
+    lines = b["lines"]
+    if len(lines) < SHORT_MIN_LINES:
+        return [b]
+    parts: list[list[dict]] = [[lines[0]]]
+    for ln in lines[1:]:
+        prev = parts[-1][-1]
+        size = _text_size(ln) or 10.0
+        words = _line_text(ln).split()
+        chars = [c for sp in ln["spans"] for c in sp.get("chars", []) if not c["c"].isspace()]
+        first_w = 0.0
+        if words and chars:
+            # the width of the first two words, from their characters (up to the second space:
+            # a layout program balancing a paragraph may carry one word over, never two)
+            k, x1, spaces = 0, chars[0]["bbox"][2], 0
+            allc = [c for sp in ln["spans"] for c in sp.get("chars", [])]
+            for c in allc:
+                if c["c"].isspace() and k:
+                    spaces += 1
+                    if spaces == 2:
+                        break
+                    k = 0
+                    continue
+                if not c["c"].isspace():
+                    k += 1
+                    x1 = c["bbox"][2]
+            first_w = x1 - chars[0]["bbox"][0]
+        # (in widths: lines at one left edge or centred on one axis)
+        if first_w and (abs(ln["bbox"][0] - prev["bbox"][0]) <= 0.5 * size
+                        or abs((ln["bbox"][0] + ln["bbox"][2]) - (prev["bbox"][0] + prev["bbox"][2])) / 2 <= 0.5 * size) and \
+                layout.short_line([prev["bbox"][2] - prev["bbox"][0]],
+                                  max(l["bbox"][2] - l["bbox"][0] for l in lines), first_w, _line_text(ln), size, _line_text(prev)):
+            parts.append([ln])
+        else:
+            parts[-1].append(ln)
+    if len(parts) == 1:
+        return [b]
+    # (each piece after the first starts after a break the PDF made: never joined back on, _wraps)
+    return [{**b, "lines": pl, **({"_after_break": True} if k else {}),
+             "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
+                      max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for k, pl in enumerate(parts)]
 
 
 def _side_by_side(b: dict, *, fills: list[tuple] = (), around: list = ()) -> list[dict]:

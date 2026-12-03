@@ -604,7 +604,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
         els = layout.analyse_page(p, exclude[p.number], page_body)
         els = els + _logo_pictures(p, els, running.get(p.number, []))
-        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]), p.dividers)))
+        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]), p.dividers, p.boxes)))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
@@ -703,6 +703,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         chart_notes = _marked_notes_off_charts(els, body_size, p.height) if p.method == "text_layer" else []
         els = els + chart_notes
         notes = (_footnotes(els, body_size, p.height) | {id(e) for e in chart_notes}) if p.method == "text_layer" else set()
+        els, notes = _stacked_notes(els, notes)
         for src in els:
             el = src
             if p.method == "ocr" and isinstance(el, layout.TextEl) and _read_off_a_photo(el, smallest):
@@ -1046,6 +1047,29 @@ def _footnotes(els: list, body: float, page_height: float) -> set[int]:
             break
         out.add(id(e))
     return out
+
+
+def _stacked_notes(els: list, notes: set[int]) -> tuple[list, set[int]]:
+    """A foot note's lines stacked one right under the other at one left edge ("Exceptional
+    items:" / "CY: …" / "LY: …"), read as separate lines (each ended short: layout.short_line),
+    are one note again, its lines kept as the PDF sets them (note_block). Notes set apart stay
+    apart."""
+    out: list = []
+    keep: set[int] = set()
+    for e in els:
+        prev = out[-1] if out else None
+        if prev is not None and id(e) in notes and id(prev) in keep and isinstance(e, layout.TextEl) \
+                and isinstance(prev, layout.TextEl) and abs(e.size - prev.size) <= 0.5 \
+                and abs(e.bbox[0] - prev.bbox[0]) <= 0.5 * e.size and -0.3 * e.size <= e.bbox[1] - prev.bbox[3] <= 0.8 * e.size:
+            merged = layout.TextEl(prev.kind, prev.lines + e.lines, prev.size, prev.list_level)
+            keep.discard(id(prev))
+            out[-1] = merged
+            keep.add(id(merged))
+            continue
+        out.append(e)
+        if id(e) in notes:
+            keep.add(id(e))
+    return out, keep
 
 
 def _reference_marks(els: list) -> set[str]:

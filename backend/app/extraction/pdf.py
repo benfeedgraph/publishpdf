@@ -123,7 +123,22 @@ def list_mark(ch: str) -> bool:
     (Po) that stays itself under compatibility normalisation and is not ASCII (• ‣ ·, but not
     "…", which is "...", nor "*" or "#", a footnote's marks)."""
     cat = unicodedata.category(ch)
-    return lead_mark(ch) or (cat == "Pd" and not _em_dash(ch)) or (cat == "Po" and not unicodedata.normalize("NFKC", ch).isascii())
+    return lead_mark(ch) or (cat == "Pd" and not _em_dash(ch)) or (cat == "Po" and not unicodedata.normalize("NFKC", ch).isascii()) \
+        or _lone_combining(ch) or _minus(ch)
+
+
+def _minus(ch: str) -> bool:
+    """A minus sign (a math symbol named MINUS: "−", the raised "⁻"), which some reports set as
+    their list dash. It marks an item before words — after a space or set right against them —
+    never before a number ("⁻ Sustained investments", "−Horizon 1", never "− 12" or "−12")."""
+    return unicodedata.category(ch) == "Sm" and "MINUS" in unicodedata.name(ch, "")
+
+
+def _lone_combining(ch: str) -> bool:
+    """A combining mark (Unicode category Mn/Me). Opening a line it stands alone, with no letter
+    under it: a font that draws its list dash under a combining stroke's code (U+0336) prints it
+    that way, and the text layer reads it only as such (glyph_marks)."""
+    return unicodedata.category(ch) in ("Mn", "Me")
 
 
 def _em_dash(ch: str) -> bool:
@@ -142,11 +157,13 @@ def lead_list_mark(text: str, *, space: bool = False) -> int:
     if i >= len(text) or not list_mark(text[i]):
         return 0
     j = i + 1
-    if (space or unicodedata.category(text[i]) == "Pd") and not (j < len(text) and text[j].isspace()):
+    # (a minus sign set right against a word, "−Horizon 1", marks it too: a minus goes before numbers)
+    if (space or unicodedata.category(text[i]) == "Pd" or _lone_combining(text[i]) or _minus(text[i])) \
+            and not (j < len(text) and text[j].isspace()) and not (_minus(text[i]) and not space and j < len(text) and text[j].isalpha()):
         return 0
     while j < len(text) and text[j].isspace():
         j += 1
-    if direction_mark(text[i]) and j < len(text) and text[j].isdigit():
+    if (direction_mark(text[i]) or _minus(text[i])) and j < len(text) and text[j].isdigit():
         return 0
     return j
 
@@ -332,6 +349,47 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         flush()
             flush()
     return words, total, bad
+
+
+def glyph_marks(page: pymupdf.Page, words: list[Word]) -> list[Word]:
+    """List marks a font draws under a combining mark's code (a dash glyph mapped to U+0336
+    COMBINING LONG STROKE OVERLAY), which the text layer leaves out (a combining mark with no
+    letter under it has no place in rawdict) but the page's text trace still places. Each one set
+    alone at the head of a line — no word on it or right before it, the line's first word
+    right after it (within two type sizes) — is a word of its own at its place, its own character,
+    so the line reads as the point it is ("Dairy, Snacks …" under "▪ FMCG – Others …")."""
+    try:
+        trace = page.get_texttrace()
+    except Exception:  # noqa: BLE001 - no marks is a safe answer
+        return []
+    m = upright(page)
+    out: list[Word] = []
+    seen: set[tuple] = set()
+    for sp in trace:
+        size = float(sp.get("size") or 0.0)
+        for ch in sp.get("chars") or ():
+            c = chr(ch[0]) if ch[0] >= 0 else ""
+            if not c or not _lone_combining(c) or size < MIN_VISIBLE_PT:
+                continue
+            r = pymupdf.Rect(ch[3]) if m is None else pymupdf.Rect(ch[3]) * m
+            ym = (r.y0 + r.y1) / 2
+            on_line = [w for w in words if w.bbox[1] <= ym <= w.bbox[3] and not w.turned]
+            if any(w.bbox[0] <= r.x0 + 0.5 and r.x0 - w.bbox[2] < size for w in on_line):
+                continue                  # a letter under it or right before it: an accent, a strike, not a mark
+            after = [w for w in on_line if w.bbox[0] > r.x0]
+            first = min(after, key=lambda w: w.bbox[0], default=None)
+            if first is None or first.bbox[0] - r.x0 > 2 * max(size, first.size or 0.0):
+                continue
+            k = (round(r.x0), round(ym))
+            if k in seen:
+                continue
+            seen.add(k)
+            # the mark's own advance is nil: it takes the space up to its line's first word, at
+            # most half its type size (a dash's width)
+            x1 = min(r.x0 + 0.5 * size, first.bbox[0] - 0.5)
+            out.append(Word(c, (r.x0, first.bbox[1], max(x1, r.x0 + 0.5), first.bbox[3]), 1.0, size,
+                            False, font=sp.get("font") or "", style=(False, False, 0)))
+    return out
 
 
 PAGE_SIZED = 0.9      # an image covering this much of the page is the page's background (or a scan)
@@ -738,6 +796,8 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                 values = [w.bbox for w in words if any(ch.isdigit() for ch in w.text)]
                 words = words + [Word(m, b, 1.0, b[3] - b[1], False, style=(False, False, c))
                                  for m, b, c in drawn_marks(page, values)]
+                # a list dash the font draws under a combining stroke's code is the line's mark
+                words = words + glyph_marks(page, words)
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
                                       logo_regions=_logo_regions(page), rules=_rules(page),
