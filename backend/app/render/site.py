@@ -542,6 +542,9 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     y0 = min([e.bbox[1]] + [lb.bbox[1] for lb in labels])
                     x1 = max([e.bbox[2]] + [lb.bbox[2] for lb in labels])
                     y1 = max([e.bbox[3]] + [lb.bbox[3] for lb in labels])
+                    own = (x0, y0, x1, y1)              # the picture and its labels, as read
+                    if not e.meta.get("backdrop") and y0 >= _c0 - 0.5:
+                        x0, y0, x1, y1 = pages_mod.words_reach((x0, y0, x1, y1), _pieces, _c0, _c0 + _art.height / _ax)
                     # a picture bled past the page's edge (a side panel set from -2 to 543 on a
                     # 540-high slide) is the part of it on the page
                     x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(_W, x1), min(_H, y1)
@@ -554,9 +557,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                         crop_files[name] = pages_mod.webp(_art.crop(box))
                     rw, rh = x1 - x0, y1 - y0
                     # (a photo behind a passage: the passage is the page's text, nothing is laid over)
-                    inside = [] if e.meta.get("backdrop") else [
-                        q for q in _pieces if x0 - 1 <= q.x0 and q.x1 <= x1 + 1 and y0 - 1 <= q.baseline - q.size
-                        and q.baseline <= y1 + 1]
+                    inside = [] if e.meta.get("backdrop") else pages_mod.words_on(own, _pieces)
                     inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))

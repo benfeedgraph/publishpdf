@@ -56,6 +56,41 @@ def test_page_numbers_in_side_margin_and_two_up_spreads():
     assert all(len(new[p.number]) == 2 for p in pages)
 
 
+def test_a_number_that_only_completes_a_spread_pairing_of_plain_page_numbers_is_kept():
+    """Page numbers 1..6 at the foot of a press release also pair up as two-up spreads (pages 3
+    and 4 share 2n-3 / 2n-4); a "9" opening page 6's first line ("Till date, 9 units of the
+    Company...", inside the top margin) would complete that pairing. The plain sequence explains
+    every footer number, so the spread pairing is never taken and the 9 stays the page's text."""
+    pages = []
+    for n in range(1, 7):
+        ws = [word(str(n), 533, 797, w=6), word("Revenue", 64, 400), word("1,234", 400, 400)]
+        if n == 6:
+            ws += [word("date,", 64, 79), word("9", 88, 79, w=5), word("units", 94, 79)]
+        pages.append(page(n, ws))
+    new = noise.page_number_words(pages)
+    for p in pages:
+        assert id(next(w for w in p.words if w.text == str(p.number))) in new[p.number]
+    nine = next(w for w in pages[5].words if w.text == "9")
+    assert id(nine) not in new[6]
+
+
+def test_a_value_equal_to_the_page_number_in_the_text_is_kept_and_the_page_number_set_aside():
+    """A report set as two-up spreads numbers each sheet's pages 2n-4 and 2n-3 at its foot; page 5
+    (printed 6 and 7) also says "Notebooks: 7 nos." low in its text, inside the bottom margin. Only
+    the 7 where the page numbers sit is the page number; the other is the page's text."""
+    pages = []
+    for n in range(3, 9):
+        ws = [word(str(2 * n - 4), 40, 808, w=6), word(str(2 * n - 3), 1146, 808, w=6), word("Revenue", 64, 400)]
+        if n == 5:
+            ws += [word("Notebooks:", 560, 742), word("7", 646, 742, w=6), word("nos.", 655, 742)]
+        pages.append(PageData(n, 1191.0, 842.0, "text_layer", ws, "test"))
+    new = noise.page_number_words(pages)
+    five = next(p for p in pages if p.number == 5)
+    foot, text = [w for w in five.words if w.text == "7"]
+    assert id(foot) in new[5] and id(text) not in new[5]
+    assert all(len(new[p.number]) == 2 for p in pages)
+
+
 def test_margin_number_that_does_not_follow_the_page_sequence_is_kept():
     pages = [page(n, [word(str(v), 520, 790)]) for n, v in enumerate([7, 42, 3, 19, 88], start=1)]
     assert not any(noise.page_number_words(pages).values())

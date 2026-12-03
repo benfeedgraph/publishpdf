@@ -72,25 +72,48 @@ def page_number_words(pages: list[PageData]) -> dict[int, set[int]]:
             if v is not None and _in_margin(w, p):
                 cs.append((w, v))
         cands[p.number] = cs
-    support: dict[tuple[int, int], set[int]] = defaultdict(set)
-    for n, cs in cands.items():
-        for _w, v in cs:
-            support[(1, v - n)].add(n)
-            off2 = v - 2 * n                      # spreads: left = 2n+c, right = 2n+c+1
-            support[(2, off2)].add(n)
-            support[(2, off2 - 1)].add(n)
     if len(pages) < 2:
         return {p.number: set() for p in pages}
     # Real page numbers run through most pages; list markers or note numbers in a margin
     # line up with the page index only by accident, on a few pages.
     need = len(pages) if len(pages) <= 3 else max(3, math.ceil(0.3 * len(pages)))
-    keys = {k for k, ns in support.items() if len(ns) >= (need if k[0] == 1 else max(3, need))}
+
+    def fits(k: tuple[int, int], v: int, n: int) -> bool:
+        # spreads: left = 2n+c, right = 2n+c+1
+        return v - n == k[1] if k[0] == 1 else k[1] in (v - 2 * n, v - 2 * n - 1)
+    # The sequences are found one at a time, best supported first (a plain one before a spread
+    # one as well supported), each from the numbers no sequence found so far explains: running
+    # page numbers 3, 4, 5 also fit a two-up spread pairing (pages 3+4 as one sheet), and a "9"
+    # in the first line of page 6's text would complete that pairing — it is no page number.
+    left = {n: list(cs) for n, cs in cands.items()}
+    keys: set[tuple[int, int]] = set()
+    while True:
+        support: dict[tuple[int, int], set[int]] = defaultdict(set)
+        for n, cs in left.items():
+            for _w, v in cs:
+                support[(1, v - n)].add(n)
+                support[(2, v - 2 * n)].add(n)
+                support[(2, v - 2 * n - 1)].add(n)
+        ok = [k for k, ns in support.items() if len(ns) >= (need if k[0] == 1 else max(3, need))]
+        if not ok:
+            break
+        best = max(ok, key=lambda k: (len(support[k]), k[0] == 1, -abs(k[1])))
+        keys.add(best)
+        left = {n: [(w, v) for w, v in cs if not fits(best, v, n)] for n, cs in left.items()}
+    # A page number sits where the page numbers sit: where a page has two words of one value that
+    # fit (its page number "7" at the foot and "Notebooks: 7 nos." in its text), only the one
+    # nearest the height the sequence's numbers keep on the other pages is the page number.
+    fitting = {n: [(w, v) for w, v in cands[n] if any(fits(k, v, n) for k in keys)] for n in cands}
+    ys = sorted(w.yc for cs in fitting.values() for w, _v in cs)
+    usual = ys[len(ys) // 2] if ys else None
     out: dict[int, set[int]] = {}
     for p in pages:
         ex: set[int] = set()
-        for w, v in cands[p.number]:
-            if (1, v - p.number) in keys or (2, v - 2 * p.number) in keys or (2, v - 2 * p.number - 1) in keys:
-                ex.add(id(w))
+        for w, v in fitting[p.number]:
+            same = [x for x, u in fitting[p.number] if u == v]
+            if len(same) > 1 and usual is not None and w is not min(same, key=lambda x: abs(x.yc - usual)):
+                continue
+            ex.add(id(w))
         out[p.number] = ex
     return out
 

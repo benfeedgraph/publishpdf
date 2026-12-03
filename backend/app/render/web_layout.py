@@ -20,7 +20,7 @@ from statistics import median
 
 from app.extraction.layout import not_a_title
 from app.extraction.numbers import has_digit
-from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, reading_order
+from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, reading_order, stray
 
 ROW_GAP = 5.0            # points of white space that separate two rows
 COL_GAP = 10.0           # points of white space that separate two columns
@@ -863,11 +863,12 @@ def structure(secs: list[dict], els: list[Element]) -> list[dict]:
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
-    """(sections, elements to render with). Page numbers, stray characters and anything
-    in the page's running header/footer band are left out; everything else is placed."""
+    """(sections, elements to render with). The page's furniture (its page number), stray marks
+    and anything in the page's running header/footer band are left out; everything else is
+    placed — a short value or label ("30", "3X") is the page's text like any other."""
     keep = []
     for e in elements:
-        if e.kind == "text" and len(e.text.strip()) <= 3:
+        if stray(e):
             continue
         if band and (e.bbox[3] <= band[0] + 0.5 or e.bbox[1] >= band[1] - 0.5):
             continue
