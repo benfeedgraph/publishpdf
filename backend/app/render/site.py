@@ -805,7 +805,7 @@ def _names_value(text: str) -> bool:
 
 def _one_figure(e, figures: dict) -> bool:
     """A value is one number (and the change printed after it, "4452 cr. ▲12.0%"): its first
-    figure an amount that is no period (a year set large, "2030", is a date, not a figure), any
+    figure an amount that is no period or span (a year set large, "2030", is a date), any
     second one a percentage. Two amounts side by side ("2.5 3.0 lac acres") are a comparison no
     single label names."""
     from app.extraction import layout
@@ -813,7 +813,9 @@ def _one_figure(e, figures: dict) -> bool:
     if not fids or len(fids) > 2:
         return False
     first = figures.get(fids[0]) or {}
-    if layout._period_word((first.get("raw") or "").strip("'’")):
+    raw = (first.get("raw") or "").strip("'’")
+    # (nor a span of two numbers, "2-21", "68-135": a range of pages or years, not one figure)
+    if layout._period_word(raw) or re.search(r"\d\s*[-–—]\s*\d", raw):
         return False
     return len(fids) == 1 or (figures.get(fids[1]) or {}).get("kind") == "percent"
 
