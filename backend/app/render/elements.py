@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 import pymupdf
 
 from app.extraction import layout
+from app.extraction import pdf as pdf_mod
 from app.extraction.pdf import (MIN_VISIBLE_PT, PAGE_SIZED, declared_styles, direction_mark, lead_list_mark,
                                unseen_span, vector_paths)
 from app.render import pages as pages_mod
@@ -1403,6 +1404,14 @@ def _filled_paths(page: pymupdf.Page) -> list[tuple]:
         rects = sum(1 for it in items if it[0] in ("re", "qu"))
         sides = sum(1 for it in items if it[0] in ("l", "c"))
         r = d["rect"]
+        # A path that draws several shapes standing apart (a series' bars, filled in one go) is
+        # those shapes, each with its own box, as the extractor counts them (pdf._filled_marks):
+        # the box round the whole series is no shape of the page (it is as large as a panel, and
+        # would be read as one).
+        parts = pdf_mod._subpath_boxes(items) if rects + sides // 4 > 1 else []
+        if len(parts) >= 2 and not any(a.intersects(b) for i, a in enumerate(parts) for b in parts[i + 1:]):
+            out.extend(((b.x0, b.y0, b.x1, b.y1), _rgb_hex(fill), 1) for b in parts)
+            return
         out.append(((r[0], r[1], r[2], r[3]), _rgb_hex(fill), max(1, rects + sides // 4)))
     try:
         page.get_cdrawings(callback=take)
