@@ -260,3 +260,26 @@ def test_a_kpi_tile_whose_value_is_a_span_is_no_key_figure():
     stat = {"label": [{"t": "Economic Value"}], "label_text": "Economic Value", "value": [{"f": "r2"}]}
     els = [text("t1", (20, 100, 220, 140), "68-135", 36, '<span data-fig="r2">68-135</span>')]
     assert site._page_key_figures(els, FIGS, 12.0, [stat], 2) == []
+
+
+def test_values_on_the_trend_arrow_over_a_chart_picture_stay_on_the_chart():
+    # a chart read from a picture, its trend arrow drawn over it as a filled shape, values set
+    # on the arrow: they are the chart's words, never a label bar cut out above a trimmed picture
+    import pymupdf
+
+    from app.render.elements import page_elements
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 16, 16), 0)
+    pix.set_rect(pix.irect, (200, 210, 240))
+    p.insert_image(pymupdf.Rect(150, 90, 830, 420), pixmap=pix)
+    p.draw_rect(pymupdf.Rect(190, 188, 760, 212), color=None, fill=(0.36, 0.6, 0.84))     # the arrow's band
+    p.insert_text((490, 204), "10512 9731 9038 8122", fontname="helv", fontsize=11)
+    for k, y in enumerate(("2008-09", "2009-10", "2010-11")):
+        p.insert_text((200 + 200 * k, 410), y, fontname="helv", fontsize=9)
+    schema = {"figures": {}, "sections": [{"blocks": [{"id": "b1", "type": "chart", "extracted": True, "from_image": True,
+                                                       "points": [], "source": {"page": 1, "bbox": [150, 86, 835, 425]}}]}]}
+    els = page_elements(p, schema, 1, [[150, 86, 835, 425]])
+    assert not [e for e in els if e.kind == "text" and "10512" in e.text]
+    (pic,) = [e for e in els if e.kind == "picture"]
+    assert any("10512" in lb.text for lb in pic.meta.get("labels") or []) and pic.bbox[1] <= 100
