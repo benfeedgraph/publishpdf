@@ -204,6 +204,12 @@ th,td{padding:calc(10px*var(--space)) 18px;border-bottom:1px solid var(--c-borde
 thead th{text-align:right;background:var(--c-surface);font-weight:700;white-space:nowrap;font-size:.86em;color:var(--c-muted);text-transform:uppercase;letter-spacing:.04em}
 tbody th{text-align:left;font-weight:500;min-width:9em}td{text-align:right;white-space:nowrap}
 tbody tr:hover{background:var(--c-primary-soft)}
+/* a table wider than its box scrolls inside it with the row names kept in view: the names column
+   sticks to the left edge (on its own background, so the figures pass under it). (Not with a column
+   of row groups before the names: two stuck columns would cover each other.) */
+.table-wrap table:not(:has(.rgroup)) :is(tbody th,thead th.corner){position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 var(--c-border)}
+.table-wrap table:not(:has(.rgroup)) tbody th{background:var(--c-background)}
+.table-wrap table:not(:has(.rgroup)) tbody tr:hover th{background:var(--c-primary-soft)}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 data.neg{color:var(--c-negative)}
 .rows-toggle{position:absolute;opacity:0;width:1px;height:1px}
@@ -1139,6 +1145,18 @@ WEB_CSS = """
    or a page shown as designed fits inside it at a readable size; its text keeps the 780px measure. */
 .web-body{max-width:1088px;margin:0 auto;padding:clamp(8px,2vw,24px) 24px 0}
 .web-body>:not(.ai-page):not(.web-page):not(.doc-note){max-width:780px;margin-left:auto;margin-right:auto}
+/* A table is as wide as its columns need, up to the visual width (1040px), like a picture: a
+   statement from a portrait page with seven columns of figures is not squeezed into the text
+   measure. Its section runs that wide; the section's text keeps the 780px measure, and the table
+   is centred on it. Wider still, the table scrolls in its own box (its row names stay in view). */
+/* (A block holding the table, a run of the section's text wrapped round it, runs wide too; its own
+   text keeps the measure.) */
+.web .web-body>.doc-sec:has(.table-wrap):not(.ai-page){max-width:1040px}
+.web .web-body>.doc-sec:has(.table-wrap)>:not(.doc-body),
+.web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap)),
+.web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:has(>.table-wrap)>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap)){max-width:780px;margin-left:auto;margin-right:auto}
+.web .web-body>.doc-sec:has(.table-wrap) .rows-toggle-label{display:block}
+.web .web-body>.doc-sec .table-wrap{width:fit-content;min-width:min(100%,780px);max-width:100%;margin-left:auto;margin-right:auto}
 .web-body .web-vis:not(.kpi-photo){--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web .doc-sec{padding:clamp(34px,4.5vw,52px) 0}
 .web .doc-sec:first-of-type{border-top:0}
