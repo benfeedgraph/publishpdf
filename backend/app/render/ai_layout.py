@@ -661,7 +661,10 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 tiles = []
                 for it in sec["items"]:
                     pic = crop(by_id[it["picture"]]) if it["picture"] else ""
-                    cap = f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else ""
+                    # (a picture's own caption reads as one line of text under it, not as label pills)
+                    own = {c.id for c in by_id[it["picture"]].meta.get("caption") or []} if it["picture"] else set()
+                    cap = (f'<figcaption>{text(it["caption"])}</figcaption>' if it["caption"] and set(it["caption"]) <= own
+                           else f'<figcaption>{items(it["caption"])}</figcaption>' if it["caption"] else "")
                     tiles.append(f'<figure class="ai-tile">{pic}{cap}</figure>')
                 # (a grid of pairs keeps the PDF's column count: web_layout.pair_grid)
                 cols = sec.get("cols") or min(4, max(1, len(tiles)))

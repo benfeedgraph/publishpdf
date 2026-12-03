@@ -104,3 +104,33 @@ def test_the_caption_is_html_text_under_its_picture_once():
                             crop_url=lambda e: "x.webp", W=960, H=540)
     assert html.count("Inaugural UNDP-ICC Award") == 1
     assert "<figcaption>Inaugural UNDP-ICC Award</figcaption>" in html
+
+
+def test_a_title_a_list_item_or_a_value_under_a_picture_is_no_caption():
+    pics = [(100, 100, 300, 200), (400, 100, 600, 200), (700, 100, 900, 200)]
+    texts = [_t("t1", (120, 210, 280, 224), "Thank You"),
+             _t("t2", (420, 210, 580, 224), "\u2022 Climate Resilience"),
+             _t("t3", (720, 210, 880, 224), "\u25b2 3%")]
+    texts[0].size = 30.0
+    assert _captions_under(pics, texts, fills=[], skip=set(), largest=30.0) == {}
+
+
+def test_a_gallery_shows_each_caption_as_one_line_of_text():
+    caps = [_t("p1c1", (500, 270, 650, 285), "Sustainability Leadership", bg="#703f0c"),
+            _t("p1c2", (540, 288, 624, 302), "Award, Zurich", bg="#703f0c")]
+    p1 = Element("p1", "picture", (512, 120, 617, 249), meta={"caption": caps})
+    p2 = Element("p2", "picture", (40, 134, 208, 247), meta={"caption": [_t("p2c1", (55, 269, 174, 300), "Inaugural")]})
+    html = ai_layout.render([{"type": "gallery", "items": [{"picture": "p1", "caption": []}, {"picture": "p2", "caption": []}]}],
+                            [p1, p2], crop_url=lambda e: "x.webp", W=960, H=540)
+    assert "<figcaption>Sustainability Leadership Award, Zurich</figcaption>" in html
+    assert html.index("Inaugural") < html.index("Sustainability")          # the PDF's order, left to right
+
+
+def test_pictures_over_their_own_captions_are_never_joined_into_one_strip():
+    from app.render.elements import _merge_rows
+    turbine, hotel_a, hotel_b = (58, 108, 221, 261), (258, 114, 442, 267), (442, 114, 624, 267)
+    # the turbine is over its own caption (block 0); the two hotel photos share one (none each)
+    out = _merge_rows([turbine, hotel_a, hotel_b], [False] * 3, [0, None, None])
+    assert turbine in out and (258, 114, 624, 267) in out
+    # with no captions the row is one strip, as before
+    assert _merge_rows([turbine, hotel_a, hotel_b]) == [(58, 108, 624, 267)]
