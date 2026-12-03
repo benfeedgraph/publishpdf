@@ -57,6 +57,15 @@ def is_bullet(e: "Element") -> bool:
     return e.kind == "text" and (bool(e.meta.get("bullet")) or bool(lead_list_mark(e.text)))
 
 
+SHORT_TEXT = 3                  # characters: a value or mark this short is no line of words
+
+
+def blk_text(blk: dict) -> str:
+    """A text block's words, its lines joined (rawdict spans given their text: _with_text)."""
+    return " ".join(" ".join(s.get("text") or "".join(c["c"] for c in s.get("chars", ())) for s in ln["spans"]).strip()
+                    for ln in blk.get("lines", ()))
+
+
 def stray(e: "Element") -> bool:
     """A text element that is no content of the page: the page's furniture (its page number or a
     running header/footer line, as the extractor set them aside) or a mark with no letter or digit
@@ -64,17 +73,19 @@ def stray(e: "Element") -> bool:
     return e.kind == "text" and (bool(e.meta.get("furniture")) or not any(ch.isalnum() for ch in e.text))
 
 
-def _mark_furniture(texts: list["Element"], schema: dict, n: int) -> None:
-    """Tag the text elements that hold nothing but words the extractor set aside as the page's
-    furniture (a running header/footer word, the page number), so no layout shows them."""
+def _mark_furniture(texts: list["Element"], schema: dict, n: int, H: float | None = None) -> None:
+    """Tag the text elements that are the page's furniture, so no layout shows them: those holding
+    nothing but words the extractor set aside (a running header/footer word, the page number), and
+    a bare page-number mark ("13", "| 8 |", "iv") in the page's top or bottom edge band — the rule
+    the running header/footer band is read by (pages.running_bands)."""
     page = next((p for p in schema.get("pages") or [] if p.get("page") == n), None) or {}
     furn = [x for x in page.get("excluded_header_footer") or [] if x.get("reason") in (None, "page_number")]
-    if not furn:
-        return
+    H = H or page.get("height")
     for e in texts:
         aside = {t for x in furn if _inside(x["bbox"], e.bbox, pad=2.0) for t in re.findall(r"\w+", x["text"])}
         mine = re.findall(r"\w+", e.text)
-        if mine and all(t in aside for t in mine):
+        edge = bool(H) and (e.bbox[3] <= H * pages_mod.BAND or e.bbox[1] >= H * (1 - pages_mod.BAND))
+        if (mine and all(t in aside for t in mine)) or (edge and pages_mod.page_mark(e.text)):
             e.meta["furniture"] = True
 
 
@@ -379,7 +390,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if page_sized and len(page_sized) < len(boxes):
         on_top = [b for b in boxes if b not in page_sized]
         boxes = on_top + _shown_through(page, page_sized, on_top)
-    raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    raw = pages_mod.read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
     # weight from the font itself (span flags, then its descriptor), never from its name
     styles = declared_styles(page)
 
@@ -536,8 +547,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # a label bar or a bullet point is text, even where it overlaps a picture's box; a label
         # on a picture stays in the picture, and is kept as the picture's own words (its
         # labels), so the web page can carry them as text too
-        host = None if bullet or label else next((k for k, p in enumerate(pictures)
-                                                  if _on_picture(bx, p) and tuple(p) not in backdrops), None)
+        # (a value or mark of a few characters on a badge of its own, set wholly inside a picture —
+        # "30" on the green band of a picture of its words — is one of the picture's words too:
+        # laid over it in place, never a stray line of its own away from the words round it)
+        badge = label and len(blk_text(blk).strip()) <= SHORT_TEXT
+        host = None if bullet or (label and not badge) else next(
+            (k for k, p in enumerate(pictures) if (_inside(bx, p) if badge else _on_picture(bx, p)) and tuple(p) not in backdrops), None)
         # text too small for anyone to read (a chart's values hidden behind its bars, as the
         # extractor leaves them out: pdf.MIN_VISIBLE_PT) is no text of the page
         spans = [s for ln in blk["lines"] for s in ln["spans"] if s["text"].strip() and s["size"] >= MIN_VISIBLE_PT]
@@ -593,8 +608,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # Many design-tool PDFs store each wrapped line of a paragraph as its own text object, so a
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
     # into one paragraph element, so the web page reads as prose, not one line per row.
-    texts = _join_wrapped(_join_node_labels(_rows_across([e for e in out if e.kind == "text"]), nodes))
-    _mark_furniture(texts, schema, n)
+    texts = _join_wrapped(_join_node_labels(_badge_marks(_rows_across([e for e in out if e.kind == "text"])), nodes))
+    _mark_furniture(texts, schema, n, H)
     for i, e in enumerate(texts, start=1):
         e.id = f"t{i}"
     out = texts
@@ -875,6 +890,36 @@ def _rows_across(texts: list[Element]) -> list[Element]:
         e.meta["row"] = True
         merged[id(n)] = e
     return [merged.get(id(t), t) for t in texts if id(t) not in drop]
+
+
+def _badge_marks(texts: list[Element]) -> list[Element]:
+    """A number or letter set on a badge of its own (a filled circle or square, no wider than
+    three times its height) right before a line of text on its row is that line's marker: "1",
+    "2", "3" before "Education and Stationery Products"... The two are one element, the marker
+    first, so the number is never left on a line of its own, away from the words it numbers.
+    (Only a one-line neighbour starting within two type sizes of the badge.)"""
+    def mid(e: Element) -> float:
+        return (e.bbox[1] + e.bbox[3]) / 2
+
+    out: dict[int, Element] = {}
+    drop: set[int] = set()
+    for b in texts:
+        t, box = b.text.strip(), b.meta.get("bg_box")
+        if not (b.meta.get("bg") and box and 0 < len(t) <= 2 and t.isalnum()
+                and (box[2] - box[0]) <= 3 * (box[3] - box[1])):
+            continue
+        h = b.bbox[3] - b.bbox[1]
+        near = [e for e in texts if e is not b and id(e) not in drop and id(e) not in out and e.lines == 1
+                and not e.meta.get("bg") and 0 <= e.bbox[0] - box[2] <= 2 * max(b.size, e.size, 1.0)
+                and abs(mid(e) - mid(b)) <= 0.5 * h]
+        if not near:
+            continue
+        e = min(near, key=lambda x: x.bbox[0])
+        out[id(e)] = Element(e.id, "text", (b.bbox[0], min(b.bbox[1], e.bbox[1]), e.bbox[2], max(b.bbox[3], e.bbox[3])),
+                             text=f"{t} {e.text}", html=f"{b.html} {e.html}", size=e.size, bold=e.bold, color=e.color,
+                             safe=b.safe and e.safe, lines=1, meta={**e.meta, "marker": t})
+        drop.add(id(b))
+    return [out.get(id(x), x) for x in texts if id(x) not in drop]
 
 
 def _join_captions(labels: list[Element]) -> list[Element]:

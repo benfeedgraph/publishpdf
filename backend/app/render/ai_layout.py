@@ -369,7 +369,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         # into a narrow card: its labels must stay readable (see .ai-chart in site.WEB_CSS)
         if e.kind == "picture" and (alt or labels):
             cls += " ai-chart"
-        ov = overlay(e) if overlay is not None and e.kind == "picture" and (labels or e.meta.get("backdrop")) else None
+        # (a chart the extractor read keeps its words on it too — its name, values and axis laid
+        # over its cut-out as text where they are printed, never only pixels; they are not
+        # listed again under it)
+        charted = [lb for lb in e.meta.get("labels") or [] if lb.meta.get("in_chart")]
+        ov = overlay(e) if overlay is not None and e.kind == "picture" and (labels or charted or e.meta.get("backdrop")) else None
         if ov is not None:
             # the picture without its text, its words laid over it where printed (site._web_pages)
             url, words, (bx0, by0, bx1, by1) = ov
@@ -379,6 +383,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                           f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
             # its words are on it now: only the values paired with their categories follow
             vals = form[1][form[1].find('<dl class="ai-chart-vals">'):] if '<dl class="ai-chart-vals">' in form[1] else ""
+            # (a value with no category of its own would only say again what is laid over it)
+            vals = re.sub(r"<div><dt></dt><dd>.*?</dd></div>", "", vals)
+            vals = "" if vals == '<dl class="ai-chart-vals"></dl>' else vals
             return img + (f'<div class="ai-pic-text" style="--vw:{round(bw * 1.6)}px">{vals}</div>' if vals else "")
         img = head + (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
                f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')

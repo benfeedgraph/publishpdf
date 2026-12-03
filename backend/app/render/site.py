@@ -444,27 +444,6 @@ def hub_html(pieces: list, labels: list, words) -> str:
             + "</ul>" + (" " + words(loose) if loose else ""))
 
 
-def words_on(box: tuple, pieces: list) -> list:
-    """The positioned words (pages.Piece) whose middle lies on a box: those the artwork lost
-    there (pages.Artist lifts every word set as text out of it)."""
-    x0, y0, x1, y1 = box
-    return [q for q in pieces if x0 - 1 <= (q.x0 + q.x1) / 2 <= x1 + 1 and y0 - 1 <= q.baseline - q.size * 0.3 <= y1 + 1]
-
-
-def words_reach(box: tuple, pieces: list, top: float, bottom: float) -> tuple:
-    """A picture's cut-out grown to the whole of every word set on it (words_on), within the
-    drawn part of the page (top..bottom): each of those words is lifted out of the artwork, so
-    each is laid back over it as text, whole — a label's box read from the text layer can start
-    a point or two below its letters ("ICML Network" set at a diagram's top edge), and a word
-    left out of the cut-out would be lost from the page altogether."""
-    x0, y0, x1, y1 = box
-    on = words_on(box, pieces)
-    if not on:
-        return box
-    return (min([x0] + [q.x0 for q in on]), max(top, min([y0] + [q.baseline - q.size for q in on])),
-            max([x1] + [q.x1 for q in on]), max(y1, min(bottom, max(q.baseline + q.size * 0.25 for q in on))))
-
-
 def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict[int, dict], base: str,
                art: dict, titles: dict[int, str] | None = None,
                titled: set[int] | None = None,
@@ -559,7 +538,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     y1 = max([e.bbox[3]] + [lb.bbox[3] for lb in labels])
                     own = (x0, y0, x1, y1)              # the picture and its labels, as read
                     if not e.meta.get("backdrop") and y0 >= _c0 - 0.5:
-                        x0, y0, x1, y1 = words_reach((x0, y0, x1, y1), _pieces, _c0, _c0 + _art.height / _ax)
+                        x0, y0, x1, y1 = pages_mod.words_reach((x0, y0, x1, y1), _pieces, _c0, _c0 + _art.height / _ax)
                     # a picture bled past the page's edge (a side panel set from -2 to 543 on a
                     # 540-high slide) is the part of it on the page
                     x0, y0, x1, y1 = max(0.0, x0), max(0.0, y0), min(_W, x1), min(_H, y1)
@@ -572,7 +551,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                         crop_files[name] = pages_mod.webp(_art.crop(box))
                     rw, rh = x1 - x0, y1 - y0
                     # (a photo behind a passage: the passage is the page's text, nothing is laid over)
-                    inside = [] if e.meta.get("backdrop") else words_on(own, _pieces)
+                    inside = [] if e.meta.get("backdrop") else pages_mod.words_on(own, _pieces)
                     inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))

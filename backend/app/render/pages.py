@@ -132,15 +132,43 @@ def _fig_at(figs: list[dict], cx: float, cy: float) -> dict | None:
     return None
 
 
+def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
+    """The page's rawdict with each character read as its font draws it, as the extractor reads
+    it (extraction.glyphs): a sign a font draws on another character's key ("`" drawn as "₹") is
+    that sign here too, so a figure the extractor read as "₹808.67" is found where the page sets
+    it — and shown as text — instead of being taken for a number nobody checked."""
+    from app.extraction import glyphs
+    used: dict[str, set[str]] = {}
+    for block in raw.get("blocks", ()):
+        for line in block.get("lines", ()):
+            for span in line["spans"]:
+                used.setdefault(span["font"], set()).update(ch["c"] for ch in span.get("chars", ()))
+    rereads = glyphs.page_rereads(page, used)
+    if rereads:
+        for block in raw.get("blocks", ()):
+            for line in block.get("lines", ()):
+                for span in line["spans"]:
+                    rr = rereads.get(span["font"])
+                    if rr:
+                        for ch in span.get("chars", ()):
+                            ch["c"] = rr.get(ch["c"], ch["c"])
+                        # every character of the span is a sign its font draws on another key
+                        span["signs"] = all(ch["c"].isspace() or ch["c"] in rr.values() for ch in span.get("chars", ()))
+    return raw
+
+
 def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     """The page's text as positioned pieces, in the PDF's reading order."""
     figs = _figure_index(schema, page_no)
-    raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+    raw = read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
     # a font whose program doesn't flag it bold can still declare it (its descriptor's weight):
     # the piece is set in the weight the PDF declares, so the web page shows it bold too
     styles = declared_styles(page)
     pieces: list[Piece] = []
     placed: set[str] = set()
+    # a figure set in more than one span ("₹" in a font of its own, then "808.67"): the opening
+    # part, held until the rest of the figure completes it on the same baseline
+    partial: dict[str, tuple[str, list, float]] = {}
     for block in raw["blocks"]:
         if block.get("type") != 0:
             continue
@@ -152,7 +180,9 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                 # Unicode are set as text: the same character, whatever the face)
                 marks_only = all(direction_mark(ch["c"]) or ch["c"].isspace() for ch in span["chars"]) \
                     and any(direction_mark(ch["c"]) for ch in span["chars"])
-                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only):
+                # (and so is a sign a symbol font draws on another key, read as drawn: "₹")
+                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only
+                                                                            and not span.get("signs")):
                     continue
                 fam, weight, italic, stem = face_for(span["font"], span["flags"] | (16 if styles.get(span["font"], (False, False))[0] else 0))
                 base = span["origin"][1]
@@ -217,8 +247,19 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                         # value that disagrees (e.g. a misread) never replaces the print.
                         vouched = f.get("edited") or (f.get("review") or {}).get("action") == "confirm"
                         if raw_ not in shown and not vouched:
-                            i = j
-                            continue
+                            so_far, held, at = partial.get(f["id"], ("", [], base))
+                            if abs(at - base) > 0.5 * span["size"]:
+                                so_far, held = "", []
+                            whole, joined = raw_.replace(" ", ""), (so_far + shown).replace(" ", "")
+                            if joined and whole.startswith(joined) and joined != whole:
+                                partial[f["id"]] = (joined, held + group, base)    # the figure goes on
+                                i = j
+                                continue
+                            if not (held and joined == whole):
+                                i = j
+                                continue
+                            group, shown = held + group, raw_                 # completed across spans
+                            partial.pop(f["id"], None)
                         if f["id"] not in placed:
                             placed.add(f["id"])
                             # punctuation printed next to the figure ("2025," or "(12.30).")
@@ -506,6 +547,12 @@ def _band_art(page: pymupdf.Page) -> list[tuple[str, tuple, float, float]]:
     return out
 
 
+def page_mark(text: str) -> bool:
+    """A line that is nothing but a page-number mark: digits and separators ("13", "| 8 |",
+    "12 - 13") or a roman numeral ("iv")."""
+    return re.fullmatch(r"[\d\s.\-–|]+|[ivxlc]+", _norm(text)) is not None
+
+
 SECTION_TITLE_PT = 11     # a repeated line at least this big is a running section title
 ART_REPEAT = 5            # identical edge artwork on this many pages is page furniture
 
@@ -534,8 +581,7 @@ def running_bands(doc: pymupdf.Document, pages: range) -> dict[int, tuple[float,
         prev = {(b, t) for b, _a, _c, t, _s in lines.get(n - 1, [])}
         own = []                                    # the page's own lines in its edge bands
         for band, y0, y1, t, size in lines[n]:
-            running = seen_t.get((band, t), 0) >= need \
-                or re.fullmatch(r"[\d\s.\-–|]+|[ivxlc]+", t) is not None \
+            running = seen_t.get((band, t), 0) >= need or page_mark(t) \
                 or (band == "top" and size >= SECTION_TITLE_PT and seen_t.get((band, t), 0) >= 3 and (band, t) in prev)
             if running:
                 if band == "top":
@@ -675,19 +721,44 @@ def _build_page(n: int) -> dict:
         y0, y1 = max(y0, c0), min(y1, c1)
         if x1 - x0 < 20 or y1 - y0 < 20:
             continue
+        # Its labels are the words whose middle is on it (a heading that merely touches it is
+        # not), each laid over it whole: the crop reaches the top of a label's letters (a row of
+        # labels set at its top edge: "Luxury | Upper Upscale | ..." over a strip of logos),
+        # as the artwork lost every word whose middle is on it.
+        own = words_on((x0, y0, x1, y1), inside)
+        x0, y0, x1, y1 = words_reach((x0, y0, x1, y1), inside, c0, c1)
+        x0, x1 = max(0.0, x0), min(W, x1)
         rw, rh = x1 - x0, y1 - y0
-        # Only labels wholly inside the crop: a heading that merely touches it would be cut.
         # (in reading order, row by row: a cut-out of a diagram reads as it is laid out, not in
         # the order its words were written into the file)
-        ov = pieces_html(sorted([p for p in inside if x0 - 1 <= p.x0 and p.x1 <= x1 + 1
-                                 and y0 - 1 <= p.baseline - p.size and p.baseline <= y1 + 1],
-                                key=lambda p: (round(p.baseline / 4), p.x0)),
+        ov = pieces_html(sorted(own, key=lambda p: (round(p.baseline / 4), p.x0)),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
                     "top": _n((y0 - c0) / rh * 100), "html": ov}
     return {"n": n, "kind": "part", "W": W, "c0": c0, "c1": c1, "webp": webp(crop), "pdf_page": printed, "bg_w": crop.width,
             "bg_h": crop.height, "body": pieces_html(inside, lambda p: piece_html(p, W, H, figures, c0)), "ocr": ocr,
             "vis": vis}
+
+
+def words_on(box: tuple, pieces: list) -> list:
+    """The positioned words (pages.Piece) whose middle lies on a box: those the artwork lost
+    there (pages.Artist lifts every word set as text out of it)."""
+    x0, y0, x1, y1 = box
+    return [q for q in pieces if x0 - 1 <= (q.x0 + q.x1) / 2 <= x1 + 1 and y0 - 1 <= q.baseline - q.size * 0.3 <= y1 + 1]
+
+
+def words_reach(box: tuple, pieces: list, top: float, bottom: float) -> tuple:
+    """A picture's cut-out grown to the whole of every word set on it (words_on), within the
+    drawn part of the page (top..bottom): each of those words is lifted out of the artwork, so
+    each is laid back over it as text, whole — a label's box read from the text layer can start
+    a point or two below its letters ("ICML Network" set at a diagram's top edge), and a word
+    left out of the cut-out would be lost from the page altogether."""
+    x0, y0, x1, y1 = box
+    on = words_on(box, pieces)
+    if not on:
+        return box
+    return (min([x0] + [q.x0 for q in on]), max(top, min([y0] + [q.baseline - q.size for q in on])),
+            max([x1] + [q.x1 for q in on]), max(y1, min(bottom, max(q.baseline + q.size * 0.25 for q in on))))
 
 
 def _pdf_page(page: pymupdf.Page) -> bytes:
