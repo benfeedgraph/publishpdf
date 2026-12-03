@@ -114,3 +114,9 @@ def test_two_figures_side_by_side_each_over_its_note_are_two_tiles():
           _w("year", (410, 356, 440, 366), 0.95), _w("cumulative", (445, 356, 510, 366), 0.95), _w("payout", (515, 356, 560, 366), 0.95)]
     tiles = [" ".join(w.text for ln in layout.group_lines(t) for w in ln) for t in layout.ocr_tiles(ws)]
     assert tiles == ["95,000 cr. year cumulative generation", "102,000 cr. year cumulative payout"]
+
+
+def test_a_headings_first_word_read_tall_is_not_an_icon():
+    words = TILES + [_w("Hes", (256, 348, 292, 391), 0.58), _w("YOU", (295, 353, 325, 378), 0.96),
+                     _w("FALL", (327, 353, 358, 382), 0.97)]
+    assert "Hes" not in {w.text for w in noise.pictogram_words(_page(words))}

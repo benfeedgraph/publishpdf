@@ -279,6 +279,10 @@ PICTOGRAM_TALL = 1.4      # a pictogram read as letters is taller than the page'
                           # bigger than the words beside it (a money bag, a target beside a figure)
 
 
+def _gap(a: Word, b: Word) -> float:
+    return max(b.bbox[0] - a.bbox[2], a.bbox[0] - b.bbox[2])
+
+
 def pictogram_words(p: PageData) -> list[Word]:
     """On an OCR page, the "words" OCR reads off icons ('la', 'LX', '<>', '@Q=z' off a money bag,
     a badge, a coin stack): a read that is not trusted (below LOGO_TRUST_CONF), stands taller than
@@ -307,8 +311,10 @@ def pictogram_words(p: PageData) -> list[Word]:
             continue                           # a figure or a code ('Q1', '25+', '9%') is never an icon
         # its line-mates: a confidently read word of its height right beside it (a heading's next
         # word, a word space away) — not text of that size in another column of the slide
-        if any(o is not w and o.conf >= 0.9 and _same_line(w, o) and 0.7 * w.h <= o.h <= w.h / 0.7
-               and max(o.bbox[0] - w.bbox[2], w.bbox[0] - o.bbox[2]) < max(w.h, o.h)
+        # (or a confidently read word a word space away, whatever its height: the next word of a
+        # heading whose first word was read tall, 'Hes YOU FALL ASLEEP'; an icon stands apart)
+        if any(o is not w and o.conf >= 0.9 and _same_line(w, o)
+               and ((0.7 * w.h <= o.h <= w.h / 0.7 and _gap(w, o) < max(w.h, o.h)) or _gap(w, o) < 0.5 * o.h)
                for o in p.words):
             continue
         out.append(w)
