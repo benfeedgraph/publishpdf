@@ -29,6 +29,9 @@ SPECK_SHARE = 0.0005
 # running "Report and Accounts" banner, a logo strip), not content: it isn't shown on the web page.
 FURNITURE_BAND = 0.14          # top/bottom share of the page height
 FURNITURE_MIN_PAGES = 3
+# A panel laid over a page-sized photo covers it when it runs its whole height or width to within
+# this share of the page (a panel set a few points in from an edge, or bled past it).
+EDGE_SPAN = 0.02
 _FURNITURE: dict[tuple[int, int], tuple[set[str], dict[int, list[tuple]]]] = {}
 COLUMN_GAP_EM = 3.0            # a gap this wide (in font sizes) between spans = separate columns
 _DIGIT = re.compile(r"\d")
@@ -262,6 +265,77 @@ def _overlap(a, b) -> float:
     return max(0.0, w) * max(0.0, h)
 
 
+def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: list | None = None) -> list[list[float]]:
+    """The part of a page-sized photo left uncovered by the panels laid over it, when that part
+    is a picture of the page: a slide whose photo fills the page under a side panel that holds
+    the title ("ITC's Sustainability Vision" on a panel down the right, the photo on the left).
+
+    A panel covers the photo when it runs (nearly) its whole height or width from one side; what
+    it leaves free is the photo as the reader sees it. That part is a picture only when no word of
+    the text layer sits on it — words set over a page-sized image make it the slide's background
+    (the template rule above). A page-sized image with no detail (a plain or graded fill) is a
+    background whatever lies on it. `words`: the boxes of the page's words, in the frame the
+    boxes are in (the extractor's upright page); else read from the page.
+
+    A photo with nothing opaque over it — only see-through scrims that darken it for its caption —
+    shows whole: it is the page's picture, its caption the words laid over it (unless the same
+    image fills page after page: then it is the template's background, _furniture)."""
+    photos = photo_boxes(page)
+    W, H = page.rect.width, page.rect.height
+    tol_x, tol_y = EDGE_SPAN * W, EDGE_SPAN * H
+    # A panel hides the photo only when it is opaque: an image with no transparency mask, or a
+    # see-through image over a shape filled at its place (a navy panel). A see-through image with
+    # nothing filled under it is a scrim that darkens the photo for its caption: the photo still
+    # shows through it whole. (A fill covering the page is the page's background, under the photo.)
+    try:
+        masked = {img[0]: bool(img[1]) for img in page.get_images(full=True)}
+        infos = page.get_image_info(xrefs=True, hashes=True)
+        fills = [r for r, f in vector_paths(page) if f is not None and r.width * r.height < PAGE_SIZED * W * H]
+    except Exception:  # noqa: BLE001 - unreadable: nothing is taken for a panel
+        return []
+
+    def opaque(t) -> bool:
+        clip = (max(0, t[0]), max(0, t[1]), min(W, t[2]), min(H, t[3]))
+        mine = [i for i in infos if all(abs(a - b) <= 2 for a, b in zip(
+            (max(0, i["bbox"][0]), max(0, i["bbox"][1]), min(W, i["bbox"][2]), min(H, i["bbox"][3])), clip))]
+        if any(i.get("xref") and not masked.get(i["xref"], False) for i in mine):
+            return True
+        return any(_overlap(clip, (f.x0, f.y0, f.x1, f.y1)) >= 0.9 * _area(clip) for f in fills)
+    out = []
+    for b in page_sized:
+        if not any(_overlap(b, ph) >= 0.9 * _area(b) for ph in photos):
+            continue
+        x0, y0, x1, y1 = max(0, b[0]), max(0, b[1]), min(W, b[2]), min(H, b[3])
+        if not any(opaque(t) for t in on_top):
+            furniture, _ = _furniture(page.parent)
+            if not any(i.get("digest") and i["digest"].hex() in furniture and _overlap(b, i["bbox"]) >= 0.9 * _area(b)
+                       for i in infos):
+                out.append([x0, y0, x1, y1])
+            continue
+        for t in on_top:
+            if not opaque(t):
+                continue
+            if t[1] <= y0 + tol_y and t[3] >= y1 - tol_y:          # down the whole height
+                if (t[0] + t[2]) / 2 > (x0 + x1) / 2:
+                    x1 = min(x1, t[0])
+                else:
+                    x0 = max(x0, t[2])
+            elif t[0] <= x0 + tol_x and t[2] >= x1 - tol_x:        # across the whole width
+                if (t[1] + t[3]) / 2 > (y0 + y1) / 2:
+                    y1 = min(y1, t[1])
+                else:
+                    y0 = max(y0, t[3])
+        left = (x0, y0, x1, y1)
+        if x1 <= x0 or y1 <= y0 or _area(left) >= PAGE_SIZED * W * H:
+            continue                                   # nothing covers it, or nothing is left
+        if words is None:
+            words = [w[:4] for w in page.get_text("words") if w[4].strip()]
+        if any(left[0] <= (w[0] + w[2]) / 2 <= left[2] and left[1] <= (w[1] + w[3]) / 2 <= left[3] for w in words):
+            continue
+        out.append(list(left))
+    return out
+
+
 def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | None = None) -> list[Element]:
     """Elements of PDF page `n` in reading order (top to bottom, then left to right)."""
     figures = schema["figures"]
@@ -282,7 +356,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # on top of it stays a picture.
     page_sized = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H]
     if page_sized and len(page_sized) < len(boxes):
-        boxes = [b for b in boxes if b not in page_sized]
+        on_top = [b for b in boxes if b not in page_sized]
+        boxes = on_top + _shown_through(page, page_sized, on_top)
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
     # weight from the font itself (span flags, then its descriptor), never from its name
     styles = declared_styles(page)
