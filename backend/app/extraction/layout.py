@@ -294,6 +294,9 @@ class TableEl:
     # (first row, number of rows, the box's words); its values may carry their unit's words
     row_groups: list[tuple[int, int, list[Word]]] = field(default_factory=list)
     boxed: bool = False
+    # a list of names each with its description, set in columns with a mark between ("Agri
+    # Business  -  Agri commodities such as …"): its one value column holds words (_mark_tables)
+    text_cells: bool = False
 
 
 @dataclass
@@ -744,6 +747,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         # a note set beside the table is the page's text, read after it
         rows.extend(tbl.side_rows)
         used.extend(False for _ in tbl.side_rows)
+    for tbl, idxs in _mark_tables(rows, used, med_h):
+        elements.append(tbl)
+        for i in idxs:
+            used[i] = True
 
     # KPI tiles: a short text label directly above a short numeric value.
     consumed: set[int] = set()
@@ -1687,6 +1694,10 @@ def _phrase(cell: list[Word]) -> bool:
 def table_problems(t: TableEl) -> list[str]:
     """Why a table can't be published as a table — its numbers don't line up in rows and
     columns — or [] when it can. Checked before every table goes out."""
+    if t.text_cells:
+        # (a list of names and descriptions is read as one by its marks lined up between them
+        # (_mark_tables): its cells are words by what it is, no figures to line up)
+        return [] if t.rows else ["no rows or columns"]
     ncols, nrows = len(t.anchors), len(t.rows)
     if not ncols or not nrows:
         return ["no rows or columns"]
@@ -2295,6 +2306,70 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
+    return out
+
+
+MARK_TABLE_MIN_ROWS = 3     # names with a mark and a description lined up on this many lines are a table
+
+
+def _mark(seg: Segment) -> bool:
+    """A piece that is only a separating mark: one or two dashes, colons or dots (Unicode
+    punctuation), no letter or digit."""
+    t = seg.text.strip()
+    return 0 < len(t) <= 2 and all(unicodedata.category(ch)[0] == "P" for ch in t)
+
+
+def _mark_tables(rows: list[Row], used: list[bool], med_h: float) -> list[tuple[TableEl, list[int]]]:
+    """Lists of names and descriptions set as a table without figures: each item a name, a mark
+    set in a column of its own ("-"), and the item's description starting at one left edge, its
+    lines wrapped at that edge ("FMCG : Cigarettes  -  Cigarettes, Cigars etc." / "Agri Business  -
+    Agri commodities such as wheat, rice …"). On three items or more, the marks lined up one under
+    another (within a few points) and the descriptions starting at one edge, it is a two-column
+    table: the names, and the descriptions in reading order. The mark itself is the PDF's way of
+    drawing the column rule, not a word. Rows other tables took are left alone."""
+    def parts(r: Row):
+        k = next((i for i, sg in enumerate(r.segments) if i and _mark(sg)), None)
+        if k is None:
+            return None
+        return r.segments[:k], r.segments[k], r.segments[k + 1:]
+
+    out: list[tuple[TableEl, list[int]]] = []
+    i = 0
+    while i < len(rows):
+        got = None if used[i] else parts(rows[i])
+        if not got:
+            i += 1
+            continue
+        mx = got[1].x0
+        items: list[tuple[list[Word], list[Word], list[int]]] = []
+        dx = None
+        k = i
+        while k < len(rows) and not used[k]:
+            pk = parts(rows[k])
+            if pk and abs(pk[1].x0 - mx) <= 4 and (not pk[2] or dx is None or abs(pk[2][0].x0 - dx) <= 4):
+                if pk[2] and dx is None:
+                    dx = pk[2][0].x0
+                items.append(([w for sg in pk[0] for w in sg.words], [w for sg in pk[2] for w in sg.words], [k]))
+                k += 1
+                continue
+            # a description's next line: one piece at the descriptions' edge, set right under it
+            r = rows[k]
+            if items and dx is not None and len(r.segments) == 1 and abs(r.segments[0].x0 - dx) <= 4 \
+                    and r.y0 - rows[items[-1][2][-1]].y1 <= 1.2 * med_h:
+                items[-1][1].extend(r.segments[0].words)
+                items[-1][2].append(k)
+                k += 1
+                continue
+            break
+        if len(items) >= MARK_TABLE_MIN_ROWS and dx is not None and all(lab for lab, _d, _ix in items):
+            idxs = [x for _l, _d, ix in items for x in ix]
+            ws = [w for x in idxs for sg in rows[x].segments for w in sg.words]
+            bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws))
+            body = [(lab, [desc or None]) for lab, desc, _ix in items]
+            out.append((TableEl(bbox, [bbox[2]], [], [[]], body, text_cells=True), idxs))
+            i = k
+        else:
+            i += 1
     return out
 
 

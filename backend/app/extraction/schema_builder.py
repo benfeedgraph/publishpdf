@@ -326,6 +326,7 @@ class Builder:
                                                 "change": _change_kind(col_labels[c])} for c in range(ncols)],
             "header_rows": header_rows, "rows": rows, **({"corner": corner} if corner else {}),
             **({"row_groups": True} if el.row_groups else {}),
+            **({"text": True} if el.text_cells else {}),
             "source": {"page": page, "bbox": _bbox(el.bbox)},
         }
 

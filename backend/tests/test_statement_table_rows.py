@@ -176,7 +176,10 @@ def test_row_number_and_values_set_between_the_names_two_lines_make_one_row():
     assert cells(t)[names(t)[1]] == ["23.44", "12.88"]
 
 
-def test_numbered_note_and_dash_separated_descriptions_are_text_not_a_table():
+def test_numbered_note_and_dash_separated_descriptions_are_a_text_table_not_figures():
+    """The note's number is no value, and names with a dash and a description lined up on each line
+    are a two-column table of words (names, descriptions in reading order), never a figures table
+    (its only "values" would be dashes) nor loose paragraphs."""
     ws = line("(2)", 30, 128) + line("The business groups comprise the following :", 63, 128)
     rows = [("FMCG : Cigarettes", "Cigarettes, Cigars etc."),
             ("Paperboards, Paper & Packaging", "Paperboards, Paper including Specialty Paper & Packaging."),
@@ -186,15 +189,31 @@ def test_numbered_note_and_dash_separated_descriptions_are_text_not_a_table():
     for name, desc in rows:
         ws += line(name, 63, y) + line("-", 216, y) + line(desc, 276, y)
         y += 20
+    ws += line(": Others", 100, y) + line("-", 216, y)                 # a name whose description wraps under it
+    ws += line("Branded Packaged Foods Businesses (Staples & Meals;", 276, y + 7) + line("Snacks; Dairy & Beverages).", 276, y + 16)
     els = layout.analyse_page(page(ws), set(), S)
-    assert not tables(els) and not any(isinstance(e, layout.ChartEl) for e in els)
+    assert not any(isinstance(e, layout.ChartEl) for e in els)
+    t = tables(els)[0]
+    assert t.text_cells and layout.table_problems(t) == []
+    assert names(t) == ["FMCG : Cigarettes", "Paperboards, Paper & Packaging", "Agri Business", "Others", ": Others"]
+    assert cells(t)["Agri Business"] == ["Agri commodities such as wheat, rice, spices and potato."]
+    assert cells(t)[": Others"] == ["Branded Packaged Foods Businesses (Staples & Meals; Snacks; Dairy & Beverages)."]
     text = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl)]
-    assert "The business groups comprise the following :" in text
-    # read in the PDF's order: each name before its description, the next name after it
-    flat = " | ".join(text)
-    assert flat.index("FMCG : Cigarettes") < flat.index("Cigarettes, Cigars etc.") < flat.index("Agri Business") \
-        < flat.index("Agri commodities")
+    assert "The business groups comprise the following :" in text and not any(tx == "-" for tx in text)
+    # fewer than three such lines are just text
+    few = line("Agri Business", 63, 147) + line("-", 216, 147) + line("Agri commodities.", 276, 147)
+    assert not tables(layout.analyse_page(page(few), set(), S))
 
+
+def test_a_text_table_renders_its_descriptions_as_text():
+    from app.render import site
+    b = {"id": "b3", "type": "table", "text": True, "header_rows": [], "columns": [{"label": ""}], "unit": None,
+         "caption": None, "rows": [{"label": [{"t": "Agri Business"}], "label_text": "Agri Business",
+                                     "cells": [{"runs": [{"t": "Agri commodities such as wheat."}]}]}]}
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    html = site._ENV.from_string(src).render(b=b, figures={}, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert 'class="t-text"' in html and '<th scope="col"></th>' not in html      # no empty header band
+    assert "table.t-text td{text-align:left;white-space:normal}" in site.BASE_CSS
 
 def header(t):
     return [[(" ".join(w.text for w in c.words), c.colspan) for c in hr] for hr in t.header_rows]

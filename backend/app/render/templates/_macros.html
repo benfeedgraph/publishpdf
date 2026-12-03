@@ -42,7 +42,7 @@
     when they are periods (FY2026, Q2, 2025); "Snacks, Spices" are not. -#}
 {%- set cols = b.columns or [] %}
 {%- set periods_ok = cols and (cols|selectattr('period')|list) and not (cols|rejectattr('period')|rejectattr('change')|list) %}
-<table id="{{ b.id }}" data-unit="{{ unit_label(b.unit) }}"{% if b.currency %} data-currency="{{ b.currency }}"{% endif %}{% if periods_ok %} data-periods="{% for c in cols %}{{ c.label }}{% if not loop.last %}|{% endif %}{% endfor %}"{% endif %}>
+<table id="{{ b.id }}"{% if b.text %} class="t-text"{% endif %} data-unit="{{ unit_label(b.unit) }}"{% if b.currency %} data-currency="{{ b.currency }}"{% endif %}{% if periods_ok %} data-periods="{% for c in cols %}{{ c.label }}{% if not loop.last %}|{% endif %}{% endfor %}"{% endif %}>
 {%- if named %}
 <caption id="{{ b.id }}-cap"{% if not b.caption and section.heading %} class="cap-sr"{% endif %}>
   {%- if section.heading %}<span class="cap-title sr-only">{{ runs(section.heading, figures) }}</span>{% endif %}
@@ -53,7 +53,7 @@
 {%- for row in b.header_rows %}
 <tr>{% if loop.first %}{% if b.row_groups %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}"></th>{% endif %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% endif %}{% for c in row %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
 {%- endfor %}
-{%- if not b.header_rows %}<tr>{% if b.row_groups %}<th scope="col" class="corner"></th>{% endif %}<th scope="col" class="corner">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% for col in b.columns %}<th scope="col"></th>{% endfor %}</tr>{% endif %}
+{%- if not b.header_rows and not b.text %}<tr>{% if b.row_groups %}<th scope="col" class="corner"></th>{% endif %}<th scope="col" class="corner">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% for col in b.columns %}<th scope="col"></th>{% endfor %}</tr>{% endif %}
 </thead>
 <tbody>
 {%- for row in b.rows %}

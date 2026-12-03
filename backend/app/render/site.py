@@ -213,6 +213,9 @@ tbody tr:hover{background:var(--c-primary-soft)}
 /* nine columns or more (a ten-year summary, an equity statement): the cells' side padding alone
    would take a third of the page's width, so it is tighter and the table fits instead of scrolling */
 .table-wrap table:has(tr>:nth-child(9)) :is(th,td){padding-left:6px;padding-right:6px}
+/* a list of names and their descriptions laid out as a table: the descriptions are text, read
+   from the left and wrapped like text, not figures set right on one line */
+table.t-text td{text-align:left;white-space:normal}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 data.neg{color:var(--c-negative)}
 .rows-toggle{position:absolute;opacity:0;width:1px;height:1px}
