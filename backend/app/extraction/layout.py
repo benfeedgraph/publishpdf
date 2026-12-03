@@ -604,10 +604,21 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             for ln in group_lines(near):
                 if all(_is_label(w) or _period_word(w.text) for w in ln):
                     taken_near += ln
-                elif not name_taken and len(ln) <= 5 and max(w.bbox[3] for w in ln) <= own[1] + 2:
+                elif not name_taken and len(ln) <= 5 and max(w.bbox[3] for w in ln) <= own[1] + 2 \
+                        and not _carries_on(ln, [w for w in words if not any(w is x for x in ln)]):
                     taken_near += ln
                     name_taken = True
             inside = [w for w in _whole_lines(own, words, False, seg_gap)[1] if not any(_inside(w, o) for o in others)] + taken_near
+        # a line at the top of the chart's area that carries on the text set right over it (a
+        # question's last line, "decade?", over the chart that answers it) is that text's: it
+        # stays the page's text, and the chart's area starts under it
+        outside = [w for w in words if not any(w is x for x in inside)]
+        run_on = [ln for ln in group_lines(inside)
+                  if not any(w.bbox[3] <= min(x.bbox[1] for x in ln) for w in inside) and _carries_on(ln, outside)]
+        if run_on and max(w.bbox[3] for ln in run_on for w in ln) + 1 < region[3]:
+            gone = {id(w) for ln in run_on for w in ln}
+            inside = [w for w in inside if id(w) not in gone]
+            region = (region[0], max(region[1], max(w.bbox[3] for ln in run_on for w in ln) + 1), region[2], region[3])
         if not is_image and inside:
             # a chart drawn with shapes holds the words it took whole (its name, a value past
             # its last bar): its cut-out never clips them
@@ -1020,6 +1031,30 @@ def _text(el: TextEl) -> str:
 
 def _letters(text: str) -> bool:
     return any(sum(ch.isalpha() for ch in t) >= 2 for t in text.split())
+
+
+def _carries_on(ln: list[Word], words: list[Word]) -> bool:
+    """The line is the next line of a line of text set right over it ("Q7. What has been the
+    financial performance track record of the Company over the last" / "decade?"): in the same
+    type (size and weight), no more than a line's height under it, within its width, the line
+    over it stopping short of its sentence's end, and the text running on — the line starts in
+    lower case or the one over it stops mid-phrase ("… Environment, Social &"), as a title runs
+    on (page_titles.title_continuation). Such a line is that text's, never the name of a
+    picture set under it. (A chart's own name or value under a title is neither.)"""
+    text = " ".join(w.text for w in ln).strip()
+    h = max(w.h for w in ln)
+    x0, y0, x1 = min(w.bbox[0] for w in ln), min(w.bbox[1] for w in ln), max(w.bbox[2] for w in ln)
+    size, bold = max(w.size or w.h for w in ln), all(w.bold for w in ln)
+    over = [w for w in words if y0 - 1.2 * h <= w.bbox[3] <= y0 + 0.25 * h and w.bbox[1] < y0]
+    for above in group_lines(over):
+        ax0, ax1 = min(w.bbox[0] for w in above), max(w.bbox[2] for w in above)
+        last = max(above, key=lambda w: w.bbox[2]).text.rstrip()
+        above_text = " ".join(w.text for w in sorted(above, key=lambda w: w.bbox[0]))
+        if ax0 - h <= x0 and x1 <= ax1 + h and abs(max(w.size or w.h for w in above) - size) <= 0.5 \
+                and all(w.bold for w in above) == bold and not last.endswith((".", "?", "!", ":", ";")) \
+                and (text[:1].islower() or unfinished(above_text)):
+            return True
+    return False
 
 
 def _is_label(w: Word) -> bool:

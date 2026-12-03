@@ -67,3 +67,53 @@ def test_a_title_bars_second_line_in_a_colour_of_its_own_is_its_subheading():
     body = _sections(_deck(lambda p: slide(p, (1, 0, 0), size=10, font="helv")), 2)
     assert body[0]["heading_text"] == "Acme Today : Present in every sector"
     assert not body[0].get("subheading_text")
+
+
+def _picture(p, rect):
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 60, 40), False)
+    pix.set_rect(pix.irect, (200, 220, 240))
+    p.insert_image(rect, pixmap=pix)
+
+
+def test_a_questions_last_line_over_a_chart_picture_stays_in_the_question():
+    doc = pymupdf.open()
+    for n in range(3):
+        p = doc.new_page(width=595, height=842)
+        y = 90
+        if n == 1:
+            p.insert_text((50, y), "Q7.", fontname="hebo", fontsize=11)
+            p.insert_text((85, y), "What has been the financial performance track record of the Company over the last",
+                          fontname="hebo", fontsize=11)
+            p.insert_text((85, y + 14), "decade?", fontname="hebo", fontsize=11)
+            _picture(p, pymupdf.Rect(80, y + 22, 480, y + 222))
+            for k, v in enumerate(("53,889", "1,08,425", "12,659", "26,323")):
+                p.insert_text((110 + 90 * k, y + 120), v, fontname="helv", fontsize=9)
+            for k, v in enumerate(("FY14", "FY24", "FY14", "FY24")):
+                p.insert_text((110 + 90 * k, y + 210), v, fontname="helv", fontsize=9)
+            y += 260
+        for k in range(10):
+            p.insert_text((50, y + 16 * k), BODY[:80], fontname="helv", fontsize=11)
+    secs = _sections(doc.tobytes(), 2)
+    assert secs[0]["heading_text"].endswith("over the last decade?")
+
+
+def test_a_questions_last_line_at_the_top_of_a_drawn_chart_stays_in_the_question():
+    doc = pymupdf.open()
+    for n in range(3):
+        p = doc.new_page(width=595, height=842)
+        y = 90
+        if n == 1:
+            p.insert_text((50, y), "Q7.", fontname="hebo", fontsize=11)
+            p.insert_text((85, y), "What has been the financial performance track record of the Company over the last",
+                          fontname="hebo", fontsize=11)
+            p.insert_text((85, y + 14), "decade?", fontname="hebo", fontsize=11)
+            for k, (v, hgt) in enumerate((("53,889", 60), ("1,08,425", 120), ("12,659", 40), ("26,323", 90))):
+                x = 110 + 90 * k
+                p.draw_rect(pymupdf.Rect(x, y + 200 - hgt, x + 40, y + 200), color=None, fill=(0.2, 0.5, 0.6))
+                p.insert_text((x, y + 195 - hgt), v, fontname="helv", fontsize=9)
+                p.insert_text((x + 5, y + 212), "FY14" if k % 2 == 0 else "FY24", fontname="helv", fontsize=9)
+            y += 260
+        for k in range(10):
+            p.insert_text((50, y + 16 * k), BODY[:80], fontname="helv", fontsize=11)
+    secs = _sections(doc.tobytes(), 2)
+    assert secs[0]["heading_text"].endswith("over the last decade?")
