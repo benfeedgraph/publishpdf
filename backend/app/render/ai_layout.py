@@ -357,6 +357,114 @@ def in_reading_order(sections: list[dict], elements: list[Element]) -> list[dict
     return sorted(split, key=lambda s: at(_section_ids(s)))
 
 
+# ------------------------------------------------------------------ holding the answer to the page's structure
+#
+# The model arranges ids; validate() makes its answer safe (known ids, each once, nothing lost) and
+# puts its sections, cards and items back in the page's reading order (in_reading_order). It can
+# still be a different page: groups that pair words from far apart on the page (no order of such
+# groups reads like the page), a filled box's text scattered, most of the page left for validate()
+# to put back. checked() judges the repaired answer against the page's own structure — the
+# elements' reading order (elements.page_elements, the order in_reading_order repairs to) and the
+# built-in layout of the same elements (web_layout.auto_layout, its panels kept whole), which is also
+# what the page shows when the answer falls short.
+
+ORDER_MIN_TAU = 0.5
+# Kendall's tau between the repaired answer's order and the page's: 1 = the same sequence, 0 = no
+# relation. Two equal columns read across, line by line, instead of down each column score 0.5 (a
+# quarter of all pairs swapped): the classic broken reading order. Further off than that, even after
+# its groups were put in the page's order, the answer's groups themselves are not the page's.
+LEFT_OUT_MAX = 0.5
+# More than half of the page's words left out by the model (validate() puts them back where they
+# fall): the model didn't lay out this page, its answer is mostly the fallback anyway.
+
+
+def _flat_ids(secs: list[dict], members: dict[str, list[str]]) -> list[str]:
+    from app.render.web_layout import _section_ids as all_ids         # (cards' flows and media too)
+    out: list[str] = []
+    for sec in secs:
+        for i in all_ids(sec):
+            out.extend(members.get(i, [i]))
+    return list(dict.fromkeys(out))
+
+
+def _tau(order: list[str], rank: dict[str, int]) -> float:
+    """Kendall's tau of `order` against `rank`, over the ids both know."""
+    r = [rank[i] for i in order if i in rank]
+    n = len(r)
+    if n < 3:
+        return 1.0
+    agree = sum(1 if r[a] < r[b] else -1 for a in range(n) for b in range(a + 1, n) if r[a] != r[b])
+    return agree / (n * (n - 1) / 2)
+
+
+def _split_panels(order: list[str], by_id: dict[str, Element]) -> int:
+    """Filled panels (elements meta "panel") whose words the order interrupts with something that
+    sits outside the panel's box: the panel's text scattered."""
+    pos = {i: k for k, i in enumerate(order)}
+    panels: dict = {}
+    for e in by_id.values():
+        p = e.meta.get("panel") if e.kind == "text" else None
+        if p and e.id in pos:
+            panels.setdefault(p[0] if isinstance(p, (list, tuple)) else p, []).append(e)
+    split = 0
+    for ms in panels.values():
+        if len(ms) < 2:
+            continue
+        box = ms[0].meta.get("panel_box")
+        lo, hi = min(pos[e.id] for e in ms), max(pos[e.id] for e in ms)
+        own = {e.id for e in ms}
+        for i in order[lo + 1:hi]:
+            e = by_id.get(i)
+            if i in own or e is None:
+                continue
+            cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+            if not box or not (box[0] - 1 <= cx <= box[2] + 1 and box[1] - 1 <= cy <= box[3] + 1):
+                split += 1
+                break
+    return split
+
+
+def checked(layout: dict, elements: list[Element], auto: list[dict], extra: list[Element] = ()) -> tuple[list[dict] | None, str]:
+    """The model's sections, validated and put in the page's reading order (validate), when they
+    keep the page's own structure; else None with the reason, and the page uses the built-in
+    layout `auto` (its extra picture groups in `extra`):
+      - more than LEFT_OUT_MAX of the page's words were left out by the model;
+      - a filled panel's words are interrupted by something outside it where the built-in layout
+        keeps them together (a unit scattered);
+      - even in the page's order, its groups read further from the page than ORDER_MIN_TAU."""
+    by_id = {e.id: e for e in elements}
+    members = {g.id: list(g.meta.get("members") or []) for g in extra}
+    secs = validate(layout, elements)
+    base = _flat_ids(auto, members)
+    shown = set(base)                  # (page numbers and running headers are on neither page)
+    rank = {e.id: k for k, e in enumerate(elements) if e.id in shown}
+    # left out: the page's words the model never named (validate() put them back)
+    named: set[str] = set()
+
+    def walk(x) -> None:
+        if isinstance(x, str):
+            named.add(x)
+        elif isinstance(x, dict):
+            for v in x.values():
+                walk(v)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v)
+    walk(layout.get("sections") or [])
+    words = {e.id: len(e.text.split()) for e in elements if e.kind == "text" and e.id in rank}
+    total = sum(words.values())
+    missed = sum(w for i, w in words.items() if i not in named)
+    if total and missed > LEFT_OUT_MAX * total:
+        return None, f"the model left out {missed} of the page's {total} words"
+    order = _flat_ids(secs, {})
+    if _split_panels(order, by_id) > _split_panels(base, by_id):
+        return None, "a filled panel's words are interrupted by content from outside it"
+    tau = _tau(order, rank)
+    if tau < ORDER_MIN_TAU:
+        return None, f"its groups don't read like the page (tau {tau:.2f})"
+    return secs, ""
+
+
 def _section_ids(sec: dict) -> list[str]:
     t = sec["type"]
     if t in ("heading", "paragraph"):

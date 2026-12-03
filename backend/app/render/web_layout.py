@@ -319,6 +319,7 @@ class _Builder:
                max(p.bbox[2] for p in pics), max(p.bbox[3] for p in pics))
         labels = [lb for p in pics for lb in p.meta.get("labels") or []]      # the words set on them
         g = Element(f"g{len(self.extra) + 1}", "picture", box, meta={"labels": labels} if labels else {})
+        g.meta["members"] = [p.id for p in pics]           # (ai_layout.checked maps the group back to them)
         caps = [c for p in pics for c in p.meta.get("caption") or []]          # (shown under the group)
         if caps:
             g.meta["caption"] = caps

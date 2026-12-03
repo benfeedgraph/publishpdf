@@ -13,6 +13,7 @@ import hashlib
 import html
 import io
 import json
+import logging
 import re
 from copy import deepcopy
 from pathlib import Path
@@ -25,6 +26,8 @@ from app.extraction import layout
 from app.render import pages as pages_mod
 from app.render import story
 from app.render import theme as theming
+
+log = logging.getLogger(__name__)
 
 ORIGIN_PLACEHOLDER = "__PPDF_ORIGIN__"
 TEMPLATES = Path(__file__).parent / "templates"
@@ -523,10 +526,16 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 continue
             lay = layouts.get(n)
             by_ai = bool(lay and ai_layout.fingerprint(els) == lay.get("fingerprint"))
+            secs, drawn = web_layout.auto_layout(els, bands.get(n))
             if by_ai:
-                secs, drawn = ai_layout.validate({"sections": lay.get("sections") or []}, els), els
-            else:
-                secs, drawn = web_layout.auto_layout(els, bands.get(n))
+                # the model's answer, held to the page's own structure (ai_layout.checked): its order
+                # and units, or the built-in layout of the page when it strays too far
+                mine, why = ai_layout.checked({"sections": lay.get("sections") or []}, els, secs,
+                                              drawn[len(els):])
+                if mine is not None:
+                    secs, drawn = mine, els
+                if why:
+                    log.info("page %s: AI layout %s", n, "set aside: " + why if mine is None else why)
             if not secs:
                 continue
             # one heading rule for both layouts; the page's own title then stays its heading
