@@ -1,0 +1,194 @@
+"""A statement page's table stays one table, every row in the PDF's order:
+
+  - a group numbered with a bare number set before its name ("1  Non-current assets",
+    "2  Current assets") is a row of the table, not a value: the table neither ends there nor
+    gets a column of 1, 2, 3; a sub-group name with no values ("(i) Financial Assets") stays a
+    row inside it, so the rest of the balance sheet is never cut off into pieces;
+  - a section row ("1. Segment Revenue", "EXPENSES") stays its own row: the next line's letter
+    number ("a) FMCG - Cigarettes") opens an item, it doesn't carry the line above on;
+  - a name wrapped over two lines whose note number sits on its second line ("… of ₹ 1/-  1253.05"
+    / "each)  13") is one row, as is a name whose row number and values are set between its two
+    lines ("Income tax relating to items that will not be reclassified" / "(ii)  23.44" / "to
+    profit or loss");
+  - a numbered note ("(2)  The business groups comprise …") and a list of names and descriptions
+    with a dash between them hold no figures: they are text, not a table.
+"""
+
+from __future__ import annotations
+
+from app.extraction import layout
+from app.extraction.pdf import PageData, Word
+
+W, H = 612.0, 792.0
+S = 8.0
+
+
+def line(text, x, y, *, size=S, bold=False, right=None) -> list[Word]:
+    """Words of `text` from x (or ending at `right`, right-aligned like a value)."""
+    widths = [0.5 * size * len(t) for t in text.split()]
+    gap = 0.3 * size
+    if right is not None:
+        x = right - sum(widths) - gap * (len(widths) - 1)
+    out, cx = [], x
+    for t, w in zip(text.split(), widths):
+        out.append(Word(t, (cx, y, cx + w, y + size), 1.0, size, bold))
+        cx += w + gap
+    return out
+
+
+def page(words) -> PageData:
+    return PageData(1, W, H, "text_layer", words, "test")
+
+
+def tables(els):
+    return [e for e in els if isinstance(e, layout.TableEl)]
+
+
+def names(t):
+    return [" ".join(w.text for w in lab) for lab, _ in t.rows]
+
+
+def cells(t):
+    return {" ".join(w.text for w in lab): [" ".join(w.text for w in c) if c else "" for c in cs] for lab, cs in t.rows}
+
+
+def balance_sheet_words():
+    """A balance sheet: a column of group letters/numbers (A, 1, 2) left of the names, sub-items
+    indented under name-only sub-groups, two year columns."""
+    ws = line("As at 30th September, 2026", 0, 60, right=430) + line("As at 31st March, 2026", 0, 60, right=520)
+    ws += line("A", 50, 74) + line("ASSETS", 70, 74)
+    spec = [  # (number, name, indent, 2026, 2025)
+        ("1", "Non-current assets", 70, None, None),
+        (None, "(a) Property, Plant and Equipment", 80, "20010.38", "17471.20"),
+        (None, "(b) Capital work-in-progress", 80, "1924.26", "1499.41"),
+        (None, "(c) Goodwill", 80, "1514.65", "993.29"),
+        (None, "(d) Financial Assets", 80, None, None),
+        (None, "(i) Investments", 96, "7475.13", "12089.55"),
+        (None, "(ii) Loans", 96, "3.66", "4.87"),
+        (None, "(e) Other non-current assets", 80, "1291.44", "1088.45"),
+        (None, "Non-current assets", 250, "42930.80", "43083.97"),
+        ("2", "Current assets", 70, None, None),
+        (None, "(a) Inventories", 80, "22975.37", "18622.96"),
+        (None, "(b) Financial Assets", 80, None, None),
+        (None, "(i) Investments", 96, "17509.81", "20750.64"),
+        (None, "(ii) Trade receivables", 96, "4753.79", "3922.86"),
+        (None, "Current assets", 250, "53424.72", "50708.41"),
+        (None, "Total Assets", 250, "96355.52", "93792.38"),
+    ]
+    y = 84
+    for num, name, x, a, b in spec:
+        if num:
+            ws += line(num, 52, y)
+        ws += line(name, x, y)
+        if a:
+            ws += line(a, 0, y, right=430) + line(b, 0, y, right=520)
+        y += 10
+    return ws
+
+
+def test_numbered_groups_and_name_only_sub_groups_keep_the_balance_sheet_one_table():
+    els = layout.analyse_page(page(balance_sheet_words()), set(), S)
+    ts = tables(els)
+    assert len(ts) == 1, [type(e).__name__ for e in els]
+    t = ts[0]
+    assert layout.table_problems(t) == []
+    assert not any(isinstance(e, layout.ChartEl) for e in els)     # no piece of it shown as a picture
+    assert len(t.anchors) == 2                                     # no column of group numbers 1, 2
+    assert names(t) == ["A ASSETS", "1 Non-current assets", "(a) Property, Plant and Equipment",
+                        "(b) Capital work-in-progress", "(c) Goodwill", "(d) Financial Assets", "(i) Investments",
+                        "(ii) Loans", "(e) Other non-current assets", "Non-current assets", "2 Current assets",
+                        "(a) Inventories", "(b) Financial Assets", "(i) Investments", "(ii) Trade receivables",
+                        "Current assets", "Total Assets"]
+    c = cells(t)
+    assert c["2 Current assets"] == ["", ""]
+    assert c["(ii) Trade receivables"] == ["4753.79", "3922.86"]
+    assert c["Total Assets"] == ["96355.52", "93792.38"]
+
+
+def test_a_number_before_a_name_is_never_a_value_but_a_value_after_it_is():
+    a, b = line("2", 52, 100), line("Current assets", 70, 100)
+    segs = [layout.Segment(a), layout.Segment(b)]
+    assert layout._item_number(segs, 0)
+    assert layout.Row(segs).numeric == []
+    # an amount is no item number ("1253.05", "(72.58)"), nor is a number after the name
+    for amount in ("1253.05", "(72.58)", "12%"):
+        assert not layout._item_number([layout.Segment(line(amount, 52, 100)), layout.Segment(b)], 0)
+    v = layout.Segment(line("17", 400, 100))
+    assert layout.Row([layout.Segment(b), v]).numeric == [v]
+
+
+def test_section_row_stays_its_own_row_above_a_lettered_item():
+    ws = line("3 Months", 0, 60, right=430) + line("6 Months", 0, 60, right=520)
+    ws += line("1. Segment Revenue", 50, 74, bold=True)
+    ws += line("a) FMCG - Cigarettes", 60, 84) + line("16237.11", 0, 84, right=430) + line("32833.78", 0, 84, right=520)
+    ws += line("- Others", 90, 94) + line("7218.36", 0, 94, right=430) + line("13906.26", 0, 94, right=520)
+    ws += line("b) Agri Business", 60, 104) + line("4550.60", 0, 104, right=430) + line("12688.41", 0, 104, right=520)
+    ws += line("EXPENSES", 50, 114)
+    ws += line("a) Cost of materials consumed", 60, 123) + line("7729.01", 0, 123, right=430) + line("14711.16", 0, 123, right=520)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert names(t) == ["1. Segment Revenue", "a) FMCG - Cigarettes", "- Others", "b) Agri Business", "EXPENSES",
+                        "a) Cost of materials consumed"]
+    assert cells(t)["1. Segment Revenue"] == ["", ""]
+    assert cells(t)["EXPENSES"] == ["", ""]
+
+
+def test_letter_numbers_are_marks_and_words_are_not():
+    for mark in ("a)", "(b)", "iv)", "(viii)", "c."):
+        assert layout._letter_mark(mark), mark
+    for word in ("each)", "etc)", "and", "work-in-progress", "(ab"):
+        assert not layout._letter_mark(word), word
+    assert layout._continues("work-in-progress and intermediates")
+    assert layout._continues("each)")
+    assert not layout._continues("a) FMCG - Cigarettes")
+
+
+def test_wrapped_name_with_its_note_number_on_the_second_line_is_one_row():
+    ws = line("Note", 0, 60, right=250) + line("Q2 FY27", 0, 60, right=430) + line("Q2 FY26", 0, 60, right=520)
+    ws += line("TOTAL COMPREHENSIVE INCOME", 50, 74) + line("12", 0, 74, right=250) + \
+        line("4096.24", 0, 74, right=430) + line("5051.18", 0, 74, right=520)
+    ws += line("PAID UP EQUITY SHARE CAPITAL (Ordinary Shares of ₹ 1/-", 50, 84) + \
+        line("1253.05", 0, 84, right=430) + line("1252.71", 0, 84, right=520)
+    ws += line("each)", 50, 92) + line("13", 0, 92, right=250)
+    ws += line("RESERVES EXCLUDING REVALUATION RESERVES", 50, 102) + line("14", 0, 102, right=250) + \
+        line("71254.35", 0, 102, right=520)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    c = cells(t)
+    assert "each)" not in c
+    assert c["PAID UP EQUITY SHARE CAPITAL (Ordinary Shares of ₹ 1/- each)"] == ["13", "1253.05", "1252.71"]
+    assert names(t)[-1] == "RESERVES EXCLUDING REVALUATION RESERVES"
+
+
+def test_row_number_and_values_set_between_the_names_two_lines_make_one_row():
+    ws = line("Q2 FY27", 0, 60, right=430) + line("Q2 FY26", 0, 60, right=520)
+    ws += line("A (i) Items that will not be reclassified to profit or loss", 35, 74) + \
+        line("(179.03)", 0, 74, right=430) + line("(96.23)", 0, 74, right=520)
+    ws += line("Income tax relating to items that will not be reclassified", 52, 86.5)
+    ws += line("(ii)", 34, 90.5) + line("23.44", 0, 90.5, right=430) + line("12.88", 0, 90.5, right=520)
+    ws += line("to profit or loss", 52, 94.7)
+    ws += line("B (i) Items that will be reclassified to profit or loss", 35, 107) + \
+        line("(26.80)", 0, 107, right=430) + line("(138.62)", 0, 107, right=520)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert names(t) == ["A (i) Items that will not be reclassified to profit or loss",
+                        "(ii) Income tax relating to items that will not be reclassified to profit or loss",
+                        "B (i) Items that will be reclassified to profit or loss"]
+    assert cells(t)[names(t)[1]] == ["23.44", "12.88"]
+
+
+def test_numbered_note_and_dash_separated_descriptions_are_text_not_a_table():
+    ws = line("(2)", 30, 128) + line("The business groups comprise the following :", 63, 128)
+    rows = [("FMCG : Cigarettes", "Cigarettes, Cigars etc."),
+            ("Paperboards, Paper & Packaging", "Paperboards, Paper including Specialty Paper & Packaging."),
+            ("Agri Business", "Agri commodities such as wheat, rice, spices and potato."),
+            ("Others", "Information Technology services; Fresh Food etc.")]
+    y = 147
+    for name, desc in rows:
+        ws += line(name, 63, y) + line("-", 216, y) + line(desc, 276, y)
+        y += 20
+    els = layout.analyse_page(page(ws), set(), S)
+    assert not tables(els) and not any(isinstance(e, layout.ChartEl) for e in els)
+    text = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl)]
+    assert "The business groups comprise the following :" in text
+    # read in the PDF's order: each name before its description, the next name after it
+    flat = " | ".join(text)
+    assert flat.index("FMCG : Cigarettes") < flat.index("Cigarettes, Cigars etc.") < flat.index("Agri Business") \
+        < flat.index("Agri commodities")
