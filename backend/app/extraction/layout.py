@@ -1129,6 +1129,17 @@ WORD_SPACE = 0.6           # words this close (in their type size) are one name;
                            # neighbours on the axis stand further apart than a word space
 
 
+_SPAN = re.compile(r"^[(]?(\d{2}|\d{4})[-–](\d{2})[)*]?$")
+
+
+def names_a_period(text: str) -> bool:
+    """A year, a period ("FY24", "Sep-25") or a span of two years one after the other ("15-16",
+    "2009-10", the second the first year's next): a date names a category, it is never a value."""
+    t = text.strip()
+    m = _SPAN.match(t)
+    return _period_word(t) or bool(m and (int(m.group(1)) + 1) % 100 == int(m.group(2)))
+
+
 def one_name(text: str) -> bool:
     """Words that can be one category's name: a short name (CATEGORY_MAX_WORDS in all, over its
     lines) with at most one number or period among them — "Q2

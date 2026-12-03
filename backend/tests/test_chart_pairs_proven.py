@@ -223,3 +223,13 @@ def test_bars_drawn_as_one_path_across_the_slide_are_a_drawn_chart():
     tb = [b for b in p.get_text("rawdict")["blocks"] if b.get("type") == 0]
     (box,) = _drawn_charts((0, 0, W, H), paths, [], tb, W, H)
     assert box[0] <= 90 and box[2] >= 90 + 68 * 10 + 40 and box[3] >= 456
+
+
+def test_years_over_a_legend_are_dates_not_values():
+    # the axis' year spans set over the legend's names: dates, never values of those names
+    ws = centred("15-16", 80, 150) + centred("16-17", 200, 150)
+    ws += centred("Value Added", 80, 180) + centred("Exchequer", 200, 180)
+    ws += centred("120", 80, 60) + centred("135", 200, 80)
+    blk, _text = block(ws, (40, 40, 260, 200), drawn=True)
+    assert not [p for p in blk["points"] if p["label_text"] in ("Value Added", "Exchequer")]
+    assert layout.names_a_period("2009-10") and layout.names_a_period("15-16") and not layout.names_a_period("12-14")

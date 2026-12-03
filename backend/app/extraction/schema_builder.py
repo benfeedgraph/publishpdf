@@ -419,14 +419,16 @@ class Builder:
         # a row of short names with no number among them, the value straight over one of them,
         # the row naming two or more values); a value it doesn't prove has no name.
         units = layout.label_units(el.axis)
+        # (a value written as a date, "15-16" over a legend, names a category: it is no value)
+        dated = [w for w in el.labels if not layout.names_a_period(w.text)]
         named_by = layout.category_pairs(
-            [w.bbox for w in el.labels],
+            [w.bbox for w in dated],
             [((min(a.bbox[0] for a in u), min(a.bbox[1] for a in u), max(a.bbox[2] for a in u), max(a.bbox[3] for a in u)),
               min(a.h for a in u),
               all(len(ln) <= layout.CATEGORY_MAX_WORDS for ln in layout.group_lines(u))
               and layout.one_name(" ".join(a.text for a in u)),
               all(layout._is_label(a) for a in u)) for u in units])
-        slot = {id(w): k for k, w in enumerate(el.labels)}
+        slot = {id(w): k for k, w in enumerate(dated)}
 
         def under(w: Word) -> list[Word]:
             k = named_by.get(slot.get(id(w), -1))

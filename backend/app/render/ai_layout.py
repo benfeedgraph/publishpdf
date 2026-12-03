@@ -428,8 +428,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         # a value is a label that is a number ("11.4", "9.9%"), as the extractor reads a chart's
         # data labels; a date ("Sep-26") names a category; a sentence with a number in it is the
         # picture's text, listed as it reads
-        from app.extraction.layout import CATEGORY_MAX_WORDS, category_pairs, is_numeric_cell, one_name
-        values = [lb for lb in labels if is_numeric_cell(lb.text.strip().rstrip("%")) or is_numeric_cell(lb.text.strip())]
+        from app.extraction.layout import CATEGORY_MAX_WORDS, category_pairs, is_numeric_cell, names_a_period, one_name
+        values = [lb for lb in labels if (is_numeric_cell(lb.text.strip().rstrip("%")) or is_numeric_cell(lb.text.strip()))
+                  and not names_a_period(lb.text)]      # (a date names a category: never a value)
         names = [lb for lb in labels if lb not in values]
         # each value with the category it stands over, only where the geometry proves it (the
         # extractor's rule, layout.category_pairs); every other word, numbers too, is listed as
