@@ -319,3 +319,41 @@ def test_a_stacked_column_name_keeps_its_printed_lines_on_the_web_page():
     assert "Corresponding\n3 Months\nended\n30.09.2025\n(Unaudited)" in re.sub(r"<[^>]+>", "", html)
     # the header cell honours those breaks and wraps a long line rather than widening its column
     assert "white-space:pre-line" in re.search(r"thead th\{[^}]*\}", site.BASE_CSS).group(0)
+
+
+def test_a_column_name_spans_the_columns_its_drawn_frame_holds():
+    """A year's name between the lines drawn down the table either side of that year's sub-item
+    and total columns spans both (a cash flow statement); a group name in a drawn box spans the
+    years under the box (Previous GAAP / Ind AS). A box round a whole row of names names none."""
+    from dataclasses import replace
+    ws = []
+    for yr, right in (("2026", 430), ("2025", 520)):
+        ws += line("Half year ended", 0, 60, right=right) + line(f"30th Sept, {yr}", 0, 69, right=right)
+    rows = [("Depreciation", 0, "491.00", "434.00"), ("Finance costs", 0, "38.27", "20.05"),
+            ("Operating profit", 1, "6100.10", "5900.20"), ("Inventories", 0, "(180.69)", "(1.74)"),
+            ("Cash generated", 1, "5200.30", "4800.40")]
+    sub, tot = (385, 475), (430, 520)
+    for k, (name, c, a, b) in enumerate(rows):
+        y = 84 + 10 * k
+        ws += line(name, 130, y) + line(a, 0, y, right=(sub, tot)[c][0]) + line(b, 0, y, right=(sub, tot)[c][1])
+        if c:
+            ws += line("1.00", 0, y, right=385) + line("2.00", 0, y, right=475)
+    p = replace(page(ws), dividers=[(343, 55, 344, 140), (432, 55, 433, 140), (521, 55, 522, 140)])
+    t = tables(layout.analyse_page(p, set(), S))[0]
+    assert len(t.anchors) == 4
+    assert header(t) == [[("Half year ended 30th Sept, 2026", 2), ("Half year ended 30th Sept, 2025", 2)]]
+
+    ws = line("Previous GAAP", 330, 50) + line("Ind AS", 470, 50)
+    years = ("2012", "2013", "2014", "2015")
+    for k, yr in enumerate(years):
+        ws += line(yr, 0, 60, right=300 + 60 * k)
+    for j, name in enumerate(("Net Worth", "EBITDA", "PAT")):
+        ws += line(name, 40, 72 + 10 * j)
+        for k in range(4):
+            ws += line(f"{100 + 7 * j + k}.5", 0, 72 + 10 * j, right=300 + 60 * k)
+    boxes = [(30, 48, 388, 59), (392, 48, 500, 59), (30, 59, 500, 69)]    # the two groups' boxes, the years' row
+    t = tables(layout.analyse_page(replace(page(ws), boxes=boxes), set(), S))[0]
+    assert header(t) == [[("Previous GAAP", 2), ("Ind AS", 2)], [(y, 1) for y in years]]
+    # without the boxes nothing says how far each group runs: the names stay a row of their own
+    t0 = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert header(t0) != header(t)

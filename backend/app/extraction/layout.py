@@ -729,7 +729,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     rows = [Row(split_segments(ln, gap)) for ln in lines]
 
     used = [False] * len(rows)
-    for tbl, idxs in _find_tables(rows, med_h, p.rules):
+    for tbl, idxs in _find_tables(rows, med_h, p.rules, (p.dividers or [], p.boxes or [])):
         if table_problems(tbl):
             # Its numbers don't line up into rows and columns (a chart's data labels, a
             # diagram): kept as it looks in the PDF, its numbers still checked one by one.
@@ -2226,7 +2226,8 @@ def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":
 # ------------------------------------------------------------------ tables
 
 
-def _find_tables(rows: list[Row], med_h: float, rules: list | None = None) -> list[tuple[TableEl, list[int]]]:
+def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
+                 frames: tuple | None = None) -> list[tuple[TableEl, list[int]]]:
     """Tables found among the rows. A note set beside a table's rows (side text right of their
     last values) doesn't end the table: those rows are cut to their values (rows[k] is replaced)
     and the note's pieces are handed back as rows of their own on the table (side_rows), to be
@@ -2281,7 +2282,7 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None) -> li
                     if core[k][1]:
                         rows[k] = core[k][0]
                         side.append(Row(core[k][1]))
-                tbl, extra = _build_table(rows, members, anchors, med_h, rules)
+                tbl, extra = _build_table(rows, members, anchors, med_h, rules, frames)
                 # One column read as two: its values set a little apart (bold totals, a value with
                 # a footnote mark), so two neighbouring columns overlap across the page and never
                 # hold values in the same row. They are one column, at the right edge of both.
@@ -2290,7 +2291,7 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None) -> li
                     if split is None:
                         break
                     anchors = anchors[:split] + [max(anchors[split], anchors[split + 1])] + anchors[split + 2:]
-                    tbl, extra = _build_table(rows, members, anchors, med_h, rules)
+                    tbl, extra = _build_table(rows, members, anchors, med_h, rules, frames)
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
@@ -2425,7 +2426,8 @@ def _col_of(seg: Segment, anchors: list[float], width: float) -> int | None:
     return best
 
 
-def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_h: float, rules: list | None = None):
+def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_h: float, rules: list | None = None,
+                 frames: tuple | None = None):
     widths = [anchors[k] - anchors[k - 1] for k in range(1, len(anchors))]
     colw = min(widths) if widths else 60.0
     body: list[tuple[list[Word], list[list[Word] | None]]] = []
@@ -2511,6 +2513,9 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
                 span_cols = [c] if c is not None else []
             if len(segs) == 1 and len(anchors) > 1 and _over_all_columns(Row([s]), span_lo, span_hi, colw):
                 span_cols = list(range(len(anchors)))     # "CONSOLIDATED" centred over every column
+            framed = _framed_columns(s, segs, frames, anchors, col_left)
+            if framed and set(span_cols) < set(framed):
+                span_cols = framed
             hr.append(TableCell(s.words, colspan=max(1, len(span_cols))))
             spans.append(span_cols)
             for c in span_cols:
@@ -2539,6 +2544,33 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
                    stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
+
+
+def _framed_columns(seg: Segment, line: list[Segment], frames: tuple | None, anchors: list[float],
+                    col_left: list[float]) -> list[int]:
+    """The value columns a column name's drawn frame holds: the smallest drawn box round the name,
+    else the lines drawn down the table nearest it on either side ("Previous GAAP" in a box over the
+    eight years 2009-2016; "For the half year ended 30th September, 2026" between the rules that
+    frame that year's sub-item and total columns). Only a frame holding no other name of the same
+    line counts (a box round the whole row of years names none of them). [] when there is none."""
+    if not frames:
+        return []
+    dividers, boxes = frames
+    cx, cy = (seg.x0 + seg.x1) / 2, (seg.y0 + seg.y1) / 2
+    h = seg.y1 - seg.y0
+    around = [b for b in boxes if b[0] <= seg.x0 + 1 and seg.x1 - 1 <= b[2] and b[1] - 1 <= cy <= b[3] + 1
+              and b[3] - b[1] <= 4 * h]
+    if around:
+        lo, _, hi, _ = min(around, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+    else:
+        down = [(d[0] + d[2]) / 2 for d in dividers if d[1] - h <= cy <= d[3]]
+        left, right = [x for x in down if x <= seg.x0 + 1], [x for x in down if x >= seg.x1 - 1]
+        if not left or not right:
+            return []
+        lo, hi = max(left), min(right)
+    if any(o is not seg and lo <= (o.x0 + o.x1) / 2 <= hi for o in line):
+        return []
+    return [c for c in range(len(anchors)) if col_left[c] >= lo - 2 and anchors[c] <= hi + 2]
 
 
 def _over_all_columns(row: "Row", lo: float, hi: float, colw: float) -> bool:
