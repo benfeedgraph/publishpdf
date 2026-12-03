@@ -311,8 +311,10 @@ def test_ai_lays_out_design_pages_with_ids_only_cached_and_capped(monkeypatch):
 
 
 def test_a_page_the_ai_could_not_lay_out_is_not_retried_on_every_rebuild(monkeypatch):
-    """Each review decision re-renders the page; a page whose layout call failed must not
-    make every one of those re-renders wait on the model again."""
+    """Each review decision re-renders the page; a page whose layout call failed for good (a
+    request the provider refuses) must not make every one of those re-renders wait on the model
+    again. (A busy provider — a timeout, a rate limit — is never remembered:
+    test_ai_layout_resilience.)"""
     from app import page_layouts, storage
     from app.extraction.schema_builder import extract
     from tests.test_faq_story import META
@@ -328,7 +330,7 @@ def test_a_page_the_ai_could_not_lay_out_is_not_retried_on_every_rebuild(monkeyp
 
     def failing(body):
         calls.append(1)
-        raise TimeoutError("model took too long")
+        raise ValueError("HTTP 400: the request was malformed")
     ai_check._OVERRIDE.append(failing)
     try:
         assert page_layouts.layouts_for(ctx, None, "sha-fail-1", schema, pdf) == {} and len(calls) == 1

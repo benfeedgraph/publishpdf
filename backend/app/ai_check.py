@@ -17,6 +17,7 @@ from __future__ import annotations
 import base64
 import json
 import math
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Callable
@@ -146,19 +147,140 @@ def gemini_transport(body: dict) -> dict:  # pragma: no cover - live network, ne
     cfg = get_settings()
     url = gemini_url(cfg.gemini_api_key, cfg.gemini_model, cfg.gemini_api)
     # The key goes in a header, never the URL: URLs end up in tracebacks, logs and job records.
-    r = httpx.post(url, headers={"x-goog-api-key": cfg.gemini_api_key or ""}, json=body, timeout=60)
+    try:
+        r = httpx.post(url, headers={"x-goog-api-key": cfg.gemini_api_key or ""}, json=body, timeout=60)
+    except httpx.TimeoutException as e:
+        raise ProviderBusy("Google didn't answer within 60 seconds.") from e
+    except httpx.TransportError as e:
+        raise ProviderBusy(f"Google couldn't be reached ({type(e).__name__}).") from e
     if r.status_code in (401, 403):
         raise ProviderRejected("Google rejected the platform's AI key" + _google_reason(r, cfg.gemini_api_key)
                                + " Nothing was charged.")
     if r.status_code == 404:
         raise ProviderRejected(f"Google doesn't offer the model '{cfg.gemini_model}' to this key"
                                + _google_reason(r, cfg.gemini_api_key) + " Nothing was charged.")
+    if r.status_code == 429 or r.status_code >= 500:
+        try:
+            payload = r.json()
+        except Exception:  # noqa: BLE001 - not JSON
+            payload = None
+        raise busy(r.status_code, payload, r.headers.get("retry-after"),
+                   "Google is busy" + _google_reason(r, cfg.gemini_api_key))
     r.raise_for_status()
     return r.json()
 
 
 class ProviderRejected(Exception):
     """The provider refused the platform's credentials: retrying can't help."""
+
+
+# ------------------------------------------------------------------ a busy provider
+#
+# A rate limit (HTTP 429), an overloaded or failing server (5xx), a timeout or a dropped
+# connection says nothing about the request: the same request may well succeed a little later.
+# What the provider says decides how much later. Google answers a 429 with the quota that ran
+# out (QuotaFailure: each violation's quotaId, named by its period: "...PerMinute...",
+# "...PerDay...") and how long to wait (RetryInfo.retryDelay, "56197s"); other providers send a
+# Retry-After header. A per-minute limit asks for seconds: worth waiting for. A daily quota asks
+# for hours: no request will succeed until it resets, so a run stops asking at once.
+
+RETRY_TRIES = 4             # one request is sent at most this many times
+RETRY_FIRST_WAIT = 2.0      # seconds before the second try, doubled before each try after it
+RETRY_MAX_WAIT = 60.0       # the longest single wait: a per-minute limit has reset by then; a
+                            # provider asking for longer (a daily quota) is not waited for
+
+
+class ProviderBusy(Exception):
+    """The provider couldn't answer just now (rate limit, overload, server error, timeout).
+
+    `retry_after`: the wait it asked for, in seconds (None when it named none); `quotas`: the
+    quotas it said ran out (quotaId); `status`: the HTTP status, when there was one."""
+
+    def __init__(self, message: str, *, retry_after: float | None = None, quotas: tuple[str, ...] = (),
+                 status: int | None = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+        self.quotas = quotas
+        self.status = status
+
+    @property
+    def exhausted(self) -> bool:
+        """A quota that won't come back within a run: a daily one, or one whose reset is further
+        off than the longest wait a run makes."""
+        return any("perday" in q.lower() for q in self.quotas) or (
+            self.retry_after is not None and self.retry_after > RETRY_MAX_WAIT)
+
+
+def _seconds(v) -> float | None:
+    """"56197s" / "1.5s" / "30" / an HTTP date -> seconds from now (None if unreadable)."""
+    if v is None:
+        return None
+    s = str(v).strip()
+    try:
+        return max(0.0, float(s[:-1] if s.endswith("s") else s))
+    except ValueError:
+        pass
+    try:
+        from email.utils import parsedate_to_datetime
+        return max(0.0, (parsedate_to_datetime(s) - datetime.now(timezone.utc)).total_seconds())
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+
+
+def busy(status: int | None, payload, retry_after_header: str | None, message: str) -> ProviderBusy:
+    """What a 429/5xx answer says: the quotas that ran out and how long to wait (Google's
+    RetryInfo, else the Retry-After header)."""
+    quotas: list[str] = []
+    delay = None
+    err = payload.get("error") if isinstance(payload, dict) else None
+    for d in (err or {}).get("details") or [] if isinstance(err, dict) else []:
+        if not isinstance(d, dict):
+            continue
+        kind = str(d.get("@type") or "")
+        if kind.endswith("QuotaFailure"):
+            quotas += [str(v.get("quotaId") or v.get("quotaMetric") or "") for v in d.get("violations") or []
+                       if isinstance(v, dict)]
+        elif kind.endswith("RetryInfo"):
+            delay = _seconds(d.get("retryDelay"))
+    if delay is None:
+        delay = _seconds(retry_after_header)
+    return ProviderBusy(message, retry_after=delay, quotas=tuple(q for q in quotas if q), status=status)
+
+
+_sleep = time.sleep          # tests replace this: a retry never really waits in a test
+
+
+class Patience:
+    """How long one run may spend, in all, waiting on a busy provider: the waits between tries
+    and the time lost to tries that failed. A run with none left asks each request once."""
+
+    def __init__(self, seconds: float) -> None:
+        self.left = float(seconds)
+
+    def ask(self, transport: "Transport", body: dict) -> dict:
+        """The provider's answer, asking again after a short wait while it is busy (waits double
+        from RETRY_FIRST_WAIT; a wait it asks for is honoured up to RETRY_MAX_WAIT). Raises the
+        last ProviderBusy when it stays busy, at once when its quota is exhausted; any other
+        error (a rejected key, a malformed request) is raised as it is."""
+        wait = RETRY_FIRST_WAIT
+        for k in range(RETRY_TRIES):
+            t0 = time.monotonic()
+            try:
+                return transport(body)
+            except (ProviderBusy, TimeoutError, ConnectionError) as e:
+                self.left -= time.monotonic() - t0
+                b = e if isinstance(e, ProviderBusy) else ProviderBusy(f"No answer ({type(e).__name__}: {e}).")
+                pause = max(wait, b.retry_after or 0.0)
+                if not b.exhausted and k < RETRY_TRIES - 1 and pause <= RETRY_MAX_WAIT and pause > self.left:
+                    self.left = 0.0          # a wait the run can no longer afford: its patience is spent
+                if b.exhausted or k == RETRY_TRIES - 1 or pause > min(RETRY_MAX_WAIT, self.left):
+                    if b is e:
+                        raise
+                    raise b from e
+                _sleep(pause)
+                self.left -= pause
+                wait *= 2
+        raise AssertionError("unreachable")  # pragma: no cover
 
 
 _OVERRIDE: list[Transport] = []      # tests install a fake transport here; never the network
