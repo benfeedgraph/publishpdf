@@ -646,11 +646,12 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     elements += [TextEl("paragraph", [[w]], w.size) for w in words if w.turned]
     words = [w for w in words if not w.turned]
     if not words:
-        return _order(elements, p.dividers)
+        return _order(elements, p.dividers, p.boxes)
 
     # A list whose bullets are small pictures (a red dot, a chevron) reads as a list: each such
     # picture is the mark of the line it opens (picture_marks)
     words = words + picture_marks(p.logo_regions, words)
+    words = letter_marks(words)
     heights = [w.h for w in words]
     med_h = statistics.median(heights)
     gap = max(14.0, 2.2 * med_h)
@@ -758,6 +759,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     blocks: list[TextEl] = []
     open_blocks: list[TextEl] = []
     leading = _leading(rows, used) if p.method == "text_layer" else None
+    refs = page_reference_marks(words)
+    measures = _measures(rows, used)
 
     def wraps_on(b: TextEl, seg: Segment, size: float) -> bool:
         """`seg` is the next line of paragraph `b` as the PDF spaces lines: under its text, set
@@ -769,7 +772,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         # million" over "person days of employment" starting where the "▪" starts)
         hangs = len(b.lines) == 1 and _mark_of(last) is not None and abs(last[0].bbox[0] - seg.x0) < 3
         if _bullet(seg.text) or (abs(_text_x(last) - seg.x0) >= 18 and not hangs) or gap >= 1.2 * med_h \
-                or abs(size - b.size) >= 1.5:
+                or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs):
+            return False
+        if ends_short([max(w.bbox[2] for w in ln) for ln in b.lines], seg.words, size, " ".join(w.text for w in last),
+                      measures.get(id(seg), 0.0)):
             return False
         return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
 
@@ -815,10 +821,100 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _mark_lists(blocks)
     _demote_labels(blocks, elements, p.boxes)
     elements.extend(blocks)
-    return _order(elements, p.dividers)
+    return _order(elements, p.dividers, p.boxes)
 
 
 WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
+SHORT_ROOM = 0.5   # room for a word space and a little more, in type sizes, before a line counts as ended short
+
+
+def ends_short(rights: list[float], nxt: list[Word], size: float, last_text: str, reach: float = 0.0) -> bool:
+    if not nxt:
+        return False
+    first = min(nxt, key=lambda w: w.bbox[0])
+    return short_line(rights, max([w.bbox[2] for w in nxt] + [reach]), first.bbox[2] - first.bbox[0],
+                      " ".join(w.text for w in nxt), size, last_text)
+
+
+def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
+    """{id(segment): how far right its text block reaches}: the lines set one under the other at
+    one left edge (their text's start) in one type size, each within one and a half lines of the
+    one above, are one block, and the widest of them is the block's measure — how far any of its
+    lines could run before it must wrap."""
+    segs = sorted(((sg, statistics.median(w.size or w.h for w in sg.words)) for i, r in enumerate(rows) if not used[i]
+                   for sg in r.segments), key=lambda t: t[0].y0)
+    runs: list[list] = []
+    for sg, size in segs:
+        x = _text_x(sg.words)
+        run = next((r for r in reversed(runs) if abs(r[0] - x) <= 0.5 * size and abs(r[1] - size) <= 0.5
+                    and -0.3 * size <= sg.y0 - r[2] <= 1.5 * size), None)
+        if run is None:
+            run = [x, size, sg.y1, sg.x1, []]
+            runs.append(run)
+        run[2], run[3] = sg.y1, max(run[3], sg.x1)
+        run[4].append(sg)
+    return {id(sg): r[3] for r in runs for sg in r[4]}
+
+
+_ENUMERATOR = re.compile(r"^\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]$")
+
+
+def page_reference_marks(words: list[Word]) -> set[str]:
+    """The marks the page sets after a word or a value to refer to a note ("Per Share (Rs.) *",
+    "2016-17^^", "Gross Sales Value$"): a run of reference marks (_reference_mark) ending a word
+    after a letter, digit or bracket, or standing alone after another word on its line."""
+    out: set[str] = set()
+    for ln in group_lines(words):
+        ln = sorted(ln, key=lambda w: w.bbox[0])
+        for k, w in enumerate(ln):
+            t = w.text.strip()
+            j = len(t)
+            while j > 0 and _note_mark(t[j - 1]):
+                j -= 1
+            if j < len(t) and ((j > 0 and (t[j - 1].isalnum() or t[j - 1] == ")")) or (j == 0 and k > 0)):
+                out.add(t[j:])
+    return out
+
+
+def opens_note(line: list[Word], refs: set[str] = frozenset()) -> bool:
+    """A line opened by a note's reference mark — one the page sets after a word or value to
+    refer to it (page_reference_marks: "* Refer note 4", "^^ Figures are restated", "$ Gross
+    Sales Value") — or by an item's number or letter ("3. Net Cash Flow", "a. for assets
+    acquired", "(ii) Cash flow hedges"), then words: a note or an item of its own, never the
+    wrapped line of the text above."""
+    if len(line) < 2:
+        return False
+    first, nxt = line[0].text.strip(), line[1].text.strip()
+    if not first or not nxt or not nxt[0].isalpha():
+        return False
+    if _ENUMERATOR.match(first):
+        return True
+    k = 0
+    while k < len(first) and _note_mark(first[k]):
+        k += 1
+    return k > 0 and first[:k] in refs and (k == len(first) or first[k].isalpha())
+
+
+def _note_mark(ch: str) -> bool:
+    """A reference mark (_reference_mark) that is no quotation mark: a quote or an apostrophe
+    closes or opens a quoted phrase ("'Reasonable Level' as per …"), it refers to no note."""
+    return _reference_mark(ch) and unicodedata.category(ch) not in ("Pi", "Pf", "Ps") \
+        and not any(n in unicodedata.name(ch, "") for n in ("QUOTATION", "APOSTROPHE"))
+
+
+def short_line(rights: list[float], next_right: float, first_width: float, next_text: str, size: float,
+               last_text: str) -> bool:
+    """The line above (its right edge `rights[-1]`; `rights` are the right edges of its
+    paragraph's lines so far) ended short of where its paragraph's lines reach — the widest of
+    them and of the next line `nxt` — by more than the next line's first word and a word space
+    (SHORT_ROOM): that word would have fitted on it, so the PDF broke the line on purpose and the
+    next line is no wrap of it but a line of its own (a definition, a note, an item of a list set
+    one a line). Not when the next line goes on in lower case, nor when the line above stops
+    unfinished (on a connector, a comma, an open bracket): a line broken by hand mid-phrase."""
+    if not rights or not next_text.strip() or _starts_lower(next_text) or unfinished(last_text) \
+            or not any(ch.isalnum() for ch in last_text):
+        return False                      # (a mark set alone, raised over its note's first line, opens it)
+    return max(rights + [next_right]) - rights[-1] > first_width + SHORT_ROOM * size
 
 
 def _text_x(line: list[Word]) -> float:
@@ -1142,6 +1238,30 @@ def picture_marks(pictures, words: list[Word]) -> list[Word]:
     return out
 
 
+def letter_marks(words: list[Word]) -> list[Word]:
+    """A letter a symbol font draws as a bullet ("z" set in a dingbat face): a lone character
+    opening a line, set no larger than the words after it but in another font and another
+    colour, at one left edge on two or more lines of the page, is that list's mark ("•" at its
+    place), not a letter of the text — so its lines read as points, never "z Create … z Enhance …"."""
+    by_line: dict[int, Word] = {}
+    cands = []
+    for ln in group_lines(words):
+        ln = sorted(ln, key=lambda w: w.bbox[0])
+        for k, w in enumerate(ln[:-1]):
+            nxt = ln[k + 1]
+            t = w.text.strip()
+            if len(t) == 1 and t.isalpha() and w.font and nxt.font and w.font != nxt.font \
+                    and w.style[2] != nxt.style[2] and (w.size or w.h) <= (nxt.size or nxt.h) + 0.5 \
+                    and 0 <= nxt.bbox[0] - w.bbox[2] <= 2 * (nxt.size or nxt.h) \
+                    and not any(o.bbox[2] <= w.bbox[0] and w.bbox[0] - o.bbox[2] < 2 * (w.size or w.h) for o in ln[:k]):
+                cands.append(w)
+    marks = {id(w) for w in cands
+             if sum(1 for o in cands if o.text == w.text and o.font == w.font and abs(o.bbox[0] - w.bbox[0]) <= 1) >= 2}
+    if not marks:
+        return words
+    return [_replace(w, text="\u2022") if id(w) in marks else w for w in words]
+
+
 def _heading_continues(b: TextEl, seg: Segment, size: float, boxes=()) -> bool:
     """`seg` is the next line of heading `b`: set the same way, directly under it, in line with it,
     and `b` is unfinished — it stops on a connector or a comma, `seg` carries on in lower case, or
@@ -1333,11 +1453,14 @@ def table_problems(t: TableEl) -> list[str]:
     return out
 
 
-def _order(elements: list[Element], dividers: list | None = None) -> list[Element]:
+def _order(elements: list[Element], dividers: list | None = None, boxes: list | None = None) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
     Text set in columns (column_gutters) is read column by column: each column top to bottom
     before the next, so neighbouring columns' paragraphs never interleave; what sits above or
     below the columns (a full-width title, a picture across them) stays where it is.
+    A panel the PDF draws round its contents (a framed or filled box: pdf.PageData.boxes) is
+    read whole, outer box first, then what is inside it (_panels_first): a slide's two grey
+    panels side by side are read panel by panel, never line by line across both.
     A chart's axis that runs on under its drawn area (a line of periods, "FY20 FY21 …", right
     under it and within its width) is read with the chart, right after it — not after text that
     starts beside the chart in another column."""
@@ -1355,7 +1478,89 @@ def _order(elements: list[Element], dividers: list | None = None) -> list[Elemen
             captions[id(e)] = _caption_under(e, charts)
         elif isinstance(e, TextEl) and _title_over(e, charts):
             titles[id(e)] = _title_over(e, charts)
-    return _titles_before(_captions_after(_read_order(elements, dividers, keys, key), captions), titles)
+    # A picture has one title: the line set nearest over it. The lines of a list above a chart
+    # (each within its width and its reach) are the list's points, read where they stand, not
+    # titles pulled down to it one by one past the points between them.
+    # Nor is a line in a drawn panel with other text (a slide's title bar) that doesn't hold the
+    # picture: it is that panel's.
+    by_el = {id(e): e for e in elements}
+    nearest: dict[int, int] = {}
+    shared = [b for b in boxes or [] if sum(1 for x in elements if _in_panel(x, b)) >= 2]
+    for i, c in titles.items():
+        e = by_el[i]
+        if isinstance(e, TextEl) and (e.list_level is not None or _bullet(_text(e))):
+            continue
+        if any(_in_panel(e, b) and not _in_panel(c, b) for b in shared):
+            continue
+        j = nearest.get(id(c))
+        if j is None or abs(e.bbox[3] - c.bbox[1]) < abs(by_el[j].bbox[3] - c.bbox[1]):
+            nearest[id(c)] = i
+    titles = {i: c for i, c in titles.items() if nearest.get(id(c)) == i}
+    order = _panels_first(elements, boxes or [], lambda es, extra=(): _read_order(es, dividers, keys, key, extra), keys, key)
+    return _titles_before(_captions_after(order, captions), titles)
+
+
+class _Panel:
+    """A drawn box with the elements inside it, read as one block (_panels_first)."""
+
+    def __init__(self, box: tuple, members: list):
+        self.box = box
+        self.members = members
+        self.bbox = (min([box[0]] + [m.bbox[0] for m in members]), min([box[1]] + [m.bbox[1] for m in members]),
+                     max([box[2]] + [m.bbox[2] for m in members]), max([box[3]] + [m.bbox[3] for m in members]))
+
+
+def _in_panel(e, box: tuple) -> bool:
+    """`e` is set inside drawn box `box`: within its width, its foot inside it and its middle
+    below the box's top (a title tab set across the top edge of its frame is the frame's)."""
+    x0, y0, x1, y1 = e.bbox
+    return x0 >= box[0] - 2 and x1 <= box[2] + 2 and y1 <= box[3] + 2 and (y0 + y1) / 2 >= box[1] \
+        and y0 >= box[1] - (y1 - y0)
+
+
+def _panels_first(elements: list, boxes: list, read, keys: dict, key) -> list:
+    """Elements in reading order, each drawn panel read whole: the outermost boxes holding two
+    or more of the elements (and not all of them) become one block each, ordered among the
+    other elements by `read`, then opened up and their own contents read the same way (a panel
+    inside a panel likewise). Each panel's edges divide the page like a drawn column line, so
+    panels side by side are read one after the other, left to right (_Drawn gutters)."""
+    if len(elements) < 3 or not boxes:
+        return read(elements)
+    held = []
+    for b in boxes:
+        ms = [e for e in elements if _in_panel(e, b)]
+        # (a box that text runs out of — a line centred in it reaching past its edge — doesn't
+        # hold its contents: no panel)
+        if 2 <= len(ms) < len(elements) and not any(
+                not _in_panel(e, b) and isinstance(e, TextEl) and b[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= b[2]
+                and b[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= b[3] for e in elements):
+            held.append((b, ms))
+    # outermost first; a box crossing one already taken is no panel at this level
+    held.sort(key=lambda t: -(t[0][2] - t[0][0]) * (t[0][3] - t[0][1]))
+    panels: list[_Panel] = []
+    taken: set[int] = set()
+    for b, ms in held:
+        if any(id(m) in taken for m in ms):
+            continue
+        if any(min(b[2], q.box[2]) > max(b[0], q.box[0]) and min(b[3], q.box[3]) > max(b[1], q.box[1]) for q in panels):
+            continue
+        panels.append(_Panel(b, ms))
+        taken |= {id(m) for m in ms}
+    if not panels:
+        return read(elements)
+    for q in panels:
+        keys[id(q)] = (*key(q), 0)
+    edges = [_Drawn(g) for q in panels for g in ((q.bbox[0] - 2, q.bbox[1], q.bbox[0], q.bbox[3]),
+                                                  (q.bbox[2], q.bbox[1], q.bbox[2] + 2, q.bbox[3]))]
+    out = []
+    for e in read([e for e in elements if id(e) not in taken] + panels, edges):
+        if isinstance(e, _Panel):
+            inner = [b for b in boxes if b != e.box and b[0] >= e.box[0] - 1 and b[1] >= e.box[1] - 1
+                     and b[2] <= e.box[2] + 1 and b[3] <= e.box[3] + 1]
+            out += _panels_first(e.members, inner, read, keys, key)
+        else:
+            out.append(e)
+    return out
 
 
 def _titles_before(order: list, titles: dict) -> list:
@@ -1408,9 +1613,9 @@ def _captions_after(order: list, captions: dict) -> list:
     return out
 
 
-def _read_order(elements: list, dividers, keys: dict, key) -> list:
+def _read_order(elements: list, dividers, keys: dict, key, extra=()) -> list:
     words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
-    gutters = column_gutters(words, _obstacles(elements, words))
+    gutters = column_gutters(words, _obstacles(elements, words)) + list(extra)
     # a line drawn down the page between columns, with no text across it, divides them too
     for x0, y0, x1, y1 in dividers or []:
         if not any(w.bbox[0] < x1 and w.bbox[2] > x0 and w.bbox[1] < y1 and w.bbox[3] > y0 for w in words):
@@ -1444,6 +1649,9 @@ GUTTER_LONG = 6
 # at least two on each side (a narrow column of long words) and more on one of them. Label/value
 # lists and tables (a name, then a figure; a name, then a role) are read row by row as before.
 GUTTER_WORDS = 2
+# A list's columns: this many lines with a point opening on each side of the band, and none
+# without, make a gutter (two rows of points side by side are already two columns of a list).
+GUTTER_LIST_LINES = 2
 # A gutter ends where the text stops for longer than this many text heights: a column's
 # paragraphs are set closer than that, separate panels of a slide further apart.
 GUTTER_BREAK = 3.0
@@ -1464,17 +1672,32 @@ def _obstacles(elements: list, words: list[Word]) -> list[tuple[float, float, fl
     return out
 
 
-def _pieces(xs: list[tuple[float, float, int]], min_w: float) -> list[tuple[float, float, int]]:
-    """One row's words (x-intervals, left to right, and 1 for a word with a letter in it) as runs
-    set less than min_w apart: (left, right, number of words with letters)."""
+def _pieces(xs: list[tuple], min_w: float) -> list[tuple[float, float, int, int]]:
+    """One row's words (x-intervals, left to right, 1 for a word with a letter in it and 1 for a
+    list mark opening a point) as runs set less than min_w apart: (left, right, number of words
+    with letters, 1 when the run opens with a list mark)."""
     out: list[list] = []
-    for a, b, n in sorted(xs):
+    for a, b, n, *m in sorted(xs):
         if out and a - out[-1][1] < min_w:
             out[-1][1] = max(out[-1][1], b)
             out[-1][2] += n
         else:
-            out.append([a, b, n])
+            out.append([a, b, n, m[0] if m else 0])
     return [tuple(p) for p in out]
+
+
+def _row_spans(ln: list[Word]) -> list[tuple[float, float, int, int]]:
+    """A line's words as x-intervals for the gutter sweep (_pieces). A list mark reaches on to the
+    word it opens ("•" | "Classic Longs"): the space a bullet's indent leaves after it is no gutter."""
+    ln = sorted(ln, key=lambda w: w.bbox[0])
+    out = []
+    for k, w in enumerate(ln):
+        nxt = ln[k + 1] if k + 1 < len(ln) else None
+        mark = int(nxt is not None and w.text.strip() and all(list_mark(ch) for ch in w.text.strip())
+                   and bool(lead_list_mark(w.text.strip() + " " + nxt.text)))
+        out.append((w.bbox[0], max(w.bbox[2], nxt.bbox[0]) if mark else w.bbox[2],
+                    int(any(ch.isalpha() for ch in w.text)), mark))
+    return out
 
 
 def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tuple[float, float, float, float]]:
@@ -1492,10 +1715,9 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
         return []
     med_h = statistics.median(w.h for w in words)
     min_w = GUTTER_MIN * med_h
-    rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln),
-             [(w.bbox[0], w.bbox[2], int(any(ch.isalpha() for ch in w.text))) for w in ln], True)
+    rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln), _row_spans(ln), True)
             for ln in group_lines(words)]
-    rows += [(b[1], b[3], [(b[0], b[2], 0)], False) for b in (obstacles or [])]
+    rows += [(b[1], b[3], [(b[0], b[2], 0, 0)], False) for b in (obstacles or [])]
     rows.sort(key=lambda r: (r[0], r[1]))
     active: list[dict] = []
     done: list[dict] = []
@@ -1520,17 +1742,26 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
                 left = [p for p in pieces if p[1] <= x0 + 0.5]
                 right = [p for p in pieces if p[0] >= x1 - 0.5]
                 if left and right:
-                    g["both"].append((sum(p[2] for p in left), sum(p[2] for p in right), left[-1][1]))
+                    g["both"].append((sum(p[2] for p in left), sum(p[2] for p in right), left[-1][1],
+                                      int(bool(left[-1][3] and right[0][3] and left[-1][2] and right[0][2]))))
             alive.append(g)
         active = alive
         if is_text:
             for a, b in zip(pieces, pieces[1:]):
                 if not any(g["x0"] < b[0] and a[1] < g["x1"] for g in active):
                     active.append({"x0": a[1], "x1": b[0], "y0": y0, "y1": y1, "last": y1,
-                                   "both": [(a[2], b[2], a[1])]})
+                                   "both": [(a[2], b[2], a[1], int(bool(a[3] and b[3] and a[2] and b[2])))]})
     out = []
     for g in done + active:
         both = g["both"]
+        # Points of a list set in columns: lines across the band with a point opening on each
+        # side of it (its mark, then words), at least half of them (the others a point's wrapped
+        # line). A list's columns, however few its lines and however short its points: read
+        # column by column, as such a list flows.
+        marked = sum(b[3] for b in both)
+        if marked >= GUTTER_LIST_LINES and 2 * marked >= len(both):
+            out.append(_extend(g, rows, min_w, med_h))
+            continue
         if len(both) < GUTTER_LINES:
             continue
         sides = (statistics.median(b[0] for b in both), statistics.median(b[1] for b in both))
@@ -1546,7 +1777,7 @@ def _extend(g: dict, rows: list, min_w: float, med_h: float) -> tuple[float, flo
     through the lines that leave the band empty (a column that starts higher or runs on lower
     than its neighbour), to a line or picture across it or a break in the text."""
     def free(r):
-        return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 for a, b, _ in _pieces(r[2], min_w))
+        return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 for a, b, *_ in _pieces(r[2], min_w))
     y0, y1 = g["y0"], g["y1"]
     for r in sorted((r for r in rows if r[1] <= y0), key=lambda r: -r[1]):
         if not free(r):
@@ -1609,9 +1840,12 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             return None
         # Rows of a list or a table (an item and its value, a name and its role) set as one line
         # each, side by side at the same height, are read across, row by row: not columns.
+        # (Two points of a list side by side, each opened by its mark, are no such row: they are
+        # the list's columns.)
         def pairs(e):
             return isinstance(e, TextEl) and len(e.lines) == 1 and any(
                 isinstance(o, TextEl) and len(o.lines) == 1 and abs(o.bbox[1] - e.bbox[1]) < 0.5 * (e.bbox[3] - e.bbox[1])
+                and not (_bullet(_text(e)) and _bullet(_text(o)))
                 for o in right)
         # (not across a line drawn between the columns: the PDF itself says they are columns, and
         # two columns' headings side by side are no row of a table)
