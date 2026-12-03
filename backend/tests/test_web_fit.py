@@ -113,3 +113,23 @@ def test_the_back_to_top_button_keeps_out_of_the_content_column():
     assert ".to-top{position:fixed;right:20px;bottom:20px;width:44px" in css
     m = re.search(r"@media \(min-width:641px\)\{\.web-shell\{padding-right:max\(24px,calc\(76px - ", css)
     assert m and ".web-body{padding-right:max(24px,calc(76px - max(0px,(100% - 1088px) / 2)))}" in css
+
+
+def test_a_wide_table_uses_the_visual_width_and_scrolls_in_its_own_box_with_its_names_in_view():
+    # a statement with seven columns of figures from a portrait page is not squeezed into the 780px
+    # text measure: its section runs as wide as visuals (1040px), its text keeps the measure, and the
+    # table is as wide as its columns need (never narrower than the text, never wider than the column)
+    sec = ".web .web-body>.doc-sec:has(.table-wrap):not(.ai-page)"
+    assert _last(sec, "max-width") == "1040px"
+    text = ".web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page)"
+    assert _last(text, "max-width") == "780px"
+    wrap = ".web .web-body>.doc-sec>.doc-body>.table-wrap"
+    assert _last(wrap, "width") == "fit-content"
+    assert _last(wrap, "min-width") == "min(100%,780px)" and _last(wrap, "max-width") == "100%"
+    assert _last(".table-wrap", "overflow-x") == "auto"
+    # past that it scrolls inside its box, the row names stuck to its left edge on their own background
+    names = ".table-wrap table:not(:has(.rgroup)) :is(tbody th,thead th.corner)"
+    assert _last(names, "position") == "sticky" and _last(names, "left") == "0"
+    assert _last(".table-wrap table:not(:has(.rgroup)) tbody th", "background") == "var(--c-background)"
+    # figures stay right-aligned on one line
+    assert _last("td", "text-align") == "right" and _last("td", "white-space") == "nowrap"
