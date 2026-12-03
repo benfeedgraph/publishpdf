@@ -99,3 +99,9 @@ def test_running_text_in_one_column_is_not_tiles():
     ws = [_w(t, (100 + 60 * i, 100 + 16 * r, 150 + 60 * i, 112 + 16 * r), 0.95)
           for r in range(6) for i, t in enumerate(("Our", "revenue", "grew", "12%", "this", "year"))]
     assert layout.ocr_tiles(ws) == []
+
+
+def test_a_real_word_or_a_signed_figure_read_unsurely_is_never_an_icon():
+    words = TILES + [_w("Sensory", (700, 161, 749, 193), 0.17), _w("9%", (443, 205, 454, 222), 0.55)]
+    gone = {w.text for w in noise.pictogram_words(_page(words))}
+    assert not gone & {"Sensory", "9%"}
