@@ -648,6 +648,9 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     if not words:
         return _order(elements, p.dividers)
 
+    # A list whose bullets are small pictures (a red dot, a chevron) reads as a list: each such
+    # picture is the mark of the line it opens (picture_marks)
+    words = words + picture_marks(p.logo_regions, words)
     heights = [w.h for w in words]
     med_h = statistics.median(heights)
     gap = max(14.0, 2.2 * med_h)
@@ -762,7 +765,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         space the PDF puts between two paragraphs or two list items; a bullet starts an item."""
         last = b.lines[-1]
         gap = seg.y0 - max(w.bbox[3] for w in last)
-        if _bullet(seg.text) or abs(_text_x(last) - seg.x0) >= 18 or gap >= 1.2 * med_h \
+        # a point's second line set back under its mark, not under its text ("▪ Creating 160
+        # million" over "person days of employment" starting where the "▪" starts)
+        hangs = len(b.lines) == 1 and _mark_of(last) is not None and abs(last[0].bbox[0] - seg.x0) < 3
+        if _bullet(seg.text) or (abs(_text_x(last) - seg.x0) >= 18 and not hangs) or gap >= 1.2 * med_h \
                 or abs(size - b.size) >= 1.5:
             return False
         return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
@@ -797,7 +803,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             if target is None and (is_heading or _starts_lower(seg.text)):
                 # A heading set on two lines ("Staples, Convenience Foods and" / "Health &
                 # Hygiene Products", "… build and re-" / "invent …") is one heading, never two.
-                target = next((b for b in open_blocks if b.kind == "heading" and _heading_continues(b, seg, size)), None)
+                target = next((b for b in open_blocks if b.kind == "heading" and _heading_continues(b, seg, size, p.boxes)), None)
             if target is None and not is_heading:
                 target = next((b for b in open_blocks if b.kind == "paragraph" and wraps_on(b, seg, size)), None)
             if target:
@@ -807,7 +813,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 blocks.append(b)
                 open_blocks = [x for x in open_blocks if abs(x.lines[-1][0].bbox[0] - seg.x0) >= 18] + [b]
     _mark_lists(blocks)
-    _demote_labels(blocks, elements)
+    _demote_labels(blocks, elements, p.boxes)
     elements.extend(blocks)
     return _order(elements, p.dividers)
 
@@ -1103,7 +1109,40 @@ def _chart_title(axis: list[Word], labels: list[Word]) -> list[Word]:
     return lines[0] if lines and _letters(" ".join(w.text for w in lines[0])) else []
 
 
-def _heading_continues(b: TextEl, seg: Segment, size: float) -> bool:
+def box_round(bb: tuple, boxes) -> tuple | None:
+    """The smallest drawn box (a frame, a filled panel or bar: pdf.PageData.boxes) that holds `bb`
+    whole, or None."""
+    own = [tuple(r) for r in boxes if r[0] - 1 <= bb[0] and r[1] - 1 <= bb[1] and bb[2] <= r[2] + 1 and bb[3] <= r[3] + 1]
+    return min(own, key=lambda r: (r[2] - r[0]) * (r[3] - r[1])) if own else None
+
+
+def picture_marks(pictures, words: list[Word]) -> list[Word]:
+    """Small pictures used as a list's bullets, as mark words ("•") at their place, so the lines
+    they open read as list items at the indent the PDF sets them. A bullet picture is no taller
+    than the line it opens and about as wide as it is tall, sits on that line (its middle within
+    the line's height) right before the line's first word (closer than the line is tall), with no
+    word on it or before it on the line; and a list has more than one point, so at least two
+    pictures of one size mark lines on the page. (A logo beside a name is taller than its text.)"""
+    found = []
+    for r in pictures:
+        h, wd = r[3] - r[1], r[2] - r[0]
+        ym = (r[1] + r[3]) / 2
+        on_line = [w for w in words if w.bbox[1] <= ym <= w.bbox[3]]
+        after = [w for w in on_line if w.bbox[0] >= r[2] - 1]
+        if not after or any(w.bbox[2] > r[0] - 1 and w.bbox[0] < r[2] - 1 for w in on_line) \
+                or any(w.bbox[2] <= r[0] and r[0] - w.bbox[2] < h for w in on_line):
+            continue
+        first = min(after, key=lambda w: w.bbox[0])
+        if h <= first.h + 1 and 0.5 * h <= wd <= 1.5 * first.h and first.bbox[0] - r[2] < first.h:
+            found.append((r, first))
+    out = []
+    for r, first in found:
+        if sum(1 for q, _ in found if abs((q[2] - q[0]) - (r[2] - r[0])) <= 1 and abs((q[3] - q[1]) - (r[3] - r[1])) <= 1) >= 2:
+            out.append(Word("\u2022", (r[0], first.bbox[1], r[2], first.bbox[3]), size=first.size, seq=first.seq))
+    return out
+
+
+def _heading_continues(b: TextEl, seg: Segment, size: float, boxes=()) -> bool:
     """`seg` is the next line of heading `b`: set the same way, directly under it, in line with it,
     and `b` is unfinished — it stops on a connector or a comma, `seg` carries on in lower case, or
     `b` is a one- or two-word line of a title stacked over several identical lines. (Two finished
@@ -1115,8 +1154,13 @@ def _heading_continues(b: TextEl, seg: Segment, size: float) -> bool:
     # a title set large over several lines ("Regulatory" / "Developments", "Quarterly" /
     # "Financial" / "Snapshots"): a one- or two-word line with a line set exactly like it, at
     # the same left edge, tight under it
+    # (or centred on the line above, when no frame or panel edge runs between them: the lines of
+    # one framed statement, "BUSINESS" / "CANNOT" / "SUCCEED", or of a label set on a bar)
+    lb = (last[0].bbox[0], min(w.bbox[1] for w in last), last[-1].bbox[2], max(w.bbox[3] for w in last))
+    centred = abs((lb[0] + lb[2]) / 2 - (seg.x0 + seg.x1) / 2) <= 3 \
+        and box_round(lb, boxes) == box_round((seg.x0, seg.y0, seg.x1, seg.y1), boxes)
     stacked = len(last) <= 2 and _letters(so_far) and _letters(seg.text) and abs(size - b.size) <= 0.5 \
-        and abs(last[0].bbox[0] - seg.x0) <= 3 and -0.3 * lh <= gap <= 0.3 * lh     # words, never a number ("100.00%")
+        and (abs(last[0].bbox[0] - seg.x0) <= 3 or centred) and -0.3 * lh <= gap <= 0.3 * lh     # words, never a number ("100.00%")
     if not (stacked or DANGLING.search(so_far) or _UNFINISHED.search(so_far) or seg.text[:1].islower()):
         return False
     if len(b.lines) >= 5 or abs(size - b.size) > 1.5 or all(w.bold for w in last) != all(w.bold for w in seg.words):
@@ -1149,10 +1193,11 @@ def _introduces(h: TextEl, others: list) -> bool:
     return False
 
 
-def _demote_labels(blocks: list[TextEl], others: list) -> None:
+def _demote_labels(blocks: list[TextEl], others: list, boxes=()) -> None:
     """Headings that aren't section titles become text: one that stops mid-phrase, a short one
-    printed twice on the page (column or graphic labels), and a group of three or more short
-    ones with nothing of their own under them (the labels of a diagram)."""
+    printed twice on the page (column or graphic labels), a group of three or more short ones
+    with nothing of their own under them (the labels of a diagram), and a statement set alone in
+    a frame or panel."""
     heads = [b for b in blocks if b.kind == "heading" and not _QMARK.match(b.lines[0][0].text)]
     for h in heads:
         t = _text(h)
@@ -1163,6 +1208,15 @@ def _demote_labels(blocks: list[TextEl], others: list) -> None:
     texts = [b for b in blocks if b.words]
     first = min(texts, key=lambda b: b.bbox[1], default=None)
     title = first if first is not None and first.kind == "heading" else None
+    # A heading that is the only text in the drawn box round it, with nothing of its own under
+    # it (a framed statement beside a photo, "BUSINESS CANNOT SUCCEED IN SOCIETIES THAT FAIL"),
+    # heads nothing: it is that box's text
+    for h in heads:
+        box = box_round(h.bbox, boxes) if h.kind == "heading" and h is not title else None
+        if box and not _introduces(h, others + blocks) and not any(
+                e is not h and e.bbox[0] >= box[0] - 1 and e.bbox[1] >= box[1] - 1 and e.bbox[2] <= box[2] + 1
+                and e.bbox[3] <= box[3] + 1 for e in texts + list(others)):
+            h.kind = "paragraph"
     short = [h for h in heads if h.kind == "heading" and len(h.words) <= LABEL_MAX_WORDS]
     copies: dict[str, list[TextEl]] = {}
     for h in short:
