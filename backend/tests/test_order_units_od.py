@@ -319,8 +319,12 @@ def test_points_after_a_carried_sentence_go_on_with_the_list():
     p2 = [_blk("c", 2, (118, 53, 540, 66), "mitigated through focused cost management"),
           _blk("d", 2, (85, 81, 540, 95), "- Robust momentum continues in Digital-first", 0)]
     schema = {"sections": [{"id": "s1", "heading": "Performance", "blocks": p1}, {"id": "s2", "blocks": p2}]}
-    s2 = story.document_order(schema, {})["s2"]
-    assert [b["id"] for b in s2] == ["c", "d"] and s2[0].get("list") is None and s2[1]["list"] == 1
+    out = story.document_order(schema, {})
+    s2 = out["s2"]
+    # (the sentence's rest goes back to the point it breaks off, past the notes and footer:
+    # story._fragment_home; the points after it keep their list level)
+    assert [b["id"] for b in s2] == ["d"] and s2[0]["list"] == 1
+    assert "".join(r.get("t", "") for r in out["s1"][1]["runs"]).endswith("margin up mitigated through focused cost management")
 
 
 def test_a_title_tab_reaching_over_the_boxs_top_still_heads_it():

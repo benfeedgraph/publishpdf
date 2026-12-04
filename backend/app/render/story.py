@@ -202,6 +202,15 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
         # that page's foot are read before this page's words and stay before them, so each
         # page's words stay under its own anchor)
         if prev is not None and out[prev] and blocks and not s.get("heading"):
+            # (a sentence's rest at the head of the page, in lower case, set in the column of a
+            # point the page before breaks off over its notes and footer: that point's rest)
+            at = _fragment_home(out[prev], blocks[0], apart)
+            if at is not None:
+                home = out[prev][at]
+                out[prev][at] = {**home, "runs": list(home.get("runs") or []) + [{"t": " "}, {"t": "", "pa": blocks[0]["source"]["page"]}]
+                                 + list(blocks[0].get("runs") or [])}
+                blocks = blocks[1:]
+        if prev is not None and out[prev] and blocks and not s.get("heading"):
             joined = _join_across_pages([out[prev][-1], blocks[0]], apart)
             if len(joined) == 1:
                 out[prev][-1] = joined[0]
@@ -220,6 +229,47 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
 
 
 LIST_INDENT_SLACK = 4.0   # points: a point this close to a point's indent on the page before is at its level
+FRAGMENT_EDGE = 3.0       # points: a sentence's rest ending this close to a point's right edge is set in its column
+FRAGMENT_INDENT = 0.25    # share of a point's width: its rest starts within this of the point's left edge (past its mark)
+
+
+def _fragment_home(prev: list[dict], b: dict, apart) -> int | None:
+    """Where in the page before (`prev`, its blocks in reading order) the block `b` — the first
+    on its page — goes on: a paragraph opening in lower case with no mark, set in the column of a
+    block on the page before (its right edge at that block's, its left within that block's
+    indent, past a point's mark) that ends mid-sentence and is followed on its page only by
+    unmarked lines set under it (the page's notes and footer, which the PDF prints at its foot
+    and a reader skips): the sentence carried over the page break is that block's rest. None when
+    the page before ends with the block itself (_join_across_pages joins those) or when nothing
+    fits."""
+    src = b.get("source") or {}
+    bb, page = src.get("bbox"), src.get("page")
+    if b.get("type") != "paragraph" or b.get("list") is not None or b.get("footnote") or b["id"] in apart \
+            or not bb or not page or bullet_runs(b) is not None or not _starts_lower_text(b):
+        return None
+    on = [k for k, x in enumerate(prev) if (x.get("source") or {}).get("page") == page - 1]
+    for k in reversed(on):
+        x = prev[k]
+        xb = (x.get("source") or {}).get("bbox")
+        if x.get("type") != "paragraph" or x.get("footnote") or x["id"] in apart or not xb:
+            continue
+        after = [prev[j] for j in on if j > k]
+        if not after:
+            return None
+        width = xb[2] - xb[0]
+        if abs(bb[2] - xb[2]) <= FRAGMENT_EDGE and xb[0] <= bb[0] <= xb[0] + FRAGMENT_INDENT * width:
+            runs = x.get("runs") or [{}]
+            tail = _run_text(runs[-1]).rstrip() if "t" in runs[-1] else "x"
+            if not tail or tail[-1] in ".?!:;\"”’)" or any(
+                    a.get("list") is not None or not (a.get("source") or {}).get("bbox")
+                    or a["source"]["bbox"][1] < xb[3] - 1 for a in after):
+                return None
+            return k
+        # (an unmarked line in another column — a note at the page's foot — is passed over; a
+        # point that isn't the sentence's home ends the search)
+        if x.get("list") is not None:
+            return None
+    return None
 
 
 def _list_carried_over(prev: list[dict], blocks: list[dict], apart) -> tuple[int, list[dict]]:
