@@ -70,6 +70,9 @@ class PageData:
     # every drawn box (a filled or outlined shape, a placed image) smaller than a quarter of the
     # page: what a table drawn as boxes is made of (layout.box_tables)
     boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # boxes nobody sees: filled in the white of the paper, unstroked, on bare paper (a spreadsheet's
+    # white cell fills) — none frames anything (_blank_boxes)
+    blank_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 class PdfError(Exception):
@@ -871,6 +874,40 @@ def _boxes(page: pymupdf.Page, max_share: float = None) -> list[tuple[float, flo
     return out
 
 
+PAPER_WHITE = 0.98   # each colour channel at least this: the white of the paper
+
+
+def _blank_boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+    """Filled shapes that can't be seen: filled in white, with no outline, on bare paper (no
+    shape painted under their middle before them, no picture there) — a spreadsheet's white cell
+    fills behind a signature block. They frame nothing: no panel is read from them. (A white
+    card on a coloured slide, or one with an outline, is seen.) Streamed (see vector_paths)."""
+    m = upright(page)
+    painted: list[tuple[pymupdf.Rect, bool]] = []      # (rect, white fill) in paint order
+    out: list[tuple[float, float, float, float]] = []
+
+    def white(fill) -> bool:
+        return bool(fill) and all(c >= PAPER_WHITE for c in fill)
+
+    def take(d: dict) -> None:
+        r = pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m
+        fill = d.get("fill")
+        if white(fill) and not d.get("color") and (d.get("fill_opacity") is None or d.get("fill_opacity") >= 0.99):
+            c = pymupdf.Point((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2)
+            if not any(not w and q.contains(c) for q, w in painted):
+                out.append((r.x0, r.y0, r.x1, r.y1))
+        if fill or d.get("color"):
+            painted.append((r, white(fill) and not d.get("color")))
+    page.get_cdrawings(callback=take)
+    if not out:
+        return []
+    try:
+        pics = [pymupdf.Rect(i["bbox"]) for i in page.get_image_info()]
+    except Exception:  # noqa: BLE001 - without the pictures, no box is called blank
+        return []
+    return [b for b in out if not any(q.contains(pymupdf.Point((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)) for q in pics)]
+
+
 def _subpath_boxes(items: list) -> list[pymupdf.Rect]:
     """The boxes of a path's separate shapes: a rectangle each, and each run of lines and curves
     that carries on from the point the last one ended at."""
@@ -1160,7 +1197,7 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
                                       logo_regions=_logo_regions(page), rules=_rules(page),
-                                      dividers=_dividers(page), boxes=_boxes(page))
+                                      dividers=_dividers(page), boxes=_boxes(page), blank_boxes=_blank_boxes(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():

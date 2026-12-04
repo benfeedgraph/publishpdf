@@ -772,7 +772,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         elements += tile_els
         words = [w for w in words if id(w) not in tiled]
     if not words:
-        return _order(elements, p.dividers, p.boxes)
+        return _order(elements, p.dividers, seen_boxes(p))
 
     # A list whose bullets are small pictures (a red dot, a chevron) reads as a list: each such
     # picture is the mark of the line it opens (picture_marks)
@@ -1001,7 +1001,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         if (_bullet(seg.text) and not _dash_carries_on(b, seg, size)) \
                 or (abs(_text_x(last) - seg.x0) >= 18 and not hangs and not centred) \
                 or gap >= 1.2 * med_h \
-                or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs) or _hanging_mark(seg.words, last):
+                or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs) or _hanging_mark(seg.words, last) \
+                or _small_mark(seg.words):
             return False
         # a line in a column doesn't carry on a line above that runs across the column's gutter
         # (a full-width note over the auditor's and the Board's blocks)
@@ -1055,7 +1056,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _mark_lists(blocks)
     _demote_labels(blocks, elements, p.boxes)
     elements.extend(blocks)
-    return _order(elements, p.dividers, p.boxes)
+    return _order(elements, p.dividers, seen_boxes(p))
 
 
 # A tile's lines sit closer than this many text heights; the rows of tiles are set further apart.
@@ -1208,6 +1209,21 @@ def _hanging_mark(line: list[Word], above: list[Word]) -> bool:
         and line[0].bbox[0] < above[0].bbox[0] - 1 and abs(line[1].bbox[0] - above[0].bbox[0]) <= 2
 
 
+MARK_SMALLER = 0.5   # points: a mark set this much smaller than the words after it is a reference mark
+
+
+def _small_mark(line: list[Word]) -> bool:
+    """A line opened by a mark set alone (no letter or digit in it) in type smaller than the words
+    after it — a note's reference mark set small, whatever the mark ("#", "&" over "& includes Nil
+    …") — then words: a note of its own, never the wrapped line of the text above. (A mark set at
+    the words' own size, "& Sustainability", joins them.)"""
+    if len(line) < 2:
+        return False
+    first, nxt = line[0].text.strip(), line[1].text.strip()
+    return bool(first) and bool(nxt) and nxt[0].isalpha() and not any(ch.isalnum() for ch in first) \
+        and bool(line[0].size) and bool(line[1].size) and line[0].size <= line[1].size - MARK_SMALLER
+
+
 def _note_mark(ch: str) -> bool:
     """A reference mark (_reference_mark) that neither quotes nor joins words: a quote or an
     apostrophe opens or closes a quoted phrase ("'Reasonable Level' as per …"), an ampersand or a
@@ -1278,7 +1294,17 @@ def _dash_carries_on(b: "TextEl", seg: Segment, size: float) -> bool:
     paragraph's full width and stops mid-phrase (no closing punctuation), and the dash starts
     where that line starts."""
     lead = seg.text.lstrip()[:1]
-    if not lead or unicodedata.category(lead) != "Pd" or len(b.lines) < 2 or _bullet(" ".join(w.text for w in b.lines[0])):
+    if not lead or unicodedata.category(lead) != "Pd":
+        return False
+    # (a dash set where the point above has its words — not out at its mark — and going on in
+    # lower case after a line that closes nothing: "- Direct sourcing … (… Rural Services)" /
+    # "– a crop-agnostic platform, has …" is that point's sentence going on, however few its lines)
+    rest = seg.text.lstrip()[1:].lstrip()
+    above = " ".join(w.text for w in b.lines[-1]).rstrip()
+    if rest[:1].islower() and above and not above.endswith((".", "!", "?", ":", ";", ",")) \
+            and _bullet(" ".join(w.text for w in b.lines[0])) and abs(seg.x0 - _text_x(b.lines[0])) < 3:
+        return True
+    if len(b.lines) < 2 or _bullet(" ".join(w.text for w in b.lines[0])):
         return False                             # (one line above: no width to tell a wrap by)
     last = b.lines[-1]
     text = " ".join(w.text for w in last).rstrip()
@@ -2039,6 +2065,18 @@ def table_problems(t: TableEl) -> list[str]:
     return out
 
 
+BADGE_CHARS = 3   # a mark this short (a step's number) is read with the line it is set level with (_order)
+BADGE_GAP = 3.0   # line heights: ... when it stands no further than this left of the line
+
+
+def seen_boxes(p: PageData) -> list:
+    """The page's drawn boxes a reader sees: not those filled in the paper's white on bare paper
+    (pdf.PageData.blank_boxes — a spreadsheet's white cell fills), which frame nothing, so no
+    panel is read from them."""
+    blank = {tuple(round(v, 1) for v in b) for b in getattr(p, "blank_boxes", None) or []}
+    return [b for b in p.boxes or [] if tuple(round(v, 1) for v in b) not in blank]
+
+
 def _order(elements: list[Element], dividers: list | None = None, boxes: list | None = None) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
     Text set in columns (column_gutters) is read column by column: each column top to bottom
@@ -2053,6 +2091,21 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     def key(e):
         return (round(e.bbox[1] / 6), e.bbox[0])
     keys = {id(e): (*key(e), 0) for e in elements}
+    # A mark of a few characters on one line (a step's number in its badge) set level with the
+    # first line of a text just right of it ("1" | "Hotels Business has matured …") is read on
+    # that line's row, so before it: the row grid of a few points must not part them.
+    texts = [e for e in elements if isinstance(e, TextEl)]
+    for e in texts:
+        if len(e.lines) != 1 or len(_text(e).strip()) > BADGE_CHARS:
+            continue
+        mid = (e.bbox[1] + e.bbox[3]) / 2
+        for f in texts:
+            if f is e or f.bbox[0] < e.bbox[2] or not f.lines or len(_text(f).strip()) <= BADGE_CHARS:
+                continue
+            y0, y1 = min(w.bbox[1] for w in f.lines[0]), max(w.bbox[3] for w in f.lines[0])
+            if y0 <= mid <= y1 and f.bbox[0] - e.bbox[2] <= BADGE_GAP * (y1 - y0):
+                keys[id(e)] = (keys[id(f)][0], e.bbox[0], 0)
+                break
     charts = [e for e in elements if isinstance(e, ChartEl)]
     captions: dict[int, ChartEl] = {}
     titles: dict[int, ChartEl] = {}
@@ -2487,6 +2540,7 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
 
 
 FLUSH = 1.0   # points: line ends this close are set flush to one edge
+GRAZE = 0.25  # text heights: a picture ending this little past a gutter's far edge only grazes it (_extend)
 
 
 def _flush_stacks(both: list, med_h: float) -> bool:
@@ -2505,7 +2559,13 @@ def _extend(g: dict, rows: list, min_w: float, med_h: float) -> tuple[float, flo
     through the lines that leave the band empty (a column that starts higher or runs on lower
     than its neighbour), to a line or picture across it or a break in the text."""
     def free(r):
-        return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 for a, b, *_ in _pieces(r[2], min_w))
+        # (a picture or panel set in one column whose edge reaches across the band to no more
+        # than a point or two past it — a card's frame or shadow at the column's head, ending at
+        # the next column's text — is nothing across the columns: the gutter runs on past it; the
+        # picture is placed among its column's lines by the reading order, _column_order's loose)
+        return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 and not (
+            r[3] is not True and (b <= g["x1"] + GRAZE * med_h or a >= g["x0"] - GRAZE * med_h))
+            for a, b, *_ in _pieces(r[2], min_w))
     # A drawn panel set in one column (a framed heading at the column's head) is that column's
     # text: the gutter runs on past it as past a line of the column (r[3] is None for a panel).
     y0, y1 = g["y0"], g["y1"]
@@ -2592,7 +2652,11 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
         """The set's top band (its elements above the first white space across both columns)
         when the band's left column ends mid-sentence and its right column opens in lower case:
         a text set in two columns within the band (its sentence carried from the left column to
-        the right), read band by band, not each column down the whole page."""
+        the right), read band by band, not each column down the whole page. Bands at the top
+        with text in one column only (the text's heading, set over its left column) are read
+        first, with it: the band looked at is the first with text in both columns. The band ends
+        at a break across both columns at least a line high (a heading or a rule across the page
+        under it): two columns whose paragraphs happen to part at one height are no such band."""
         order = sorted(es, key=lambda e: (e.bbox[1], e.bbox[3]))
         bottom = order[0].bbox[3]
         for k, e in enumerate(order[1:], start=1):
@@ -2600,7 +2664,12 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                 band = order[:k]
                 left = [x for x in band if isinstance(x, TextEl) and x.bbox[2] <= g[2] - 1]
                 right = [x for x in band if isinstance(x, TextEl) and x.bbox[0] >= g[0] + 1]
+                if not left and not right:
+                    return None
                 if not left or not right:
+                    bottom = max(bottom, e.bbox[3])
+                    continue
+                if e.bbox[1] - bottom < statistics.median(x.size for x in left + right):
                     return None
                 last = _text(max(left, key=lambda x: x.bbox[3])).rstrip()
                 nxt = _text(min(right, key=lambda x: x.bbox[1]))
@@ -2657,12 +2726,14 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             # (a panel's edge carried down the page joins two bands into one set of columns only
             # when it parts each of them on its own: a text column running on beside a second
             # panel, not a lone address box over the lines under it)
-            # (nor does a picture set across the gutter between them part a column's lines from
-            # the lines above: their text is cut the same way, the picture is placed by loose())
+            # (nor does a picture set across the gutter between them — in this band or in the
+            # lines above — part a column's lines from the lines above: their text is cut the same
+            # way, the picture is placed by loose())
             def words_only(es):
                 return [e for e in es if not isinstance(e, ChartEl)]
             if any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
-                   for g in gutters) or (len(words_only(band)) < len(band) and words_only(band) and any(
+                   for g in gutters) or (len(words_only(merged[-1] + band)) < len(merged[-1] + band) and words_only(band)
+                                         and words_only(merged[-1]) and any(
                     not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters)):
                 merged[-1] = merged[-1] + band
             else:
