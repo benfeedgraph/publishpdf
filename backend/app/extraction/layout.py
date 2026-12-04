@@ -2440,12 +2440,23 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
                 # One column read as two: its values set a little apart (bold totals, a value with
                 # a footnote mark), so two neighbouring columns overlap across the page and never
                 # hold values in the same row. They are one column, at the right edge of both.
+                merged = False
                 while len(anchors) > 1:
                     split = _split_column(tbl)
                     if split is None:
                         break
                     anchors = anchors[:split] + [max(anchors[split], anchors[split + 1])] + anchors[split + 2:]
                     tbl, extra = _build_table(rows, members, anchors, med_h, rules, frames)
+                    merged = True
+                # The group names over the first values are looked for again with the columns as
+                # they now stand: the two halves of a split column sit a few points apart, and so
+                # narrow a column made the column names' line (whose first name starts just left
+                # of that column) look like a line of the row-name column.
+                if merged and members:
+                    more = _group_over_first_row(rows, members[0], anchors, med_h)
+                    if more:
+                        members[:0] = list(range(members[0] - more, members[0]))
+                        tbl, extra = _build_table(rows, members, anchors, med_h, rules, frames)
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1

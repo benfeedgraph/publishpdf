@@ -469,3 +469,40 @@ def test_a_cash_flow_with_its_sub_items_and_totals_in_rows_of_their_own_is_a_tab
     assert header(t) == [[("2026", 2), ("2025", 2)]]
     assert cells(t)["Dividend paid"] == ["(17967.58)", "", "(17496.65)", ""]
     assert cells(t)["OPENING CASH AND CASH EQUIVALENTS"] == ["", "222.41", "", "198.07"]
+
+
+def test_a_schedule_whose_face_values_read_as_two_columns_keeps_its_column_names_and_group_rows():
+    """A schedule of investments: the face-value column holds short values ("100") and long ones
+    ("10,00,000") set a few points apart, first read as two columns and then joined into one. Its
+    group names ("9. Current Investments", "Quoted", "Government of India Stock") sit between the
+    column names and the first values. They are looked for with the columns as they finally stand,
+    so the column names are found: one table under its names, every row from the note's title to
+    "Carried over", never a picture of the page with loose year columns."""
+    ws = line("Face Value", 279, 120) + line("As at 31st March, 2026", 0, 120, right=427) + \
+        line("As at 31st March, 2025", 0, 120, right=534)
+    ws += line("(Fully Paid)", 279, 131) + line("Number", 0, 131, right=382) + line("(₹ in Crores)", 0, 131, right=430) + \
+        line("Number", 0, 131, right=490) + line("(₹ in Crores)", 0, 131, right=538)
+    ws += line("9. Current Investments (at fair value)", 38, 146) + line("Quoted", 47, 157) + \
+        line("Government of India Stock", 61, 168)
+    spec = [("6.01% - Stock - 2030", "100", "40,00,000", "38.93", "–", "–"),
+            ("6.33% - Stock - 2035", "100", "55,00,000", "52.83", "–", "–"),
+            ("5.70% - Series 22 D", "10,00,000", "–", "–", "2,800", "275.19"),
+            ("7.25% - Series 23 C", "10,00,000", "–", "–", "1,000", "98.75"),
+            ("7.48% - Series 25 G", "1,00,000", "25,000", "243.99", "–", "–"),
+            ("8.46% - Series P016", "1,00,00,000", "50", "50.08", "–", "–")]
+    y = 181
+    for name, fv, a, b, c, d in spec:
+        ws += line(name, 61, y)
+        for v, r in ((fv, 304 if len(fv) <= 3 else 316), (a, 382), (b, 430), (c, 490), (d, 538)):
+            ws += line(v, 0, y, right=r)
+        y += 11
+    ws += line("Carried over", 200, y + 4) + line("1760.66", 0, y + 4, right=430) + line("487.57", 0, y + 4, right=538)
+    els = layout.analyse_page(page(ws), set(), S)
+    assert not any(isinstance(e, layout.ChartEl) for e in els)
+    [t] = tables(els)
+    assert layout.table_problems(t) == []
+    assert names(t)[0] == "9. Current Investments (at fair value)" and names(t)[-1] == "Carried over"
+    assert cells(t)["Carried over"] == ["", "", "1760.66", "", "487.57"]
+    assert cells(t)["6.01% - Stock - 2030"][0] == "100" and cells(t)["5.70% - Series 22 D"][0] == "10,00,000"
+    heads = [" ".join(w.text for w in c.words) for hr in t.header_rows for c in hr]
+    assert any("As at 31st March, 2026" in h for h in heads) and any("As at 31st March, 2025" in h for h in heads)
