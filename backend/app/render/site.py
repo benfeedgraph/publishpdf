@@ -1701,13 +1701,17 @@ def repeated_heads(c: dict, by_id: dict) -> set[str]:
     return out
 
 
-def chapter_anchors(c: dict, by_id: dict, anchors: dict, pictures: dict, picture_anchors: set, hidden: set) -> dict:
+def chapter_anchors(c: dict, by_id: dict, anchors: dict, pictures: dict, picture_anchors: set, hidden: set,
+                    inline: dict | None = None) -> dict:
     """The #pN anchors on one chapter's web page: each section's own (the pages it opens), and
     for a PDF page whose content runs on from another web page (an answer carried over the page
     break, the rest of a slide), an anchor at the first of its content here. A page's anchor
     sits at the start of its content on every web page that shows it."""
-    out = {sid: list(anchors.get(sid, [])) for sid in c["section_ids"]}
-    here = {n for sid in c["section_ids"] for n in anchors.get(sid, [])}
+    # (a page whose anchor a paragraph of this web page holds where its words start — carried
+    # over the page break — has it there only: story.inline_anchors)
+    held = {n for n, sid in (inline or {}).items() if sid in c["section_ids"]}
+    out = {sid: [n for n in anchors.get(sid, []) if n not in held] for sid in c["section_ids"]}
+    here = {n for sid in c["section_ids"] for n in anchors.get(sid, [])} | held
     here |= {p["n"] for sid in c["section_ids"] for p in pictures.get(sid, []) if p["n"] in picture_anchors}
     for sid in c["section_ids"]:
         sec = by_id.get(sid) or {}
@@ -2353,6 +2357,10 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         # (A graphic whose first block isn't shown was already moved to the first of its blocks
         # that is, above: it is never drawn at a block joined into another paragraph or kept quiet.)
         doc_order = story.document_order(schema, doclayout, in_graphic)
+        # A paragraph carried over a page break holds the next page's anchor where that page's
+        # words start: on its web page, that page's anchor is there, not again at its section.
+        inline = story.inline_anchors(doc_order, quiet)
+        page_anchors = {sid: [n for n in ns if n not in inline] for sid, ns in anchors.items()}
         css_all = Markup(css + pages_mod.fonts_css(href) + WEB_CSS)
         og = {"href": href(page_list[0]["bg"])} if page_list else None
         # Context shared by every web page of the report (the single page, or — for a long report
@@ -2372,7 +2380,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             cover_title=_cover_title(sections, cover, m, heading_sizes(
                 pdf_bytes, [x for x in sections if cover and x.get("heading")
                             and (x.get("source") or {}).get("page") == cover["n"]])[0]),
-            ai_pages=ai_pages, pictures=pictures, anchors=anchors, og_cover=og, picture_anchors=picture_anchors,
+            ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
+            inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
             page_series={pg: [b for b in bl if b.get("series_table")] for pg, bl in page_blocks.items()
                          if pg in picture_pages and any(b.get("series_table") for b in bl)},
@@ -2480,7 +2489,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             web_ctx["key_figures"] = linked_key_figures(key_figs, shown_at, sections)
             ctx = dict(**web_ctx, sections_by_id=sections_by_id)
             for i, c in enumerate(chapters):
-                c_anchors = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                c_anchors = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic, inline)
                 c_repeats = repeated_heads(c, sections_by_id)
                 # digit-safe meta description: plain_excerpt is digit-free, prefix is metadata only
                 ex = story.plain_excerpt(sections_by_id[c["start_id"]])

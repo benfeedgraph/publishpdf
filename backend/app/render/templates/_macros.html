@@ -21,7 +21,7 @@
     site colours in a readable shade of that colour (site.emphasis_css); a direction mark keeps the
     colour it is printed in (c). -#}
 {%- macro runs(rs, figures) -%}
-{%- for r in linkify(rs, figures) -%}{%- if r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" style="color:{{ r.c }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
+{%- for r in linkify(rs, figures) -%}{%- if r.pa is defined %}{% if inline_anchors is defined and r.pa in inline_anchors %}<span class="pa" id="p{{ r.pa }}"></span>{% endif %}{% elif r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" style="color:{{ r.c }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
 {%- if r.a is defined -%}<a class="ext" href="{{ r.a }}" rel="noopener">{{ plain_runs(r.runs, figures) }}</a>{%- elif r.f is defined -%}{{ fig(figures[r.f]) }}{%- else -%}{{ r.t }}{%- endif -%}
 {%- if r.i %}</em>{% endif %}{% if r.b or (r.em and not r.c) %}</strong>{% endif %}{% if r.c %}</span>{% endif -%}{%- endfor -%}
 {%- endmacro -%}
