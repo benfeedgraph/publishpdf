@@ -216,7 +216,44 @@ def _spans(els: list[Element], axis: int, gap: float, slack: float = 0.0) -> lis
         else:
             groups.append([e])
             edge, edge_el = e.bbox[hi], e
-    return groups
+    return _panels_whole(groups)
+
+
+def _box_of(e: Element) -> tuple | None:
+    """The coloured box a text is in, or heads (its title set over it: auto_layout)."""
+    if e.kind != "text":
+        return None
+    b = e.meta.get("panel_box") or e.meta.get("head_of")
+    return tuple(b) if b else None
+
+
+def _panels_whole(groups: list[list[Element]]) -> list[list[Element]]:
+    """Groups (_spans) joined so that no cut runs through a coloured box: the groups holding text
+    of one box, and those between them, are one group — a box's title tab and its points, a
+    card's left and right halves, stay one unit (cut apart only inside the box, once it is all
+    that is left)."""
+    if len(groups) < 2:
+        return groups
+    boxes = {_box_of(e) for g in groups for e in g} - {None}
+    texts = [e for g in groups for e in g if e.kind == "text"]
+    if len(boxes) == 1 and all(_box_of(e) for e in texts):
+        return groups                                  # (inside the box: its own pieces)
+    out = [list(g) for g in groups]
+    changed = True
+    while changed:
+        changed = False
+        where: dict[tuple, list[int]] = {}
+        for k, g in enumerate(out):
+            for e in g:
+                if _box_of(e):
+                    where.setdefault(_box_of(e), []).append(k)
+        for ks in where.values():
+            lo, hi = min(ks), max(ks)
+            if hi > lo:
+                out[lo:hi + 1] = [[e for g in out[lo:hi + 1] for e in g]]
+                changed = True
+                break
+    return out
 
 
 GRID_GAP = 1.0           # columns of a grid may sit this close together
@@ -247,10 +284,14 @@ def _grid_rows(rows: list[list[Element]]) -> list[list[Element]]:
     columns, keeping each column's pieces with each other, as on the page."""
     out: list[list[Element]] = []
     bands_of = [_bands(r) for r in rows]
+    boxes_of = [{_box_of(e) for e in r} - {None} for r in rows]
     k = 0
     while k < len(rows):
         j = k
-        while j + 1 < len(rows) and _aligned(bands_of[k], bands_of[j + 1]):
+        # (rows that each hold coloured boxes of their own, none running from one into the other,
+        # are rows of boxes: read row by row, each box whole — never down columns through them)
+        while j + 1 < len(rows) and _aligned(bands_of[k], bands_of[j + 1]) \
+                and not (boxes_of[j] and boxes_of[j + 1] and not boxes_of[j] & boxes_of[j + 1]):
             j += 1
         out.append([e for r in rows[k:j + 1] for e in r])
         k = j + 1
@@ -525,7 +566,10 @@ class _Builder:
                 break
             lead.append(e)
         rest = [e for ts in texts for e in sorted(ts, key=lambda e: e.bbox[1]) if e not in lead]
-        if not any(pics) and rest and all(is_bullet(e) for e in rest):
+        # (not when two or more columns are each headed by their own title: those are columns
+        # of their own — cards, each title over its points — never one list under all the titles)
+        own_titles = sum(1 for ts in texts if ts and min(ts, key=lambda e: e.bbox[1]) in lead)
+        if not any(pics) and rest and all(is_bullet(e) for e in rest) and own_titles < 2:
             out = self.flow(lead) if lead else []
             return out + [{"type": "list", "cols": len([t for t in texts if t]),
                            "items": [[x.id for x in run] for run in self.runs(rest)]}]
@@ -556,6 +600,10 @@ class _Builder:
         titled = [bool(ts) and heading_level(sorted(ts, key=lambda e: e.bbox[1])[0], self.body) is not None for ts in texts]
         avg_words = sum(sum(_words(t) for t in ts) for ts in texts) / len(cols)
         if not any(titled) and avg_words >= PROSE_COLUMN_WORDS:
+            return [s for k in nodes for s in self.node(k)]
+        # a column holding boxes of its own (two or more coloured boxes: a spread's page of
+        # cards) is no card: each column is read in turn, its boxes its cards (panel_cards)
+        if any(len({tuple(e.meta["panel_box"]) for e in ts if e.meta.get("panel_box")}) >= 2 for ts in texts):
             return [s for k in nodes for s in self.node(k)]
         # otherwise each column is a card: its title, its picture, its text
         cards = []
@@ -654,6 +702,22 @@ def _without(sec: dict, drop: set[str]) -> dict | None:
     return s
 
 
+def nested_tiles(els: list[Element]) -> set[int]:
+    """Tiles (elements._mark_tiles) set inside a larger coloured box that holds text of its own
+    besides the tile (a "2030 / Baseline Year" bar inside an ambition card): parts of that box's
+    card (panel_cards), not cards of their own."""
+    out: set[int] = set()
+    for e in els:
+        t = e.meta.get("tile")
+        box = e.meta.get("panel_box")
+        if not t or not box:
+            continue
+        if any(o.kind == "text" and o.meta.get("panel_box") == box and (o.meta.get("tile") or (None,))[0] != t[0]
+               for o in els):
+            out.add(t[0])
+    return out
+
+
 def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     """The PDF's coloured tiles (elements._mark_tiles: a title on a coloured fill, its
     explanation under it, side by side) as one row of text cards, one card a tile: its title, its
@@ -662,9 +726,10 @@ def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     tile's title with another's text — gives way to this, at the place the first tile stood.
     Nothing is dropped: every id of a tile is placed in its card."""
     tiles: dict[int, dict] = {}
+    nested = nested_tiles(els)
     for e in els:
         t = e.meta.get("tile")
-        if not t:
+        if not t or t[0] in nested:
             continue
         k, colour, role = t
         card = tiles.setdefault(k, {"title": [], "body": [], "picture": None, "accent": colour, "_x": e.bbox[0]})
@@ -705,6 +770,41 @@ def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
 PANEL_MATCH = 0.2        # boxes of one row start within, and are as tall as each other within, this share of their height
 
 
+HEAD_GAP = 1.5           # a box's title set over it sits no further above it than this many of its type sizes
+
+
+def _head_over(box: tuple, members: list[Element], els: list[Element], by_box: dict) -> Element | None:
+    """The title set right over a coloured box (a column's name over its box of points, an
+    ambition's name on the tab over its card): one short line of words within the box's width, with nothing
+    between them, no further above it than HEAD_GAP of its size — or set on a tab of its own that
+    reaches down to the box (a coloured header shape joined to the box under it) — and not in
+    another box with text of its own (that box's title)."""
+    best = None
+    for e in els:
+        # (its words, by the extractor's rule — a line shown as a crop of itself heads its box too)
+        if e.kind != "text" or e in members or is_bullet(e) or not_a_title(e.text):
+            continue
+        own = e.meta.get("panel_box")
+        if own and len(by_box.get(tuple(own), [])) >= 2:
+            continue
+        bar = own or e.meta.get("bg_box")             # (the tab: its box, or the bar it is set on)
+        tab = bool(bar) and bar[3] >= box[1] - 2 and bar[1] < e.bbox[1] and bar[0] >= box[0] - 2 and bar[2] <= box[2] + 2
+        # (a title's few words — a tab joined to the box is its title however long it runs)
+        if not tab and _words(e) > TITLE_MAX_WORDS:
+            continue
+        # (a tab's words may reach a little over the box's top edge: its middle stays above it)
+        foot = (e.bbox[1] + e.bbox[3]) / 2 if tab else e.bbox[3]
+        if not (e.bbox[0] >= box[0] - 2 and e.bbox[2] <= box[2] + 2 and foot <= box[1] + 2
+                and (tab or box[1] - e.bbox[3] <= HEAD_GAP * (e.size or 10.0))):
+            continue
+        if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= box[1] + 1
+               and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in els):
+            continue
+        if best is None or e.bbox[3] > best.bbox[3]:
+            best = e
+    return best
+
+
 def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     """Boxes set side by side in one row (coloured panels of the same height, each holding its
     own heading and points: "Innovation" with its three brands beside "Portfolio Fortification"
@@ -714,10 +814,13 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     one list across both boxes, the titles as a row of labels — gives way to this, at the place
     the first box stood. Nothing is dropped."""
     by_box: dict[tuple, list[Element]] = {}
+    nested = nested_tiles(els)
     for e in els:
-        if e.kind == "text" and e.meta.get("panel_box") and not e.meta.get("tile") and e.meta.get("band") is None:
+        if e.kind == "text" and e.meta.get("panel_box") and (not e.meta.get("tile") or e.meta["tile"][0] in nested) \
+                and e.meta.get("band") is None:
             by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
-    boxes = [b for b, ms in by_box.items() if len(ms) >= 2]
+    heads = {b: h for b, ms in by_box.items() if (h := _head_over(b, ms, els, by_box)) is not None}
+    boxes = [b for b, ms in by_box.items() if len(ms) + (b in heads) >= 2]
     done: set[tuple] = set()
     out = secs
     for b in sorted(boxes, key=lambda b: (b[1], b[0])):
@@ -733,37 +836,71 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
         # a box of the row shown as a picture of itself (its words in the artwork) keeps its place
         # in the row, as a card holding that picture
         inside = lambda e, box: box[0] - 2 <= (e.bbox[0] + e.bbox[2]) / 2 <= box[2] + 2 and box[1] - 2 <= (e.bbox[1] + e.bbox[3]) / 2 <= box[3] + 2
-        lone = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and not any(inside(e, c) for c in row)
-                and abs(e.bbox[1] - b[1]) <= PANEL_MATCH * h and abs((e.bbox[3] - e.bbox[1]) - h) <= PANEL_MATCH * h
-                and not any(min(e.bbox[2], c[2]) - max(e.bbox[0], c[0]) > 0 for c in row)]
-        cards = []
-        for box in sorted(row + [tuple(e.bbox) for e in lone], key=lambda c: c[0]):
-            pic_only = next((e for e in lone if tuple(e.bbox) == box), None)
-            if pic_only is not None:
-                cards.append({"title": [], "body": [], "picture": pic_only.id})
+        lone_all = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and not any(inside(e, c) for c in row)
+                    and abs(e.bbox[1] - b[1]) <= PANEL_MATCH * h and abs((e.bbox[3] - e.bbox[1]) - h) <= PANEL_MATCH * h
+                    and not any(min(e.bbox[2], c[2]) - max(e.bbox[0], c[0]) > 0 for c in row)]
+        for run in _apart(sorted(row + [tuple(e.bbox) for e in lone_all], key=lambda c: c[0]), els, by_box, heads):
+            lone = [e for e in lone_all if tuple(e.bbox) in run]
+            row_run = [c for c in run if c in by_box]
+            if len(run) < 2 or not row_run:
                 continue
-            ms = by_box[box]
-            pics = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and inside(e, box)]
-            first = min(ms, key=lambda e: (e.bbox[1], e.bbox[0]))
-            title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= TITLE_MAX_WORDS else []
-            rest = [e for e in ms if e.id not in title]
-            body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
-            cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
-        ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
-        new: list[dict] = []
-        placed = False
-        for sec in out:
-            hit = bool(ids & set(_section_ids(sec)))
-            rest_sec = _without(sec, ids) if hit else sec
-            if hit and not placed:
-                new.append({"type": "cards", "cards": cards})
-                placed = True
-            if rest_sec:
-                new.append(rest_sec)
-        if not placed:
-            new.append({"type": "cards", "cards": cards})
-        out = new
+            out = _row_cards(out, row_run, lone, by_box, heads, els, inside)
     return out
+
+
+def _apart(row: list[tuple], els: list[Element], by_box: dict, heads: dict) -> list[list[tuple]]:
+    """A row of boxes cut where something else stands between two of them (its middle between
+    them, across the row's height: a spread's fold, a box of another size, a photo): those are not
+    one row of cards."""
+    runs: list[list[tuple]] = [[row[0]]]
+    for a, c in zip(row, row[1:]):
+        lo, hi = max(a[1], c[1]), min(a[3], c[3])
+        # (its middle between them: a photo set edge to edge with the next box still stands between)
+        if any(a[2] <= (e.bbox[0] + e.bbox[2]) / 2 <= c[0] and min(e.bbox[3], hi) - max(e.bbox[1], lo) > 0
+               and tuple(e.bbox) not in row and e is not heads.get(c) and e is not heads.get(a)
+               and not (e.kind == "text" and e.meta.get("panel_box") and tuple(e.meta["panel_box"]) in row)
+               for e in els):
+            runs.append([c])
+        else:
+            runs[-1].append(c)
+    return runs
+
+
+def _row_cards(out: list[dict], row: list[tuple], lone: list[Element], by_box: dict, heads: dict,
+               els: list[Element], inside) -> list[dict]:
+    """One row of boxes made cards (panel_cards), placed where its first box stood."""
+    cards = []
+    for box in sorted(row + [tuple(e.bbox) for e in lone], key=lambda c: c[0]):
+        pic_only = next((e for e in lone if tuple(e.bbox) == box), None)
+        if pic_only is not None:
+            # (its title tab over it, as a box's)
+            h = _head_over(box, [pic_only], els, by_box)
+            cards.append({"title": [h.id] if h is not None else [], "body": [], "picture": pic_only.id})
+            continue
+        ms = by_box[box]
+        pics = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and inside(e, box)]
+        first = min(ms, key=lambda e: (e.bbox[1], e.bbox[0]))
+        title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= TITLE_MAX_WORDS else []
+        if box in heads:
+            title = [heads[box].id]
+            ms = [heads[box]] + ms
+        rest = [e for e in ms if e.id not in title]
+        body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
+        cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
+    ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
+    new: list[dict] = []
+    placed = False
+    for sec in out:
+        hit = bool(ids & set(_section_ids(sec)))
+        rest_sec = _without(sec, ids) if hit else sec
+        if hit and not placed:
+            new.append({"type": "cards", "cards": cards})
+            placed = True
+        if rest_sec:
+            new.append(rest_sec)
+    if not placed:
+        new.append({"type": "cards", "cards": cards})
+    return new
 
 
 def join_lists(secs: list[dict], els: list[Element]) -> list[dict]:
@@ -975,6 +1112,15 @@ def auto_layout(elements: list[Element], band: tuple[float, float] | None = None
         if band and (e.bbox[3] <= band[0] + 0.5 or e.bbox[1] >= band[1] - 0.5):
             continue
         keep.append(e)
+    # each box's title set over it (_head_over) goes with its box: no cut parts them
+    by_box: dict[tuple, list[Element]] = {}
+    for e in keep:
+        if e.kind == "text" and e.meta.get("panel_box"):
+            by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
+    for bx, ms in by_box.items():
+        h = _head_over(bx, ms, keep, by_box)
+        if h is not None and not h.meta.get("panel_box"):
+            h.meta["head_of"] = bx
     b = _Builder(keep)
     sections = b.node(xy_cut(keep)) if keep else []
     return structure(sections, keep), elements + b.extra
