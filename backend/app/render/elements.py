@@ -1808,17 +1808,18 @@ def _across_foot(pic: tuple, bar: tuple, under: list = ()) -> bool:
     """A label bar drawn across a picture's foot: it starts in the picture's lower half, runs on
     past its bottom edge, and lies within its width (a panel's caption bar drawn over the bottom
     of the panel's picture) — set right under the picture, as its caption. Not when text is set
-    right under the bar (`under`: the page's text boxes; one starting within a line of the bar's
-    bottom, across it): the bar then heads that text ("Paperboards and Packaging" over its points)."""
+    right under the bar (`under`: the page's text boxes; one starting within half the bar's height of its
+    bottom, across it, _heads_text): the bar then heads that text ("Paperboards and Packaging" over its points)."""
     return (pic[1] + pic[3]) / 2 <= bar[1] < pic[3] <= bar[3] and bar[0] >= pic[0] - 2 and bar[2] <= pic[2] + 2 \
         and not _heads_text(bar, under)
 
 
 def _heads_text(bar: tuple, under: list) -> bool:
-    """Text is set right under the bar: a box starting within the bar's height of its bottom,
-    across it — the bar is that text's heading, not a caption."""
+    """Text is set right under the bar: a box starting within half the bar's height of its
+    bottom, across it — the bar is that text's heading, not a caption (the next row of the page,
+    a chart's title further down, starts further away)."""
     h = bar[3] - bar[1]
-    return any(-0.25 * h <= b[1] - bar[3] <= h and min(b[2], bar[2]) - max(b[0], bar[0]) > 0 for b in under)
+    return any(-0.25 * h <= b[1] - bar[3] <= 0.5 * h and min(b[2], bar[2]) - max(b[0], bar[0]) > 0 for b in under)
 
 
 def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tuple],
