@@ -2226,7 +2226,11 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             return sorted(es, key=key)
         merged: list[list] = [bands[0]]
         for band in bands[1:]:
-            if any(cut(merged[-1] + band, g) for g in gutters):
+            # (a panel's edge carried down the page joins two bands into one set of columns only
+            # when it parts each of them on its own: a text column running on beside a second
+            # panel, not a lone address box over the lines under it)
+            if any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
+                   for g in gutters):
                 merged[-1] = merged[-1] + band
             else:
                 merged.append(band)
