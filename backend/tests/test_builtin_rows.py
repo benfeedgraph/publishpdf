@@ -65,3 +65,25 @@ def test_columns_whose_rows_line_up_read_across_others_column_by_column():
              Element("r5", "picture", (504, 353, 814, 448))]
     assert [p.id for p in web_layout._pictures_in_order([left, right])] == \
         ["l1", "l2", "l3", "l4", "r1", "r2", "r3", "r4", "r5"]
+
+
+def _card(pid: str, box: tuple, words: str) -> Element:
+    p = Element(pid, "picture", box)
+    p.meta["labels"] = [Element(f"{pid}l", "text", (box[0] + 90, box[1] + 20, box[2] - 20, box[1] + 40), text=words, size=12)]
+    return p
+
+
+def test_a_photo_beside_a_column_of_cards_stays_beside_it():
+    """A photo on the left, four framed cards with their words on them stacked on the right: the
+    photo beside its column of cards (a picture beside its stack), never one gallery of five."""
+    photo = Element("p1", "picture", (9, 70, 568, 456))
+    cards = [_card(f"p{k + 2}", (569, y, 950, y + 85), f"Card {k + 1} words") for k, y in enumerate((86, 177, 274, 368))]
+    secs, _ = web_layout.auto_layout([photo] + cards)
+    assert [s["type"] for s in secs] == ["media"]
+    media = secs[0]
+    assert media["picture"] == "p1" and media["side"] == "left"
+    assert [s["picture"] for s in media["body"] if s["type"] == "picture"] == ["p2", "p3", "p4", "p5"]
+    # side by side in a row (no stack) they stay a gallery
+    row = [_card(f"q{k}", (20 + 230 * k, 100, 230 * k + 230, 200), f"Card {k} words") for k in range(4)]
+    secs, _ = web_layout.auto_layout(row)
+    assert [s["type"] for s in secs] == ["gallery"]

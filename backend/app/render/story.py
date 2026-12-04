@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 
-from app.extraction.pdf import lead_list_mark, lead_mark, list_mark
+from app.extraction.pdf import direction_mark, lead_list_mark, lead_mark, list_mark
 
 def _fig_of(schema: dict, runs: list[dict]) -> dict | None:
     for r in runs:
@@ -64,6 +64,12 @@ def bullet_runs(b: dict) -> list[dict] | None:
     if not runs:
         return None
     t = runs[0]["t"].lstrip() if "t" in runs[0] else ""
+    # (a direction mark in a run of its own, coloured, before a value — "▲" then "28%" — says
+    # which way the value moved: the paragraph is that value, not a list item)
+    if t and len(t) == 1 and direction_mark(t) and b.get("list") is None:
+        after = "".join(r.get("t", "") if "t" in r else "#" for r in runs[1:2]).lstrip()
+        if not after or after[0].isdigit() or "f" in runs[1]:
+            return None
     # any mark the extractor read as a list item's bullet ("➢", "✓") is drawn by the page instead
     marked = bool(t) and b.get("list") is not None and lead_mark(t[0])
     if not t or (not (lead_list_mark(t) or len(t) == 1 and list_mark(t)) and not marked):
