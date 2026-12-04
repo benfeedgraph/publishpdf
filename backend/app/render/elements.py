@@ -704,7 +704,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                and min(t.bbox[2], u.bbox[2]) - max(t.bbox[0], u.bbox[0]) > 0 for u in texts):
             del titles[k]
             continue
-        under = _captions_under(pictures, [t], fills, skip | {k}, largest)
+        under = _captions_under(pictures, [t], fills, skip | {k}, largest, texts)
         if any(t.bbox[1] - pictures[j][3] < pictures[k][1] - t.bbox[3] for j in under):
             del titles[k]
     taken = {id(t) for t in titles.values()}
@@ -728,8 +728,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if charts:
         held = {id(t) for cs in captions.values() for t in cs}
         bars = [t for t in texts if t.meta.get("bg_box") and id(t) not in held
-                and not any(_on_picture(t.bbox, ph) for ph in spots)]
-        for k, cs in _captions_under(pictures, bars, fills, set(range(len(pictures))) - charts, largest).items():
+                and not any(_on_picture(t.bbox, ph) for ph in spots)
+                and not _heads_text(t.meta["bg_box"], [u.bbox for u in texts if u is not t])]
+        for k, cs in _captions_under(pictures, bars, fills, set(range(len(pictures))) - charts, largest, texts).items():
             captions.setdefault(k, cs)
     taken = {id(t) for cs in captions.values() for t in cs}
     texts = [e for e in texts if id(e) not in taken]
@@ -1803,15 +1804,25 @@ def _apart(pic, box, fills: list[tuple], pictures: list) -> bool:
     return False
 
 
-def _across_foot(pic: tuple, bar: tuple) -> bool:
+def _across_foot(pic: tuple, bar: tuple, under: list = ()) -> bool:
     """A label bar drawn across a picture's foot: it starts in the picture's lower half, runs on
     past its bottom edge, and lies within its width (a panel's caption bar drawn over the bottom
-    of the panel's picture) — set right under the picture, as its caption."""
-    return (pic[1] + pic[3]) / 2 <= bar[1] < pic[3] <= bar[3] and bar[0] >= pic[0] - 2 and bar[2] <= pic[2] + 2
+    of the panel's picture) — set right under the picture, as its caption. Not when text is set
+    right under the bar (`under`: the page's text boxes; one starting within a line of the bar's
+    bottom, across it): the bar then heads that text ("Paperboards and Packaging" over its points)."""
+    return (pic[1] + pic[3]) / 2 <= bar[1] < pic[3] <= bar[3] and bar[0] >= pic[0] - 2 and bar[2] <= pic[2] + 2 \
+        and not _heads_text(bar, under)
+
+
+def _heads_text(bar: tuple, under: list) -> bool:
+    """Text is set right under the bar: a box starting within the bar's height of its bottom,
+    across it — the bar is that text's heading, not a caption."""
+    h = bar[3] - bar[1]
+    return any(-0.25 * h <= b[1] - bar[3] <= h and min(b[2], bar[2]) - max(b[0], bar[0]) > 0 for b in under)
 
 
 def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tuple],
-                    skip: set[int], largest: float = 0.0) -> dict[int, list[Element]]:
+                    skip: set[int], largest: float = 0.0, all_texts: list[Element] | None = None) -> dict[int, list[Element]]:
     """{picture index: its caption, as the texts that make it}: a text of at most three lines set
     directly under the picture — its top, or the top of the label bar it sits on, at most two
     of its lines below the picture's bottom (a bar set against it may overlap it a little) —
@@ -1823,9 +1834,11 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
     Never a caption: a text in the page's largest type (`largest`: a cover's or divider's own
     title over its photo), a list item (it starts with a list mark), or a text with no word in it
     (a chart's values, "▲ 3%")."""
+    boxes = [u.bbox for u in all_texts] if all_texts is not None else [u.bbox for u in texts]
+
     def top(t: Element, p: tuple | None = None) -> float:
         bar = t.meta.get("bg_box")
-        if bar and p is not None and _across_foot(p, bar):
+        if bar and p is not None and _across_foot(p, bar, [b for b in boxes if b != t.bbox]):
             return p[3]                    # a label bar drawn across the picture's foot: right under it
         return min(t.bbox[1], bar[1]) if bar else t.bbox[1]
 
@@ -2199,7 +2212,7 @@ def _caption_set(pic, text_blocks: list[dict], pictures: list, fills: list[tuple
         lh = lb[3] - lb[1]
         bar = _panel_for(tuple(t["bbox"]), fills)
         top = min(lb[1], bar[0][1]) if bar else lb[1]
-        if bar and _across_foot(pic, bar[0]):
+        if bar and _across_foot(pic, bar[0], [tuple(o["bbox"]) for o in text_blocks if o is not t]):
             top = pic[3]                   # a label bar drawn across the picture's foot: right under it
         tb = t["bbox"]
         across = min(tb[2], pic[2]) - max(tb[0], pic[0])

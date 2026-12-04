@@ -111,3 +111,20 @@ def test_a_charts_own_words_are_listed_under_it_when_no_cut_out_carries_them():
                             crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
     assert "<dt>FY22</dt><dd>120</dd>" in html and "<dt>FY23</dt><dd>135</dd>" in html
     assert '<p class="ai-pic-words">Revenue</p>' in html and 'alt="' in html
+
+
+def test_a_bar_across_a_pictures_foot_that_heads_text_is_no_caption():
+    # "Paperboards and Packaging" on its bar over the photo's foot, its points right under it:
+    # the bar heads the points, it is no caption, and no point is taken into one
+    doc = pymupdf.open()
+    p = doc.new_page(width=W, height=H)
+    p.insert_text((40, 36), "Spanning Agriculture and Services", fontname="hebo", fontsize=24)
+    _pic(p, (330, 60, 560, 210))
+    p.draw_rect(pymupdf.Rect(330, 200, 520, 220), color=None, fill=(0.1, 0.5, 0.6))
+    p.insert_text((340, 214), "Paperboards and Packaging", fontname="hebo", fontsize=10)
+    for k, line in enumerate(("• Market leader in value-added paperboards", "• Largest integrated paper plant")):
+        p.insert_text((345, 236 + 14 * k), line, fontname="helv", fontsize=9)
+    els = _els(p)
+    (pic,) = [e for e in els if e.kind == "picture"]
+    assert not pic.meta.get("caption")
+    assert [e.text for e in els if e.kind == "text" and "Paperboards and Packaging" in e.text]
