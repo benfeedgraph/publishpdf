@@ -543,7 +543,7 @@ def test_pictures_under_different_title_bars_are_never_one_strip():
     infotech, hotel_a, hotel_b = (315, 405, 509, 519), (530, 406, 693, 518), (696, 406, 858, 517)
     none = [frozenset()] * 3
     hotels_bar = (530, 346, 857, 404)
-    out = _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none, None, None, [hotels_bar])
+    out = _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none, None, None, heads=[hotels_bar])
     assert infotech in out and (530, 406, 858, 518) in out
     assert _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none) == [(315, 405, 858, 519)]
 
