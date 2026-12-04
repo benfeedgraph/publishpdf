@@ -393,3 +393,24 @@ def test_values_centred_in_their_column_stay_in_it():
     assert layout.table_problems(t) == []
     assert cells(t)["Power Finance Bond 2030"] == ["1,00,000", "5,000", "48.96"]
     assert names(t)[2] == "Power Finance Bond 2030"
+
+
+def test_column_names_ending_in_years_are_the_header_not_a_row_of_values():
+    """"As at 31st March, | 2024" over one column, "Additions" over the next: the line of column
+    names holds years, and is still the header; the section name under it is the first group row."""
+    rights = (300, 360, 420)
+    ws = line("As at", 0, 60, right=300) + line("As at", 0, 60, right=420)
+    ws += line("31st March,", 0, 69, right=300) + line("31st March,", 0, 69, right=420)
+    ws += line("Particulars", 40, 78) + line("2024", 0, 78, right=300) + line("Additions", 0, 78, right=360) + \
+        line("2025", 0, 78, right=420)
+    ws += line("3A. Property, Plant and Equipment", 40, 92)
+    for k, name in enumerate(("Land", "Buildings", "Vehicles")):
+        y = 102 + 10 * k
+        ws += line(name, 40, y)
+        for j, r in enumerate(rights):
+            ws += line(f"{1000 + 37 * k + j}.14", 0, y, right=r)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert layout.table_problems(t) == []
+    assert [c for c, _ in header(t)[-1]] == ["As at 31st March, 2024", "Additions", "As at 31st March, 2025"]
+    assert names(t)[0] == "3A. Property, Plant and Equipment"
+    assert " ".join(w.text for w in t.corner_words) == "Particulars"

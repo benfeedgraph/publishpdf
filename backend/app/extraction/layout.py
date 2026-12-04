@@ -2275,7 +2275,7 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
             break
         # Rows of bare years/periods at the top ("2025  2024", "Year ending March  2009  2010 …")
         # are header rows, not data.
-        while members and _period_row(rows[members[0]]):
+        while members and (_period_row(rows[members[0]]) or _names_with_years(rows[members[0]])):
             members.pop(0)
         numeric_rows = [k for k in members if rows[k].numeric]
         # (a table holds figures: named rows whose only "values" are dashes, "FMCG : Cigarettes  -
@@ -2459,7 +2459,7 @@ def _group_over_first_row(rows: list[Row], top: int, anchors: list[float], med_h
     corner = [sg for sg in head.segments if sg not in over]
     ok = bool(over) and (not corner or (len(corner) == 1 and len(over) >= 2 and not corner[0].is_numeric
                                         and corner[0].x1 < anchors[0] - colw * 0.6)) \
-        and (not Row(over).numeric or _looks_like_header(Row(over)))
+        and all(_looks_like_header(Row([sg])) for sg in Row(over).numeric)     # (any figure in it a year or period)
     return groups if ok else 0
 
 
@@ -2592,7 +2592,10 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         segs = [s for s in row.segments if s.x0 >= left_edge - 12]
         if not segs or len(segs) < len(row.segments) and any(s.x0 < left_edge - 12 and s.x1 > left_edge for s in row.segments):
             break
-        if row.numeric and not _period_row(Row(segs)):
+        # (a line of column names may hold the years that end them, "As at 31st March, | 2024 |
+        # Additions | adjustments": only a figure that is no year or period makes it a row of values)
+        if row.numeric and not _period_row(Row(segs)) and \
+                any(not _looks_like_header(Row([sg])) for sg in Row(segs).numeric):
             break
         hr: list[TableCell] = []
         spans: list[list[int]] = []
@@ -3001,6 +3004,14 @@ def _side_note(row: Row) -> tuple[Row, list[Segment]]:
     if all(len(sg.words) >= 3 and not any(ch.isdigit() for ch in sg.text) for sg in side):
         return Row(segs[:nums[-1] + 1]), side
     return row, []
+
+
+def _names_with_years(row: Row) -> bool:
+    """A line of column names that holds years among them ("Particulars | 2024 | Additions |
+    2025"): every figure in it a year or period, and a name among them after the first piece."""
+    nums = row.numeric
+    return bool(nums) and all(_looks_like_header(Row([sg])) for sg in nums) and \
+        any(not sg.is_numeric and not sg.is_nil and _letters(sg.text) for sg in row.segments[1:])
 
 
 def _period_row(row: Row) -> bool:
