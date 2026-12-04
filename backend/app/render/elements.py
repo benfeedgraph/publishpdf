@@ -1765,6 +1765,12 @@ def _with_lines(b: dict, lines: list[dict]) -> dict:
 TITLE_LINES = 3          # a heading is a line or a few (page_titles.MAX_LINES)
 
 
+def _baseline(ln: dict) -> float:
+    """The baseline a line's words sit on (its spans' origin), or its box's foot without one."""
+    ys = [sp["origin"][1] for sp in ln.get("spans") or [] if sp.get("origin")]
+    return max(ys) if ys else ln["bbox"][3]
+
+
 def _split_type_runs(blocks: list[dict], is_bold) -> list[dict]:
     """A heading and the phrase set with it in other type are two blocks, never one heading run
     together. The heading: its first lines (up to TITLE_LINES), each set wholly in one type,
@@ -1790,7 +1796,12 @@ def _split_type_runs(blocks: list[dict], is_bold) -> list[dict]:
             # name over its line in other type ("Fabelle" over "India's first Ruby", a brand over
             # its product) is one label, as a bold lead-in is one paragraph
             stronger = looks[0][1] and looks[k][1] and looks[0][2] != looks[k][2]
-            if stronger and _phrase(head_text) and _phrase(nxt):
+            # a line across the heading's own words whose top reaches above the heading's baseline
+            # is printed over it (the same label in two colours, one laid over the other), not a
+            # phrase under or beside it: split, the two would show as two copies of one label
+            a, c = lines[k - 1]["bbox"], lines[k]["bbox"]
+            over = c[1] < _baseline(lines[k - 1]) and min(a[2], c[2]) > max(a[0], c[0])
+            if stronger and not over and _phrase(head_text) and _phrase(nxt):
                 out += [_with_lines(b, lines[:k]), _with_lines(b, lines[k:])]
                 continue
         if len(lines) == 1:

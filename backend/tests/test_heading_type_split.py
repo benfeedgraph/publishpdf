@@ -117,3 +117,23 @@ def test_a_shaded_bar_is_flat_and_a_photo_is_not():
             photo.putpixel((x, y), (rng.randrange(256), (x * 3) % 256, (y * 5 + x) % 256))
     assert flat_image(bar)
     assert not flat_image(photo)
+
+
+def test_a_label_printed_over_the_same_label_in_another_colour_stays_one_block():
+    """The same label set twice, one copy laid over the other in another colour and size (a white
+    placeholder left under the slide's blue label), is no heading over its phrase: split, the
+    two would show as two copies of one label. Set under the first line's baseline, or beside
+    it, the second line is a phrase of its own."""
+    blue = 0x002060
+
+    def at(sp):
+        sp["origin"] = (sp["bbox"][0], sp["bbox"][1] + 0.75 * sp["size"])      # baseline, as pymupdf gives it
+        return sp
+
+    under = at(span("DIY & Influencer led", 84, 93, size=20))
+    over = at(span("DIY and Influencer led", 51, 102, size=24, color=blue))
+    assert texts(_split_type_runs([block(line(under), line(over))], bold)) == ["DIY & Influencer led / DIY and Influencer led"]
+    below = at(span("DIY and Influencer led", 51, 116, size=24, color=blue))
+    assert texts(_split_type_runs([block(line(under), line(below))], bold)) == ["DIY & Influencer led", "DIY and Influencer led"]
+    beside = at(span("Creating Brand Love", 382, 102, size=24, color=blue))
+    assert texts(_split_type_runs([block(line(under), line(beside))], bold)) == ["DIY & Influencer led", "Creating Brand Love"]
