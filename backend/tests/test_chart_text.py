@@ -426,8 +426,9 @@ def test_a_hub_diagrams_words_are_its_heading_and_a_list_each_word_once():
 
 
 def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():
-    # the chart's name, axis and values were read into its "Chart values" table: they stay in the
-    # picture and that table, never also as loose lines; a line outside the chart still shows
+    # a rebuilt (rearranged) page shows no "Chart values" table: a read chart's name, axis and
+    # values ride on its cut-out (laid over it), or — with no cut-out to carry them — are listed
+    # under it once, never only in pixels and never twice; a line outside the chart shows too
     labels = [_label("l1", (40, 60, 60, 70), "11.4"), _label("l3", (35, 150, 70, 160), "Sep-25"),
               _label("l5", (30, 20, 140, 32), "PBT")]
     for lb in labels:
@@ -435,13 +436,12 @@ def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():
     pic = Element("p1", "picture", (20, 10, 200, 170), meta={"labels": labels})
     html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
                             crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
-    assert "crop/p1" in html and "ai-pic-text" not in html
-    assert "11.4" not in html and "Sep-25" not in html
+    assert "crop/p1" in html and html.count(">11.4<") == 1 and html.count(">Sep-25<") == 1
     outside = _label("l9", (30, 0, 190, 9), "Ranking amongst listed companies")
     pic.meta["labels"] = [outside] + labels
     html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
                             crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
-    assert "Ranking amongst listed companies" in html and "11.4" not in html
+    assert "Ranking amongst listed companies" in html and html.count(">11.4<") == 1
 
 
 def test_the_names_of_bars_drawn_across_the_page_stay_with_the_chart():
