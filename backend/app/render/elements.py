@@ -386,6 +386,30 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
     return out
 
 
+def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
+    """Each image's box as the page shows it: an image placed in a frame that clips it (a photo
+    cropped to its slot in a grid of photos) is only the part inside the frame — the whole
+    placement would run under its neighbours and its caption, and the photos would be read as
+    one. The text layer's image blocks are the clipped boxes, in the order the images are drawn;
+    each image takes the next block inside its placement (else it is shown whole)."""
+    try:
+        blocks = [tuple(b[:4]) for b in page.get_text("blocks", flags=pymupdf.TEXT_PRESERVE_IMAGES
+                                                       | pymupdf.TEXT_MEDIABOX_CLIP) if b[6] == 1]
+    except Exception:  # noqa: BLE001 - an unreadable page keeps its images' placements
+        blocks = []
+    out, j = [], 0
+    for info in infos:
+        b = tuple(info["bbox"])
+        k = next((k for k in range(j, len(blocks)) if _inside(blocks[k], b, pad=1.0)
+                  and blocks[k][2] > blocks[k][0] and blocks[k][3] > blocks[k][1]), None)
+        if k is not None:
+            out.append(blocks[k])
+            j = k + 1
+        else:
+            out.append(b)
+    return out
+
+
 def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | None = None) -> list[Element]:
     """Elements of PDF page `n` in reading order (top to bottom, then left to right)."""
     figures = schema["figures"]
@@ -393,10 +417,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # pictures: raster images, plus vector graphics the extractor recognised as charts
     boxes = []
     furniture, drawn_furniture = _furniture(page.parent)
-    for info in page.get_image_info(hashes=True):
+    infos = page.get_image_info(hashes=True)
+    for info, shown in zip(infos, visible_boxes(page, infos)):
         if info.get("digest") and info["digest"].hex() in furniture:
             continue
-        x0, y0, x1, y1 = info["bbox"]
+        x0, y0, x1, y1 = shown
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
         if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H and not corner_mark((x0, y0, x1, y1), W, H) \
                 and not frame_strip((x0, y0, x1, y1), W, H):
@@ -530,8 +555,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # are items of a gallery: never joined to each other
     # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
     spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
+    pictures = _slices(pictures)
+    frames = drawn_frames(page)
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
-                           [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures])
+                           [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures], frames,
+                           {tuple(b) for b in pictures if _lines_inside(b, text_blocks)})
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -544,7 +572,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                                            or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
                                            or _area(p) >= PAGE_SIZED * W * H}
     before = set(map(tuple, pictures))
-    pictures = _collages(pictures, [t["bbox"] for t in text_blocks], apart)
+    pictures = _collages(pictures, [t["bbox"] for t in text_blocks], apart, frames)
     collages = {p for p in pictures if p not in before}     # (photos, never a chart with an axis)
     pair_boxes = {u for _lg, _lb, u in pairs}
     pictures += sorted(pair_boxes)
@@ -689,6 +717,19 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         under = _captions_under(pictures, [t], fills, skip | {k}, largest)
         if any(t.bbox[1] - pictures[j][3] < pictures[k][1] - t.bbox[3] for j in under):
             del titles[k]
+            continue
+        # ...or one set level with the captions of the row above it (captions of a row sit on one
+        # line), as that row's caption
+        everyone = _captions_under(pictures, [u for u in texts if u is t or id(u) not in
+                                              {id(x) for x in titles.values()}], fills, skip | {k}, largest)
+        lt = (t.bbox[3] - t.bbox[1]) / max(1, t.lines)
+        for j, cs in everyone.items():
+            if cs[0] is t and any(j2 != j and cs2[0] is not t and abs(cs2[0].bbox[1] - t.bbox[1]) <= 0.5 * lt
+                                  and min(pictures[j2][3], pictures[j][3]) - max(pictures[j2][1], pictures[j][1])
+                                  >= 0.5 * min(pictures[j2][3] - pictures[j2][1], pictures[j][3] - pictures[j][1])
+                                  for j2, cs2 in everyone.items()):
+                del titles[k]
+                break
     taken = {id(t) for t in titles.values()}
     texts = [e for e in texts if id(e) not in taken]
     for i, e in enumerate(texts, start=1):
@@ -698,8 +739,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A picture's caption — the short text set directly under it (on a bar against it, or just
     # below it), within its width and in its panel — is one unit with it: shown under it as its
     # caption, wherever the web page puts the picture, never apart from it.
-    # (words set on a photo — a tile's name on its own tile — are that photo's, never a caption)
-    captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots)],
+    # (words set on a photo — a tile's name on its own tile — are that photo's, never a caption;
+    # nor is the page's own heading as the extractor read it — a slide title set under its photos)
+    def _key(x: str) -> str:
+        return " ".join(x.split()).casefold()
+    heads = {_key(sec.get("heading_text") or "") for sec in schema.get("sections") or []
+             if (sec.get("source") or {}).get("page") == n and sec.get("heading_text")}
+    captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots)
+                                          and _key(t.text) not in heads],
                                fills, skip, largest)
     taken = {id(t) for cs in captions.values() for t in cs}
     texts = [e for e in texts if id(e) not in taken]
@@ -1765,8 +1812,12 @@ def _apart(pic, box, fills: list[tuple], pictures: list) -> bool:
     points short of a picture still holds it."""
     def holds(f, b) -> bool:
         return _overlap(b, f) >= 0.9 * _area(b)
+
+    def straddles(f, b) -> bool:
+        # (a picture or text lying across the fill's edge: a backdrop shape, no panel it is in or out of)
+        return 0.1 * _area(b) < _overlap(b, f) < 0.9 * _area(b)
     for f, _c in fills:
-        if holds(f, pic) == holds(f, box):
+        if holds(f, pic) == holds(f, box) or straddles(f, pic) or straddles(f, box):
             continue
         if any(tuple(o) != tuple(pic) and holds(f, o) for o in pictures):
             return True
@@ -1800,9 +1851,11 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         cx = (t.bbox[0] + t.bbox[2]) / 2
         # (centred on it: its middle within the picture's middle half, or across half of it)
         # (it may be wider than a slim picture, but never reaches under another picture of the
-        # row: a passage running on under the next picture is no caption of this one)
+        # row — one sharing half the shorter one's height — : a passage running on under the
+        # next picture is no caption of this one)
         return (abs(cx - (p[0] + p[2]) / 2) <= 0.25 * pw or across >= 0.5 * pw) \
-            and not any(j != k and o[1] < p[3] and p[1] < o[3] <= top(t) + 1 and o[0] < t.bbox[2] and t.bbox[0] < o[2]
+            and not any(j != k and o[3] <= top(t) + 1 and o[0] < t.bbox[2] and t.bbox[0] < o[2]
+                        and min(o[3], p[3]) - max(o[1], p[1]) >= 0.5 * min(o[3] - o[1], p[3] - p[1])
                         for j, o in enumerate(pictures)) \
             and -0.5 * lh(t) <= top(t) - ref <= 2 * lh(t) \
             and not _apart(p, t.bbox, fills, pictures)
@@ -1827,6 +1880,50 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
     for ti, (gap, k) in sorted(nearest.items(), key=lambda kv: texts[kv[0]].bbox[1]):
         if k not in out:
             out[k] = [texts[ti]]
+    # texts set alike play one part: a line set between two pictures (under one, over the next)
+    # whose like — same weight and ink, on a bar of the same colour or in the same size — heads a picture with none above it is a
+    # heading of the picture under it (a panel's title bar), never the caption of the one above
+    def over(t) -> bool:
+        return any(min(t.bbox[2], q[2]) - max(t.bbox[0], q[0]) > 0 and -0.5 * lh(t) <= q[1] - t.bbox[3] <= 2 * lh(t)
+                   for q in pictures)
+
+    def under_any(t) -> bool:
+        # (a picture anywhere a few lines above it: a short pack's name sits further under it)
+        return any(min(t.bbox[2], q[2]) - max(t.bbox[0], q[0]) > 0 and -0.5 * lh(t) <= top(t) - q[3] <= 5 * lh(t)
+                   for q in pictures)
+
+    def alike(a, b) -> bool:
+        # (bars of one colour are one part whatever their type size; plain lines go by size)
+        same = a.meta.get("bg") == b.meta.get("bg") if a.meta.get("bg") and b.meta.get("bg") else abs(a.size - b.size) < 0.5
+        return same and a.color == b.color and a.bold == b.bold
+    for k in list(out):
+        t = out[k][0]
+        if over(t) and any(u is not t and alike(u, t) and over(u) and not under_any(u) for u in texts):
+            del out[k]
+    # captions of a row sit on one line: a text level with the caption of another picture of the
+    # row (its top within half a line of that caption's), under a picture of the row that has none
+    # of its own, is that picture's caption however far its picture's bottom stops above it (a
+    # short pack in a row of tall ones)
+    def same_row(a, b) -> bool:
+        return min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * min(a[3] - a[1], b[3] - b[1])
+    taken_ids = {id(cs[0]) for cs in out.values()}
+    for k, p in enumerate(pictures):
+        if k in skip or k in out:
+            continue
+        level = [cs[0] for j, cs in out.items() if same_row(pictures[j], p)]
+        for ti, t in enumerate(texts):
+            if id(t) in taken_ids or t.kind != "text" or t.lines > 3 or t.meta.get("bullet") \
+                    or not any(ch.isalpha() for ch in t.text) or lead_list_mark(t.text) \
+                    or (largest and t.size >= largest - 0.5) or top(t) < p[3] - 0.5 * lh(t):
+                continue
+            if not any(abs(top(t) - top(c)) <= 0.5 * lh(t) for c in level) or not fits(t, k, top(t)):
+                continue
+            if any(j != k and o[0] < min(p[2], t.bbox[2]) and max(p[0], t.bbox[0]) < o[2]
+                   and p[3] - 1 <= o[1] and o[3] <= top(t) + 1 for j, o in enumerate(pictures)):
+                continue
+            out[k] = [t]
+            taken_ids.add(id(t))
+            break
     # the caption's next line, set as its own text: on the same bar, or right under it
     used = {id(t) for cs in out.values() for t in cs}
     for k, cs in out.items():
@@ -2168,14 +2265,72 @@ def _caption_set(pic, text_blocks: list[dict], pictures: list, fills: list[tuple
     return frozenset(i for top, lh, i in found if top <= first + 0.5 * lh)
 
 
+def _slices(boxes: list) -> list:
+    """One image cut into slices stacked edge to edge — the same left and right edges (within
+    SEAM points), no gap between them, overlapping by at most a quarter of the shorter — is one
+    picture: its slices are never items of their own (a pack drawn as a top and a bottom half)."""
+    out = [list(b) for b in boxes]
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(out)):
+            for j in range(len(out)):
+                a, b = out[i], out[j]
+                if i != j and abs(a[0] - b[0]) <= SEAM and abs(a[2] - b[2]) <= SEAM \
+                        and -0.25 * min(a[3] - a[1], b[3] - b[1]) <= b[1] - a[3] <= SEAM and a[1] < b[1]:
+                    out[i] = [min(a[0], b[0]), a[1], max(a[2], b[2]), max(a[3], b[3])]
+                    out.pop(j)
+                    changed = True
+                    break
+            if changed:
+                break
+    return [tuple(b) for b in out]
+
+
+def drawn_frames(page: pymupdf.Page) -> list[tuple]:
+    """The outlines the page draws round a group (a panel's border: a stroked rectangle or rounded
+    rectangle, a closed path, at least PANEL_MIN_SHARE of the page and short of PANEL_MAX_SHARE).
+    Lines and open strokes (a chart's line, an arrow) are no frame."""
+    W, H = page.rect.width, page.rect.height
+    out = []
+    try:
+        for d in page.get_drawings():
+            r, items = d["rect"], d.get("items") or []
+            if d.get("type") not in ("s", "fs") or not items \
+                    or not PANEL_MIN_SHARE * W * H <= r.width * r.height < PANEL_MAX_SHARE * W * H:
+                continue
+            kinds = {it[0] for it in items}
+            if kinds <= {"re", "qu"}:
+                out.append((r.x0, r.y0, r.x1, r.y1))
+                continue
+            if not kinds <= {"l", "c"}:
+                continue
+            first, last = items[0][1], items[-1][-1]
+            if d.get("closePath") or abs(first.x - last.x) + abs(first.y - last.y) <= 2:
+                out.append((r.x0, r.y0, r.x1, r.y1))
+    except Exception:  # noqa: BLE001 - no frames found is a safe answer
+        return []
+    return out
+
+
+def _framed_apart(a, b, frames: list | None) -> bool:
+    """Two pictures in different drawn frames: one frame holds one of them and not the other."""
+    def holds(f, x) -> bool:
+        return _overlap(x, f) >= 0.9 * _area(x)
+    return any(holds(f, a) != holds(f, b) for f in frames or ())
+
+
 def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
-                captions: list[frozenset] | None = None) -> list[tuple]:
+                captions: list[frozenset] | None = None, frames: list | None = None,
+                bars: set | None = None) -> list[tuple]:
     """Join pictures that sit in one horizontal row — similar height, same vertical band, a
     small gap between them — into a single strip, the way a row of product packs reads as one
     image in the PDF. Conservative: only near-equal-height neighbours that nearly touch. Two
     pictures that each carry their own title (`titled`, _own_title) are separate figures — a
     map and a chart side by side — and are never joined; nor are two pictures over different
-    captions of their own (`captions`, _caption_set): each is an item of a gallery."""
+    captions of their own (`captions`, _caption_set): each is an item of a gallery; nor are two
+    pictures in different drawn frames (`frames`, drawn_frames): a strip never crosses a panel's
+    border. `bars`: pictures with words set on them (a heading bar drawn as an image)."""
     rows = [list(b) for b in boxes]
     named = list(titled) if titled else [False] * len(rows)
     caps = list(captions) if captions else [frozenset()] * len(rows)
@@ -2189,6 +2344,8 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                     continue
                 if (caps[i] or caps[j]) and caps[i] != caps[j]:
                     continue                    # (a captioned picture joins only one over the same caption)
+                if _framed_apart(a, b, frames):
+                    continue
                 ha, hb = a[3] - a[1], b[3] - b[1]
                 lo, hi = min(ha, hb), max(ha, hb)
                 if lo <= 0 or min(a[3], b[3]) - max(a[1], b[1]) < 0.6 * lo:   # not the same vertical band
@@ -2198,9 +2355,22 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 # against a larger image on the same band (a trailing brand mark on a logo wall).
                 u = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
                 # never into a strip that would cut through another picture (a tall photo beside a
-                # shorter one reaching into the next row); one it holds whole joins it next
-                if any(k not in (i, j) and 0.02 * _area(rows[k]) < _overlap(u, rows[k]) < 0.98 * _area(rows[k])
-                       for k in range(len(rows))):
+                # shorter one reaching into the next row); one it holds whole joins it next — as does
+                # a pack over the same caption it overlaps (packs of one product set overlapping), and
+                # a strip grazing the edge of a bar with words on it (less than a quarter of it deep:
+                # a pack's clear margin under a heading bar) cuts nothing
+                def cuts(k) -> bool:
+                    o = rows[k]
+                    if not 0.02 * _area(o) < _overlap(u, o) < 0.98 * _area(o):
+                        return False
+                    if caps[k] and caps[k] == (caps[i] or caps[j]):
+                        return False
+                    if tuple(o) not in (bars or ()):
+                        return True
+                    dx = min(u[2], o[2]) - max(u[0], o[0])
+                    dy = min(u[3], o[3]) - max(u[1], o[1])
+                    return dx >= 0.25 * (o[2] - o[0]) and dy >= 0.25 * (o[3] - o[1])
+                if any(k not in (i, j) and cuts(k) for k in range(len(rows))):
                     continue
                 if (lo / hi >= 0.45 and gap <= 0.35 * lo) or gap <= 6:
                     rows[i] = u
@@ -2220,7 +2390,7 @@ COLLAGE_MIN = 3        # a collage is many photos: three or more set together
 COLLAGE_GAP = 0.25     # two photos this close (a share of the smaller one's shorter side) are packed together
 
 
-def _collages(pictures: list[tuple], texts: list[tuple], keep_apart: set) -> list[tuple]:
+def _collages(pictures: list[tuple], texts: list[tuple], keep_apart: set, frames: list | None = None) -> list[tuple]:
     """Photos packed edge to edge, or nearly so (a gap under COLLAGE_GAP of the smaller one's
     shorter side), with no words anywhere among them — a page of product shots — are ONE
     picture: the whole region, as the PDF shows it. Cut into its photos, the web page reflows
@@ -2266,12 +2436,19 @@ def _collages(pictures: list[tuple], texts: list[tuple], keep_apart: set) -> lis
             continue
         # photos each with its own caption set right under it are a gallery of items, not a
         # collage (a caption: a line starting within a line's height under one of the photos,
-        # centred on it, and on no picture)
-        if any(not any(_on_picture(t, p) for p in boxes) and
-               any(-1 <= t[1] - boxes[k][3] <= t[3] - t[1] and boxes[k][0] <= (t[0] + t[2]) / 2 <= boxes[k][2]
-                   for k in members) for t in texts):
+        # centred on it, and on no picture — or, under two photos of it or more, within two of
+        # its heights, as far as _captions_under reaches: a line that far under one photo only
+        # is the whole region's caption)
+        def captioned(reach: float) -> set[int]:
+            return {k for t in texts if not any(_on_picture(t, p) for p in boxes)
+                    for k in members if -1 <= t[1] - boxes[k][3] <= reach * (t[3] - t[1])
+                    and boxes[k][0] <= (t[0] + t[2]) / 2 <= boxes[k][2]}
+        if captioned(1) or len(captioned(2)) >= 2:
             continue
         if any(b in keep_apart and _overlap(u, b) > 0.02 * _area(b) for b in boxes):
+            continue
+        # (photos in different drawn frames — a panel's border between them — are no one collage)
+        if any(_framed_apart(boxes[i], boxes[j], frames) for i in members for j in members if i < j):
             continue
         first = min(members)
         out[first] = u
