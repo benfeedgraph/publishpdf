@@ -22,7 +22,7 @@ from typing import Any
 
 from app.extraction.numbers import has_digit
 from app.extraction.pdf import lead_list_mark
-from app.render.elements import Element, is_bullet, kpi_line, stray
+from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, kpi_line, stray
 
 
 
@@ -827,7 +827,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             return "", ""
         cls, style = [], []
         if e.meta.get("bg"):
-            cls.append("ai-lbl")
+            # a label on its bar is a pill; a passage set on a coloured panel is a box of text
+            # (a pill's round end would run over its lines)
+            cls.append("ai-lbl" if len(e.text.split()) <= TITLE_MAX_WORDS else "ai-lbl ai-lbl-box")
         if heading:
             style.append(f"font-size:{max(1.0, min(2.4, e.size / body * 0.62)):.2f}em")
         return " ".join(cls), ";".join(style)

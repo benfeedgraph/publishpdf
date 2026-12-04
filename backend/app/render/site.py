@@ -142,6 +142,8 @@ def _env() -> Environment:
     env.globals["lead_label"] = story.lead_label
     env.globals["linkify"] = story.linkify
     env.globals["table_chart"] = table_chart
+    from app.render.ai_layout import overlay_min_width
+    env.globals["overlay_min_width"] = overlay_min_width
     return env
 
 
@@ -1442,6 +1444,12 @@ WEB_CSS = """
 .web-vis{--ww:min(var(--vw),100%)}
 .web-page{--ww:min(1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web-vis,.web-page{width:var(--ww);margin:30px 0 34px calc((100% - var(--ww)) / 2)}
+/* A cut-out as wide as the column, its words laid over it (--mw, ai_layout.overlay_min_width: the
+   width at which its smallest word is 9px, never more than its natural width), is never drawn
+   narrower than that: where the column is narrower, the picture keeps its --mw and scrolls sideways
+   inside its own frame, as a wide table does — the page itself never scrolls sideways, and the
+   words are never shown a second time. (Phones keep the picture at the column's width.) */
+@media (min-width:641px){.web-vis[style*="--mw"]{overflow-x:auto}.web-vis[style*="--mw"]>.rf-vis{min-width:var(--mw)}}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
 .rf-vis-t{position:absolute;inset:0}
@@ -1473,6 +1481,9 @@ WEB_CSS = """
 .ai-lbl{display:block;width:fit-content;max-width:100%;background:var(--c-primary);color:var(--c-on-primary);padding:.32em 1.6em .32em .7em;
   border-radius:0 999px 999px 0;line-height:1.25;letter-spacing:0}
 h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
+/* a passage set on a coloured panel (more words than a label, elements.TITLE_MAX_WORDS) is a box of
+   text on the panel's colour, never a pill whose round end runs over its lines */
+.ai-lbl.ai-lbl-box{width:auto;padding:.7em .9em;border-radius:10px;line-height:1.5}
 .ai-p{font-size:1em;line-height:1.7;margin:0 0 1em}
 .ai-list{margin:0 0 1.2em;padding-left:1.15em;line-height:1.6}
 .ai-list li{margin:.28em 0;padding-left:.2em}

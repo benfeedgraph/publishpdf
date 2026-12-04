@@ -19,7 +19,7 @@ import pymupdf
 from app.extraction import classify, layout, noise, page_titles
 from app.extraction.dates import ParsedDate, Period, parse_period
 from app.extraction.numbers import ParsedNumber, has_digit
-from app.extraction.pdf import PageData, Word, direction_mark
+from app.extraction.pdf import PAGE_SIZED, PageData, Word, direction_mark
 from app.extraction.tokens import (
     Token,
     Tokenized,
@@ -660,7 +660,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         page_body = body_size if p.method == "text_layer" and body_size else \
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
         els = layout.analyse_page(p, exclude[p.number], page_body)
-        els = els + _logo_pictures(p, els, running.get(p.number, []))
+        els = els + _logo_pictures(p, els, running.get(p.number, []), doc[p.number - 1])
         page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]), p.dividers, p.boxes)))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
@@ -927,7 +927,51 @@ def _running_logos(pages: list[PageData]) -> dict[int, list]:
     return out
 
 
-def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl]:
+def _within_text(b, e) -> bool:
+    """Whether a picture lies in a text element's way: one of its lines runs into the picture (a
+    laurel round its award's name, a graphic under a banner's sentence). A picture the element's
+    box merely reaches — beside the ends of a list's lines, none of them touching it — is no part
+    of it (the photos beside a list of points)."""
+    for ln in e.lines:
+        if not ln:
+            continue
+        lb = (min(w.bbox[0] for w in ln), min(w.bbox[1] for w in ln), max(w.bbox[2] for w in ln), max(w.bbox[3] for w in ln))
+        if min(lb[2], b[2]) > max(lb[0], b[0]) and min(lb[3], b[3]) > max(lb[1], b[1]):
+            return True
+    return False
+
+
+RULE_ASPECT = 8.0     # a picture eight times longer than it is thick is a line, not a logo
+
+
+def _no_logos(page, regions: list, boxes: list) -> set:
+    """The small pictures that are page decoration, not logos: a grid of one-ink icons each beside
+    its own text (render.elements._icon_grid, as the web page reads them) and rules — a plain fill
+    (render.elements.flat_image) RULE_ASPECT times longer than it is thick (an underline drawn as
+    an image)."""
+    from PIL import Image
+
+    from app.render.elements import _icon_grid, flat_image
+    out = set()
+    try:
+        tbs = [b for b in page.get_text("rawdict")["blocks"] if b.get("type") == 0]
+        out |= {tuple(b) for b in _icon_grid(page, [list(r) for r in regions], tbs)}
+    except Exception:  # noqa: BLE001 - no grid found is a safe answer
+        pass
+    for b in boxes:
+        w, h = b[2] - b[0], b[3] - b[1]
+        if min(w, h) <= 0 or max(w, h) < RULE_ASPECT * min(w, h):
+            continue
+        try:
+            pix = page.get_pixmap(clip=pymupdf.Rect(b), matrix=pymupdf.Matrix(2, 2))
+            if flat_image(Image.frombytes("RGB" if pix.n < 4 else "RGBA", (pix.width, pix.height), pix.samples)):
+                out.add(tuple(b))
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def _logo_pictures(p: PageData, els: list, running: list, page=None) -> list[layout.ChartEl]:
     """The page's small pictures (logos, badges, packs) that nothing else on the page took:
     each run of them set together — side by side or stacked, about a picture's height apart —
     is one picture block, so the web page shows it (a row of brand logos is content). The slide
@@ -937,12 +981,20 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
         return a[0] - pad <= b[2] and b[0] - pad <= a[2] and a[1] - pad <= b[3] and b[1] - pad <= a[3]
     if p.method == "ocr":
         return []            # a scanned page is one picture; its small regions only guide the OCR
-    taken = [e.bbox for e in els]
-    from app.render.elements import corner_mark
+    # (a picture another picture, a table or a chart took is theirs; text takes the pictures its
+    # lines run into, never one its box merely reaches: _within_text)
+    taken = [e.bbox for e in els if not isinstance(e, layout.TextEl)]
+    texts = [e for e in els if isinstance(e, layout.TextEl)]
+    from app.render.elements import corner_marks
+    marks = corner_marks(p.logo_regions, p.width, p.height)
     boxes = [list(r) for r in p.logo_regions
-             if not any(near(r, b, 0.0) for b in taken) and not corner_mark(r, p.width, p.height)
+             if not any(near(r, b, 0.0) for b in taken) and not any(_within_text(r, e) for e in texts)
+             and tuple(r) not in marks
              and not any(abs(r[0] - q[0]) <= 3 and abs(r[1] - q[1]) <= 3 for q in running)
              and not any(r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3] for w in p.words)]
+    if page is not None and boxes:
+        decoration = _no_logos(page, p.logo_regions, boxes)
+        boxes = [b for b in boxes if tuple(b) not in decoration]
     def caption(b) -> frozenset:
         """The first line of words set directly under the picture, within its width, with no
         other picture between (a product photo's name), as the ids of its words (empty: none).
@@ -965,6 +1017,7 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
             hi += 1
         return frozenset(id(w) for w in line[lo:hi + 1])
     caps = [caption(b) for b in boxes]
+    parts = [[tuple(b)] for b in boxes]          # the pictures each run is made of
     merged = True
     while merged:
         merged = False
@@ -975,17 +1028,28 @@ def _logo_pictures(p: PageData, els: list, running: list) -> list[layout.ChartEl
                 # pictures each over a caption of their own are items of a grid, never one strip
                 if caps[i] and caps[j] and not caps[i] & caps[j]:
                     continue
+                # nor are two runs with a line of words set in the gap between them (a heading
+                # over the second run, "Other Key Brands:"): the words part them
+                gx0, gx1 = max(a[0], b[0]), min(a[2], b[2])
+                gy0, gy1 = min(a[3], b[3]), max(a[1], b[1])
+                if gy1 > gy0 and any(gx0 - h <= w.xc <= gx1 + h and gy0 <= w.yc <= gy1 for w in p.words):
+                    continue
                 if near(a, b, h):
                     boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
                     boxes.pop(j)
                     caps[i] = caps[i] | caps.pop(j)
+                    parts[i] = parts[i] + parts.pop(j)
                     merged = True
                     break
             if merged:
                 break
     out = []
-    for b, cap in zip(boxes, caps):
-        hit = [e for e in els if near(b, e.bbox, 0.0)]
+    for b, cap, members in zip(boxes, caps, parts):
+        # (text in the way is judged by its lines running into one of the run's pictures: a run of
+        # pictures beside a list, inside the list's box but touched by none of its lines, is no
+        # part of the list)
+        hit = [e for e in els if near(b, e.bbox, 0.0)
+               and (not isinstance(e, layout.TextEl) or any(_within_text(m, e) for m in members))]
         if not hit and cap:
             # a picture with its own caption under it is a figure (a product photo), not a logo
             out.append(layout.ChartEl(tuple(b), extracted=False, labels=[], axis=[], from_image=True))
@@ -1021,9 +1085,19 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
         area = (r[2] - r[0]) * (r[3] - r[1])
         if not area or any(cover(r, c) >= 0.8 * area for c in charts) or any(cover(r, o.bbox) >= 0.8 * area for o in out):
             continue
-        if any(cover(r, ph) >= 0.8 * area for ph in photos):
+        if any(cover(r, ph) >= 0.8 * area for ph in photos) and not _hugs_its_words(r, p.words):
             out.append(_BackdropEl(tuple(r), extracted=False, labels=[], axis=[], from_image=True))
-    return out
+    # A band across the page's full width lying on a photo that fills the page (a strip of the
+    # slide's template laid over its foot) is part of that photo's backdrop, never a second one
+    # that cuts the photo in two with the passage between the halves.
+    pw, ph_ = p.width, p.height
+    full = [o.bbox for o in out if (o.bbox[2] - o.bbox[0]) * (o.bbox[3] - o.bbox[1]) >= PAGE_SIZED * pw * ph_]
+    return [o for o in out if o.bbox in full or not (o.bbox[2] - o.bbox[0] >= BAND_ACROSS * pw
+                                                      and any(cover(o.bbox, f) >= 0.95 * (o.bbox[2] - o.bbox[0]) * (o.bbox[3] - o.bbox[1])
+                                                              for f in full))]
+
+
+BAND_ACROSS = 0.95     # a band runs (nearly) the page's full width
 
 
 def _printed_lines(words: list) -> list[list]:
@@ -1036,6 +1110,20 @@ def _printed_lines(words: list) -> list[list]:
         else:
             out.append([w])
     return out
+
+
+def _hugs_its_words(r, words: list) -> bool:
+    """A banner drawn as an image (shaded, so it has some detail) that holds a line or two of words
+    and hugs them — they run across at least half of it, and it is no taller than they are plus two
+    of their lines (render.elements._label_bar) — is the ground of those words, not a photo behind
+    a passage: shown as a picture it is an empty bar with its words apart from it."""
+    on = [w for w in words if r[0] <= w.xc <= r[2] and r[1] <= w.yc <= r[3]]
+    if not on:
+        return False
+    lh = statistics.median(w.bbox[3] - w.bbox[1] for w in on)
+    x0, x1 = min(w.bbox[0] for w in on), max(w.bbox[2] for w in on)
+    y0, y1 = min(w.bbox[1] for w in on), max(w.bbox[3] for w in on)
+    return x1 - x0 >= 0.5 * (r[2] - r[0]) and (r[3] - r[1]) <= (y1 - y0) + 2 * lh and (y1 - y0) <= 3 * lh
 
 
 class _BackdropEl(layout.ChartEl):
