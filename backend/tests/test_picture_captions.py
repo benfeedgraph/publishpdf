@@ -388,3 +388,50 @@ def test_a_group_of_pictures_keeps_the_title_over_its_top_picture():
     gid2 = b2.group([top, low])
     g2 = next(e for e in b2.extra if e.id == gid2)
     assert "title" not in g2.meta
+
+
+def test_an_icon_beside_its_line_is_no_product_with_a_caption():
+    from app.render.elements import _captions_beside
+    icon = (572, 367, 616, 407)                     # an icon of a list, about two lines high
+    line = _t("t1", (628, 374, 815, 388), "Capital Markets & Forex Volatility")
+    assert _captions_beside([icon], [line], fills=[], skip=set()) == {}
+
+
+def test_a_tile_of_photos_is_no_box_of_a_drawing_its_names_stay_apart():
+    from app.render.elements import _node_boxes
+    tile = ((0, 0, 399, 540), "#00153e")
+    texts = [((91, 265, 199, 281), "ITC Master Chef"), ((95, 284, 191, 300), "Frozen Prawns"),
+             ((81, 472, 201, 508), "ITC Farmland\nFrozen Vegetables")]
+    assert _node_boxes([tile], texts, 960) == [(0.0, 0.0, 399.0, 540.0)]
+    photos = [(20, 98, 277, 253), (38, 349, 243, 464)]
+    assert _node_boxes([tile], texts, 960, photos) == []
+
+
+def test_two_images_of_one_product_share_the_caption_centred_on_both():
+    from app.render.elements import _shared_captions
+    spice, pepper, other = (654, 138, 844, 255), (845, 122, 945, 263), (346, 101, 557, 243)
+    blocks = [{"bbox": (759, 264, 864, 300)}, {"bbox": (348, 264, 575, 299)}]
+    caps = [frozenset({0}), frozenset(), frozenset({1})]
+    assert _shared_captions([spice, pepper, other], caps, blocks)[1] == frozenset({0})
+    # a caption centred on its own picture alone is not shared with the picture beside it
+    blocks2 = [{"bbox": (690, 264, 810, 300)}, {"bbox": (348, 264, 575, 299)}]
+    assert _shared_captions([spice, pepper, other], caps, blocks2)[1] == frozenset()
+
+
+def test_photos_under_one_title_are_one_collage_the_next_groups_heading_no_caption():
+    from app.render.elements import _collages
+    shots = [(17, 115, 227, 239), (228, 136, 250, 180), (251, 123, 322, 180), (5, 188, 126, 236), (248, 187, 316, 234)]
+    title, nxt = (100, 103, 265, 119), (137, 239, 228, 255)                  # "Branded Packaged Foods", "Personal Care"
+    next_shots = [(97, 268, 225, 334)]
+    out = _collages(shots + next_shots, [title, nxt], set(), None, {shots[0], next_shots[0]})
+    assert (5, 115, 322, 239) in out and next_shots[0] in out
+    # without the next group under it, the line right under a shot is the region's caption: no collage
+    assert len(_collages(shots, [title, nxt], set(), None, {shots[0]})) == len(shots)
+
+
+def test_a_title_bar_standing_on_the_picture_under_it_is_no_caption_of_the_one_above():
+    upper, lower = (25, 256, 365, 334), (117, 405, 294, 518)
+    texts = [_t("t1", (137, 351, 278, 367), "Foremost Agri Player"), _t("t2", (157, 370, 257, 384), "Pioneering Rural"),
+             _t("t3", (161, 387, 250, 401), "Transformation")]
+    texts[1].size = texts[2].size = 14.0
+    assert 0 not in _captions_under([upper, lower], texts, fills=[], skip=set())
