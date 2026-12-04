@@ -770,8 +770,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             for j in range(i - 1, max(-1, i - 3), -1):
                 if used[j]:
                     continue
+                # (never across a drawn box's edge: a label in one framed card and a value in the
+                # card under it are two cards' words, not one tile — _apart_boxes)
                 cand = next((ls for ls in rows[j].segments if id(ls) not in consumed and labelish(ls)
-                             and abs(ls.x0 - vseg.x0) < 25 and 0 <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words)), None)
+                             and abs(ls.x0 - vseg.x0) < 25 and 0 <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words)
+                             and not _apart_boxes(ls.bbox, vseg.bbox, p.boxes)), None)
                 if cand is not None:
                     elements.append(StatEl(cand.words, vseg.words))
                     consumed.update({id(cand), id(vseg)})
@@ -1510,6 +1513,16 @@ def box_round(bb: tuple, boxes) -> tuple | None:
     return min(own, key=lambda r: (r[2] - r[0]) * (r[3] - r[1])) if own else None
 
 
+def _apart_boxes(a: tuple, b: tuple, boxes) -> bool:
+    """`a` and `b` sit in two different drawn boxes, neither inside the other (two framed cards
+    one over the other): the smallest box holding each (box_round) differ and don't nest. A label
+    on a tile's bar over the value in the tile's frame is in one box inside the other: not apart."""
+    ra, rb = box_round(a, boxes), box_round(b, boxes)
+    if ra is None or rb is None or ra == rb:
+        return False
+    return not (_inside_box(ra, rb) or _inside_box(rb, ra))
+
+
 def picture_marks(pictures, words: list[Word]) -> list[Word]:
     """Small pictures used as a list's bullets, as mark words ("•") at their place, so the lines
     they open read as list items at the indent the PDF sets them. A bullet picture is no taller
@@ -1850,6 +1863,11 @@ def _panels_first(elements: list, boxes: list, read, keys: dict, key) -> list:
         keys[id(q)] = (*key(q), 0)
     edges = [_Drawn(g) for q in panels for g in ((q.bbox[0] - 2, q.bbox[1], q.bbox[0], q.bbox[3]),
                                                   (q.bbox[2], q.bbox[1], q.bbox[2] + 2, q.bbox[3]))]
+    # ...and down the whole page, where nothing crosses it: a column of text beside a column of
+    # panels set one under the other is read text column, then panels (not row by row across
+    # both) — only where one side holds no panel, so a grid of framed tiles still reads by rows
+    edges += [_Channel(g) for q in panels for g in ((q.bbox[0] - 2, -1e6, q.bbox[0], 1e6),
+                                                     (q.bbox[2], -1e6, q.bbox[2] + 2, 1e6))]
     out = []
     for e in read([e for e in elements if id(e) not in taken] + panels, edges):
         if isinstance(e, _Panel):
@@ -1911,8 +1929,18 @@ def _captions_after(order: list, captions: dict) -> list:
     return out
 
 
+def _text_words(e) -> list[Word]:
+    """The words of a text element, or of the text inside a panel read as one block (_Panel): a
+    panel's text is text of its column, so a column gutter beside it is found as beside any text."""
+    if isinstance(e, TextEl):
+        return e.words
+    if isinstance(e, _Panel):
+        return [w for m in e.members for w in _text_words(m)]
+    return []
+
+
 def _read_order(elements: list, dividers, keys: dict, key, extra=()) -> list:
-    words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
+    words = [w for e in elements for w in _text_words(e)]
     gutters = column_gutters(words, _obstacles(elements, words)) + list(extra)
     # a line drawn down the page between columns, with no text across it, divides them too
     for x0, y0, x1, y1 in dividers or []:
@@ -1926,6 +1954,16 @@ def _read_order(elements: list, dividers, keys: dict, key, extra=()) -> list:
 # ------------------------------------------------------------------ columns
 class _Drawn(tuple):
     """A column gutter the PDF draws: a line down the page between the columns."""
+
+
+# A picture at least this share of a set's height, beside the rest of it, is a column of its own
+# (_column_order): a spread's photo page, a tall photo beside a slide's text.
+PICTURE_COLUMN = 0.8
+
+
+class _Channel(_Drawn):
+    """A drawn panel's edge carried down the page (_panels_first): a gutter only between a column
+    of panels and a column with none."""
 
 
 
@@ -2136,6 +2174,8 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                 return None
         if not (left and right):
             return None
+        if isinstance(g, _Channel) and any(isinstance(e, _Panel) for e in left) and any(isinstance(e, _Panel) for e in right):
+            return None
         # Rows of a list or a table (an item and its value, a name and its role) set as one line
         # each, side by side at the same height, are read across, row by row: not columns.
         # (Two points of a list side by side, each opened by its mark, are no such row: they are
@@ -2170,6 +2210,23 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                 bands.append([e])
                 bottom = e.bbox[3]
         if len(bands) == 1:
+            # A picture standing the set's whole height beside the rest (a spread's photo page
+            # beside its text page), nothing crossing the space between them: the picture's side
+            # and the other side are read one after the other, so the other side's own columns
+            # and bands are found (otherwise the picture makes the set one band, read row by row).
+            top, bot = min(e.bbox[1] for e in es), max(e.bbox[3] for e in es)
+            for pic in es:
+                if isinstance(pic, (TextEl, _Panel)) or pic.bbox[3] - pic.bbox[1] < PICTURE_COLUMN * (bot - top):
+                    continue
+                for side in (0, 1):
+                    x = pic.bbox[2] if side == 0 else pic.bbox[0]
+                    near = [e for e in es if (e.bbox[2] <= x + 1 if side == 0 else e.bbox[0] >= x - 1)]
+                    far = [e for e in es if e not in near]
+                    if far and all((e.bbox[0] >= x - 1 if side == 0 else e.bbox[2] <= x + 1) for e in far):
+                        first, second = (near, far) if side == 0 else (far, near)
+                        if rtl:
+                            first, second = second, first
+                        return xy(first) + xy(second)
             return sorted(es, key=key)
         merged: list[list] = [bands[0]]
         for band in bands[1:]:

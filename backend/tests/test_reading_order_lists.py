@@ -221,3 +221,37 @@ def test_a_joining_mark_opening_a_wrapped_line_is_no_note():
     got = texts(layout.analyse_page(page(words), set(), 9))
     assert not any(t == "& Sustainability" for t in got)
     assert "&" not in layout.page_reference_marks(words)
+
+
+def test_a_label_and_a_value_in_two_framed_cards_are_no_tile():
+    # "renewable sources" ends the top card; "90%" opens the card under it (the cards overlap a
+    # little, as the PDF draws them): two cards' words, never one KPI tile
+    words = line("41.3%", 412, 40, size=40) + line("of ITC's energy is from", 412, 92) + \
+        line("renewable sources", 412, 110) + line("12 ITC units met more than", 412, 148) + \
+        line("90%", 412, 170, size=40) + line("of their electrical energy", 412, 225)
+    els = layout.analyse_page(page(words, boxes=[(374, 11, 648, 148), (374, 134, 648, 292)]), set(), BODY)
+    assert not any(isinstance(e, layout.StatEl) for e in els)
+    assert "of ITC's energy is from renewable sources" in texts(els)
+
+
+def test_a_text_column_beside_stacked_panels_reads_column_then_panels():
+    left = [w for k in range(8) for w in line(f"Column line {k} of running text here", 40, 100 + 20 * k)]
+    p1 = line("Approach", 420, 110) + line("Identify the stakeholders", 420, 140)
+    p2 = line("Governance", 420, 230) + line("Committee of the Board", 420, 260)
+    title = line("Stakeholder Engagement across the whole page", 40, 50, size=24)
+    els = layout.analyse_page(page(title + left + p1 + p2, boxes=[(400, 95, 700, 170), (400, 215, 700, 290)]), set(), BODY)
+    got = [t.split()[0] for t in texts(els)]
+    assert got == ["Stakeholder", "Column", "Approach", "Identify", "Governance", "Committee"]
+
+
+def test_a_full_height_picture_beside_a_page_of_columns():
+    # a spread: a photo page on the left; on the right a title across the page over two columns,
+    # each of two paragraphs set at the same heights as the other column's
+    words = line("A title across the whole right page", 520, 40, size=24)
+    for col, x in (("Left", 520), ("Right", 740)):
+        for para, y0 in ((0, 100), (1, 200)):
+            for k in range(3):
+                words += line(f"{col} para {para} line {k} and more", x, y0 + 20 * k)
+    els = layout.analyse_page(page(words, images=[(10, 10, 480, 530)]), set(), BODY)
+    got = [" ".join(layout._text(e).split()[:3]) if isinstance(e, layout.TextEl) else "pic" for e in els]
+    assert got == ["pic", "A title across", "Left para 0", "Left para 1", "Right para 0", "Right para 1"]
