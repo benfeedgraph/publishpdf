@@ -1764,9 +1764,11 @@ def table_problems(t: TableEl) -> list[str]:
     # halves' values overlap across the page.)
     span = [(min((w.bbox[0] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0),
              max((w.bbox[2] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0)) for k in range(ncols)]
-    # (Each of a statement's columns still shares rows with a neighbour, the other columns of its
-    # year: values that alternate between every pair of columns are offset rows all the same.)
-    linked = all(any(holds[k] & holds[o] for o in (k - 1, k + 1) if 0 <= o < ncols) for k in range(ncols) if holds[k])
+    # (Each of a statement's columns still shares rows with another column: the other columns of
+    # its year, or the same column of the other year — a cash flow's sub-items and totals sit in
+    # rows of their own, each year's sub-items in the same rows. Values that share no row with any
+    # other column are offset rows all the same.)
+    linked = all(any(holds[k] & holds[o] for o in range(ncols) if o != k) for k in range(ncols) if holds[k])
     if any(a and b and not a & b and (not (statement and linked) or _overlap(span[k], span[k + 1]) > 0)
            for k, (a, b) in enumerate(zip(holds, holds[1:]))):
         out.append("values in offset rows")

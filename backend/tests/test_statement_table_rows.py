@@ -441,3 +441,27 @@ def test_a_second_table_under_the_same_column_names_joins_the_first():
         line("Finished goods", 51, 242) + line("200.00", 0, 242, right=300)
     assert len([t for t in tables(layout.analyse_page(page(other), set(), S))]) + \
         sum(1 for e in layout.analyse_page(page(other), set(), S) if isinstance(e, layout.ChartEl)) == 2
+
+
+def test_a_cash_flow_with_its_sub_items_and_totals_in_rows_of_their_own_is_a_table():
+    """Each year has a sub-item column and a total column; the sub-items sit in rows of their own
+    and the total in the row under them, so a year's two columns never share a row. Each column
+    still shares rows with the same column of the other year: a statement, not offset rows."""
+    ws = line("2026", 0, 60, right=448) + line("2025", 0, 60, right=553)
+    spec = [("Proceeds from issue of share capital", "404.85", None, "797.33", None),
+            ("Repayment of borrowings", "(41.52)", None, "(1.52)", None),
+            ("Interest paid", "(49.94)", None, "(44.84)", None),
+            ("Dividend paid", "(17967.58)", None, "(17496.65)", None),
+            ("NET CASH USED IN FINANCING ACTIVITIES", None, "(17654.19)", None, "(16745.81)"),
+            ("OPENING CASH AND CASH EQUIVALENTS", None, "222.41", None, "198.07")]
+    for k, (name, a, b, c, d) in enumerate(spec):
+        y = 72 + 10 * k
+        ws += line(name, 51, y)
+        for v, r in ((a, 400), (b, 448), (c, 502), (d, 553)):
+            if v:
+                ws += line(v, 0, y, right=r)
+    els = layout.analyse_page(page(ws), set(), S)
+    t = tables(els)[0]
+    assert layout.table_problems(t) == [] and not any(isinstance(e, layout.ChartEl) for e in els)
+    assert cells(t)["Dividend paid"] == ["(17967.58)", "", "(17496.65)", ""]
+    assert cells(t)["OPENING CASH AND CASH EQUIVALENTS"] == ["", "222.41", "", "198.07"]
