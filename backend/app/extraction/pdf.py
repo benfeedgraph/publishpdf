@@ -608,11 +608,11 @@ def painted_over(page: pymupdf.Page, shown: bool = True) -> list[tuple[pymupdf.R
         h = r.height
         if any(oseq > first and (min(r.x1, o.x1) - max(r.x0, o.x0)) > 0 and
                (min(r.y1, o.y1) - max(r.y0, o.y0)) > 0.5 * min(h, o.height) for oseq, o, _s, _c in spans):
-            out.append((r if m is None else r * m, size, _rgb(colour)))
+            out.append((r if m is None else r * m, size, _packed_rgb(colour)))
     return out
 
 
-def _rgb(colour) -> int:
+def _packed_rgb(colour) -> int:
     """A text trace colour (gray, RGB or CMYK components, 0..1) as 0xRRGGBB."""
     c = [float(v) for v in colour] if isinstance(colour, (tuple, list)) else [float(colour or 0)]
     if len(c) == 1:
