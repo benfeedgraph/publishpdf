@@ -298,11 +298,16 @@ def test_results_report_is_one_page_with_every_table_and_passes_the_web_page_che
     assert cells and all(re.search(rf'data-fig="{f["id"]}"[^>]*>{re.escape(f["raw"])}<', html) for f in cells)
 
 
-def test_long_tables_collapse_without_javascript():
+def test_long_tables_show_every_row_without_javascript():
+    # a table is shown whole, as in the PDF: no row is folded away behind a "Show all rows" switch
     _, schema, _ = clean()
     files = site.render_report(schema, theme=theming.validate({}), disclaimer="d")
-    html = files["fy2026/q2/results/index.html"].decode()
-    assert 'class="rows-toggle"' in html and 'class="extra"' in html and "<script" not in html.split("</head>")[1]
+    pages = [d.decode() for k, d in files.items() if k.endswith("index.html")]
+    html = " ".join(pages)
+    assert 'class="rows-toggle"' not in html and 'class="extra"' not in html
+    assert all("<script" not in p.split("</head>")[1].replace('<script type="application/ld+json">', "") for p in pages)
+    rows = sum(len(b.get("rows") or []) for s in schema["sections"] for b in s["blocks"] if b["type"] == "table")
+    assert rows and html.count("<tr") >= rows
 
 
 # ------------------------------------------------------------------ real-report edge cases (regression)
