@@ -514,6 +514,19 @@ class _Builder:
         # more are charts or titled figures, each its own (elements._titles_over)
         if not any(texts):
             allp = _pictures_in_order(pics)
+            # one picture beside a column of pictures stacked one under another (a photo beside a
+            # stack of framed cards, their words on them), level with it: the picture beside its
+            # column, as the PDF sets them — one gallery would set the stack's items in rows
+            # beside the picture and shrink them to a third of the page
+            if len(cols) == 2 and sum(1 for p in allp if _charted(p)) >= 2:
+                for k in (0, 1):
+                    one, stack = pics[k], pics[1 - k]
+                    if len(one) != 1 or len(stack) < 2 or any(len(r) > 1 for r in _rows(stack)):
+                        continue
+                    (a0, a1), b0, b1 = _span(one[0]), min(_span(p)[0] for p in stack), max(p.bbox[3] for p in stack)
+                    if min(a1, b1) - max(a0, b0) >= 0.5 * min(a1 - a0, b1 - b0):     # level (_level)
+                        return [{"type": "media", "picture": one[0].id, "side": "left" if k == 0 else "right",
+                                 "body": self.node(nodes[1 - k])}]
             if sum(1 for p in allp if _charted(p)) >= 2:
                 return [{"type": "gallery", "items": [{"picture": p.id, "caption": []} for p in allp]}]
             return [{"type": "picture", "picture": self.group(allp), "caption": []}]

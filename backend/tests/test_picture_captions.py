@@ -258,3 +258,38 @@ def test_a_strip_grazing_a_heading_bar_joins_but_one_cutting_a_logo_does_not():
     assert (82, 118, 202, 232) in [tuple(b) for b in _merge_rows(packs + [bar], [False] * 3, none, None, {bar})]
     # into a picture with no words on it (a logo of a logo wall) the same strip cuts: no join
     assert (82, 118, 202, 232) not in [tuple(b) for b in _merge_rows(packs + [bar], [False] * 3, none, None, set())]
+
+
+
+def test_boxes_of_one_set_are_alike():
+    from app.render.elements import _alike
+    # a column of four framed cards drawn from one template, a few points apart
+    cards = [(569, 86, 950, 169), (569, 177, 948, 266), (569, 274, 948, 362), (568, 368, 947, 453)]
+    assert all(_alike(a, b) for a in cards for b in cards if a != b)
+    # a row of the same cards is a set too
+    assert _alike((20, 100, 200, 300), (220, 102, 400, 298))
+    # a box of another size, one set elsewhere (neither in its column nor its row), or the same
+    # box over itself is no card of the set
+    assert not _alike(cards[0], (569, 177, 948, 300))
+    assert not _alike(cards[0], (300, 300, 681, 383))
+    assert not _alike(cards[0], (570, 90, 951, 172))
+
+def test_named_photos_of_a_grid_are_never_slices_or_one_strip():
+    from app.render.elements import _merge_rows, _slices
+    # a column of three framed photos, each just overlapping the next, each with its name set on it
+    col = [(6, 75, 310, 223), (6, 219, 311, 372), (6, 369, 310, 521)]
+    assert sorted(_slices(col, set(col))) == sorted(col)
+    # one image cut into a top and a bottom half (no photo named on each, or halves meeting at the
+    # seam) is one picture
+    assert _slices(col[:2]) == [(6, 75, 311, 372)]
+    assert _slices(col[:2], {col[0]}) == [(6, 75, 311, 372)]
+    cut = [(294, 420, 945, 478), (294, 477, 945, 535)]
+    assert _slices(cut, set(cut)) == [(294, 420, 945, 535)]
+    # a row of photos, each with its name on it, stays a row of photos: no strip
+    row = [(6, 75, 310, 223), (313, 77, 630, 223), (633, 77, 949, 222)]
+    none = [frozenset()] * 3
+    assert sorted(_merge_rows(row, [False] * 3, none, None, set(row), set(row))) == sorted(row)
+    # the same row with no names on its pictures (packs; or a badge beside its labelled bar, words
+    # on each but no photos), or a name on one of them only, is one strip
+    assert _merge_rows(row, [False] * 3, none, None, set(row), set()) == [(6, 75, 949, 223)]
+    assert _merge_rows(row, [False] * 3, none, None, set(), {row[0]}) == [(6, 75, 949, 223)]
