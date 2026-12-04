@@ -504,6 +504,36 @@ def inner_pictures(els: list, overlaid=None) -> list[str]:
     return out
 
 
+def bare_bars(els: list, overlay, plain) -> list[str]:
+    """The ids of the pictures that are only the bar their words were printed on: cut out with
+    no word laid over it (`overlay(o)` gives its words' HTML, none), a flat fill as cut from
+    the page's artwork (`plain(o)`, elements.flat_image: a bar, not a photo or a chart), and
+    every word printed on it set
+    on the page as text elsewhere (a text block, a picture's title or caption) — or a flat
+    picture behind the page's text (a backdrop: its text is the page's)."""
+    from app.extraction.page_titles import key as _key
+    shown: set[str] = set()
+    for e in els:
+        texts = [e.text] if e.kind == "text" else [t.text for t in ([e.meta["title"]] if e.meta.get("title") is not None else [])
+                                                   + list(e.meta.get("caption") or [])]
+        for t in texts:
+            shown |= set(_key(t).split())
+    out = []
+    for e in els:
+        if e.kind != "picture":
+            continue
+        lbs = e.meta.get("labels") or []
+        words = set(_key(" ".join(lb.text for lb in lbs)).split())
+        # (a picture behind text — a backdrop — lays none of the text over itself: the text is the
+        # page's own; a flat one is only the bar or panel that text was printed on)
+        if not e.meta.get("backdrop") and (not words or not words <= shown):
+            continue
+        ov = overlay(e)
+        if ov is not None and not re.sub(r"<[^>]+>|\s", "", ov[1]) and plain(e):
+            out.append(e.id)
+    return out
+
+
 def captions_laid_over(els: list, overlaid) -> None:
     """A picture's own caption (elements: the text set right under it) printed inside the
     picture's cut-out is laid over that picture with its other words when it is cut out with
@@ -634,6 +664,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             art_name = f"pages/p{n:04d}.webp"
             c0 = (tops or {}).get(n)
             overlay = None
+            artwork = None
             if art_name in art and c0 is not None and (schema["metadata"].get("extraction") or {}).get("methods", {}).get(str(n)) != "ocr":
                 artwork = Image.open(io.BytesIO(art[art_name]))
                 ax = artwork.width / W
@@ -691,6 +722,19 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 for eid in inner_pictures(drawn, lambda o, _ov=overlay: _ov(o) is not None):
                     secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
                 captions_laid_over(drawn, lambda o, _ov=overlay: _ov(o) is not None)
+                # a bar its words were printed on (a grey label bar over a chart), cut out with none of
+                # them left on it because the page sets them as text (the chart's title): a blank bar,
+                # never a picture of its own
+                def plain(o, _ov=overlay, _art=artwork, _c0=c0, _W=W):
+                    # the picture as cut from the page's artwork, which is drawn without its words
+                    got = _ov(o)
+                    if got is None or _art is None:
+                        return False
+                    x0, y0, x1, y1 = got[2]
+                    k = _art.width / _W
+                    return elements.flat_image(_art.crop((int(x0 * k), int((y0 - _c0) * k), int(x1 * k), int((y1 - _c0) * k))))
+                for eid in bare_bars(drawn, lambda o, _ov=overlay: _ov(o), plain):
+                    secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
             out[n] = Markup(alts_unrepeated(str(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay)),
                                             f"{(titles or {}).get(n) or ''} {(subtitles or {}).get(n) or ''}"))
     finally:
@@ -754,6 +798,28 @@ def whole_pages(schema: dict) -> set[int]:
     sparse = {pg for pg, k in kinds.items()
               if words.get(pg, 0) < REFLOW_MIN_WORDS and "table" not in k and "chart" not in k}
     return design_led_pages(schema) | sparse
+
+
+def company_printed(pdf_bytes: bytes | None, page: int, company: str | None) -> bool:
+    """The company's name (without its legal form: "ITC" for "ITC Limited") is printed as text on
+    PDF page `page`: as whole words, in its text layer. Without the PDF, as before: True."""
+    if not pdf_bytes:
+        return True
+    if not company:
+        return False
+    import pymupdf
+    from app.extraction.detect import _LEGAL_SUFFIX
+    from app.extraction.page_titles import key
+    core = key(_LEGAL_SUFFIX.sub("", " " + company.strip()).strip()) or key(company)
+    try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:  # noqa: BLE001 - an unreadable PDF names nothing
+        return False
+    try:
+        text = key(doc[page - 1].get_text()) if 0 < page <= doc.page_count else ""
+    finally:
+        doc.close()
+    return bool(core) and f" {core} " in f" {text} "
 
 
 def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[str, float] | None = None) -> dict | None:
@@ -2541,6 +2607,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                         and (b.get("source") or {}).get("page") == cover["n"] and not laid_over(b, cover.get("html") or "")],
             # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
             # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
+            # the company's name over the hero only where the PDF's first page prints it: the web
+            # page adds no word its page doesn't have (the site's header names the company anyway)
+            company_shown=company_printed(pdf_bytes, 1, m.get("company")),
             cover_title=_cover_title(sections, cover, m, heading_sizes(
                 pdf_bytes, [x for x in sections if cover and x.get("heading")
                             and (x.get("source") or {}).get("page") == cover["n"]])[0]),
