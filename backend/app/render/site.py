@@ -228,7 +228,10 @@ tbody tr:hover{background:var(--c-primary-soft)}
 .table-wrap table:has(tr>:nth-child(11)){font-size:.8em}
 /* a list of names and their descriptions laid out as a table: the descriptions are text, read
    from the left and wrapped like text, not figures set right on one line */
-table.t-text td{text-align:left;white-space:normal}
+table.t-text td{text-align:left;white-space:normal}table.t-text thead th{text-align:left}
+/* a name over a group of columns (a year's, "Previous GAAP" over eight years) is centred over them
+   with a line at the group's left edge, so where one group ends and the next begins shows */
+thead th[colspan]{text-align:center;border-left:1px solid var(--c-border)}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 data.neg{color:var(--c-negative)}
 .stat-tile{display:inline-flex;flex-direction:column;gap:2px;min-width:min(190px,100%);margin:0 12px 12px 0;padding:16px 18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1);border-top:4px solid var(--c-primary);vertical-align:top}
