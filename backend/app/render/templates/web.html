@@ -48,7 +48,9 @@
   <header class="web-hero"{% if cover %} id="p{{ cover.n }}"{% endif %}>
     <div class="web-hero-in{% if cover %} has-cover{% endif %}">
       <div class="web-hero-text">
+        {%- if company_shown is not defined or company_shown %}
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+        {%- endif %}
         {%- if cover_title %}
         <h1 class="web-hero-title">{{ runs(cover_title.runs, figures) }}</h1>
         <p class="web-hero-kind{% if not cover_title.kind_shown %} sr-only{% endif %}">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
