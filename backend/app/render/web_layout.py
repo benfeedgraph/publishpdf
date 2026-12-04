@@ -407,6 +407,45 @@ def _frame_cols(els: list[Element]) -> dict | None:
     return {"rows": rows} if len(rows) > 1 else mid
 
 
+COLS_PAST_TEXTS = 3      # texts a column holds, at least, to be cut past a picture set across its gap
+COLS_PAST_SHARE = 0.5    # ... and the picture is at most this share of each column's width
+
+
+def _cols_past_pictures(els: list[Element]) -> list[list[Element]] | None:
+    """Columns of text with a small picture set across the gap between them (a logo standing
+    between a column of points and the panel beside it): cut as the text alone sets them, each
+    picture going with the column holding its middle — the picture never chains the columns
+    into rows read across both. Only when no cut down the region exists with the pictures, the
+    columns' gap is wider than any white space across the region, each column holds running
+    text (COLS_PAST_TEXTS texts or more), and each picture across a gap is small against every
+    column it reaches into (at most COLS_PAST_SHARE of its width) and has text of each of them
+    beside it (no banner over the columns, no photo across them)."""
+    pics = [e for e in els if e.kind == "picture"]
+    text = [e for e in els if e.kind != "picture"]
+    # (a region of text with a picture or two, not a diagram of pictures and labels)
+    if not pics or len(pics) * COLS_PAST_TEXTS > len(text) or len(_spans(els, 0, COL_GAP)) > 1:
+        return None
+    cols = _spans(text, 0, COL_GAP)
+    if len(cols) < 2 or any(len(c) < COLS_PAST_TEXTS for c in cols):
+        return None
+    rows = _spans(els, 1, ROW_GAP)
+    if len(rows) > 1 and _widest(rows, 1) >= _widest(cols, 0):
+        return None
+    spans = [(min(e.bbox[0] for e in c), max(e.bbox[2] for e in c)) for c in cols]
+    out = [list(c) for c in cols]
+    for p in pics:
+        hit = [k for k, (a, b) in enumerate(spans) if min(b, p.bbox[2]) > max(a, p.bbox[0])]
+        if len(hit) > 1 and (
+                any(p.bbox[2] - p.bbox[0] > COLS_PAST_SHARE * (spans[k][1] - spans[k][0]) for k in hit)
+                or not all(any(min(e.bbox[3], p.bbox[3]) > max(e.bbox[1], p.bbox[1]) for e in cols[k]) for k in hit)):
+            return None
+        cx = (p.bbox[0] + p.bbox[2]) / 2
+        k = min(range(len(spans)), key=lambda k: 0.0 if spans[k][0] <= cx <= spans[k][1]
+                else min(abs(cx - spans[k][0]), abs(cx - spans[k][1])))
+        out[k].append(p)
+    return out
+
+
 def xy_cut(els: list[Element], depth: int = 0) -> dict:
     """{"rows": [...]} | {"cols": [...]} | {"leaf": [elements]} — rows first, the way a
     page is read; a leaf is one column of elements top to bottom."""
@@ -421,6 +460,9 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
     grid = _grid_cols(els)
     if grid:
         return {"cols": [xy_cut(c, depth + 1) for c in grid]}
+    across = _cols_past_pictures(els)
+    if across:
+        return {"cols": [xy_cut(c, depth + 1) for c in across]}
     # Cut along the widest white space, rows or columns — the way the page was designed
     # (a photo with its bullet column under it stays one column). A clean cut first; then
     # one that lets a picture's edge overlap its neighbour slightly.
