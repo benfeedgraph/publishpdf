@@ -767,6 +767,7 @@ def _drawn_mark_pieces(page: pymupdf.Page, pieces: list) -> list:
 
 
 STACK_GAP_EM = 1.5     # a piece this close under another (in the smaller type) is stacked on it: a value over its label
+ROW_CENTRE = 0.25      # pieces whose middles are this share of the shorter one's height apart stand on one row
 
 
 def _order_box(e: Element) -> tuple:
@@ -844,9 +845,16 @@ def reading_order(els: list[Element]) -> list[Element]:
         return 0.0
     # pieces whose tops lie within half a line of the first of them are one row, read left to
     # right (a label set a point or two lower than its values is still on their row)
+    # ...or whose middles lie within a quarter of the shorter's height of each other: tiles of one
+    # row set centred on a line ("12 / Future-ready Businesses" a little higher than "69,446 cr. /
+    # FY24 Gross Revenue" beside it, as its icon is taller) are one row, read left to right
+    def centred(i: int, j: int) -> bool:
+        a, b = boxes[i], boxes[j]
+        return abs((a[1] + a[3]) - (b[1] + b[3])) / 2 <= ROW_CENTRE * min(a[3] - a[1], b[3] - b[1])
     rows: list[list[int]] = []
     for i in heads:
-        if rows and boxes[i][1] - boxes[rows[-1][0]][1] <= max(3.0, 0.5 * (line(rows[-1][0]) or 12.0)):
+        if rows and (boxes[i][1] - boxes[rows[-1][0]][1] <= max(3.0, 0.5 * (line(rows[-1][0]) or 12.0))
+                     or centred(i, rows[-1][0])):
             rows[-1].append(i)
         else:
             rows.append([i])

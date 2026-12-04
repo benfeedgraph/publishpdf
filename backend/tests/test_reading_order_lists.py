@@ -281,3 +281,12 @@ def test_a_label_ending_in_a_colon_keeps_its_value():
     assert not layout.short_line([150.0], 400.0, 60.0, "Kolkata (West Bengal)", 10.0, "Headquarters:")
     words = line("Headquarters:", 26, 100, size=9) + line("Kolkata (West Bengal) and a long line of other words", 26, 112, size=9)
     assert texts(layout.analyse_page(page(words), set(), 9)) == ["Headquarters: Kolkata (West Bengal) and a long line of other words"]
+
+
+def test_tiles_centred_on_one_row_read_left_to_right():
+    # three value-over-label tiles of one row, the third set higher (its icon is taller)
+    a = _el("a", "text", (118, 115, 278, 167), "69,446 cr. FY24 Gross Revenue", size=20)
+    b = _el("b", "text", (443, 111, 567, 187), "24,479 cr. FY24 EBITDA Margins", size=20)
+    c = _el("c", "text", (762, 100, 870, 176), "12 Future-ready Businesses", size=20)
+    d = _el("d", "text", (113, 261, 304, 337), "25+ World-class Mother Brands", size=20)
+    assert [e.id for e in E.reading_order([c, d, b, a])] == ["a", "b", "c", "d"]
