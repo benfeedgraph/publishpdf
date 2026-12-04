@@ -330,3 +330,61 @@ def test_words_painted_under_an_opaque_picture_are_no_text_of_the_page():
     rgba.clear_with(0)
     p2.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=rgba)
     assert covered_text(p2) == []
+
+
+def test_a_gallery_never_runs_across_drawn_panels():
+    # two panels side by side, two captioned products in each, all four on one row of the PDF
+    left, right = (10, 80, 310, 500), (330, 80, 630, 500)
+    caps = {k: _t(f"p{k}c1", (0, 0, 1, 1), f"Product {k}") for k in range(1, 5)}
+    boxes = {1: (20, 100, 140, 200), 2: (160, 100, 300, 200), 3: (340, 100, 470, 200), 4: (490, 100, 620, 200)}
+    pics = {f"p{k}": Element(f"p{k}", "picture", b, meta={"caption": [caps[k]], "panel_frame": left if k < 3 else right})
+            for k, b in boxes.items()}
+    by_id = {**pics, **{c.id: c for c in caps.values()}}
+    secs = [{"type": "gallery", "items": [{"picture": f"p{k}", "caption": []} for k in (1, 3, 2, 4)]}]
+    out = ai_layout.caption_rows(secs, by_id)
+    assert [s["type"] for s in out] == ["cards"]
+    rows = [[[it["picture"] for it in f["items"]] for f in c["flow"]] for c in out[0]["cards"]]
+    assert rows == [[["p1", "p2"]], [["p3", "p4"]]]
+    html = ai_layout.render(secs, list(pics.values()), crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
+    assert html.count("Product 1") == 1 and html.index("Product 2") < html.index("p3.webp")
+    # with no panels drawn the row stays one gallery
+    for p in pics.values():
+        p.meta.pop("panel_frame")
+    out2 = ai_layout.caption_rows(secs, by_id)
+    assert [[it["picture"] for it in s["items"]] for s in out2] == [["p1", "p2", "p3", "p4"]]
+
+
+def test_panels_side_by_side_are_cut_apart_under_a_line_set_across_them():
+    from app.render import web_layout
+    left, right = (330, 94, 633, 534), (643, 94, 955, 534)
+    tag = _t("t1", (515, 29, 763, 53), "Strong Growth Platforms")        # over both panels
+    h1 = _t("t2", (354, 96, 609, 110), "Adjacencies", panel_frame=left)
+    h2 = _t("t3", (733, 90, 862, 104), "New Core")                       # on its panel's border: in no panel
+    a = [Element(f"a{k}", "picture", (366, 130 + 90 * k, 624, 200 + 90 * k), meta={"panel_frame": left}) for k in range(3)]
+    b = [Element(f"b{k}", "picture", (648, 125 + 90 * k, 950, 205 + 90 * k), meta={"panel_frame": right}) for k in range(3)]
+    tree = web_layout.xy_cut([tag, h1, h2, *a, *b])
+    assert "rows" in tree and [e.id for e in tree["rows"][0]["leaf"]] == ["t1"]
+    cols = tree["rows"][1]["cols"]
+    flat = [sorted(e.id for e in web_layout._flat(c)) for c in cols]
+    assert flat == [["a0", "a1", "a2", "t2"], ["b0", "b1", "b2", "t3"]]
+    # with no panels drawn the line over both keeps them in one column, as before
+    for e in [h1, *a, *b]:
+        e.meta.pop("panel_frame")
+    assert "cols" not in web_layout.xy_cut([tag, h1, h2, *a, *b])
+
+
+def test_a_group_of_pictures_keeps_the_title_over_its_top_picture():
+    from app.render.web_layout import _Builder
+    head = _t("p1t", (340, 100, 600, 150), "Regional tastes & Preferences", lines=2)
+    top = Element("p1", "picture", (337, 166, 624, 386), meta={"title": head})
+    low = Element("p2", "picture", (336, 387, 625, 540))
+    b = _Builder([top, low])
+    gid = b.group([top, low])
+    g = next(e for e in b.extra if e.id == gid)
+    assert g.meta["title"] is head
+    # a title over a lower picture of the group is no title of the whole group
+    b2 = _Builder([top, low])
+    low.meta["title"], top.meta = head, {}
+    gid2 = b2.group([top, low])
+    g2 = next(e for e in b2.extra if e.id == gid2)
+    assert "title" not in g2.meta

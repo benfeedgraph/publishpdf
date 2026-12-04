@@ -514,6 +514,32 @@ def caption_rows(sections: list[dict], by_id: dict) -> list[dict]:
         for it in items:
             own = [i for i in cap_ids(it.get("picture")) if i not in it["caption"]]
             it["caption"] = own + it["caption"]
+        # pictures read in different drawn panels (elements.panel_order) are never one row: each
+        # panel's pictures are a card of their own, its rows inside it, panels in reading order
+        frames = [by_id[it["picture"]].meta.get("panel_frame") if it.get("picture") in by_id else None for it in items]
+        if len({f for f in frames if f is not None}) >= 2:
+            # (a picture poking a few points past its panel's border is still in it: most of it lies inside)
+            def inside_most(b, f) -> bool:
+                w, h = max(0.0, min(b[2], f[2]) - max(b[0], f[0])), max(0.0, min(b[3], f[3]) - max(b[1], f[1]))
+                return w * h >= 0.8 * max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))
+            known = {f for f in frames if f is not None}
+            frames = [f if f is not None or it.get("picture") not in by_id else
+                      next((g for g in known if inside_most(by_id[it["picture"]].bbox, g)), None)
+                      for it, f in zip(items, frames)]
+            order = {k: i for i, k in enumerate(by_id)}
+            groups: dict = {}
+            for it, f in zip(items, frames):
+                groups.setdefault(f, []).append(it)
+            cards = []
+            for f, its in sorted(groups.items(), key=lambda kv: min(order.get(it.get("picture"), 1 << 30) for it in kv[1])):
+                flow: list[dict] = []
+                rows_of(its, flow)
+                cards.append({"title": [], "body": [], "picture": None, "flow": flow, "panel": True})
+            out.append({"type": "cards", "cards": cards})
+            return
+        rows_of(items, out)
+
+    def rows_of(items: list[dict], out: list[dict]) -> None:
         if len(items) == 1 and items[0].get("picture"):
             out.append({"type": "picture", "picture": items[0]["picture"], "caption": items[0]["caption"]})
             return
@@ -591,8 +617,12 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         for c in e.meta.get("caption") or [] if e.kind == "picture" else []:
             by_id[c.id] = c
     sections = caption_rows(sections, by_id)
-    capped = {it["picture"] for s in sections if s["type"] == "gallery" for it in s["items"] if it.get("picture")} | \
-             {s["picture"] for s in sections if s["type"] == "picture"}
+    # (the pictures whose captions their gallery tile or figure shows: also those of a panel's
+    # card made by caption_rows)
+    tops = sections + [f for s in sections if s["type"] == "cards" for c in s["cards"] if c.get("panel")
+                       for f in c.get("flow") or []]
+    capped = {it["picture"] for s in tops if s["type"] == "gallery" for it in s["items"] if it.get("picture")} | \
+             {s["picture"] for s in tops if s["type"] == "picture"}
 
     def crop(e: Element, cls: str = "ai-pic") -> str:
         inner = _crop(e, cls)

@@ -301,6 +301,50 @@ def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
     return groups if len(groups) > 1 else None
 
 
+def _frame_cols(els: list[Element]) -> dict | None:
+    """Drawn panels set side by side (two or more framed columns, elements.panel_order): the page
+    is cut down the panels first — what lies over them (the slide's title and tagline) a row
+    above, what lies under them a row below — so no row or card ever runs across a panel's
+    border (a line over two panels can't join them into one column). A piece in no panel within
+    their height goes to the panel its middle lies in; pieces in none (a panel whose frame
+    isn't read: its photo bleeds past it) are columns of their own, by their gaps."""
+    every = {e.meta["panel_frame"] for e in els if e.meta.get("panel_frame")}
+    if len(every) < 2:
+        return None
+    # (the panels side by side: those level with the tallest one — a title bar framed over them
+    # is no column of theirs)
+    tall = max(every, key=lambda f: f[3] - f[1])
+    frames = sorted((f for f in every if min(f[3], tall[3]) - max(f[1], tall[1]) >= 0.5 * min(f[3] - f[1], tall[3] - tall[1])),
+                    key=lambda f: f[0])
+    if len(frames) < 2 or any(b[0] < a[2] for a, b in zip(frames, frames[1:])):
+        return None
+    top, bottom = min(f[1] for f in frames), max(f[3] for f in frames)
+    above, below, loose = [], [], []
+    cols: dict[tuple, list[Element]] = {f: [] for f in frames}
+    for e in els:
+        f = e.meta.get("panel_frame")
+        cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+        if f in cols:
+            cols[f].append(e)
+        elif cy < top:
+            above.append(e)
+        elif cy > bottom:
+            below.append(e)
+        else:
+            home = next((g for g in frames if g[0] <= cx <= g[2]), None)
+            (cols[home] if home else loose).append(e)
+    groups = [g for g in cols.values() if g] + [g for g in _spans(loose, 0, COL_GAP) if g]
+    if len(groups) < 2:
+        return None
+    groups.sort(key=lambda g: min(e.bbox[0] for e in g))
+    mid = {"cols": [xy_cut(g, 1) for g in groups]}
+    # (what lies over the panels — the slide's title, its tagline — is read column by column as
+    # one run of lines, never cut into cards of its own)
+    head = {"leaf": [e for g in _spans(above, 0, COL_GAP) for e in reading_order(g)]} if above else None
+    rows = ([head] if head else []) + [mid] + ([xy_cut(below, 1)] if below else [])
+    return {"rows": rows} if len(rows) > 1 else mid
+
+
 def xy_cut(els: list[Element], depth: int = 0) -> dict:
     """{"rows": [...]} | {"cols": [...]} | {"leaf": [elements]} — rows first, the way a
     page is read; a leaf is one column of elements top to bottom."""
@@ -309,6 +353,9 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
     bands = _panel_bands(els)
     if bands:
         return {"rows": [xy_cut(g, depth + 1) for g in bands]}
+    framed = _frame_cols(els)
+    if framed:
+        return framed
     grid = _grid_cols(els)
     if grid:
         return {"cols": [xy_cut(c, depth + 1) for c in grid]}
@@ -422,6 +469,11 @@ class _Builder:
         caps = [c for p in pics for c in p.meta.get("caption") or []]          # (shown under the group)
         if caps:
             g.meta["caption"] = caps
+        # the title set over the group's top picture (a panel's heading over its photos) heads the
+        # group: never lost with the picture it was read over
+        titled = [p for p in pics if p.meta.get("title") is not None]
+        if len(titled) == 1 and titled[0].bbox[1] <= min(p.bbox[1] for p in pics) + 1:
+            g.meta["title"] = titled[0].meta["title"]
         self.extra.append(g)
         return g.id
 
@@ -557,6 +609,31 @@ class _Builder:
         avg_words = sum(sum(_words(t) for t in ts) for ts in texts) / len(cols)
         if not any(titled) and avg_words >= PROSE_COLUMN_WORDS:
             return [s for k in nodes for s in self.node(k)]
+        # a column whose pictures lie in two or more drawn panels (two panels side by side under
+        # one line set across both) is never one card: its panels are read as its own cut reads
+        # them (elements.panel_order tags each picture with its panel), the columns around it
+        # stay cards
+        # (pictures in no panel, lying outside the column's one panel, are a second group)
+        def groups(c: list[Element]) -> int:
+            fs = {e.meta.get("panel_frame") for e in c if e.kind == "picture"} - {None}
+            loose = any(e.kind == "picture" and e.meta.get("panel_frame") is None
+                        and not any(_overlaps(e.bbox, f) for f in fs) for e in c)
+            return len(fs) + (1 if fs and loose else 0)
+        multi = [groups(c) >= 2 for c in cols]
+        if any(multi):
+            out: list[dict] = []
+            run: list[int] = []
+            for k in range(len(cols) + 1):
+                if k < len(cols) and not multi[k]:
+                    run.append(k)
+                    continue
+                if run:
+                    out += (self.node(nodes[run[0]]) if len(run) == 1 and not any(e.kind == "picture" for e in cols[run[0]])
+                            else self.columns([cols[i] for i in run], [nodes[i] for i in run]))
+                    run = []
+                if k < len(cols):
+                    out += self.node(nodes[k])
+            return out
         # otherwise each column is a card: its title, its picture, its text
         cards = []
         for c in cols:

@@ -1018,6 +1018,10 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
               max([b[2]] + [m.bbox[2] for m in ms]), max([b[3]] + [m.bbox[3] for m in ms]))
         units.append(Element("", "panel", bb, meta={"box": b, "members": ms}))
         taken |= {id(m) for m in ms}
+        # (each element keeps the outermost panel it is read in: the web page never runs a card
+        # or a gallery across panels either, web_layout.xy_cut, ai_layout.caption_rows)
+        for m in ms:
+            m.meta.setdefault("panel_frame", tuple(b))
     if not units:
         return reading_order(els)
 
