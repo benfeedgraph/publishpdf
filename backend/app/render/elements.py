@@ -1038,6 +1038,40 @@ def reading_order(els: list[Element]) -> list[Element]:
     return out
 
 
+HEAD_GAP = 1.5          # a panel's head sits no further above its frame than this many of its type sizes
+
+
+def _head_over_frame(box: tuple, els: list[Element], taken: set, frames: list) -> "Element | None":
+    """The short heading set right over drawn frame `box` (panel_order): a text of a title's few
+    words, not a point of a list, within the frame's width, its foot no further above the frame's
+    top than HEAD_GAP of its size, nothing set between them; None as well when it stands over
+    two frames side by side."""
+    best = None
+    cands: list = []
+    for e in els:
+        if id(e) in taken or e.kind != "text" or is_bullet(e) or len(e.text.split()) > TITLE_MAX_WORDS:
+            continue
+        if not (e.bbox[0] >= box[0] - 2 and e.bbox[2] <= box[2] + 2 and e.bbox[3] <= box[1] + 2
+                and box[1] - e.bbox[3] <= HEAD_GAP * (e.size or 10.0)):
+            continue
+        if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= box[1] + 1
+               and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in els):
+            continue
+        cands.append(e)
+        if best is None or e.bbox[3] > best.bbox[3]:
+            best = e
+    # (one line of its own: texts side by side over the frame — a row of captions over a bar —
+    # are no one's heading)
+    if best is not None and any(c is not best and min(c.bbox[3], best.bbox[3]) - max(c.bbox[1], best.bbox[1]) > 0
+                                for c in cands):
+        return None
+    if best is not None and any(f != box and best.bbox[0] < f[2] - 2 and best.bbox[2] > f[0] + 2
+                                and best.bbox[3] - 2 <= f[1] <= box[1] + (best.size or 10.0)
+                                and not _inside(f, box, pad=1.0) for f in frames):
+        return None
+    return best
+
+
 def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
     """Elements in reading order with each drawn panel read whole (layout._panels_first, on the web
     page's elements): the outermost boxes holding two or more elements, and not all of them, are
@@ -1077,6 +1111,15 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
             m.meta.setdefault("panel_frame", tuple(b))
     if not units:
         return reading_order(els)
+    # a short heading set right over a panel's frame, nothing between them, is the panel's head:
+    # read with it, first (layout._heads_over: each column's name, then that column)
+    frames = [u.meta["box"] for u in units]
+    for u in units:
+        h = _head_over_frame(u.meta["box"], els, taken, frames)
+        if h is not None:
+            u.meta["members"].insert(0, h)
+            taken.add(id(h))
+            u.bbox = (min(u.bbox[0], h.bbox[0]), h.bbox[1], max(u.bbox[2], h.bbox[2]), u.bbox[3])
 
     def cut(items: list[Element]) -> list[Element]:
         """Bands down the page, each cut at a panel's edge when it can be."""
@@ -1603,9 +1646,16 @@ def _split_short(b: dict) -> list[dict]:
     lines = b["lines"]
     if len(lines) < SHORT_MIN_LINES:
         return [b]
+    # Lines each opening with a figure set larger than the words after it ("400+ scientists" /
+    # "900+ patents" / "55 labs"): a list of stats, one a line, whatever their lengths (a line
+    # that opens with no such figure is the one above's wrap).
+    led = [_figure_led(ln) for ln in lines]
     parts: list[list[dict]] = [[lines[0]]]
-    for ln in lines[1:]:
+    for k, ln in enumerate(lines[1:], start=1):
         prev = parts[-1][-1]
+        if led[k] and sum(led) >= 2 and any(led[:k]):
+            parts.append([ln])
+            continue
         size = _text_size(ln) or 10.0
         words = _line_text(ln).split()
         chars = [c for sp in ln["spans"] for c in sp.get("chars", []) if not c["c"].isspace()]
@@ -1640,6 +1690,19 @@ def _split_short(b: dict) -> list[dict]:
     return [{**b, "lines": pl, **({"_after_break": True} if k else {}),
              "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
                       max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for k, pl in enumerate(parts)]
+
+
+FIGURE_LEAD = 1.0   # points: a line's opening figure set this much larger than its words leads the line
+
+
+def _figure_led(ln: dict) -> bool:
+    """The line opens with a figure (its first span's text starts with a digit) set larger than
+    the words that follow it on the line."""
+    spans = [sp for sp in ln["spans"] if (sp.get("text") or "").strip()]
+    if len(spans) < 2 or not spans[0]["text"].strip()[:1].isdigit():
+        return False
+    rest = [sp for sp in spans[1:] if any(ch.isalpha() for ch in sp["text"])]
+    return bool(rest) and spans[0]["size"] >= max(sp["size"] for sp in rest) + FIGURE_LEAD
 
 
 def _side_by_side(b: dict, *, fills: list[tuple] = (), around: list = ()) -> list[dict]:
@@ -2107,6 +2170,10 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
     for ti, t in enumerate(texts):
         if t.kind != "text" or t.lines > 3 or t.meta.get("bullet") or not any(ch.isalpha() for ch in t.text) \
                 or lead_list_mark(t.text) or (largest and t.size >= largest - 0.5) or stands_on(t):
+            continue
+        # (nor a title on a bar with text set right under the bar: a box's title tab — the box's
+        # heading, read with it, however near a picture over the row of boxes)
+        if t.meta.get("bg_box") and _heads_text(t.meta["bg_box"], [b for b in boxes if b != t.bbox]):
             continue
         for k, p in enumerate(pictures):
             if k in skip or not fits(t, k, p[3]):

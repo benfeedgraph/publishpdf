@@ -85,6 +85,15 @@ def bullet_runs(b: dict) -> list[dict] | None:
     return ([{**runs[0], "t": head}] if head else []) + runs[1:]
 
 
+def _next_column(a: dict, b: dict) -> bool:
+    """b is set in the next column or panel of the page, not under a: on the same page, wholly to
+    the right of a and starting above a's foot (the right panel's points after the left panel's).
+    Its points are a list of their own."""
+    sa, sb = a.get("source") or {}, b.get("source") or {}
+    ba, bb = sa.get("bbox"), sb.get("bbox")
+    return bool(ba and bb) and sa.get("page") == sb.get("page") and bb[0] >= ba[2] and bb[1] < ba[3]
+
+
 def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """List items (paragraphs with the extractor's list level) as nested HTML lists: each item
     gets the markup that opens it ("list_open", before its <li>) and closes it ("list_close",
@@ -101,15 +110,22 @@ def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset(
         if not item(out[i]):
             i += 1
             continue
-        j = i
-        while j < len(out) and item(out[j]):
+        j = i + 1
+        while j < len(out) and item(out[j]) and not _next_column(out[j - 1], out[j]):
             j += 1
         run = out[i:j]
         cur = 0
-        for k, (b, d) in enumerate(zip(run, list_depths([int(b["list"]) for b in run]))):
+        levels = [int(b["list"]) for b in run]
+        # (points that go on with a list broken off on the page before: under an item standing
+        # for the point they belong to, unmarked — _list_resumed)
+        base = run[0].get("list_base")
+        lift = base is not None and base < levels[0]
+        depths = list_depths([base] + levels)[1:] if lift else list_depths(levels)
+        for k, (b, d) in enumerate(zip(run, depths)):
             b["list_close"] = ""
             if k == 0:
-                b["list_open"] = '<ul class="doc-list">'
+                b["list_open"] = '<ul class="doc-list">' + ('<li class="doc-list-on">' + "<ul>" * d if lift else "")
+                cur = d if lift else 0
             elif d > cur:
                 b["list_open"] = "<ul>"
             else:
@@ -196,6 +212,8 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
             if moved:
                 out[prev] = nest_lists(out[prev][:at] + moved + out[prev][at:], apart)
                 blocks = blocks[len(moved):]
+            else:
+                blocks = _list_resumed(out[prev], blocks, apart)
         out[s["id"]] = nest_lists(mend_lists(_join_across_pages(blocks, apart)), apart)
         prev = s["id"]
     return out
@@ -238,6 +256,51 @@ def _list_carried_over(prev: list[dict], blocks: list[dict], apart) -> tuple[int
             nb["runs"] = [{"t": "", "pa": b["source"]["page"]}] + list(b.get("runs") or [])
         moved.append(nb)
     return k + 1, moved
+
+
+def _list_resumed(prev: list[dict], blocks: list[dict], apart) -> list[dict]:
+    """This page's first points, when the page before ends with a list and then its notes or
+    footer (_list_carried_over moves nothing past them): each point that lines up with a sub-point
+    of that list takes that sub-point's level, and the first carries the list's top level as its
+    base ("list_base"), so it is drawn nested where the PDF sets it — after the notes, as the PDF
+    reads, under a parent that is the point the page before broke off (nest_lists)."""
+    if not prev or not blocks:
+        return blocks
+    page = (prev[-1].get("source") or {}).get("page")
+    k = len(prev) - 1
+    while k >= 0 and prev[k].get("list") is None and (prev[k].get("source") or {}).get("page") == page:
+        k -= 1
+    if k < 0 or k == len(prev) - 1 or (prev[k].get("source") or {}).get("page") != page or prev[k]["id"] in apart:
+        return blocks
+    run = []
+    while k >= 0 and prev[k].get("list") is not None and (prev[k].get("source") or {}).get("page") == page:
+        run.append(prev[k])
+        k -= 1
+    top = min(q["list"] for q in run)
+    out = list(blocks)
+    first = True
+    for n, b in enumerate(out):
+        bb = (b.get("source") or {}).get("bbox")
+        # (the rest of a sentence the page before broke off, "mitigated through …", stays where
+        # the PDF sets it; the points after it go on with the list)
+        if first and n == 0 and b.get("list") is None and _starts_lower_text(b):
+            continue
+        if b.get("list") is None or not bb or b["id"] in apart or (b.get("source") or {}).get("page") != (page or 0) + 1:
+            break
+        match = next((q for q in run if (q.get("source") or {}).get("bbox")
+                      and abs(q["source"]["bbox"][0] - bb[0]) <= LIST_INDENT_SLACK), None)
+        if match is None or match["list"] <= top:
+            break
+        out[n] = {**b, "list": match["list"], **({"list_base": top} if first else {})}
+        first = False
+    return out
+
+
+def _starts_lower_text(b: dict) -> bool:
+    """The block's text starts with a word in lower case (a sentence's carried-over rest)."""
+    t = "".join(r.get("t", "") for r in (b.get("runs") or [])[:2]).lstrip()
+    w = t.split()[0] if t.split() else ""
+    return w.isalpha() and w.islower()
 
 
 def _directly_below(a: dict, b: dict) -> bool:
