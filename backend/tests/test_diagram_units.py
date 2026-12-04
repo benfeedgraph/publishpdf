@@ -158,3 +158,136 @@ def test_a_grids_first_row_set_apart_is_no_row_of_stages():
              (380, 300, 560, 360), (566, 300, 746, 360)]
     els = [txt(f"t{k + 1}", f"N{k}", (b[0] + 5, b[1] + 10, b[2] - 5, b[1] + 25), node=b) for k, b in enumerate(nodes)]
     assert elements._diagram_groups(els, nodes, [(b, BLUE) for b in nodes], W, H) == []
+
+
+# ------------------------------------------------------------------ pillars, box lists, overlays
+
+def test_a_pillar_drawn_as_a_column_with_its_body_panel_over_its_foot_is_a_tile():
+    # four pillars: each one coloured column, a grey panel laid over its lower part; the name on
+    # the colour, the points on the panel (no fill holds the name alone)
+    els, fills = [], []
+    for k, (x, colour) in enumerate(((37, "#c55a11"), (264, "#548235"), (492, "#002060"), (716, "#bf9000"))):
+        fills += [((x, 77, x + 212, 511), colour), ((x + 1, 219, x + 214, 523), "#a5a5a5")]
+        els.append(Element(f"t{3 * k + 1}", "text", (x + 24, 160, x + 190, 200), text=f"Pillar {k} name", html=f"Pillar {k} name", size=18, bold=True, lines=2))
+        els += [Element(f"t{3 * k + j}", "text", (x + 30, 250 + 60 * j, x + 200, 290 + 60 * j), text=f"• point {k}.{j}",
+                        html=f"point {k}.{j}", size=16, meta={"bullet": "#000000"}) for j in (2, 3)]
+    elements._mark_tiles(els, fills)
+    assert [e.meta["tile"][2] for e in els[:3]] == ["title", "body", "body"]
+    assert {e.meta["tile"][0] for e in els} == {1, 2, 3, 4}
+    assert all(len({e.meta["tile"][0] for e in els[3 * k:3 * k + 3]}) == 1 for k in range(4))
+    # a column with nothing laid over it holding all its text is no tile (as before)
+    plain = [Element("a", "text", (60, 160, 200, 200), text="Name", html="Name", size=18),
+             Element("b", "text", (60, 300, 200, 340), text="text", html="text", size=16)]
+    elements._mark_tiles(plain, [((37, 77, 249, 511), "#c55a11"), ((264, 77, 476, 511), "#548235")])
+    assert not any("tile" in e.meta for e in plain)
+
+
+def test_the_points_of_a_list_in_one_box_stay_one_point_each():
+    node = (494.0, 219.0, 704.0, 523.0)
+    a = Element("t1", "text", (525, 298, 697, 333), text="• Multi-site operations", html="Multi-site operations", size=16, meta={"bullet": "#000000"})
+    b = Element("t2", "text", (525, 348, 699, 402), text="• Portfolio diversification", html="Portfolio diversification", size=16, meta={"bullet": "#000000"})
+    out = elements._join_node_labels([a, b], [node])
+    assert [e.text for e in out] == ["• Multi-site operations", "• Portfolio diversification"]
+    assert all(e.meta["node"] == node for e in out)
+
+
+class _Q:
+    def __init__(self, text, x0, baseline, size=10.0):
+        self.text, self.x0, self.x1, self.baseline, self.size = text, x0, x0 + 6 * len(text), baseline, size
+
+
+def test_words_on_a_framework_picture_read_column_by_column_each_box_whole():
+    # two groups far apart, each a name over two rows of boxes; a box's label on two lines
+    words = [_Q("Key", 100, 60), _Q("Positives", 100, 72), _Q("Key", 500, 60), _Q("Monitorables", 500, 72),
+             _Q("Stable", 60, 120), _Q("growth", 60, 132), _Q("Strong", 160, 120), _Q("Capex", 160, 132),
+             _Q("Inflation", 460, 120), _Q("Rural", 560, 120), _Q("Incomes", 560, 132),
+             _Q("Credit", 60, 180), _Q("Fiscal", 460, 180), _Q("Deficit", 460, 192)]
+    blocks = [(98, 50, 160, 75), (498, 50, 580, 75), (58, 110, 110, 135), (158, 110, 200, 135),
+              (458, 110, 520, 135), (558, 110, 610, 135), (58, 170, 100, 183), (458, 170, 510, 195)]
+    old = " ".join(q.text for q in sorted(words, key=lambda q: (round(q.baseline / 4), q.x0)))
+    assert old.startswith("Key Key Positives Monitorables")                # row by row: the columns run together
+    new = " ".join(q.text for q in web_layout.words_in_order(words, blocks))
+    assert new == ("Key Positives Stable growth Strong Capex Credit "
+                   "Key Monitorables Inflation Rural Incomes Fiscal Deficit")
+
+
+def test_labelled_shapes_drawn_into_each_other_are_one_drawing_with_its_heading():
+    # a chain of hexagons, staggered up and down, some drawn as fills with a label, some as
+    # pictures: each runs into the next
+    nodes = [(192, 170, 339, 294), (302, 233, 449, 357), (412, 172, 559, 296), (520, 234, 668, 358)]
+    pics = [(78, 232, 227, 363), (188, 238, 297, 300), (660, 171, 782, 302), (149, 425, 481, 472)]
+    got = elements._drawn_into(nodes, pics)
+    assert got == [(78, 170, 782, 363)]                   # the bar under it stays its own
+    # a framework's boxes set as pictures edge to edge, a box's label laid into the strip under
+    # them; its name box set right over it is its heading
+    row = [(72, 167, 187, 243), (188, 167, 306, 246), (3, 244, 451, 274)]
+    labels = [(8, 245, 118, 316), (129, 245, 239, 316), (247, 245, 357, 316)]
+    head = (122, 78, 250, 143)
+    assert elements._drawn_into(labels, row + [head]) == [(3, 78, 451, 316)]
+
+
+def test_tiles_set_edge_to_edge_or_a_row_of_chevrons_are_no_drawing():
+    grid = [(x, y, x + 100, y + 60) for x in (0, 101, 202) for y in (100, 161)]
+    assert elements._drawn_into(grid, []) == []
+    chevrons = [(x, 100, x + 120, 160) for x in (0, 100, 200, 300, 400)]   # overlapping, one level
+    assert elements._drawn_into(chevrons, []) == []
+
+
+def test_words_on_a_cycle_read_round_it_clockwise_from_the_first_block_hub_first():
+    # a heading over four quadrants round a middle
+    words = [_Q("Smart", 200, 40), _Q("Continuous", 100, 120), _Q("Superior", 300, 120),
+             _Q("Enhanced", 100, 260), _Q("Impactful", 300, 260)]
+    blocks = [(198, 30, 240, 45), (98, 110, 170, 125), (298, 110, 350, 125), (98, 250, 150, 265), (298, 250, 355, 265)]
+    got = " ".join(q.text for q in web_layout.words_in_order(words, blocks))
+    assert got == "Smart Continuous Superior Impactful Enhanced"
+    # a wheel round a hub: the hub, then round from the top
+    hub = [_Q("FOODS", 300, 300, 28)] + [_Q(t, 300 + 150 * dx, 300 + 150 * dy) for t, dx, dy in
+                                         (("Left", -1, 0), ("Top", 0, -1), ("Bottom", 0, 1), ("Right", 1, 0))]
+    blocks = [(q.x0 - 2, q.baseline - q.size - 2, q.x1 + 2, q.baseline + 3) for q in hub]
+    assert " ".join(q.text for q in web_layout.words_in_order(hub, blocks)) == "FOODS Top Right Bottom Left"
+    # a grid of three columns is no ring: read as xy_cut reads it
+    grid = [_Q(f"c{r}{c}", 100 + 150 * c, 100 + 80 * r) for r in range(2) for c in range(3)]
+    blocks = [(q.x0 - 2, q.baseline - 12, q.x1 + 2, q.baseline + 3) for q in grid]
+    assert web_layout._ring([Element(str(k), "text", b, size=10) for k, b in enumerate(blocks)]) is None
+
+
+def test_boxes_laid_like_bricks_are_one_drawing_a_grid_and_a_corner_touch_are_not():
+    # a framework's pyramid: two boxes over the joins of three, each box with its label
+    top = [(72, 167, 190, 246), (188, 167, 306, 246)]
+    bottom = [(3, 244, 122, 323), (125, 244, 243, 323), (243, 244, 361, 323)]
+    words = [((96, 195, 166, 215), "Stable growth outlook"), ((212, 195, 282, 215), "Improved Credit Growth"),
+             ((28, 272, 98, 292), "Resilient Demand"), ((149, 272, 219, 292), "Strategic Reserves"),
+             ((267, 272, 337, 292), "Strong Balance Sheets")]
+    assert elements._drawn_into([], top + bottom, words) == [(3, 167, 361, 323)]
+    assert elements._drawn_into([], top + bottom) == []                   # boxes with no labels: no drawing
+    # rows of cells sharing whole edges (a grid), or a tile touching the next row by its corner
+    grid = [(x, y, x + 110, y + 70) for x in (0, 110, 220) for y in (100, 170)]
+    assert elements._drawn_into(grid, []) == []
+    rows = [(579, 118, 652, 184), (575, 244, 659, 309), (579, 181, 652, 246), (579, 307, 652, 372)]
+    boxes = [(652, 182, 891, 239), (652, 244, 891, 303), (652, 308, 890, 366)]
+    assert elements._drawn_into(boxes, rows) == []
+
+
+def test_a_chart_on_a_picture_keeps_its_words_row_by_row():
+    words = [_Q("12844", 100, 100), _Q("10512", 200, 120), _Q("8122", 300, 140),
+             _Q("2018", 100, 200), _Q("2019", 200, 200), _Q("2020", 300, 200)]
+    blocks = [(q.x0 - 2, q.baseline - 12, q.x1 + 2, q.baseline + 3) for q in words]
+    assert [q.text for q in web_layout.words_in_order(words, blocks)] == ["12844", "10512", "8122", "2018", "2019", "2020"]
+
+
+def test_a_box_scattered_by_the_layout_is_gathered_its_pictures_never_dropped():
+    box = (179.0, 88.0, 913.0, 255.0)
+    pts = [Element(f"t{k}", "text", (200, 100 + 30 * k, 800, 120 + 30 * k), text=f"• point {k}", html=f"point {k}",
+                   size=12, meta={"bullet": "#000000", "in_box": box}) for k in (1, 2, 3)]
+    logos = [Element("p1", "picture", (10, 60, 130, 170)), Element("p2", "picture", (10, 200, 130, 270))]
+    secs = [{"type": "media", "picture": "p1", "body": [{"type": "list", "items": [["t1"], ["t2"]]}]},
+            {"type": "media", "picture": "p2", "body": [{"type": "paragraph", "ids": ["t3"]}]}]
+    out = web_layout.box_units(secs, [logos[0], pts[0], pts[1], logos[1], pts[2]])
+    # the logos stay; the box's card stands where the page reads it (after the first logo, before the next)
+    assert [s.get("picture") for s in out] == ["p1", None, "p2"]
+    assert out[1] == {"type": "cards", "cards": [{"title": [], "body": ["t1", "t2", "t3"], "picture": None}]}
+    # a box of a table's figures is no box of points
+    nums = [Element(f"n{k}", "text", (300, 100 + 20 * k, 360, 115 + 20 * k), text=f"– {k}0.5{k}", html="x", size=9,
+                    meta={"in_box": box}) for k in (1, 2, 3)]
+    secs = [{"type": "paragraph", "ids": ["n1", "p1"]}, {"type": "paragraph", "ids": ["n2", "n3"]}]
+    assert web_layout.box_units(secs, nums + logos) == secs

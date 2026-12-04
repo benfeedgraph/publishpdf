@@ -580,6 +580,9 @@ def hub_html(pieces: list, labels: list, words) -> str:
         return [q for q in pieces if x0 - 1 <= (q.x0 + q.x1) / 2 <= x1 + 1 and y0 - 1 <= q.baseline - q.size * 0.3 <= y1 + 1]
     taken = {id(q) for lb in labels for q in of(lb)}
     loose = [q for q in pieces if id(q) not in taken]
+    # (the spokes in the order the words come: as the drawing reads round, words_in_order)
+    at = {id(q): k for k, q in enumerate(pieces)}
+    rest.sort(key=lambda lb: min((at[id(q)] for q in of(lb)), default=len(pieces)))
     return (f'<h4>{words(of(hub))}</h4> <ul>' + "".join(f"<li>{words(of(lb))}</li>" for lb in rest if of(lb))
             + "</ul>" + (" " + words(loose) if loose else ""))
 
@@ -676,7 +679,8 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 ax = artwork.width / W
                 pieces = pages_mod._merge_adjacent(pages_mod.page_pieces(page, schema, n))
 
-                def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces, _W=W, _H=H):
+                def overlay(e, _n=n, _art=artwork, _ax=ax, _c0=c0, _pieces=pieces, _W=W, _H=H, _drawn=drawn,
+                            _charts=[tuple(c) for c in chart_boxes(schema, n)]):
                     labels = e.meta.get("labels") or []
                     if e.kind != "picture" or not (labels or e.meta.get("backdrop")):
                         return None
@@ -714,7 +718,17 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     inside = [q for q in inside if not any(c[0] - 1 <= (q.x0 + q.x1) / 2 <= c[2] + 1
                                                            and c[1] - 1 <= q.baseline - 0.3 * q.size <= c[3] + 1
                                                            for c in caps)]
-                    inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))           # row by row
+                    # read as the drawing reads: each block of the page's text set on it whole, the
+                    # blocks along the widest white space first (web_layout.words_in_order) — a
+                    # chart's values and axis row by row, as before
+                    blocks = [lb.bbox for lb in labels] + [t.bbox for t in _drawn if t.kind == "text" and
+                                                           own[0] <= (t.bbox[0] + t.bbox[2]) / 2 <= own[2] and
+                                                           own[1] <= (t.bbox[1] + t.bbox[3]) / 2 <= own[3]]
+                    if len(blocks) >= 2 and not any(lb.meta.get("in_chart") for lb in labels) \
+                            and not any(_overlap_share(own, c) >= 0.5 for c in _charts):
+                        inside = web_layout.words_in_order(inside, blocks)
+                    else:
+                        inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))       # row by row
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
                     if overlays is not None:
@@ -877,6 +891,14 @@ def page1_is_cover(schema: dict) -> bool:
                 elif b["type"] == "table" or b.get("from_table"):
                     has_table = True
     return not (words >= REFLOW_MIN_WORDS or has_table)
+
+
+def _overlap_share(a: tuple, b: tuple) -> float:
+    """How much of box b lies on box a (0..1)."""
+    w = min(a[2], b[2]) - max(a[0], b[0])
+    h = min(a[3], b[3]) - max(a[1], b[1])
+    area = (b[2] - b[0]) * (b[3] - b[1])
+    return w * h / area if w > 0 and h > 0 and area > 0 else 0.0
 
 
 def chart_boxes(schema: dict, page: int) -> list:

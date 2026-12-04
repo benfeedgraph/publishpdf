@@ -528,7 +528,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # arcs) are one drawing, its labels laid on it
     nodes = _node_boxes(fills, [(tuple(b["bbox"]), "\n".join(" ".join(sp["text"] for sp in ln["spans"]).strip()
                                                               for ln in b.get("lines", ())))
-                                for b in text_blocks], W, boxes)
+                                for b in text_blocks], W, boxes, H=H)
     cycles = _interlocked(nodes)
     nodes = [f for f in nodes if not any(_inside(f, c, pad=1.0) for c in cycles)]
     # a grid of icons (one-ink line art, each beside its own text) says nothing the text doesn't:
@@ -540,6 +540,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     pairs = _label_pairs(boxes, text_blocks)
     paired = {tuple(x) for lg, lb, _u in pairs for x in (lg, lb)}
     boxes = [b for b in boxes if tuple(b) not in paired]
+    # labelled boxes and pictures drawn into each other (a chain of hexagons, a framework's boxes
+    # set as pictures): one drawing, its labels laid on it
+    # (its pictures are its pieces: never merged with pictures beside it, the drawing is shown whole)
+    chains = _drawn_into(nodes, [tuple(b) for b in boxes], [(tuple(b["bbox"]), blk_text(b)) for b in text_blocks], fills)
+    nodes = [f for f in nodes if not any(_inside(f, c, pad=1.0) for c in chains)]
+    boxes = [b for b in boxes if not any(_inside(b, c, pad=2.0) for c in chains)]
     body = body_colour(page.parent)
     across_up = [0, 0]                 # characters set across the page, and running up or down it
     for b in text_blocks:
@@ -592,6 +598,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         elif inner <= 2:
             boxes.append(list(bb))
     drawn_boxes.update(cycles)
+    drawn_boxes.update(chains)
     # A logo drawn in vectors (a mark in two inks or more, no chart round it) set right beside a
     # picture on its row — no farther from it than the logo is wide, or running under its edge —
     # is the brand of what that picture shows (a row of packs after its brand's logo): a picture
@@ -994,7 +1001,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                            meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
-    _mark_diagram(out, nodes, fills, W, H)
+    _mark_diagram(out, nodes, fills, W, H, frames)
     # a coloured card/section behind a group of text: tag its text so the web page paints it
     panels = _panels(fills, text_blocks, W, H)
     if panels:
@@ -1016,8 +1023,17 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
     # a column's: taller than it is wide; a wide frame round a whole diagram is no column)
     from app.extraction.pdf import BOX_MAX_SHARE, PANEL_MAX_SHARE, _boxes
-    out = panel_order(out, [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
-                            if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]])
+    whole_boxes = [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
+                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]]
+    out = panel_order(out, whole_boxes)
+    # (a box no bigger than BOX_MAX_SHARE of the page, holding some of the page's text: each text
+    # wholly in it is tagged with it, so the web page keeps its contents together —
+    # web_layout.box_units; a row of text running across a shaded column is not in the column)
+    for e in out:
+        if e.kind == "text":
+            held = [b for b in whole_boxes if _area(b) <= BOX_MAX_SHARE * W * H and _inside(e.bbox, b, pad=2.0)]
+            if held:
+                e.meta["in_box"] = min(held, key=_area)
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
 
@@ -3297,13 +3313,20 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
     each as one text card with the PDF's colour as its accent (web_layout.tile_cards)."""
     texts = [e for e in els if e.kind == "text"]
     heads = []
-    for f, colour in fills:
+    for k, (f, colour) in enumerate(fills):
         if _lum(colour) >= TILE_MIN_DARK:
             continue
-        on = [e for e in texts if _inside(e.bbox, f, pad=1.0)]
-        # a box, not a label bar: clearly taller than its one line of title
-        if len(on) == 1 and (f[3] - f[1]) >= 1.6 * (on[0].bbox[3] - on[0].bbox[1]) and on[0].lines <= 3:
-            heads.append((f, colour, on[0]))
+        # a column drawn as one coloured fill with its body panel laid over its lower part (a
+        # pillar: its name on the colour, its points on the panel): the part above the panel is
+        # the tile, the panel its explanation under it (a panel drawn after it: laid over it)
+        for g in dict.fromkeys((_over_panel(f, fills[k + 1:]), f)):
+            on = [e for e in texts if _inside(e.bbox, g, pad=1.0)]
+            # a box, not a label bar: clearly taller than its one line of title (a pillar's name is
+            # a phrase, which may take a line more on the narrow column)
+            if len(on) == 1 and (g[3] - g[1]) >= 1.6 * (on[0].bbox[3] - on[0].bbox[1]) \
+                    and (on[0].lines <= 3 or (g != f and len(on[0].text.split()) <= TITLE_MAX_WORDS)):
+                heads.append((g, colour, on[0]))
+                break
     sets = []
     for h in heads:
         f = h[0]
@@ -3329,6 +3352,16 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
             for e in els:
                 if e.kind == "picture" and _inside(e.bbox, f, pad=2.0):
                     e.meta["tile"] = (k, colour, "picture")
+
+
+def _over_panel(f: tuple, fills: list[tuple]) -> tuple:
+    """The part of fill `f` above a panel laid over its lower part: another fill (of `fills`, those
+    drawn after it) with the same sides (each within SEAM_SHARE of `f`'s width: one column), its
+    top inside `f` and its foot at `f`'s foot or past it. `f` itself when no fill is laid on it so."""
+    w = f[2] - f[0]
+    tops = [g[1] for g, _c in fills if g != f and abs(g[0] - f[0]) <= SEAM_SHARE * w and abs(g[2] - f[2]) <= SEAM_SHARE * w
+            and f[1] + 2 < g[1] < f[3] - 2 and g[3] >= f[3] - 2]
+    return (f[0], f[1], f[2], min(tops)) if tops else f
 
 
 def _tile_reach(f: tuple, fills: list[tuple]) -> float:
@@ -3582,17 +3615,20 @@ DIAGRAM_MIN_NODES = 6               # a diagram has many boxes; a few are a page
 # other (a cycle's arcs, a Venn's circles) overlap by far more than that.
 INTERLOCK_SHARE = 0.15
 INTERLOCK_MIN = 3                   # a cycle or a Venn: three shapes or more, chained
+NODE_HEAD_GAP = 1.5                 # a name box over a drawing sits within half again its own height of it
 
 
 NODE_PHOTO_SHARE = 0.25             # a picture this share of a box or more: a tile of photos, not a drawing's box
 
 
-def _node_boxes(fills: list[tuple], texts: list[tuple[tuple, str]], W: float, pictures: list = ()) -> list[tuple]:
+def _node_boxes(fills: list[tuple], texts: list[tuple[tuple, str]], W: float, pictures: list = (),
+                H: float | None = None) -> list[tuple]:
     """The boxes of a drawing that each hold one short label: a filled box that shows (not white),
     holds text (`texts`: (bbox, text) pairs, a text counted where its middle is) of at most
     NODE_MAX_WORDS words on NODE_MAX_LINES lines with no digit (a box with a figure is a stat tile,
     left to the tile rules), holds no other filled box with text in it (a leaf, not a panel round
-    boxes), and is no full-width strip (a title bar). A box whose pictures cover a quarter of it
+    boxes), and is no full-width strip (a title bar) nor, given the page's height H, a full-height
+    one (a side panel holding the page's title). A box whose pictures cover a quarter of it
     or more (`pictures`: product photos, each name under its own) is a tile of photos with their
     captions, not a labelled box: its names are never joined into one label (an icon in a box
     is far smaller)."""
@@ -3600,7 +3636,8 @@ def _node_boxes(fills: list[tuple], texts: list[tuple[tuple, str]], W: float, pi
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
         return f[0] - 1 <= cx <= f[2] + 1 and f[1] - 1 <= cy <= f[3] + 1
     boxes = sorted({tuple(round(v, 1) for v in f) for f, colour in fills
-                    if _lum(colour) <= NODE_MAX_LUM and (f[2] - f[0]) < BAND_MIN_WIDTH * W})
+                    if _lum(colour) <= NODE_MAX_LUM and (f[2] - f[0]) < BAND_MIN_WIDTH * W
+                    and (H is None or (f[3] - f[1]) < BAND_MIN_WIDTH * H)})
     holding = {f: [t for t in texts if mid_in(t[0], f)] for f in boxes}
     out = []
     for f in boxes:
@@ -3694,6 +3731,116 @@ def _rings(nodes: list[tuple]) -> list[tuple]:
     return out
 
 
+def _drawn_into(nodes: list[tuple], pictures: list[tuple], texts: list[tuple[tuple, str]] = (),
+                fills: list[tuple] = ()) -> list[tuple]:
+    """Shapes of a drawing set into each other: the labelled boxes of a diagram (`nodes`), the
+    shapes drawn like them (`fills` as large as one of them, within TILE_SIZE_MATCH: a wheel's
+    segment whose words run across two) and the pictures round them. Two are linked where one
+    runs into the other (they overlap, neither holding the other, by INTERLOCK_SHARE of the
+    narrower side of the smaller or more, and not stacked: a thinner overlap is a shadow or a
+    border's bleed, and bars as wide as each other laid one on the next are a list) or meets it
+    edge to edge (within SEAM, or by such an overlap, along a shared edge).
+
+    A linked group is one drawing (the union of its boxes) when INTERLOCK_MIN of its links, each
+    with a labelled shape at one end, run into each other or are laid like bricks, one on the other's edge along only part of it
+    (shapes drawn into each other or a framework's pyramid, not cells of a grid set edge to edge,
+    left to the tile rules), INTERLOCK_MIN of its shapes are labelled (a box of `nodes`, or a picture with
+    a label set in its middle third) and they are set in two directions. A shape lying mostly (half or more) on the
+    drawing is part of it, and so is a box set right over it (within its width, nearer to it
+    than NODE_HEAD_GAP times its own height, less than half as tall as the drawing: a column's name
+    box over the column's boxes), the drawing's heading. Its words are its labels: a drawing
+    holding a passage (`texts`: (bbox, text), a block of more than NODE_MAX_WORDS words with its
+    middle on it) is a panel of text, read as text, no drawing."""
+    def alike(f, n) -> bool:
+        return abs((f[2] - f[0]) - (n[2] - n[0])) <= TILE_SIZE_MATCH * (n[2] - n[0]) \
+            and abs((f[3] - f[1]) - (n[3] - n[1])) <= TILE_SIZE_MATCH * (n[3] - n[1])
+    like = [tuple(round(v, 1) for v in f) for f, colour in fills if _lum(colour) <= NODE_MAX_LUM]
+    like = [f for f in like if f not in nodes and any(alike(f, n) for n in nodes)]
+    shapes = list(dict.fromkeys([*nodes, *like, *pictures]))
+    # labelled: a box of the drawing, or a picture with a label set in its middle (a hexagon drawn
+    # as an image, its words on it — never a photo's caption set in its corner)
+    def centred(b, p) -> bool:
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        w, h = p[2] - p[0], p[3] - p[1]
+        return p[0] + w / 3 <= cx <= p[2] - w / 3 and p[1] + h / 3 <= cy <= p[3] - h / 3
+    labelled = set(nodes) | {p for p in pictures if any(centred(b, p) and 0 < len(t.split()) <= NODE_MAX_WORDS
+                                                        for b, t in texts)}
+
+    def bleed(a, b) -> float:
+        """How far a runs into b: the overlap's thinner side, against the narrower side of the smaller."""
+        ow, oh = min(a[2], b[2]) - max(a[0], b[0]), min(a[3], b[3]) - max(a[1], b[1])
+        small = min((a, b), key=_area)
+        return min(ow, oh) / max(1e-6, min(small[2] - small[0], small[3] - small[1])) if ow > 0 and oh > 0 else 0.0
+
+    def stacked(a, b) -> bool:
+        """Two shapes about as wide as each other, one laid on the next one's edge (bars of a list,
+        each with its shadow), or about as tall side by side: a stack, not shapes drawn into each other."""
+        for lo, hi in ((0, 2), (1, 3)):
+            o = min(a[hi], b[hi]) - max(a[lo], b[lo])
+            if o >= (1 - TILE_SIZE_MATCH) * max(a[hi] - a[lo], b[hi] - b[lo]):
+                return True
+        return False
+
+    def into(a, b) -> bool:
+        return bleed(a, b) >= INTERLOCK_SHARE and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0) \
+            and not stacked(a, b)
+
+    def staggered(a, b) -> bool:
+        """One set on the other's edge (within SEAM) along only part of it: boxes laid like bricks,
+        each row's boxes over the joins of the row under it (a framework's pyramid). Cells of a
+        grid share whole edges."""
+        o = min(a[2], b[2]) - max(a[0], b[0])
+        gy = max(a[1], b[1]) - min(a[3], b[3])
+        w = min(a[2] - a[0], b[2] - b[0])
+        return -SEAM <= gy <= SEAM and TILE_SIZE_MATCH * w < o < (1 - TILE_SIZE_MATCH) * w
+
+    def meets(a, b) -> bool:
+        gx = max(a[0], b[0]) - min(a[2], b[2])        # >0: apart across
+        gy = max(a[1], b[1]) - min(a[3], b[3])
+        return (-SEAM <= gx <= SEAM and gy < 0) or (-SEAM <= gy <= SEAM and gx < 0) \
+            or (bleed(a, b) > 0 and not into(a, b) and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0))
+    seen: set = set()
+    out = []
+    for s0 in shapes:
+        if s0 in seen:
+            continue
+        group, todo = [], [s0]
+        while todo:
+            x = todo.pop()
+            if x in seen:
+                continue
+            seen.add(x)
+            group.append(x)
+            todo += [y for y in shapes if y not in seen and y not in todo and (into(x, y) or staggered(x, y) or meets(x, y))]
+        # (pictures packed into each other with no label among them are a collage, no drawing:
+        # only a link with a labelled shape at one end counts)
+        deep = sum(1 for i, x in enumerate(group) for y in group[i + 1:]
+                   if (x in labelled or y in labelled) and (into(x, y) or staggered(x, y)))
+        # (set round in two directions, as a cycle's shapes: a row of overlapping tabs or chevrons,
+        # their middles level, is a row of headings — _interlocked)
+        mids = [(g[1] + g[3]) / 2 for g in group]
+        named = [g for g in group if g in labelled]
+        if deep < INTERLOCK_MIN or len(named) < INTERLOCK_MIN \
+                or max(mids) - min(mids) <= 0.5 * min(g[3] - g[1] for g in named):
+            continue
+        u = (min(g[0] for g in group), min(g[1] for g in group), max(g[2] for g in group), max(g[3] for g in group))
+        while True:
+            more = [x for x in shapes if not _inside(x, u, pad=2.0) and _area(x) < _area(u) and (
+                _overlap(x, u) >= 0.5 * _area(x)
+                or (u[0] <= (x[0] + x[2]) / 2 <= u[2] and -SEAM <= u[1] - x[3] <= NODE_HEAD_GAP * (x[3] - x[1])
+                    and x[3] - x[1] < 0.5 * (u[3] - u[1])))]
+            if not more:
+                break
+            u = (min([u[0]] + [x[0] for x in more]), min([u[1]] + [x[1] for x in more]),
+                 max([u[2]] + [x[2] for x in more]), max([u[3]] + [x[3] for x in more]))
+        seen.update(x for x in shapes if _inside(x, u, pad=2.0))
+        if any(u[0] <= (b[0] + b[2]) / 2 <= u[2] and u[1] <= (b[1] + b[3]) / 2 <= u[3] and len(t.split()) > NODE_MAX_WORDS
+               for b, t in texts):
+            continue
+        out.append(u)
+    return out
+
+
 def _join_node_labels(texts: list[Element], nodes: list[tuple]) -> list[Element]:
     """Every text in a box of a drawing is tagged with its box (meta["node"]), and a label the PDF
     wrote as several text objects ("ITC's Sustainability" / "Vision", a bar's line and the line
@@ -3713,9 +3860,11 @@ def _join_node_labels(texts: list[Element], nodes: list[tuple]) -> list[Element]
             continue                                    # side by side: two things in one box
         # lines set alike (as _wraps: size and colour) are one label; a line set apart (a box's
         # title over its smaller note) stays its own element, in the same box
+        # (a line opening with a list mark is the next point of a list set in the box, never
+        # more of the label above it)
         runs = [[on[0]]]
         for a, b in zip(on, on[1:]):
-            if abs(a.size - b.size) <= 1.0 and a.color == b.color:
+            if abs(a.size - b.size) <= 1.0 and a.color == b.color and not (b.meta.get("bullet") or is_bullet(b)):
                 runs[-1].append(b)
             else:
                 runs.append([b])
@@ -3732,13 +3881,16 @@ def _join_node_labels(texts: list[Element], nodes: list[tuple]) -> list[Element]
     return out
 
 
-def _diagram_groups(els: list[Element], nodes: list[tuple], fills: list[tuple], W: float, H: float) -> list[tuple]:
+def _diagram_groups(els: list[Element], nodes: list[tuple], fills: list[tuple], W: float, H: float,
+                    frames: list[tuple] = ()) -> list[tuple]:
     """The groups of a diagram of DIAGRAM_MIN_NODES boxes or more, as [(head texts, item texts)] in
     the drawing's reading order — or [] when the drawing doesn't say how its boxes group:
-      - boxes drawn inside bigger boxes (a framework's columns): each outermost such box is a
-        group, its loose text (the column's name) its head, everything else in it its items in
-        reading order. Such a box holds every box it touches whole (a fill whose edge runs
-        through boxes is a backdrop, not a group), and every box of the diagram is in one;
+      - boxes drawn inside bigger boxes, filled or framed (a framework's columns): each outermost
+        such box is a group, its loose text (the column's name) its head — or, with none, a name
+        bar drawn as a picture over its boxes, or the box set alone on the group's top row over its
+        other boxes — everything else in it its items in reading order. Such a box holds every
+        box it touches whole (a fill whose edge runs through boxes is a backdrop, not a group),
+        and every box of the diagram is in one;
       - else a row of stages over columns of boxes (a value chain): the top row's boxes, all set
         at one height, are the heads, and every other box lies under exactly one of them; each
         stage's boxes are read column by column, top to bottom."""
@@ -3751,7 +3903,7 @@ def _diagram_groups(els: list[Element], nodes: list[tuple], fills: list[tuple], 
         return f[0] - 1 <= cx <= f[2] + 1 and f[1] - 1 <= cy <= f[3] + 1
     # groups drawn as boxes round boxes
     cands = []
-    for f in sorted({tuple(round(v, 1) for v in f) for f, _c in fills}):
+    for f in sorted({tuple(round(v, 1) for v in f) for f in [*(f for f, _c in fills), *frames]}):
         if f in nodes or _area(f) > PANEL_MAX_SHARE * W * H:
             continue
         held = [n for n in nodes if _inside(n, f, pad=2.0)]
@@ -3779,7 +3931,18 @@ def _diagram_groups(els: list[Element], nodes: list[tuple], fills: list[tuple], 
             if any((e.bbox[1] + e.bbox[3]) / 2 >= top for e in head):
                 return []
             head.sort(key=lambda e: (e.bbox[1], e.bbox[0]))
-            groups.append((head, _box_rows([e for e in mem if e.meta.get("node")])))
+            items = _box_rows([e for e in mem if e.meta.get("node")])
+            boxes = [n for n in nodes if _inside(n, f, pad=2.0)]
+            first = min(boxes, key=lambda n: n[1])
+            if not head:
+                # ...or a name bar drawn as a picture over the boxes, its words on it
+                # (set inside the box or on its top edge, within its width)
+                head = [e for e in els if e.kind == "picture" and e.meta.get("labels") and f[0] - 2 <= e.bbox[0]
+                        and e.bbox[2] <= f[2] + 2 and f[1] - (e.bbox[3] - e.bbox[1]) <= e.bbox[1] and e.bbox[3] <= top + SEAM]
+            if not head and len(boxes) > 2 and all(n[1] >= first[3] - SEAM for n in boxes if n != first):
+                head = [e for e in items if e.meta.get("node") == first]
+                items = [e for e in items if e.meta.get("node") != first]
+            groups.append((head, items))
         return groups
     # stages over columns
     first = min(nodes, key=lambda n: n[1])
@@ -3834,12 +3997,13 @@ def _box_rows(items: list[Element]) -> list[Element]:
     return [e for row in rows for e in sorted(row, key=lambda e: (box(e)[0], e.bbox[1]))]
 
 
-def _mark_diagram(els: list[Element], nodes: list[tuple], fills: list[tuple], W: float, H: float) -> None:
+def _mark_diagram(els: list[Element], nodes: list[tuple], fills: list[tuple], W: float, H: float,
+                  frames: list[tuple] = ()) -> None:
     """Tag a diagram's texts meta["dg"] = (group, "head"|"item", place in the group), so whichever
     layout arranges the page shows the diagram as one unit, group by group
     (web_layout.diagram_cards)."""
-    for g, (head, items) in enumerate(_diagram_groups(els, nodes, fills, W, H)):
+    for g, (head, items) in enumerate(_diagram_groups(els, nodes, fills, W, H, frames)):
         for k, e in enumerate(head):
-            e.meta["dg"] = (g, "head", k)
+            e.meta["dg"] = (g, "pic" if e.kind == "picture" else "head", k)
         for k, e in enumerate(items):
             e.meta["dg"] = (g, "item", k)
