@@ -290,3 +290,11 @@ def test_tiles_centred_on_one_row_read_left_to_right():
     c = _el("c", "text", (762, 100, 870, 176), "12 Future-ready Businesses", size=20)
     d = _el("d", "text", (113, 261, 304, 337), "25+ World-class Mother Brands", size=20)
     assert [e.id for e in E.reading_order([c, d, b, a])] == ["a", "b", "c", "d"]
+
+
+def test_a_row_heading_over_one_picture_heads_the_whole_row():
+    head = _el("h", "text", (426, 66, 476, 86), "FMCG", size=14)
+    foods = _el("p9", "picture", (85, 121, 311, 240))
+    care = _el("p6", "picture", (383, 98, 573, 237))
+    edu = _el("p4", "picture", (594, 102, 836, 213))
+    assert [e.id for e in E.reading_order([care, edu, head, foods])] == ["h", "p9", "p6", "p4"]

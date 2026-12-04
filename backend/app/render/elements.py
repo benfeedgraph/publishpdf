@@ -832,6 +832,11 @@ def reading_order(els: list[Element]) -> list[Element]:
         if alike(i, j) and any((c := beside(i, side)) is not None and (d := beside(j, side)) is not None
                                and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
             continue                                   # a grid's rows: read across
+        # a line alone on its row over one picture of a row of pictures ("FMCG" over Foods,
+        # Personal Care, Education) heads the row: read before the row, not as that one picture's
+        if els[j].kind == "picture" and beside(i, 1) is None and beside(i, -1) is None \
+                and any(beside(j, side) is not None and els[beside(j, side)].kind == "picture" for side in (1, -1)):
+            continue
         nxt[i] = j
     heads = sorted((i for i in range(n) if i not in set(nxt.values())), key=lambda i: (boxes[i][1], boxes[i][0]))
 
