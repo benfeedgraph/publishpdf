@@ -1842,11 +1842,14 @@ FIGURE_LEAD = 1.0   # points: a line's opening figure set this much larger than 
 
 def _figure_led(ln: dict) -> bool:
     """The line opens with a figure (its first span's text starts with a digit) set larger than
-    the words that follow it on the line."""
-    spans = [sp for sp in ln["spans"] if (sp.get("text") or "").strip()]
-    if len(spans) < 2 or not spans[0]["text"].strip()[:1].isdigit():
+    the words that follow it on the line. (Spans of a rawdict block carry their characters,
+    not their text.)"""
+    def text(sp: dict) -> str:
+        return sp.get("text") or "".join(c["c"] for c in sp.get("chars", []))
+    spans = [sp for sp in ln["spans"] if text(sp).strip()]
+    if len(spans) < 2 or not text(spans[0]).strip()[:1].isdigit():
         return False
-    rest = [sp for sp in spans[1:] if any(ch.isalpha() for ch in sp["text"])]
+    rest = [sp for sp in spans[1:] if any(ch.isalpha() for ch in text(sp))]
     return bool(rest) and spans[0]["size"] >= max(sp["size"] for sp in rest) + FIGURE_LEAD
 
 
