@@ -236,6 +236,21 @@ def test_a_label_and_a_value_in_two_framed_cards_are_no_tile():
     assert "of ITC's energy is from renewable sources" in texts(els)
 
 
+def test_a_label_touches_its_value_only_inside_their_card():
+    # a page title set over two lines of one large type, the lines overlapping (Apple p8
+    # "Apple" / "2030"): no card round them, so one block of type, never a KPI tile
+    words = line("Apple", 26, 72, size=54) + line("2030", 26, 112, size=54) + \
+        line("Our goal is to be carbon neutral across our footprint", 28, 495)
+    els = layout.analyse_page(page(words), set(), BODY)
+    assert not any(isinstance(e, layout.StatEl) for e in els)
+    assert any(t.startswith("Apple") for t in texts(els))
+    # a label set right on top of the large value under it, both in one drawn card (ESG p27):
+    # one tile
+    words = line("12 ITC units met more than", 412, 148) + line("90%", 412, 163, size=48)
+    els = layout.analyse_page(page(words, boxes=[(374, 134, 648, 292)]), set(), BODY)
+    assert [" ".join(w.text for w in s.label) for s in els if isinstance(s, layout.StatEl)] == ["12 ITC units met more than"]
+
+
 def test_a_text_column_beside_stacked_panels_reads_column_then_panels():
     left = [w for k in range(8) for w in line(f"Column line {k} of running text here", 40, 100 + 20 * k)]
     p1 = line("Approach", 420, 110) + line("Identify the stakeholders", 420, 140)
