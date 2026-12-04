@@ -990,6 +990,7 @@ def _head_over_frame(box: tuple, els: list[Element], taken: set, frames: list) -
     top than HEAD_GAP of its size, nothing set between them; None as well when it stands over
     two frames side by side."""
     best = None
+    cands: list = []
     for e in els:
         if id(e) in taken or e.kind != "text" or is_bullet(e) or len(e.text.split()) > TITLE_MAX_WORDS:
             continue
@@ -999,8 +1000,14 @@ def _head_over_frame(box: tuple, els: list[Element], taken: set, frames: list) -
         if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= box[1] + 1
                and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in els):
             continue
+        cands.append(e)
         if best is None or e.bbox[3] > best.bbox[3]:
             best = e
+    # (one line of its own: texts side by side over the frame — a row of captions over a bar —
+    # are no one's heading)
+    if best is not None and any(c is not best and min(c.bbox[3], best.bbox[3]) - max(c.bbox[1], best.bbox[1]) > 0
+                                for c in cands):
+        return None
     if best is not None and any(f != box and best.bbox[0] < f[2] - 2 and best.bbox[2] > f[0] + 2
                                 and best.bbox[3] - 2 <= f[1] <= box[1] + (best.size or 10.0)
                                 and not _inside(f, box, pad=1.0) for f in frames):

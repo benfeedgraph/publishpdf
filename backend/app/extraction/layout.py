@@ -1976,6 +1976,7 @@ def _head_over(box: tuple, elements: list, skip: set, frames: list) -> "TextEl |
     them (None if there is none, or if it stands over another frame of `frames` as well)."""
     x0, y0, x1, _ = box
     best = None
+    cands: list = []
     for e in elements:
         if id(e) in skip or not isinstance(e, TextEl) or not e.words or len(e.lines) > HEAD_MAX_LINES:
             continue
@@ -1988,8 +1989,14 @@ def _head_over(box: tuple, elements: list, skip: set, frames: list) -> "TextEl |
         if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= y0 + 1
                and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in elements):
             continue
+        cands.append(e)
         if best is None or e.bbox[3] > best.bbox[3]:
             best = e
+    # (one line of its own: two texts side by side over the frame — a row of captions over a bar,
+    # a title and a unit note over a table — are no one's heading)
+    if best is not None and any(c is not best and min(c.bbox[3], best.bbox[3]) - max(c.bbox[1], best.bbox[1]) > 0
+                                for c in cands):
+        return None
     # (one panel's head only: a heading over two frames side by side, their tops both right under
     # it, heads neither)
     if best is not None:
@@ -2453,7 +2460,7 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             # (nor does a picture set across the gutter between them part a column's lines from
             # the lines above: their text is cut the same way, the picture is placed by loose())
             def words_only(es):
-                return [e for e in es if isinstance(e, (TextEl, _Panel))]
+                return [e for e in es if not isinstance(e, ChartEl)]
             if any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
                    for g in gutters) or (len(words_only(band)) < len(band) and words_only(band) and any(
                     not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters)):
@@ -2469,8 +2476,9 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
         # one band, read row by row across both. The text is read on its own (its bands and
         # columns), and each such picture is put back before the first text under it that it
         # stands over (or by its place on the page): one column, then the next.
-        pics = [e for e in es if not isinstance(e, (TextEl, _Panel))]
-        text = [e for e in es if isinstance(e, (TextEl, _Panel))]
+        # (pictures and charts only: a table or a key figure is read where the text puts it)
+        pics = [e for e in es if isinstance(e, ChartEl)]
+        text = [e for e in es if not isinstance(e, ChartEl)]
         if not pics or len(text) < 2:
             return sorted(es, key=key)
         order = xy(text)
