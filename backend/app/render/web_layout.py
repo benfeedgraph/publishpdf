@@ -58,7 +58,8 @@ def heading_level(e: Element, body: float) -> int | None:
         return 1
     if e.size >= body * 1.3:
         return 2
-    if (e.bold and not e.meta.get("mixed") and e.size >= body * 0.98 and w <= 10) \
+    # (a bold line under other text in its card is emphasis: elements.page_elements, "in_card")
+    if (e.bold and not e.meta.get("mixed") and not e.meta.get("in_card") and e.size >= body * 0.98 and w <= 10) \
             or (e.text.isupper() and w <= 6 and e.size >= body * 0.9):
         return 3
     return None

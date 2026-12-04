@@ -230,7 +230,9 @@ def test_a_label_and_a_value_in_two_framed_cards_are_no_tile():
         line("renewable sources", 412, 110) + line("12 ITC units met more than", 412, 148) + \
         line("90%", 412, 170, size=40) + line("of their electrical energy", 412, 225)
     els = layout.analyse_page(page(words, boxes=[(374, 11, 648, 148), (374, 134, 648, 292)]), set(), BODY)
-    assert not any(isinstance(e, layout.StatEl) for e in els)
+    # the value's tile is its own card's: the label over it in that card, number and all
+    stats = [e for e in els if isinstance(e, layout.StatEl)]
+    assert [" ".join(w.text for w in s.label) for s in stats] == ["12 ITC units met more than"]
     assert "of ITC's energy is from renewable sources" in texts(els)
 
 
@@ -298,3 +300,89 @@ def test_a_row_heading_over_one_picture_heads_the_whole_row():
     care = _el("p6", "picture", (383, 98, 573, 237))
     edu = _el("p4", "picture", (594, 102, 836, 213))
     assert [e.id for e in E.reading_order([care, edu, head, foods])] == ["h", "p9", "p6", "p4"]
+
+
+def test_an_auditors_block_beside_the_boards_signatures_reads_block_by_block():
+    # the auditor's lines at one pitch on the left; the Board's names and titles at another on
+    # the right (their lines a few points off the left block's rows)
+    left = ["In terms of our report attached", "For S R B C & CO LLP", "Chartered Accountants",
+            "Firm Registration Number: 324982E", "Arvind Sethi", "Partner", "Kolkata, May 21, 2026"]
+    words = line("The accompanying notes 1 to 32 are an integral part of the Financial Statements.", 34, 706, size=8.5)
+    for k, t in enumerate(left):
+        words += line(t, 34, 719 + 10 * k, size=8.8)
+    for name, title, y in (("S. PURI", "Chairman & Managing Director", 731), ("S. DUTTA", "Director & CFO", 752),
+                           ("R. K. SINGHI", "Company Secretary", 773)):
+        words += line(name, 341, y, size=8.8) + line(title, 440, y, size=8.8) + line("(DIN : 0028)", 341, y + 10, size=8.2)
+    els = layout.analyse_page(page(words), set(), 8.8)
+    got = [t.split()[0] for t in texts(els)]
+    assert got[:9] == ["The", "In", "For", "Chartered", "Firm", "Arvind", "Partner", "Kolkata,", "S."]
+
+
+def test_a_question_over_its_answer_over_a_picture_is_no_picture_title():
+    words = line("Q2. What are the Core Values of ITC?", 58, 243, size=11, bold=True) + \
+        line("ITC's core values are aimed at developing a customer focused organisation", 89, 264, size=11) + \
+        line("which creates value for all its stakeholders", 89, 278, size=11)
+    els = layout.analyse_page(page(words, images=[(89, 295, 537, 529)]), set(), 11)
+    order = [layout._text(e).split()[0] if isinstance(e, layout.TextEl) else "pic" for e in els]
+    assert order == ["Q2.", "ITC's", "pic"]
+
+
+def test_a_backdrop_crossing_the_column_frames_frames_none_of_them():
+    # three framed columns; a backdrop shape runs from the page's left edge across column 2's frame
+    c1 = [_el("a1", "text", (30, 120, 150, 135), "Fabelle"), _el("a2", "text", (30, 300, 150, 315), "Dark Fantasy")]
+    c2 = [_el("b1", "text", (370, 120, 600, 135), "Charmis"), _el("b2", "text", (370, 300, 600, 315), "Dermafique")]
+    c3 = [_el("c1", "text", (690, 120, 930, 135), "Classmate"), _el("c2", "text", (690, 300, 930, 315), "Origami")]
+    frames = [(8, 97, 342, 523), (353, 97, 663, 523), (671, 97, 952, 523), (0, 0, 399, 540)]
+    got = [e.id for e in E.panel_order(c1 + c2 + c3, frames)]
+    assert got == ["a1", "a2", "b1", "b2", "c1", "c2"]
+
+
+def test_a_dash_opening_a_point_keeps_the_number_after_it():
+    words = line("• Fresh Food Business continued its robust growth", 64, 576, size=10.6)
+    for k, t in enumerate(["GMV grew 53% YoY; ARR crosses Rs. 320 cr.", "7 new kitchens opened during the quarter",
+                           "Prasuma Chilli Chow launched"]):
+        y = 605 + 16 * k
+        words += [word("-", 81, y, size=10.6), *line(t, 99, y, size=10.6)]
+    got = texts(layout.analyse_page(page(words), set(), 10.6))
+    assert got[1:] == ["- GMV grew 53% YoY; ARR crosses Rs. 320 cr.", "- 7 new kitchens opened during the quarter",
+                       "- Prasuma Chilli Chow launched"]
+
+
+def _blk(i, page, bbox, text, lst=None, fn=False):
+    b = {"id": i, "type": "paragraph", "runs": [{"t": text}], "source": {"page": page, "bbox": list(bbox)}}
+    if lst is not None:
+        b["list"] = lst
+    if fn:
+        b["footnote"] = True
+    return b
+
+
+def test_a_sentence_carried_over_a_page_runs_past_the_notes_at_the_foot():
+    from app.render import story
+    blocks = [_blk("a", 1, (100, 716, 539, 741), "▪ Sharp cost increase, being proactively", 2),
+              _blk("b", 1, (69, 783, 147, 792), "Standalone financials"),
+              _blk("c", 1, (113, 798, 492, 808), "FMCG | PAPERBOARDS | AGRI-BUSINESS", fn=True),
+              _blk("d", 2, (118, 53, 539, 76), "mitigated through focused cost management")]
+    out = story._join_across_pages(blocks)
+    assert [b["id"] for b in out] == ["a", "b", "c"]
+    assert "".join(r.get("t", "") for r in out[0]["runs"]).endswith("mitigated through focused cost management")
+
+
+def test_a_list_broken_off_by_a_page_goes_on_with_the_next_pages_sub_points():
+    from app.render import story
+    prev = [_blk("p1", 1, (64, 625, 360, 639), "• FMCG Segment sustains growth", 0),
+            _blk("p2", 1, (81, 654, 539, 678), "- Biscuits, Snacks", 1),
+            _blk("n1", 1, (63, 761, 111, 770), "1. Like to like")]
+    nxt = [_blk("q1", 2, (81, 52, 532, 63), "- Digital-first portfolio", 0),
+           _blk("q2", 2, (64, 115, 538, 128), "• Cigarettes Business", 0)]
+    at, moved = story._list_carried_over(prev, nxt, frozenset())
+    assert at == 2 and [b["id"] for b in moved] == ["q1"] and moved[0]["list"] == 1
+
+
+def test_a_bold_line_under_other_text_in_its_card_is_no_heading():
+    from app.render import web_layout
+    e = _el("t5", "text", (71, 194, 257, 212), "Strong presence in North", size=12)
+    e.bold = True
+    assert web_layout.heading_level(e, 12) == 3
+    e.meta["in_card"] = True
+    assert web_layout.heading_level(e, 12) is None

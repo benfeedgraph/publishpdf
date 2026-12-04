@@ -779,10 +779,20 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 if pc:
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
+        # a bold line set under other text in its card is that card's emphasis, not a heading
+        # opening a section inside it (web_layout.heading_level): the card stays one unit
+        for e in out:
+            if e.kind == "text" and e.bold and e.meta.get("panel"):
+                if any(o is not e and o.kind == "text" and o.meta.get("panel") == e.meta["panel"]
+                       and o.bbox[3] <= e.bbox[1] + 1 for o in out):
+                    e.meta["in_card"] = True
     # (a picture with its own title reads from where its title starts; tops within half a line are one row)
     # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
-    from app.extraction.pdf import _boxes
-    out = panel_order(out, [tuple(b) for b in _boxes(page)])
+    # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
+    # a column's: taller than it is wide; a wide frame round a whole diagram is no column)
+    from app.extraction.pdf import BOX_MAX_SHARE, PANEL_MAX_SHARE, _boxes
+    out = panel_order(out, [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
+                            if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]])
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
 
@@ -933,6 +943,11 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
                 not layout._in_panel(e, b) and e.kind == "text" and b[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= b[2]
                 and b[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= b[3] for e in els):
             held.append((b, ms))
+    # (a shape crossing a smaller panel's frame — a backdrop band running across the page's
+    # columns — frames none of them: the columns' own frames are the panels)
+    def crosses(a, b) -> bool:
+        return _overlap(a, b) > 0 and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0)
+    held = [(b, ms) for b, ms in held if not any(crosses(b, c) and _area(c) < _area(b) for c, _ in held)]
     held.sort(key=lambda t: -_area(t[0]))
     units: list[Element] = []
     taken: set[int] = set()
