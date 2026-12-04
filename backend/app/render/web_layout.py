@@ -219,6 +219,15 @@ def _spans(els: list[Element], axis: int, gap: float, slack: float = 0.0) -> lis
     return _panels_whole(groups)
 
 
+def _holds_cards(texts: list[Element]) -> bool:
+    """Two or more coloured boxes among these texts each hold two of them or more: cards."""
+    count: dict[tuple, int] = {}
+    for e in texts:
+        if e.meta.get("panel_box"):
+            count[tuple(e.meta["panel_box"])] = count.get(tuple(e.meta["panel_box"]), 0) + 1
+    return sum(1 for n in count.values() if n >= 2) >= 2
+
+
 def _box_of(e: Element) -> tuple | None:
     """The coloured box a text is in, or heads (its title set over it: auto_layout)."""
     if e.kind != "text":
@@ -681,10 +690,10 @@ class _Builder:
         # one line set across both) is never one card: its panels are read as its own cut reads
         # them (elements.panel_order tags each picture with its panel), the columns around it
         # stay cards
-        # ...nor is a column holding coloured boxes of its own (two or more: a spread's page of
-        # cards): it is read in turn, its boxes its cards (panel_cards)
-        multi = [len({e.meta.get("panel_frame") for e in c if e.kind == "picture"} - {None}) >= 2
-                 or len({tuple(e.meta["panel_box"]) for e in ts if e.meta.get("panel_box")}) >= 2
+        # ...nor is a column holding cards of its own (two or more coloured boxes, each with two
+        # texts or more in it: a spread's page of cards): it is read in turn, its boxes its cards
+        # (panel_cards)
+        multi = [len({e.meta.get("panel_frame") for e in c if e.kind == "picture"} - {None}) >= 2 or _holds_cards(ts)
                  for c, ts in zip(cols, texts)]
         if any(multi):
             out: list[dict] = []
@@ -892,6 +901,7 @@ def _head_over(box: tuple, members: list[Element], els: list[Element], by_box: d
     reaches down to the box (a coloured header shape joined to the box under it) — and not in
     another box with text of its own (that box's title)."""
     best = None
+    cands: list[Element] = []
     for e in els:
         # (its words, by the extractor's rule — a line shown as a crop of itself heads its box too)
         if e.kind != "text" or e in members or is_bullet(e) or not_a_title(e.text):
@@ -912,8 +922,14 @@ def _head_over(box: tuple, members: list[Element], els: list[Element], by_box: d
         if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= box[1] + 1
                and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in els):
             continue
+        cands.append(e)
         if best is None or e.bbox[3] > best.bbox[3]:
             best = e
+    # (one line of its own: texts side by side over the box — a row of captions over a bar —
+    # are no one's title)
+    if best is not None and any(c is not best and min(c.bbox[3], best.bbox[3]) - max(c.bbox[1], best.bbox[1]) > 0
+                                for c in cands):
+        return None
     return best
 
 

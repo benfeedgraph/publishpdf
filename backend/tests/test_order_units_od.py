@@ -374,3 +374,17 @@ def test_notes_opened_by_a_hanging_mark_are_one_paragraph_each():
                "except for meeting redemption and rebalancing requirements of the fund", 663)
     got = texts(layout.analyse_page(page(words), set(), 8.5))
     assert [t[:2] for t in got] == ["# ", "* ", "**"]
+
+
+def test_a_line_of_several_texts_over_a_frame_heads_nothing():
+    # a statement's title and its unit note on one line over the table's header frame
+    words = line("B. Other Equity (Contd.)", 70, 81, size=9.0) + line("(₹ in Crores)", 738, 81, size=9.0) \
+        + line("Reserves and Surplus", 347, 97, size=9.0) + line("Items of Other Comprehensive Income", 588, 97, size=9.0) \
+        + line("Retained Earnings and other reserves of the company", 80, 130, size=9.0)
+    got = texts(layout.analyse_page(page(words, boxes=[(69, 95, 788, 161)]), set(), 9.0))
+    assert got.index("B. Other Equity (Contd.)") < got.index("Reserves and Surplus")
+    # a row of captions over a page-wide footer bar heads nothing either
+    caps = [_el(f"c{k}", (60 + 200 * k, 505, 160 + 200 * k, 515), f"Brand {k}") for k in range(3)]
+    foot = [_el("n", (900, 525, 950, 535), "Page 19")]
+    got = [e.id for e in E.panel_order(caps + foot + [_el("m", (20, 525, 80, 535), "Footer note")], [(0, 522, 960, 540)])]
+    assert got[:3] == ["c0", "c1", "c2"]
