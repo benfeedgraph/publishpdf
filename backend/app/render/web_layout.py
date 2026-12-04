@@ -301,6 +301,9 @@ def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
     return groups if len(groups) > 1 else None
 
 
+FRAME_COL_MATCH = 0.6    # panels of one row of columns: each at least this share of the tallest's height, level with it
+
+
 def _frame_cols(els: list[Element]) -> dict | None:
     """Drawn panels set side by side (two or more framed columns, elements.panel_order): the page
     is cut down the panels first — what lies over them (the slide's title and tagline) a row
@@ -311,12 +314,18 @@ def _frame_cols(els: list[Element]) -> dict | None:
     every = {e.meta["panel_frame"] for e in els if e.meta.get("panel_frame")}
     if len(every) < 2:
         return None
-    # (the panels side by side: those level with the tallest one — a title bar framed over them
-    # is no column of theirs)
+    # (the panels side by side: those level with the tallest one and nearly as tall — columns of
+    # one row; a title bar framed over them, or a small box of a diagram beside a panel, is no
+    # column of theirs)
     tall = max(every, key=lambda f: f[3] - f[1])
-    frames = sorted((f for f in every if min(f[3], tall[3]) - max(f[1], tall[1]) >= 0.5 * min(f[3] - f[1], tall[3] - tall[1])),
-                    key=lambda f: f[0])
+    th = tall[3] - tall[1]
+    frames = sorted((f for f in every if f[3] - f[1] >= FRAME_COL_MATCH * th
+                     and min(f[3], tall[3]) - max(f[1], tall[1]) >= FRAME_COL_MATCH * th), key=lambda f: f[0])
     if len(frames) < 2 or any(b[0] < a[2] for a, b in zip(frames, frames[1:])):
+        return None
+    # (panels of pictures: two of them or more hold a picture — framed tables and text boxes are
+    # left to the cut as before)
+    if sum(1 for f in frames if any(e.kind == "picture" and e.meta.get("panel_frame") == f for e in els)) < 2:
         return None
     top, bottom = min(f[1] for f in frames), max(f[3] for f in frames)
     above, below, loose = [], [], []
@@ -613,13 +622,7 @@ class _Builder:
         # one line set across both) is never one card: its panels are read as its own cut reads
         # them (elements.panel_order tags each picture with its panel), the columns around it
         # stay cards
-        # (pictures in no panel, lying outside the column's one panel, are a second group)
-        def groups(c: list[Element]) -> int:
-            fs = {e.meta.get("panel_frame") for e in c if e.kind == "picture"} - {None}
-            loose = any(e.kind == "picture" and e.meta.get("panel_frame") is None
-                        and not any(_overlaps(e.bbox, f) for f in fs) for e in c)
-            return len(fs) + (1 if fs and loose else 0)
-        multi = [groups(c) >= 2 for c in cols]
+        multi = [len({e.meta.get("panel_frame") for e in c if e.kind == "picture"} - {None}) >= 2 for c in cols]
         if any(multi):
             out: list[dict] = []
             run: list[int] = []
@@ -635,8 +638,20 @@ class _Builder:
                     out += self.node(nodes[k])
             return out
         # otherwise each column is a card: its title, its picture, its text
+        # (a column cut further into side-by-side parts that each hold pictures — two labelled
+        # groups of photos under one banner — keeps those parts: the card holds them as its own
+        # cut reads them, never one run that interleaves them)
+        def split_inside(nd: dict) -> bool:
+            if "cols" in nd:
+                return sum(1 for k in nd["cols"] if any(e.kind == "picture" for e in _flat(k))) >= 2
+            return any(split_inside(k) for k in nd.get("rows", []))
         cards = []
-        for c in cols:
+        for ci, c in enumerate(cols):
+            if split_inside(nodes[ci]):
+                flow = self.node(nodes[ci])
+                title = flow.pop(0)["ids"] if flow and flow[0]["type"] == "heading" else []
+                cards.append({"title": title, "body": [], "picture": None, "flow": flow})
+                continue
             c = reading_order(c)
             # the card's pictures as one, when they sit together (a grid of food photos)
             ps = [e for e in c if e.kind == "picture"]
@@ -823,7 +838,9 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
             pics = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and inside(e, box)]
             first = min(ms, key=lambda e: (e.bbox[1], e.bbox[0]))
             title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= TITLE_MAX_WORDS else []
-            rest = [e for e in ms if e.id not in title]
+            # (every picture in the box stays in its card, where it stands: a second logo with
+            # its caption under the first, never moved out of the row of boxes)
+            rest = [e for e in ms if e.id not in title] + pics[1:]
             body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
             cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
         ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}

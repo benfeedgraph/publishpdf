@@ -397,6 +397,34 @@ def test_an_icon_beside_its_line_is_no_product_with_a_caption():
     assert _captions_beside([icon], [line], fills=[], skip=set()) == {}
 
 
+def test_a_logo_standing_on_its_caption_box_stays_in_that_boxs_card():
+    ir, ir_box = Element("p2", "picture", (73, 110, 157, 164)), \
+        Element("p3", "picture", (18, 165, 216, 241), meta={"labels": [_t("l1", (30, 180, 200, 200), "Integrated Report")]})
+    gri, gri_box = Element("p4", "picture", (80, 300, 149, 359)), \
+        Element("p5", "picture", (22, 360, 224, 509), meta={"labels": [_t("l2", (30, 380, 200, 400), "GRI based report")]})
+    card = {"title": [], "body": [], "picture": "p2",
+            "flow": [{"type": "picture", "picture": i, "caption": []} for i in ("p3", "p4", "p5")]}
+    html = ai_layout.render([{"type": "cards", "cards": [card]}], [ir, ir_box, gri, gri_box],
+                            crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
+    cards = html.split('<div class="ai-card">')[1:]
+    assert len(cards) == 2 and "p4.webp" in cards[1] and "p5.webp" in cards[1] and "p4.webp" not in cards[0]
+
+
+def test_every_picture_in_a_box_of_a_row_of_boxes_stays_in_its_card():
+    from app.render.web_layout import panel_cards
+    a, b = (700, 100, 860, 500), (20, 100, 680, 500)
+    els = [_t("t1", (710, 110, 850, 130), "Recent Global Recognitions", panel_box=a),
+           Element("p2", "picture", (720, 140, 840, 180), meta={}), _t("t2", (720, 185, 840, 200), "Rated AA", panel_box=a),
+           Element("p1", "picture", (720, 260, 840, 300), meta={}), _t("t3", (720, 305, 840, 320), "Listed on DJSI", panel_box=a),
+           _t("t4", (30, 110, 300, 130), "Action on Climate Change", panel_box=b), _t("t5", (30, 140, 300, 160), "41.2% renewables", panel_box=b)]
+    for e in els:
+        if e.kind == "text":
+            e.bold = e.text[0].isupper() and len(e.text.split()) > 2
+    out = panel_cards([{"type": "paragraph", "ids": [e.id for e in els]}], els)
+    ids = [i for s in out if s["type"] == "cards" for c in s["cards"] for i in [c["picture"]] + c["body"] if i]
+    assert "p1" in ids and "p2" in ids and sum(1 for s in out if s["type"] == "cards") == 1
+
+
 def test_a_tile_of_photos_is_no_box_of_a_drawing_its_names_stay_apart():
     from app.render.elements import _node_boxes
     tile = ((0, 0, 399, 540), "#00153e")
@@ -435,3 +463,24 @@ def test_a_title_bar_standing_on_the_picture_under_it_is_no_caption_of_the_one_a
              _t("t3", (161, 387, 250, 401), "Transformation")]
     texts[1].size = texts[2].size = 14.0
     assert 0 not in _captions_under([upper, lower], texts, fills=[], skip=set())
+
+
+def test_a_card_keeps_two_labelled_photo_groups_side_by_side_under_one_banner():
+    from app.render import web_layout
+    banner = _t("t1", (254, 77, 414, 93), "Leading FMCG Marketer")
+    foods_t = _t("t2", (100, 96, 265, 110), "Branded Packaged Foods")
+    foods = Element("p1", "picture", (5, 115, 380, 239))
+    pc_t = _t("t3", (137, 242, 228, 256), "Personal Care")
+    pc = Element("p2", "picture", (25, 262, 365, 334))
+    es_t = _t("t4", (431, 96, 584, 110), "Education & Stationery")
+    es = Element("p3", "picture", (401, 133, 621, 219))
+    sm_t = _t("t5", (402, 236, 613, 252), "Safety Matches")
+    sm = Element("p4", "picture", (434, 262, 586, 338))
+    right = [_t("t6", (672, 83, 887, 118), "Paperboards"), Element("p5", "picture", (648, 132, 909, 338))]
+    els = [banner, foods_t, foods, pc_t, pc, es_t, es, sm_t, sm, *right]
+    secs, drawn = web_layout.auto_layout(els)
+    card = next(c for s in secs if s["type"] == "cards" for c in s["cards"] if "p1" in web_layout._section_ids({"type": "cards", "cards": [c]}))
+    inner = [f for f in card["flow"] if f["type"] == "cards"]
+    assert inner, card
+    ids = [web_layout._section_ids({"type": "cards", "cards": [c]}) for c in inner[0]["cards"]]
+    assert any("p1" in x and "p2" in x and "p3" not in x for x in ids) and any("p3" in x and "p4" in x for x in ids)

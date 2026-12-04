@@ -871,9 +871,18 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         pic = by_id.get(sec.get("picture") or "") if sec.get("type") in ("picture", "media") else None
         return pic is not None and bool(pic.meta.get("title") is not None or pic.meta.get("labels"))
 
+    def sits_on(a: dict, b: dict) -> bool:
+        """Section a is a plain picture set right on top of section b's picture (a logo standing
+        on its caption box: the two touch, a's middle over b)."""
+        pa = by_id.get(a.get("picture") or "") if a.get("type") == "picture" and not charted(a) else None
+        pb = by_id.get(b.get("picture") or "") if b.get("type") in ("picture", "media") else None
+        return pa is not None and pb is not None and -2 <= pb.bbox[1] - pa.bbox[3] <= 4 \
+            and pb.bbox[0] <= (pa.bbox[0] + pa.bbox[2]) / 2 <= pb.bbox[2]
+
     def one_chart_per_card(cards: list[dict]) -> list[dict]:
         """A card whose flow holds two charts or more is cut into one card per chart (each
-        with what follows it): two unrelated charts never share a card."""
+        with what follows it): two unrelated charts never share a card. A plain picture set
+        right on top of the next chart (its logo) goes with it."""
         out = []
         for c in cards:
             flow = c.get("flow")
@@ -884,8 +893,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             first = True
             for f in flow:
                 if charted(f) and any(charted(x) for x in chunk):
+                    lead = []
+                    while chunk and sits_on(chunk[-1], lead[0] if lead else f):
+                        lead.insert(0, chunk.pop())
                     out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
-                    first, chunk = False, []
+                    first, chunk = False, lead
                 chunk.append(f)
             out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
         return out
