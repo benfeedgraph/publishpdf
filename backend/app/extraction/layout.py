@@ -781,6 +781,18 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         r = box_round(a.bbox, p.boxes)
         return r is not None and r == box_round(b.bbox, p.boxes)
 
+    def tile_label(ls: Segment, vseg: Segment) -> bool:
+        """`ls` is the label of the value `vseg` under it: a short label starting where the value
+        starts, set over it. Inside the drawn card they share, the label may touch the value, even
+        overlap its top by a quarter of the label's height (a large value set right under its
+        label); with no card round both, two lines set that close are one block of type (a title
+        set over two lines, "Apple" / "2030"), never a label over its value."""
+        carded = same_card(ls, vseg)
+        lowest = -0.25 * (ls.y1 - ls.y0) if carded else 0.0
+        return id(ls) not in consumed and labelish(ls, carded) and abs(ls.x0 - vseg.x0) < 25 \
+            and lowest <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words) \
+            and not _apart_boxes(ls.bbox, vseg.bbox, p.boxes)
+
     for i, row in enumerate(rows):
         if used[i]:
             continue
@@ -792,10 +804,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                     continue
                 # (never across a drawn box's edge: a label in one framed card and a value in the
                 # card under it are two cards' words, not one tile — _apart_boxes)
-                cand = next((ls for ls in rows[j].segments if id(ls) not in consumed and labelish(ls, same_card(ls, vseg))
-                             and abs(ls.x0 - vseg.x0) < 25
-                             and -0.25 * (ls.y1 - ls.y0) <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words)
-                             and not _apart_boxes(ls.bbox, vseg.bbox, p.boxes)), None)
+                cand = next((ls for ls in rows[j].segments if tile_label(ls, vseg)), None)
                 if cand is not None:
                     elements.append(StatEl(cand.words, vseg.words))
                     consumed.update({id(cand), id(vseg)})
