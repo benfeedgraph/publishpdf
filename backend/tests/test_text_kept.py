@@ -231,3 +231,19 @@ def test_a_page_number_mark_in_the_edge_band_is_furniture_a_row_of_years_is_not(
     _mark_furniture([num, years, year, mid], schema, 4)
     assert num.meta.get("furniture")
     assert not any(x.meta.get("furniture") for x in (years, year, mid))
+
+
+def test_a_footnote_level_with_the_page_number_stays_the_pages():
+    """"*Alliance for Water Stewardship" is set at the foot of the page beside its page number
+    "| 6", at the same height: the band's edge goes below the footnote, not above it."""
+    doc = pymupdf.open()
+    for n in range(1, 7):
+        p = doc.new_page(width=960, height=540)
+        p.insert_text((930, 535), f"| {n}", fontsize=12)
+        p.insert_text((60, 300), "Body text of the slide", fontsize=14)
+        if n == 4:
+            p.insert_text((700, 534), "*Alliance for Water Stewardship", fontsize=11)
+    bands = pages_mod.running_bands(doc, range(1, 7))
+    foot = doc[3].search_for("Alliance")[0]
+    assert foot.y0 < bands[4][1] - 0.5 and bands[4][1] >= foot.y1
+    assert bands[2][1] < 524                                  # elsewhere the page number is cut off

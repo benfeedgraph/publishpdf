@@ -580,16 +580,21 @@ def running_bands(doc: pymupdf.Document, pages: range) -> dict[int, tuple[float,
         top, bottom = 0.0, H
         prev = {(b, t) for b, _a, _c, t, _s in lines.get(n - 1, [])}
         own = []                                    # the page's own lines in its edge bands
+        furniture = []                              # its running lines
         for band, y0, y1, t, size in lines[n]:
             running = seen_t.get((band, t), 0) >= need or page_mark(t) \
                 or (band == "top" and size >= SECTION_TITLE_PT and seen_t.get((band, t), 0) >= 3 and (band, t) in prev)
-            if running:
-                if band == "top":
-                    top = max(top, y1 + 3)
-                else:
-                    bottom = min(bottom, y0 - 3)
+            (furniture if running else own).append((band, y0, y1))
+        # A running line sets the band's edge past itself — but never past a line of the page's
+        # own set level with it (a footnote at the foot of the page beside its page number,
+        # "*Alliance for Water Stewardship" | "6"): the edge then goes past that line too, and
+        # the running line within it is left to the layouts' own furniture rule (elements.stray).
+        for band, y0, y1 in furniture:
+            level = [(a, b) for bb, a, b in own if bb == band and a < y1 and b > y0]
+            if band == "top":
+                top = max(top, (min(a for a, _b in level) - 1) if level else y1 + 3)
             else:
-                own.append((band, y0, y1))
+                bottom = min(bottom, (max(b for _a, b in level) + 1) if level else y0 - 3)
         # Repeated edge artwork counts only where it sits clear of the page's own text in
         # that band (above the first content line / below the last), so a repeated table
         # rule can never take a table's header row with it — nor a footer bar set beside the
