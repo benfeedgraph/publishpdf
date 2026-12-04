@@ -244,10 +244,13 @@ class Builder:
     def note_block(self, el: layout.TextEl, page: int, section_id: str, bid: str) -> dict:
         """A source line or footnote ("*Financial Year: Apr-Mar  Source: IMF WEO"): a paragraph
         marked as a note, its lines kept as the PDF sets them ("CY: …" over "LY: …"), never run
-        together, never a list item."""
+        together, never a list item. In a note set as a paragraph (NOTE_PARA_LINES lines or more),
+        a line the note only wraps onto — the line above runs to the note's right edge, mid-sentence,
+        its next word no longer fitting (layout.ends_short) — goes on after a space, as a
+        paragraph's would: a note running over several lines reads as one text."""
         runs: list[dict] = []
-        for k, ln in enumerate(el.lines):
-            runs += ([{"t": "\n"}] if k else []) + self.emphasised_runs(list(ln), page, section_id=section_id)
+        for k, (ln, sep) in enumerate(zip(el.lines, note_separators(el.lines, el.size or 10.0))):
+            runs += ([{"t": sep}] if k else []) + self.emphasised_runs(list(ln), page, section_id=section_id)
         return {"id": bid, "type": "paragraph", "runs": runs, "footnote": True,
                 "source": {"page": page, "bbox": _bbox(el.bbox)}}
 
@@ -1287,6 +1290,29 @@ def _band_ornaments(pages: list[PageData]) -> dict[int, set[int]]:
 
 FOOT = 0.15      # the foot of a page: its bottom 15% (twice the running header/footer band, layout.BAND)
 NOTE_SIZE = 0.85  # a note's type is a clear step down from the body text (as a heading's is a step up)
+
+
+NOTE_PARA_LINES = 3   # a note of this many lines or more may be a paragraph that wraps (note_block)
+NOTE_EDGE = 1.5       # type sizes: a line ending this close to a note's right edge runs to it
+
+
+def note_separators(lines: list[list[Word]], size: float) -> list[str]:
+    """What goes before each line of a note (note_block): "" before the first, a space before a
+    line the note only wraps onto, a line break before one the PDF starts on purpose. A note set
+    as a paragraph (NOTE_PARA_LINES lines or more) wraps where the line above runs to the note's
+    right edge, mid-sentence, its next word no longer fitting (layout.ends_short); a shorter
+    note keeps every line as the PDF sets it ("*Financial Year: Apr-Mar" over "Source: IMF WEO")."""
+    out = [""]
+    reach = max((max(w.bbox[2] for w in ln) for ln in lines if ln), default=0.0)
+    for k in range(1, len(lines)):
+        above, ln = lines[k - 1], lines[k]
+        text = " ".join(w.text for w in above).rstrip()
+        rights = [max(w.bbox[2] for w in l) for l in lines[:k] if l]
+        wraps = len(lines) >= NOTE_PARA_LINES and bool(above) and bool(ln) and bool(text) \
+            and text[-1] not in ".:;!?" and rights[-1] >= reach - NOTE_EDGE * size \
+            and not layout.ends_short(rights, list(ln), size, text, reach)
+        out.append(" " if wraps else "\n")
+    return out
 
 
 def _footnotes(els: list, body: float, page_height: float) -> set[int]:
