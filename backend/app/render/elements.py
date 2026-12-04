@@ -217,12 +217,63 @@ def frame_strip(b, W: float, H: float) -> bool:
     return across or down
 
 
-def corner_mark(b: tuple, W: float, H: float) -> bool:
+def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool:
     """A page-corner brand mark (see CORNER_MARK_SHARE). Shared with the extractor
-    (schema_builder._logo_pictures) so text pages leave it out too."""
+    (schema_builder._logo_pictures) so text pages leave it out too. The template's mark stands
+    alone in its corner: a small picture set in a row or column with another picture of its kind
+    (`others`, the page's other pictures) set out of the corner is one of a set — a grid of brand
+    logos that reaches from the page's content into the margin band — and is content. (Pictures
+    that all sit in the corner, a few packs drawn there, are judged as before.)"""
+    return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H) \
+        and not in_a_set(b, [o for o in others if not _in_corner(o, W, H)])
+
+
+def corner_marks(boxes: list, W: float, H: float) -> set[tuple]:
+    """The page-corner brand marks among these small pictures (corner_mark), a set reaching out of
+    the corner judged link by link: a picture in a corner set beside one kept as content (a row of
+    seals running into the corner from the page's content) is content too. Used by the extractor,
+    which judges the page's small pictures (logos, seals) one region at a time."""
+    cand = [tuple(b) for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H)]
+    content = [tuple(b) for b in boxes if tuple(b) not in cand]
+    grew = True
+    while grew:
+        grew = False
+        for c in list(cand):
+            if in_a_set(c, content):
+                cand.remove(c)
+                content.append(c)
+                grew = True
+    return set(cand)
+
+
+def _in_corner(b, W: float, H: float) -> bool:
+    """The box's middle lies in a corner of the page: in its top or bottom margin band
+    (FURNITURE_BAND) and in the outer quarter of its width."""
     cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-    return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H \
-        and (cy <= FURNITURE_BAND * H or cy >= (1 - FURNITURE_BAND) * H) and (cx <= 0.25 * W or cx >= 0.75 * W)
+    return (cy <= FURNITURE_BAND * H or cy >= (1 - FURNITURE_BAND) * H) and (cx <= 0.25 * W or cx >= 0.75 * W)
+
+
+SET_SIZE_RATIO = 3.0   # pictures of one set (a grid of logos) are this alike in area at most
+
+
+def in_a_set(b, others) -> bool:
+    """A picture set right beside another of like size (within SET_SIZE_RATIO of its area), in a
+    row or a column (aligned: their heights, or widths, overlapping by half the smaller one's), no
+    farther apart than the smaller one's shorter side: one item of a set of pictures (a grid of
+    brand logos)."""
+    a = _area(b)
+    for o in others:
+        if tuple(o) == tuple(b) or not a or not _area(o) or max(a, _area(o)) > SET_SIZE_RATIO * min(a, _area(o)):
+            continue
+        pad = min(b[2] - b[0], b[3] - b[1], o[2] - o[0], o[3] - o[1])
+        # (on one row: their heights overlap by half the smaller one; in one column, their widths)
+        row = min(b[3], o[3]) - max(b[1], o[1]) >= 0.5 * min(b[3] - b[1], o[3] - o[1]) \
+            and max(o[0] - b[2], b[0] - o[2]) <= pad
+        col = min(b[2], o[2]) - max(b[0], o[0]) >= 0.5 * min(b[2] - b[0], o[2] - o[0]) \
+            and max(o[1] - b[3], b[1] - o[3]) <= pad
+        if row or col:
+            return True
+    return False
 
 
 # A photo shows detail: neighbouring pixels differ (mean step on a 64×64 grey copy). A box drawn
@@ -386,6 +437,26 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
     return out
 
 
+def _photo_under_panels(page: pymupdf.Page, page_sized: list, on_top: list) -> list[list[float]]:
+    """A photo filling the page, with smaller pictures laid on it (panels holding the page's words,
+    an inset photo) that leave most of it in view, and no word set straight on the photo — every
+    word on a panel, a picture or a band drawn over it (a divider's name on its band): the page's
+    picture, shown whole with what lies on it, the words on its panels laid over it in place. A
+    slide with words set on the photo itself keeps it as its background (the template rule), as
+    does a plain fill."""
+    photos = photo_boxes(page)
+    W, H = page.rect.width, page.rect.height
+    grounds = list(on_top) + [(r.x0, r.y0, r.x1, r.y1) for r, f in vector_paths(page)
+                              if f is not None and r.width * r.height < PAGE_SIZED * W * H]
+    words = [w for w in page.get_text("words") if w[4].strip()]
+    if any(not any(t[0] <= (w[0] + w[2]) / 2 <= t[2] and t[1] <= (w[1] + w[3]) / 2 <= t[3] for t in grounds)
+           for w in words):
+        return []
+    return [[max(0, b[0]), max(0, b[1]), min(W, b[2]), min(H, b[3])] for b in page_sized
+            if any(_overlap(b, ph) >= 0.9 * _area(b) for ph in photos)
+            and sum(_area(t) for t in on_top) < 0.5 * _area(b)]
+
+
 def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
     """Each image's box as the page shows it, where that matters: an image placed in a frame that
     clips it (a photo cropped to its slot in a grid of photos) whose hidden part runs under words
@@ -429,9 +500,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         x0, y0, x1, y1 = shown
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
-        if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H and not corner_mark((x0, y0, x1, y1), W, H) \
-                and not frame_strip((x0, y0, x1, y1), W, H):
+        if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H and not frame_strip((x0, y0, x1, y1), W, H):
             boxes.append([x0, y0, x1, y1])
+    # (a corner mark stands alone: one set among other pictures is one of a set, in_a_set)
+    boxes = [b for b in boxes if not corner_mark(tuple(b), W, H, boxes)]
     # A page-sized image with smaller pictures set on top of it is the slide template's
     # background, not a picture: as a picture it would swallow every word on the page. (The
     # extractor reads it the same way, extraction/pdf._classify.) A full-page photo with nothing
@@ -439,7 +511,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     page_sized = [b for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) >= PAGE_SIZED * W * H]
     if page_sized and len(page_sized) < len(boxes):
         on_top = [b for b in boxes if b not in page_sized]
-        boxes = on_top + _shown_through(page, page_sized, on_top)
+        shown = _shown_through(page, page_sized, on_top)
+        boxes = on_top + (shown or _photo_under_panels(page, page_sized, on_top))
     raw = pages_mod.read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
     # weight from the font itself (span flags, then its descriptor), never from its name
     styles = declared_styles(page)
@@ -482,6 +555,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     pics = [tuple(b) for b in boxes]
     drawn_boxes: set[tuple] = set()
     shapes = None
+    logos: list = []
     for bb in chart_boxes or []:
         # a region read round a pair's label (a pill read as a one-value chart) is the pair's
         if any(_overlap(tuple(bb), lb) >= 0.9 * _area(lb) or _overlap(tuple(bb), u) >= 0.5 * _area(bb)
@@ -494,7 +568,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             # whole region, nor its cards of words (those stay the page's text).
             if shapes is None:
                 shapes = _filled_paths(page)
-            for g in _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H):
+            for g in _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H, logos):
                 drawn_boxes.add(g)
             continue
         keep = tuple(bb) in whole
@@ -514,6 +588,28 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         elif inner <= 2:
             boxes.append(list(bb))
     drawn_boxes.update(cycles)
+    # A logo drawn in vectors (a mark in two inks or more, no chart round it) set right beside a
+    # picture on its row — no farther from it than the logo is wide, or running under its edge —
+    # is the brand of what that picture shows (a row of packs after its brand's logo): a picture
+    # too, never dropped, nor cut where the picture's box ends.
+    for m in logos:
+        # (a logo is a small mark — an icon's size at most — with no words on it)
+        if MIN_PICTURE_SHARE * W * H <= _area(m) <= ICON_MAX_SHARE * W * H and not _lines_inside(m, text_blocks) \
+                and not any(_overlap(m, t["bbox"]) > 0 for t in text_blocks) and any(
+                min(m[3], b[3]) - max(m[1], b[1]) >= 0.5 * (m[3] - m[1]) and max(b[0] - m[2], m[0] - b[2]) <= m[2] - m[0]
+                for b in pics):
+            boxes.append(list(m))
+    # A text box drawn as an image (a banner holding a passage: layout.reads_as_prose, no photo) is
+    # the ground of the page's text, never a picture (below). A smaller picture with no words on it
+    # that overlaps it (a round photo set on the banner's end) is a picture of its own: joined to
+    # the banner first, it went with it. (An icon on the box — line art in one ink, _one_ink — is
+    # the box's own, and goes with it as before.)
+    photos0 = photo_boxes(page)
+    grounds = [b for b in boxes if layout.reads_as_prose(_lines_inside(b, text_blocks))
+               and not any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos0)
+               and any(o is not b and _overlap(b, o) > 0 and _area(o) < _area(b) and not _lines_inside(o, text_blocks)
+                       and _one_ink(page, o) is False for o in boxes)]
+    boxes = [b for b in boxes if not any(b is g for g in grounds)]
     merged = _merge(boxes)
     tiled = _abutting(merged, [t["bbox"] for t in text_blocks])
     # a drawing put together from pieces that meet edge to edge (a wheel's quadrants): each piece
@@ -524,7 +620,16 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def drawing(b) -> bool:
         # the picture is such a drawing (nearly all of it: a picture grown round one is still it)
         return any(_inside(d, b, pad=2.0) and _area(d) >= 0.9 * _area(b) for d in drawings)
-    pictures = [b for b in _merge(tiled) if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H]
+    # (a picture under MIN_PICTURE_SHARE is a speck of the page — unless it is one of a set of
+    # small pictures alike, side by side, each standing clear of every other picture: a row of
+    # hotel-brand logos, in_a_set. A small piece touching another picture is a fragment of a
+    # bigger one — a pack in a strip of packs — and goes as before.)
+    joined = _merge(tiled)
+
+    def clear(b) -> bool:
+        return not any(o is not b and o[0] <= b[2] and b[0] <= o[2] and o[1] <= b[3] and b[1] <= o[3] for o in joined)
+    pictures = [b for b in joined if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H
+                or (_area(b) >= SPECK_SHARE * W * H and clear(b) and in_a_set(b, [o for o in joined if o is not b]))]
     # A text box drawn as an image (running text on a plain shape) is not a picture: its text is
     # the page's text, as the extractor reads it (layout.reads_as_prose). Page-sized images
     # (a background, a full-page photo) are left as they are.
@@ -554,6 +659,23 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A plain bar drawn as an image round a short label (the caption bar under an award photo) is
     # the label's background, not a picture: its words stay the page's text (and become the
     # caption of the picture they sit against, _captions_under).
+    # ...and so is a bar shaded with a gradient or a sheen, which the document's photo split can
+    # take for a photo (it has some detail) while it has far less than the photo it is set against
+    # (BAR_DETAIL_RATIO): checked against those photos alone, it is the label's background too.
+    detail = {}
+    for info in page.get_image_info(xrefs=True):
+        if info.get("xref"):
+            detail[tuple(round(v) for v in info["bbox"])] = picture_detail(page.parent, info["xref"])
+
+    def detail_of(b):
+        # the image drawn there; a picture put together from several images: the most detailed
+        same = [d for k, d in detail.items() if d is not None and all(abs(k[i] - b[i]) <= 1.5 for i in range(4))]
+        return max(same or [d for k, d in detail.items() if d is not None and _inside(k, b, pad=1.5)], default=None)
+
+    def shaded_bar(b) -> bool:
+        d = detail_of(b)
+        return d is not None and _label_bar(b, text_blocks, [ph for ph in photos if (detail_of(ph) or 0.0) >= BAR_DETAIL_RATIO * d > 0])
+    pictures = [b for b in pictures if drawing(b) or not shaded_bar(b)]
     pictures = [b for b in pictures if tuple(b) in backdrops or drawing(b) or not _label_bar(b, text_blocks, photos)]
     # A row of product packs is drawn as many small images side by side; keep them as ONE
     # strip (as the PDF shows them) instead of scattering them across a web gallery.
@@ -593,7 +715,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                                            or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
                                            or _area(p) >= PAGE_SIZED * W * H}
     before = set(map(tuple, pictures))
-    pictures = _collages(pictures, [t["bbox"] for t in text_blocks], apart, frames)
+    # (a page number in the margin band — a bare mark of a few digits — parts no collage)
+    pictures = _collages(pictures, [t["bbox"] for t in text_blocks
+                                    if not (len(blk_text(t).strip()) <= SHORT_TEXT and blk_text(t).strip().isdigit()
+                                            and (t["bbox"][1] >= (1 - FURNITURE_BAND) * H or t["bbox"][3] <= FURNITURE_BAND * H))],
+                         apart, frames)
     collages = {p for p in pictures if p not in before}     # (photos, never a chart with an axis)
     pair_boxes = {u for _lg, _lb, u in pairs}
     pictures += sorted(pair_boxes)
@@ -822,7 +948,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             meta["caption"] = captions[k - 1]       # the text set right under it, in reading order
         # a drawing of pieces is kept whole: its pieces are what it draws (a wheel's round rim
         # under a callout's words beside it is no edge to pull back), its own words are on it
-        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else _trim(p, [e.bbox for e in texts] + cap_boxes), meta=meta))
+        # (a picture filling the page — a photo under its panels — is never cut by a line at its
+        # edge: the cut would run through a panel laid on it)
+        whole_page = _area(p) >= PAGE_SIZED * W * H
+        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) or whole_page else _trim(p, [e.bbox for e in texts] + cap_boxes),
+                           meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
     _mark_diagram(out, nodes, fills, W, H)
@@ -1915,10 +2045,15 @@ def _reading_order(els: list[Element]) -> list[Element]:
     return [e for r in rows for e in sorted(r, key=lambda e: e.bbox[0])]
 
 
+KEY_MAX_HEIGHT = 0.9    # a key (a legend, a chart's key) is shorter than its picture; one as tall is the next row
+
+
 def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
     """A small picture set directly under a bigger one and within its width (a map's legend, a
     chart's key) is part of it. A key is never taller than the picture it hangs under: a picture
-    taller than a flat banner it hangs under (a trophy under the title bar) is a picture of its own."""
+    taller than a flat banner it hangs under (a trophy under the title bar) is a picture of its own,
+    and so is one about as tall as it (over KEY_MAX_HEIGHT of its height: the first ad of a
+    collage's second row, under the strip of its first row) — that is the next row of pictures."""
     out = [list(p) for p in pictures]
     changed = True
     while changed:
@@ -1928,7 +2063,7 @@ def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
                 if i == j or tuple(b) in keep_apart or tuple(a) in keep_apart:
                     continue
                 if _area(b) <= 0.25 * _area(a) and 0 <= b[1] - a[3] <= 0.1 * (a[3] - a[1]) \
-                        and b[0] >= a[0] - 2 and b[2] <= a[2] + 2 and b[3] - b[1] <= a[3] - a[1]:
+                        and b[0] >= a[0] - 2 and b[2] <= a[2] + 2 and b[3] - b[1] <= KEY_MAX_HEIGHT * (a[3] - a[1]):
                     out[i] = [a[0], a[1], a[2], max(a[3], b[3])]
                     out.pop(j)
                     changed = True
@@ -1938,12 +2073,17 @@ def _keys_under(pictures: list[tuple], keep_apart: set) -> list[tuple]:
     return [tuple(p) for p in out]
 
 
+BAR_DETAIL_RATIO = 2.0    # a shaded bar has at most half the detail of the photo it is set against
+
+
 def _label_bar(b, text_blocks: list[dict], photos: list[tuple]) -> bool:
-    """A plain caption bar drawn as an image under a photo: no photo itself (no detail,
+    """A plain caption bar drawn as an image against a photo: no photo itself (no detail,
     photo_boxes), one or two lines of words on it that run across at least half of it, no taller
     than those lines plus two of them (the bar hugs its words), and set against a photo above it
     (its top at most a line and a half under the photo's bottom, its middle within the photo's
-    width). A tile of its own (a value under its name, a box under another box) is no such bar."""
+    width) — or below it: a heading bar set right over the photo it names ("Notebooks, Pens, …"
+    over the range's photo) is that photo's caption bar too. A tile of its own (a value under its
+    name, a box under another box) is no such bar."""
     if any(_overlap(b, ph) >= 0.5 * _area(b) for ph in photos):
         return False
     lines = [ln["bbox"] for t in text_blocks for ln in t.get("lines", ())
@@ -1954,8 +2094,9 @@ def _label_bar(b, text_blocks: list[dict], photos: list[tuple]) -> bool:
     x1, y1 = max(lb[2] for lb in lines), max(lb[3] for lb in lines)
     lh = max(lb[3] - lb[1] for lb in lines)
     cx = (b[0] + b[2]) / 2
-    under_photo = any(-0.5 * lh <= b[1] - ph[3] <= 1.5 * lh and ph[0] <= cx <= ph[2] for ph in photos)
-    return under_photo and x1 - x0 >= 0.5 * (b[2] - b[0]) and b[3] - b[1] <= (y1 - y0) + 2 * lh
+    against = any((-0.5 * lh <= b[1] - ph[3] <= 1.5 * lh or -0.5 * lh <= ph[1] - b[3] <= 1.5 * lh)
+                  and ph[0] <= cx <= ph[2] for ph in photos)
+    return against and x1 - x0 >= 0.5 * (b[2] - b[0]) and b[3] - b[1] <= (y1 - y0) + 2 * lh
 
 
 def _apart(pic, box, fills: list[tuple], pictures: list) -> bool:
@@ -2201,7 +2342,7 @@ def _filled_paths(page: pymupdf.Page) -> list[tuple]:
 
 
 def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], text_blocks: list[dict],
-                  W: float, H: float) -> list[tuple]:
+                  W: float, H: float, logos: list | None = None) -> list[tuple]:
     """The charts drawn with shapes inside an extractor's chart region: clusters of at least
     three coloured shapes (bars, slices) that hold no words of their own (a bar may carry its
     value), a bar's width or so apart, each taken with the words set directly round it — its
@@ -2232,8 +2373,20 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
         if mine and sum(_area(f) for f in mine) < 0.25 * _area(c):
             icons.update(mine)
     shapes = [(f, k) for f, _c, k in inner if f not in cards and f not in icons and _area(f) >= BAR_MIN_AREA]
-    if sum(k for _f, k in shapes) < 3:
+    # brand logos drawn in vectors in a row, on a card or not (_logo_strip): one picture, when
+    # no chart is found
+    def strip() -> list:
+        bare = [(f, c) for f, c, _k in inner if f not in cards and _area(f) >= BAR_MIN_AREA]
+        row = _logo_strip(bare)
+        if row:
+            return [row]
+        # (no strip either: the logos drawn in several inks, for the caller to set beside the
+        # pictures they name — `logos`)
+        if logos is not None:
+            logos.extend(tuple(m[0]) for m in _marks(bare) if len(m[1]) >= LOGO_MIN_COLOURS)
         return []
+    if sum(k for _f, k in shapes) < 3:
+        return strip()
     widths = sorted(min(f[2] - f[0], f[3] - f[1]) / max(1, k ** 0.5) for f, k in shapes)
     gap = max(6.0, 1.5 * widths[len(widths) // 2])      # bars stand about a bar's width apart
     groups: list[list] = [[list(f), k, [f]] for f, k in shapes]
@@ -2251,6 +2404,14 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
                     break
             if merged:
                 break
+    # A small cluster of shapes (a logo drawn in vectors among others: a grid of brand marks) set
+    # next to a drawing big enough to keep — no farther from its shapes than the cluster's own
+    # shorter side — is part of that drawing: never a piece cut off and lost. (Shapes holding words,
+    # cards, icons on cards and furniture are none of these shapes.) It joins once the drawing's
+    # own words are gathered, and brings none: a heading near the cluster stays the page's.
+    def kept(g) -> bool:
+        return g[1] >= 3 and _area(g[0]) >= 0.01 * W * H
+    smalls = [g[0] for g in groups if not kept(g)]
     out = []
     for box, count, bars in groups:
         # three bars or more, over an area a chart takes (not an icon's few strokes)
@@ -2291,8 +2452,91 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
                 if (across and near and labels) or beside:
                     box = [min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3])]
                     grew = True
+        own = [min(f[0] for f in bars0), min(f[1] for f in bars0), max(f[2] for f in bars0), max(f[3] for f in bars0)]
+        joined = True
+        while joined:
+            joined = False
+            for sb in list(smalls):
+                pad = min(sb[2] - sb[0], sb[3] - sb[1])
+                if own[0] - pad <= sb[2] and sb[0] - pad <= own[2] and own[1] - pad <= sb[3] and sb[1] - pad <= own[3]:
+                    own = [min(own[0], sb[0]), min(own[1], sb[1]), max(own[2], sb[2]), max(own[3], sb[3])]
+                    box = [min(box[0], sb[0]), min(box[1], sb[1]), max(box[2], sb[2]), max(box[3], sb[3])]
+                    smalls.remove(sb)
+                    joined = True
         out.append(tuple(box))
-    return out
+    return out or strip()
+
+
+MARK_ROW_MIN = 3      # a strip of logos: three marks or more in a row
+LOGO_MIN_COLOURS = 2  # a logo is drawn in two inks or more; an icon is line art in one
+
+
+def _logo_strip(shapes: list[tuple]) -> tuple | None:
+    """No chart, but marks drawn in vectors set side by side in a row (_mark_row), most of them
+    drawn in several colours (brand logos; an icon is one ink): the strip they make, one picture,
+    never dropped for being no chart. `shapes` are (box, #colour) of filled shapes holding no
+    words; a mark is a cluster of them about a letter's width apart."""
+    if len(shapes) < MARK_ROW_MIN:
+        return None
+    marks = _marks(shapes)
+    run = _mark_row([tuple(m[0]) for m in marks])
+    if run is None:
+        return None
+    inside = [m for m in marks if _inside(m[0], run, pad=0.5)]
+    many = sum(1 for m in inside if len(m[1]) >= LOGO_MIN_COLOURS)
+    return run if 2 * many > len(inside) else None
+
+
+def _marks(shapes: list[tuple]) -> list[list]:
+    """Filled shapes (box, #colour) about a letter's width apart joined into marks: [box, colours]."""
+    if not shapes:
+        return []
+    sides = sorted(min(f[2] - f[0], f[3] - f[1]) for f, _c in shapes)
+    gap = max(3.0, sides[len(sides) // 2])
+    # shapes about a letter's width apart are one mark (joined in one pass, union-find)
+    up = list(range(len(shapes)))
+
+    def root(i: int) -> int:
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    order = sorted(range(len(shapes)), key=lambda i: shapes[i][0][0])
+    for x, i in enumerate(order):
+        a = shapes[i][0]
+        for j in order[x + 1:]:
+            b = shapes[j][0]
+            if b[0] - gap > a[2]:
+                break
+            if a[1] - gap <= b[3] and b[1] - gap <= a[3]:
+                up[root(j)] = root(i)
+    groups: dict[int, list] = {}
+    for i, (f, c) in enumerate(shapes):
+        g = groups.setdefault(root(i), [list(f), set()])
+        g[0] = [min(g[0][0], f[0]), min(g[0][1], f[1]), max(g[0][2], f[2]), max(g[0][3], f[3])]
+        g[1].add(c)
+    return list(groups.values())
+
+
+def _mark_row(boxes: list) -> tuple | None:
+    """The union of the longest run of boxes set side by side on one row (their heights overlap by
+    half the smaller one at least), each no farther from the next than the wider of the two is
+    wide — when it holds MARK_ROW_MIN of them or more."""
+    best: list = []
+    for start in sorted(boxes, key=lambda b: b[0]):
+        run = [start]
+        for b in sorted(boxes, key=lambda b: b[0]):
+            a = run[-1]
+            if b[0] <= a[0]:
+                continue
+            h = min(a[3] - a[1], b[3] - b[1])
+            if min(a[3], b[3]) - max(a[1], b[1]) >= 0.5 * h and 0 <= b[0] - a[2] <= max(a[2] - a[0], b[2] - b[0]):
+                run.append(b)
+        if len(run) > len(best):
+            best = run
+    if len(best) < MARK_ROW_MIN:
+        return None
+    return (min(b[0] for b in best), min(b[1] for b in best), max(b[2] for b in best), max(b[3] for b in best))
 
 
 def _line_text(ln: dict) -> str:
@@ -2558,7 +2802,12 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 # a pack's clear margin under a heading bar) cuts nothing
                 def cuts(k) -> bool:
                     o = rows[k]
-                    if not 0.02 * _area(o) < _overlap(u, o) < 0.98 * _area(o):
+                    if _overlap(u, o) >= 0.98 * _area(o):
+                        # held whole: it joins the strip next — unless it can't (a figure with its
+                        # own title or caption beside the pair): then the strip would lie over it
+                        cu = caps[i] | caps[j]
+                        return (named[k] and (named[i] or named[j])) or bool((caps[k] or cu) and caps[k] != cu)
+                    if _overlap(u, o) <= 0.02 * _area(o):
                         return False
                     if caps[k] and caps[k] == (caps[i] or caps[j]):
                         return False
@@ -3039,6 +3288,52 @@ def _interlocked(nodes: list[tuple]) -> list[tuple]:
         mids = [(c[1] + c[3]) / 2 for c in chain]
         if len(chain) >= INTERLOCK_MIN and alike and max(mids) - min(mids) > 0.5 * h0:
             out.append((min(c[0] for c in chain), min(c[1] for c in chain), max(c[2] for c in chain), max(c[3] for c in chain)))
+    return out + _rings([n for n in nodes if not any(_inside(n, o, pad=1.0) for o in out)])
+
+
+RING_MIN = 4          # a wheel of segments: four or more
+RING_SPREAD = 0.35    # each segment's middle about as far from the wheel's middle as the others'
+
+
+def _rings(nodes: list[tuple]) -> list[tuple]:
+    """Labelled segments of a wheel (a pentagon of five wedges round a hub): shapes whose boxes
+    overlap one another (wedges cut from one disc), chained round, RING_MIN or more, each one's
+    middle about as far from the middle of them all as the others' (within RING_SPREAD), that
+    middle in none of them: one drawing, as the union of their boxes, its labels laid on it. A row
+    of tabs, a stack of cards or a grid of boxes is no ring."""
+    def touch(a, b) -> bool:
+        return _overlap(a, b) > 0 and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0)
+    seen: set = set()
+    out = []
+    for n in nodes:
+        if n in seen:
+            continue
+        chain, todo = [], [n]
+        while todo:
+            x = todo.pop()
+            if x in seen:
+                continue
+            seen.add(x)
+            chain.append(x)
+            todo += [y for y in nodes if y not in seen and touch(x, y)]
+        if len(chain) < RING_MIN:
+            continue
+        u = (min(c[0] for c in chain), min(c[1] for c in chain), max(c[2] for c in chain), max(c[3] for c in chain))
+        cx, cy = (u[0] + u[2]) / 2, (u[1] + u[3]) / 2
+        if any(c[0] <= cx <= c[2] and c[1] <= cy <= c[3] for c in chain):
+            continue
+        d = [(((c[0] + c[2]) / 2 - cx) ** 2 + ((c[1] + c[3]) / 2 - cy) ** 2) ** 0.5 for c in chain]
+        mean = sum(d) / len(d)
+        if mean <= 0 or any(abs(x - mean) > RING_SPREAD * mean for x in d):
+            continue
+        # ...and closed: the segments go all the way round (no gap between two neighbours wider than
+        # half again the even share of the circle) — part of a wheel, the rest of it not found, is
+        # never cut out as if it were the whole
+        import math
+        angles = sorted(math.atan2((c[1] + c[3]) / 2 - cy, (c[0] + c[2]) / 2 - cx) for c in chain)
+        gaps = [b - a for a, b in zip(angles, angles[1:])] + [angles[0] + 2 * math.pi - angles[-1]]
+        if max(gaps) <= 1.5 * 2 * math.pi / len(chain):
+            out.append(u)
     return out
 
 
