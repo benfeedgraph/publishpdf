@@ -3088,8 +3088,8 @@ def _drawn_into(nodes: list[tuple], pictures: list[tuple], texts: list[tuple[tup
     border's bleed, and bars as wide as each other laid one on the next are a list) or meets it
     edge to edge (within SEAM, or by such an overlap, along a shared edge).
 
-    A linked group is one drawing (the union of its boxes) when INTERLOCK_MIN of its links run
-    into each other or are laid like bricks, one on the other's edge along only part of it
+    A linked group is one drawing (the union of its boxes) when INTERLOCK_MIN of its links, each
+    with a labelled shape at one end, run into each other or are laid like bricks, one on the other's edge along only part of it
     (shapes drawn into each other or a framework's pyramid, not cells of a grid set edge to edge,
     left to the tile rules), INTERLOCK_MIN of its shapes are labelled (a box of `nodes`, or a picture with
     a label set in its middle third) and they are set in two directions. A shape lying mostly (half or more) on the
@@ -3161,7 +3161,9 @@ def _drawn_into(nodes: list[tuple], pictures: list[tuple], texts: list[tuple[tup
             for y in shapes:
                 if y not in seen and y not in todo:
                     if into(x, y) or staggered(x, y):
-                        deep += 1
+                        # (pictures packed into each other with no label among them are a
+                        # collage, no drawing: only a link with a labelled shape counts)
+                        deep += 1 if x in labelled or y in labelled else 0
                         todo.append(y)
                     elif meets(x, y):
                         todo.append(y)
