@@ -574,8 +574,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # are items of a gallery: never joined to each other
     # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
     spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
-    # photos with words of the page set on them (a hotel's name on its photo) are items of their own
-    named = {tuple(b) for b in pictures if _lines_inside(b, text_blocks)
+    # photos with their name set on them (a hotel's name on its photo: a label, not a passage) are
+    # items of their own
+    named = {tuple(b) for b in pictures if (ws := _lines_inside(b, text_blocks)) and not layout.reads_as_prose(ws)
              and any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos)}
     pictures = _slices(pictures, named)
     # (a border round text and pictures is a panel's; one round a picture alone is the picture's)
