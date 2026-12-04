@@ -957,16 +957,25 @@ def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
             card["title"].append(e.id)
         elif role == "picture" and card["picture"] is None:
             card["picture"] = e.id
-        elif role == "body":
+        elif role in ("body", "picture"):
+            # (a second picture of the tile — a pillar's photo under its icon — stays in its
+            # card, where it stands among the text)
             card["body"].append(e.id)
     if len(tiles) < 2:
         return secs
     by_id = {e.id: e for e in els}
     cards = []
+
+    def name(t: dict):
+        # the tile's title; or, its name read as its icon's caption, that caption
+        if t["title"]:
+            return by_id[t["title"][0]]
+        caps = by_id[t["picture"]].meta.get("caption") if t["picture"] else None
+        return caps[0] if caps else None
     # tiles in rows, left to right: titles of one row start within a title's height of each other
-    heights = sorted(by_id[t["title"][0]].bbox[3] - by_id[t["title"][0]].bbox[1] for t in tiles.values() if t["title"])
+    heights = sorted(n.bbox[3] - n.bbox[1] for n in map(name, tiles.values()) if n is not None)
     row_h = max(1.0, heights[len(heights) // 2]) if heights else 1.0
-    for k in sorted(tiles, key=lambda k: (round(by_id[tiles[k]["title"][0]].bbox[1] / row_h) if tiles[k]["title"] else 0, tiles[k]["_x"])):
+    for k in sorted(tiles, key=lambda k: (round(name(tiles[k]).bbox[1] / row_h) if name(tiles[k]) is not None else 0, tiles[k]["_x"])):
         c = tiles[k]
         c["body"].sort(key=lambda i: (by_id[i].bbox[1], by_id[i].bbox[0]))
         c.pop("_x")

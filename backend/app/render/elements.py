@@ -996,7 +996,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # edge: the cut would run through a panel laid on it)
         whole_page = _area(p) >= PAGE_SIZED * W * H
         out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) or whole_page else
-                           _off_furniture(_trim(p, [e.bbox for e in texts] + cap_boxes),
+                           _off_furniture(_trim(p, [e.bbox for e in texts] + cap_boxes + _node_blocks(texts)),
                                           [] if labels else drawn_furniture.get(page.number, []), H),
                            meta=meta))
     _mark_tiles(out, fills)
@@ -3310,8 +3310,12 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
     line of title text, has at least one more fill like it (same size, same height on the page,
     each holding a title) and text under it within its width. Each tile's title, explanation and
     icon are tagged meta["tile"] = (tile number, its fill colour, role), so the web page shows
-    each as one text card with the PDF's colour as its accent (web_layout.tile_cards)."""
+    each as one text card with the PDF's colour as its accent (web_layout.tile_cards). A tile's
+    name set under its icon, read as the icon's caption, is still its one title (carried by the
+    icon, shown under it); every picture in the tile's column, from its fill down to where its
+    explanation may reach, is the tile's too (a pillar's photo over its points)."""
     texts = [e for e in els if e.kind == "text"]
+    pics = [e for e in els if e.kind == "picture"]
     heads = []
     for k, (f, colour) in enumerate(fills):
         if _lum(colour) >= TILE_MIN_DARK:
@@ -3320,7 +3324,8 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
         # pillar: its name on the colour, its points on the panel): the part above the panel is
         # the tile, the panel its explanation under it (a panel drawn after it: laid over it)
         for g in dict.fromkeys((_over_panel(f, fills[k + 1:]), f)):
-            on = [e for e in texts if _inside(e.bbox, g, pad=1.0)]
+            on = [e for e in texts if _inside(e.bbox, g, pad=1.0)] or \
+                [c for p in pics if _inside(p.bbox, g, pad=2.0) for c in p.meta.get("caption") or () if _inside(c.bbox, g, pad=1.0)]
             # a box, not a label bar: clearly taller than its one line of title (a pillar's name is
             # a phrase, which may take a line more on the narrow column)
             if len(on) == 1 and (g[3] - g[1]) >= 1.6 * (on[0].bbox[3] - on[0].bbox[1]) \
@@ -3346,11 +3351,16 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
             if not below:
                 continue
             k += 1
-            title.meta["tile"] = (k, colour, "title")
+            if any(title is e for e in texts):          # (a caption stays with its icon)
+                title.meta["tile"] = (k, colour, "title")
             for e in below:
                 e.meta["tile"] = (k, colour, "body")
-            for e in els:
-                if e.kind == "picture" and _inside(e.bbox, f, pad=2.0):
+            for e in pics:
+                # (in the column: its middle under the fill, down to the reach — a photo whose frame
+                # starts a hair above the panel's edge is still the panel's)
+                if _inside(e.bbox, f, pad=2.0) or (f[0] - 2 <= (e.bbox[0] + e.bbox[2]) / 2 <= f[2] + 2
+                                                   and f[3] <= (e.bbox[1] + e.bbox[3]) / 2 <= reach
+                                                   and not any(_inside(e.bbox, g, pad=1.0) for g in boxes)):
                     e.meta["tile"] = (k, colour, "picture")
 
 
@@ -3878,6 +3888,33 @@ def _join_node_labels(texts: list[Element], nodes: list[tuple]) -> list[Element]
             at = next(i for i, e in enumerate(out) if e is run[0])
             out = [e for e in out if not any(e is x for x in run)]
             out.insert(min(at, len(out)), joined)
+    return out
+
+
+def _node_blocks(texts: list[Element]) -> list[tuple]:
+    """The text of one box of a drawing as one block, for cutting a picture (_trim): the lines
+    tagged with that box (meta["node"]) stacked in one column and set alike (size and colour),
+    its points included. _join_node_labels keeps a box's points apart, but a cut that clears one
+    point and leaves the next on the picture is no cut: the picture clears them all or none."""
+    by_node: dict[tuple, list[Element]] = {}
+    for e in texts:
+        if e.meta.get("node"):
+            by_node.setdefault(tuple(e.meta["node"]), []).append(e)
+    out: list[tuple] = []
+    for on in by_node.values():
+        if len(on) < 2 or not all(e.safe and not e.meta.get("row") for e in on):
+            continue
+        on = sorted(on, key=lambda e: (e.bbox[1], e.bbox[0]))
+        if not all(min(a.bbox[2], b.bbox[2]) > max(a.bbox[0], b.bbox[0]) for a, b in zip(on, on[1:])):
+            continue
+        runs = [[on[0]]]
+        for a, b in zip(on, on[1:]):
+            if abs(a.size - b.size) <= 1.0 and a.color == b.color:
+                runs[-1].append(b)
+            else:
+                runs.append([b])
+        out += [(min(e.bbox[0] for e in r), min(e.bbox[1] for e in r), max(e.bbox[2] for e in r), max(e.bbox[3] for e in r))
+                for r in runs if len(r) >= 2]
     return out
 
 

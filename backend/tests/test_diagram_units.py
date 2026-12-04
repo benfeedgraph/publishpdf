@@ -182,6 +182,44 @@ def test_a_pillar_drawn_as_a_column_with_its_body_panel_over_its_foot_is_a_tile(
     assert not any("tile" in e.meta for e in plain)
 
 
+def test_a_pillar_keeps_its_icon_named_by_caption_and_the_photo_over_its_points():
+    # five pillars as in a strategy slide: the name on the colour; two pillars carry an icon over
+    # the name, one of which took the name as its caption; each has a photo on its points panel
+    els, fills, pics = [], [], {}
+    for k, (x, colour) in enumerate(((10, "#002060"), (201, "#c55a11"), (392, "#548235"), (583, "#bf9000"), (774, "#333f50"))):
+        fills += [((x, 76, x + 181, 510), colour), ((x, 218, x + 181, 513), "#a5a5a5")]
+        name = Element(f"n{k}", "text", (x + 20, 124, x + 160, 142), text=f"PILLAR {k}", html=f"PILLAR {k}", size=14, bold=True)
+        photo = Element(f"ph{k}", "picture", (x + 20, 245, x + 150, 328))
+        els += [photo] + [Element(f"{c}{k}", "text", (x + 30, y0, x + 170, y1), text=f"• point {c}{k}", html=f"point {c}{k}", size=12,
+                                  meta={"bullet": "#000000"}) for c, y0, y1 in (("b", 353, 384), ("c", 392, 406))]
+        pics[k] = photo
+        if k == 4:
+            els.insert(0, Element("icon4", "picture", (x + 80, 82, x + 116, 117), meta={"caption": [name]}))
+        else:
+            els.append(name)
+    elements._mark_tiles(els, fills)
+    by = {e.id: e for e in els}
+    assert all(by[f"ph{k}"].meta["tile"][2] == "picture" for k in range(5))
+    assert by["icon4"].meta["tile"][0] == by["b4"].meta["tile"][0] == by["c4"].meta["tile"][0] == by["ph4"].meta["tile"][0]
+    assert "tile" not in by["icon4"].meta["caption"][0].meta          # (the name stays the icon's caption)
+    secs = [{"type": "paragraph", "ids": [e.id for e in els if e.kind == "text"]},
+            {"type": "gallery", "items": [{"picture": e.id, "caption": []} for e in els if e.kind == "picture"]}]
+    cards = web_layout.tile_cards(secs, els)[0]["cards"]
+    # one card per pillar, left to right — the one named by its icon's caption last, as printed
+    assert [c["title"] for c in cards] == [["n0"], ["n1"], ["n2"], ["n3"], []]
+    assert cards[4]["picture"] == "icon4" and cards[4]["body"] == ["ph4", "b4", "c4"]
+    assert cards[0]["picture"] == "ph0" and cards[0]["body"] == ["b0", "c0"]
+
+
+def test_a_picture_is_cut_clear_of_all_the_points_of_a_box_or_none():
+    node = (392.0, 221.0, 573.0, 513.0)
+    pts = [Element(f"t{j}", "text", (427, y0, 530, y1), text=f"• point {j}", html=f"point {j}", size=12,
+                   meta={"bullet": "#002060", "node": node}) for j, (y0, y1) in enumerate(((353, 384), (392, 406), (415, 446)))]
+    assert elements._node_blocks(pts) == [(427, 353, 530, 446)]
+    # the panel's picture is cut where its points start, as when they were one text
+    assert elements._trim((386, 219, 574, 519), [e.bbox for e in pts] + elements._node_blocks(pts)) == (386, 219, 574, 352)
+
+
 def test_the_points_of_a_list_in_one_box_stay_one_point_each():
     node = (494.0, 219.0, 704.0, 523.0)
     a = Element("t1", "text", (525, 298, 697, 333), text="• Multi-site operations", html="Multi-site operations", size=16, meta={"bullet": "#000000"})
