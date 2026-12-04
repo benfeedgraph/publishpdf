@@ -2184,7 +2184,7 @@ BESIDE_MIN_LINES = 3    # the picture is at least this many of the caption's lin
 
 def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tuple],
                      skip: set[int], largest: float = 0.0) -> dict[int, list[Element]]:
-    """{picture index: its caption}: a product's name (and the line or two under it) set right
+    """{picture index: its caption}: a product's name (and the lines under it, a few at most) set right
     beside the picture on its right — starting within a line of its right edge (or a little over
     it), its middle level with the picture's middle, within its height (a line over or under it), nothing between
     them, the same filled panel — as a grid of products names each one at its side. Such a name
@@ -2206,7 +2206,7 @@ def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tu
     used: set[int] = set()
     out: dict[int, list[Element]] = {}
     for t in cands:
-        if id(t) in used or not ok(t):
+        if id(t) in used or not ok(t, 4):
             continue
         # the caption's stack: texts right under it (within half a line), centred on it or flush left
         stack = [t]

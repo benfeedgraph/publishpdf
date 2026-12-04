@@ -938,10 +938,17 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     # over its photos) is read before the picture, as printed; the rest after it
                     flow = c.get("flow")
                     seq = [_section_ids(f) for f in flow] if flow is not None else [[i] for i in c["body"]]
-                    top = by_id[c["picture"]].bbox[1] if c["picture"] and c["picture"] in by_id else None
+                    pb = by_id[c["picture"]].bbox if c["picture"] and c["picture"] in by_id else None
+                    top = pb[1] if pb is not None else None
+
+                    # (over it: above its top and across it — a tile's label beside it, over the next
+                    # tile's photo, is no text over this picture)
+                    def over_pic(i: str) -> bool:
+                        b = by_id[i].bbox
+                        return b[3] <= top + 2 and min(b[2], pb[2]) - max(b[0], pb[0]) >= 0.5 * min(b[2] - b[0], pb[2] - pb[0])
                     lead_n = 0
                     while top is not None and lead_n < len(seq) and seq[lead_n] and all(
-                            i in by_id and by_id[i].bbox[3] <= top + 2 for i in seq[lead_n]):
+                            i in by_id and over_pic(i) for i in seq[lead_n]):
                         lead_n += 1
                     if flow is not None:
                         lead, body = "".join(draw(flow[:lead_n])), "".join(draw(flow[lead_n:]))

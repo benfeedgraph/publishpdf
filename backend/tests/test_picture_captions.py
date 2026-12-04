@@ -516,3 +516,15 @@ def test_a_picture_running_into_the_footer_bar_is_cut_at_the_bar():
     # a picture beside the bar, or one the cut would mostly remove, keeps its box
     assert _off_furniture((25, 164, 320, 540), [bar], 540) == (25, 164, 320, 540)
     assert _off_furniture((820, 500, 900, 540), [bar], 540) == (820, 500, 900, 540)
+
+
+def test_a_tiles_label_beside_the_cards_picture_is_not_read_before_it():
+    # the next tile's label sits level with this picture's top, beside it: it stays after the picture
+    pic = Element("p4", "picture", (179, 262, 305, 340))
+    nxt = _t("t1", (310, 247, 436, 259), "Supply Chain")
+    nxt_pic = Element("p6", "picture", (310, 262, 436, 340))
+    card = {"title": [], "body": ["t1", "p6"], "picture": "p4",
+            "flow": [{"type": "heading", "level": 3, "ids": ["t1"]}, {"type": "picture", "picture": "p6", "caption": []}]}
+    html = ai_layout.render([{"type": "cards", "cards": [card]}], [pic, nxt, nxt_pic],
+                            crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
+    assert html.index("p4.webp") < html.index("Supply Chain") < html.index("p6.webp")
