@@ -21,6 +21,7 @@ from __future__ import annotations
 import html
 import io
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -152,8 +153,11 @@ def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
                     if rr:
                         for ch in span.get("chars", ()):
                             ch["c"] = rr.get(ch["c"], ch["c"])
-                        # every character of the span is a sign its font draws on another key
-                        span["signs"] = all(ch["c"].isspace() or ch["c"] in rr.values() for ch in span.get("chars", ()))
+                        # every character of the span is a sign its font draws on another key — or
+                        # punctuation round it, "(₹": a bracket drawn as itself
+                        span["signs"] = any(ch["c"] in rr.values() for ch in span.get("chars", ())) and all(
+                            ch["c"].isspace() or ch["c"] in rr.values() or unicodedata.category(ch["c"]).startswith("P")
+                            for ch in span.get("chars", ()))
     return raw
 
 
