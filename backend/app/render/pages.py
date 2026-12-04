@@ -144,82 +144,19 @@ def _fig_at(figs: list[dict], cx: float, cy: float) -> dict | None:
     return None
 
 
-def covered_text(page: pymupdf.Page) -> list[tuple[tuple, str]]:
-    """Text the page paints and then covers with an opaque picture laid wholly over it (a label
-    left under a logo pasted on top): nobody sees it in the PDF, so it is none of the page's text —
-    on the web it would read twice, or be laid over the logo as well. Read from the drawing order
-    itself: each text run's place in the page's paint log against the pictures painted after it.
-    (An image with a soft mask or a stencil can let what is under it show through: never covering.)
-    Each as (box, text) of the text run."""
-    from app.render.elements import visible_boxes
-    try:
-        log = page.get_bboxlog()
-        placed = [(i, tuple(bb)) for i, (kind, bb) in enumerate(log) if kind == "fill-image"]
-        if not placed:
-            return []
-        infos = page.get_image_info(xrefs=True)
-        trace = page.get_texttrace()
-    except Exception:  # noqa: BLE001 - a page that can't be traced hides nothing
-        return []
-    doc = page.parent
-    covers: list[tuple[int, tuple]] = []
-    j = 0
-    shown = visible_boxes(page, [{"bbox": bb} for _i, bb in placed])
-    for (i, bb), vis in zip(placed, shown):
-        k = next((k for k in range(j, len(infos)) if all(abs(a - b) <= 1.0 for a, b in zip(infos[k]["bbox"], bb))), None)
-        if k is None:
-            continue
-        j = k + 1
-        xref = infos[k].get("xref") or 0
-        if xref <= 0 or infos[k].get("has-mask"):
-            continue
-        if any(doc.xref_get_key(xref, key)[0] not in ("null",) and doc.xref_get_key(xref, key)[1] != "false"
-               for key in ("SMask", "Mask", "ImageMask")):
-            continue
-        covers.append((i, vis))
-    out = []
-    for sp in trace:
-        text = "".join(chr(c[0]) for c in sp["chars"]).strip()
-        if not text or sp.get("type") == 3 or sp.get("opacity", 1.0) == 0:
-            continue
-        b = sp["bbox"]
-        if any(i > sp["seqno"] and v[0] - 1 <= b[0] and v[1] - 1 <= b[1] and b[2] <= v[2] + 1 and b[3] <= v[3] + 1
-               for i, v in covers):
-            out.append((tuple(b), text))
-    return out
-
-
 def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
     """The page's rawdict with each character read as its font draws it, as the extractor reads
     it (extraction.glyphs): a sign a font draws on another character's key ("`" drawn as "₹") is
     that sign here too, so a figure the extractor read as "₹808.67" is found where the page sets
-    it — and shown as text — instead of being taken for a number nobody checked."""
+    it — and shown as text — instead of being taken for a number nobody checked. A run nobody
+    sees on the page (painted over, or set in the colour it is printed on: without_unseen) is
+    left out, so a line whose characters are all unseen is no line of the page."""
     from app.extraction import glyphs
     used: dict[str, set[str]] = {}
     for block in raw.get("blocks", ()):
         for line in block.get("lines", ()):
             for span in line["spans"]:
                 used.setdefault(span["font"], set()).update(ch["c"] for ch in span.get("chars", ()))
-    covered = covered_text(page)
-    if covered:
-        def hidden(ln: dict) -> bool:
-            def words(sp: dict) -> str:
-                return (sp.get("text") or "".join(ch["c"] for ch in sp.get("chars", ()))).strip()
-            def same(bb, sb) -> bool:
-                # (the same run: its ends within a hair, its line overlapping — the trace and the
-                # text layer measure a run's height by different font metrics)
-                return abs(bb[0] - sb[0]) <= 1.5 and abs(bb[2] - sb[2]) <= 1.5 and \
-                    min(bb[3], sb[3]) - max(bb[1], sb[1]) >= 0.5 * min(bb[3] - bb[1], sb[3] - sb[1])
-            return all(not words(sp) or any(t == words(sp) and same(bb, sp["bbox"]) for bb, t in covered)
-                       for sp in ln["spans"])
-        for block in raw.get("blocks", ()):
-            if block.get("type") != 0 or not any(hidden(ln) for ln in block.get("lines", ())):
-                continue
-            block["lines"] = [ln for ln in block["lines"] if not hidden(ln)]
-            if block["lines"]:
-                bbs = [ln["bbox"] for ln in block["lines"]]
-                block["bbox"] = (min(b[0] for b in bbs), min(b[1] for b in bbs), max(b[2] for b in bbs), max(b[3] for b in bbs))
-        raw["blocks"] = [b for b in raw.get("blocks", ()) if b.get("type") != 0 or b.get("lines")]
     rereads = glyphs.page_rereads(page, used)
     if rereads:
         for block in raw.get("blocks", ()):
@@ -234,7 +171,7 @@ def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
                         span["signs"] = any(ch["c"] in rr.values() for ch in span.get("chars", ())) and all(
                             ch["c"].isspace() or ch["c"] in rr.values() or unicodedata.category(ch["c"]).startswith("P")
                             for ch in span.get("chars", ()))
-    return raw
+    return without_unseen(page, raw)
 
 
 def without_unseen(page: pymupdf.Page, raw: dict) -> dict:
@@ -249,7 +186,12 @@ def without_unseen(page: pymupdf.Page, raw: dict) -> dict:
             line["spans"] = [sp for sp in line["spans"] if not sp.get("chars") or not all(
                 ch["c"].isspace() or origin_unseen(ch.get("origin"), gone) for ch in sp["chars"])]
         if "lines" in block:
-            block["lines"] = [ln for ln in block["lines"] if ln["spans"]]
+            kept = [ln for ln in block["lines"] if ln["spans"]]
+            if kept and len(kept) < len(block["lines"]):
+                # (the block is only as big as the lines it keeps: a dropped line moves no edge)
+                bbs = [ln["bbox"] for ln in kept]
+                block["bbox"] = (min(b[0] for b in bbs), min(b[1] for b in bbs), max(b[2] for b in bbs), max(b[3] for b in bbs))
+            block["lines"] = kept
     raw["blocks"] = [b for b in raw.get("blocks", ()) if b.get("type") != 0 or b.get("lines")]
     return raw
 
@@ -257,7 +199,7 @@ def without_unseen(page: pymupdf.Page, raw: dict) -> dict:
 def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     """The page's text as positioned pieces, in the PDF's reading order."""
     figs = _figure_index(schema, page_no)
-    raw = without_unseen(page, read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)))
+    raw = read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
     # a font whose program doesn't flag it bold can still declare it (its descriptor's weight):
     # the piece is set in the weight the PDF declares, so the web page shows it bold too
     styles = declared_styles(page)

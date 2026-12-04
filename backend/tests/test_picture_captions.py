@@ -340,33 +340,6 @@ def test_a_cards_text_set_over_its_picture_is_read_before_it():
     assert html2.index("x.webp") < html2.index("A line under")
 
 
-def test_words_painted_under_an_opaque_picture_are_no_text_of_the_page():
-    import pymupdf
-
-    from app.render.pages import covered_text, read_as_drawn
-    doc = pymupdf.open()
-    page = doc.new_page(width=400, height=300)
-    page.insert_text((60, 90), "Hidden label", fontsize=12)          # painted first...
-    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
-    pix.clear_with(120)
-    page.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=pix)      # ...then covered by a photo
-    page.insert_text((60, 120), "Shown on it", fontsize=12)            # painted on top: seen
-    page.insert_text((60, 260), "Beside it", fontsize=12)
-    assert [t for _b, t in covered_text(page)] == ["Hidden label"]
-    raw = read_as_drawn(page, page.get_text("rawdict"))
-    words = " ".join("".join(ch["c"] for ch in sp["chars"]) for b in raw["blocks"] if b.get("type") == 0
-                     for ln in b["lines"] for sp in ln["spans"])
-    assert "Hidden" not in words and "Shown on it" in words and "Beside it" in words
-    # a picture with a soft mask can let the words show through: nothing is covered
-    doc2 = pymupdf.open()
-    p2 = doc2.new_page(width=400, height=300)
-    p2.insert_text((60, 90), "Seen through", fontsize=12)
-    rgba = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), True)
-    rgba.clear_with(0)
-    p2.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=rgba)
-    assert covered_text(p2) == []
-
-
 def test_a_gallery_never_runs_across_drawn_panels():
     # two panels side by side, two captioned products in each, all four on one row of the PDF
     left, right = (10, 80, 310, 500), (330, 80, 630, 500)

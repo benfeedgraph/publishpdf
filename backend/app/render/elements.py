@@ -440,9 +440,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if page_sized and len(page_sized) < len(boxes):
         on_top = [b for b in boxes if b not in page_sized]
         boxes = on_top + _shown_through(page, page_sized, on_top)
-    # (never a run nobody sees on the page: pages.without_unseen)
-    raw = pages_mod.without_unseen(page, pages_mod.read_as_drawn(
-        page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)))
+    # (never a run nobody sees on the page: pages.read_as_drawn leaves those out)
+    raw = pages_mod.read_as_drawn(
+        page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
     # weight from the font itself (span flags, then its descriptor), never from its name
     styles = declared_styles(page)
 

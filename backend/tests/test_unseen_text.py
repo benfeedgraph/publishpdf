@@ -76,3 +76,52 @@ def test_words_a_picture_set_over_them_shows_again_stay_the_pages_text():
     words = {w.text for w in text_layer_words(page)[0]}
     assert "chocolatiers" in words
     assert "77%" not in words
+
+
+def _words(raw: dict) -> str:
+    return " ".join("".join(ch["c"] for ch in sp["chars"]) for b in raw["blocks"] if b.get("type") == 0
+                    for ln in b["lines"] for sp in ln["spans"])
+
+
+def test_words_painted_under_an_opaque_picture_are_no_line_of_the_page():
+    # one rule for both readers of the page's lines (page_pieces, render.elements.page_elements):
+    # pages.read_as_drawn leaves out every run unseen_origins finds
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=300)
+    page.insert_text((60, 90), "Hidden label", fontsize=12)          # painted first...
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
+    pix.clear_with(120)
+    page.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=pix)      # ...then covered by a photo
+    page.insert_text((60, 120), "Shown on it", fontsize=12)            # painted on top: seen
+    page.insert_text((60, 260), "Beside it", fontsize=12)
+    words = _words(pages.read_as_drawn(page, page.get_text("rawdict")))
+    assert "Hidden" not in words and "Shown on it" in words and "Beside it" in words
+    # a picture that lets what is under it show through (all of it transparent) hides nothing
+    doc2 = pymupdf.open()
+    p2 = doc2.new_page(width=400, height=300)
+    p2.insert_text((60, 90), "Seen through", fontsize=12)
+    p2.insert_text((60, 260), "Beside it", fontsize=12)
+    rgba = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), True)
+    rgba.clear_with(0)
+    p2.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=rgba)
+    assert "Seen through" in _words(pages.read_as_drawn(p2, p2.get_text("rawdict")))
+
+
+def test_a_label_in_its_papers_colour_under_a_logo_is_hidden_though_the_logo_has_that_colour():
+    # white words on the white page, then a logo on a white ground pasted over them: the logo's
+    # white is its own, not the words' (they show nothing by themselves)
+    src = pymupdf.open()
+    lp = src.new_page(width=200, height=80)
+    lp.draw_rect(pymupdf.Rect(0, 0, 200, 80), color=None, fill=(1, 1, 1))
+    lp.draw_circle((100, 40), 30, color=None, fill=(0.7, 0.1, 0.3))
+    logo = lp.get_pixmap(alpha=False).tobytes("png")
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    page.insert_text((60, 60), "A heading the reader sees", fontsize=16)
+    page.insert_text((230, 205), "Women Empowerment", fontsize=14, color=(1, 1, 1))
+    page.insert_image(pymupdf.Rect(200, 160, 400, 240), stream=logo)
+    page.insert_text((60, 320), "Body text under the logo", fontsize=12)
+    words = _words(pages.read_as_drawn(page, page.get_text("rawdict")))
+    assert "Empowerment" not in words
+    assert "A heading the reader sees" in words and "Body text under the logo" in words
+    assert "Empowerment" not in {w.text for w in text_layer_words(page)[0]}
