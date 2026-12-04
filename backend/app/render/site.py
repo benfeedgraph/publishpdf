@@ -171,7 +171,7 @@ img{max-width:100%;height:auto;display:block}
 h1,h2,h3{font-family:var(--font-heading);line-height:1.15;letter-spacing:-.02em;margin:0 0 .5em;text-wrap:balance}
 h1{font-size:clamp(2em,4.6vw,3.4em);font-weight:800;letter-spacing:-.035em}h2{font-size:clamp(1.4em,2.4vw,1.9em);font-weight:750}h3{font-size:1.15em}
 p{margin:0 0 1em;text-wrap:pretty}a{color:var(--c-link);text-underline-offset:.18em;text-decoration-thickness:1px}
-a:focus-visible,[tabindex]:focus-visible,summary:focus-visible,.rows-toggle:focus-visible+label{outline:3px solid var(--c-focus);outline-offset:3px;border-radius:6px}
+a:focus-visible,[tabindex]:focus-visible,summary:focus-visible{outline:3px solid var(--c-focus);outline-offset:3px;border-radius:6px}
 .wrap{max-width:1200px;margin:0 auto;padding:0 24px}
 .skip{position:absolute;left:-999px}.skip:focus{left:8px;top:8px;background:var(--c-background);padding:8px;z-index:9}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -213,19 +213,24 @@ tbody tr:hover{background:var(--c-primary-soft)}
 .table-wrap table:not(:has(.rgroup)) :is(tbody th,thead th.corner){position:sticky;left:0;z-index:1;box-shadow:inset -1px 0 var(--c-border)}
 .table-wrap table:not(:has(.rgroup)) tbody th{background:var(--c-background)}
 .table-wrap table:not(:has(.rgroup)) tbody tr:hover th{background:var(--c-primary-soft)}
-/* nine columns or more (a ten-year summary, an equity statement): the cells' side padding alone
-   would take a third of the page's width, so it is tighter and the table fits instead of scrolling */
+/* A statement is read whole, never in parts: the more columns a table has, the tighter its cells'
+   sides and the smaller its type, step by step, so up to eight columns fit the content column at
+   1280px (beside the contents sidebar, about 880px) without scrolling sideways. Column names are
+   set as printed, not in spaced capitals that widen every column; the names column may wrap.
+   Narrower than that, the table scrolls in its box with the names in view. */
+.table-wrap thead th{text-transform:none;letter-spacing:0}
+.table-wrap table:has(tr>:nth-child(6)) :is(th,td){padding-left:10px;padding-right:10px}
+.table-wrap table:has(tr>:nth-child(8)){font-size:.88em}
+.table-wrap table:has(tr>:nth-child(8)) :is(th,td){padding-left:8px;padding-right:8px}
+.table-wrap table:has(tr>:nth-child(9)){font-size:.84em}
 .table-wrap table:has(tr>:nth-child(9)) :is(th,td){padding-left:6px;padding-right:6px}
+.table-wrap table:has(tr>:nth-child(9)) tbody th{min-width:7em}
+.table-wrap table:has(tr>:nth-child(11)){font-size:.8em}
 /* a list of names and their descriptions laid out as a table: the descriptions are text, read
    from the left and wrapped like text, not figures set right on one line */
 table.t-text td{text-align:left;white-space:normal}
 tbody tr:last-child th,tbody tr:last-child td{border-bottom:0}
 data.neg{color:var(--c-negative)}
-.rows-toggle{position:absolute;opacity:0;width:1px;height:1px}
-.rows-toggle-label{display:inline-block;margin:.2em 0 -.4em;font-weight:650;color:var(--c-link);cursor:pointer;font-size:.9em}
-.rows-toggle-label .hide,.rows-toggle:checked+.rows-toggle-label .show{display:none}
-.rows-toggle:checked+.rows-toggle-label .hide{display:inline}
-.rows-toggle:not(:checked)~.table-wrap.is-long tr.extra{display:none}
 .stat-tile{display:inline-flex;flex-direction:column;gap:2px;min-width:min(190px,100%);margin:0 12px 12px 0;padding:16px 18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);box-shadow:var(--shadow-1);border-top:4px solid var(--c-primary);vertical-align:top}
 .stat-label{color:var(--c-muted);font-weight:600;font-size:.9em}.stat-value{font-family:var(--font-heading);font-size:1.8em;font-weight:800;font-variant-numeric:tabular-nums}
 .chart-missing{background:var(--c-surface);border:1px dashed var(--c-border);padding:16px;border-radius:14px;margin:1em 0}
@@ -236,7 +241,7 @@ data.neg{color:var(--c-negative)}
 .site-footer .official{font-weight:700;font-size:1.02em}
 .downloads a{font-weight:600}
 @media (max-width:640px){.wrap{padding:0 16px}body{font-size:calc(var(--base-size) - 1px)}th,td{padding:8px 10px}.site-header nav a:not(.nav-cta){display:none}}
-@media print{.site-header,.skip,.rows-toggle-label{display:none}.rows-toggle~.table-wrap tr.extra{display:table-row!important}}
+@media print{.site-header,.skip{display:none}}
 /* ---- document layout ("same as the PDF") ---- */
 .layout-document{background:color-mix(in srgb,var(--c-primary) 5%,var(--c-surface))}
 .layout-document .site-footer{margin-top:3em}
@@ -1352,7 +1357,6 @@ WEB_CSS = """
 .web .web-body>.doc-sec:has(.table-wrap)>:not(.doc-body),
 .web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap)),
 .web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:has(>.table-wrap)>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap)){max-width:780px;margin-left:auto;margin-right:auto}
-.web .web-body>.doc-sec:has(.table-wrap) .rows-toggle-label{display:block}
 .web .web-body>.doc-sec .table-wrap{width:fit-content;min-width:min(100%,780px);max-width:100%;margin-left:auto;margin-right:auto}
 .web-body .web-vis:not(.kpi-photo){--ww:min(var(--vw),1040px,calc(100vw - 48px - 2 * var(--qm, 0px)))}
 .web .doc-sec{padding:clamp(34px,4.5vw,52px) 0}

@@ -149,3 +149,24 @@ def test_nothing_floats_over_content_a_many_column_table_fits_and_the_top_button
     assert m and "position:static" in m.group(1)
     # from 641px up it is fixed in a gutter at least as wide as it and its margin (20 + 44 + 12 px)
     assert ".web-body{padding-right:max(24px,calc(76px - " in CSS and ".to-top{position:fixed;right:20px;bottom:20px;width:44px" in CSS
+
+
+def test_a_table_is_shown_whole_every_row_and_up_to_eight_columns_without_sideways_scroll():
+    # every row shows: no "Show all rows" switch folding a statement after its tenth row
+    rows = [{"label": [{"t": f"Row {k}"}], "label_text": f"Row {k}", "cells": [{"runs": [{"t": str(k)}]}]} for k in range(40)]
+    b = {"id": "b1", "type": "table", "header_rows": [], "columns": [{"label": ""}], "unit": None, "caption": None, "rows": rows}
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    html = site._ENV.from_string(src).render(b=b, figures={}, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert html.count("<tr") == 40 + 1 and "rows-toggle" not in html and "Show all rows" not in html and "extra" not in html
+    assert "rows-toggle" not in CSS and "tr.extra" not in CSS
+    # column names as printed, not spaced capitals that widen every column
+    assert _last(".table-wrap thead th", "text-transform") == "none" and _last(".table-wrap thead th", "letter-spacing") == "0"
+    # the more columns, the tighter the cells and the smaller the type, step by step (a row of 6, 8, 9, 11 cells)
+    steps = [(6, None, "10px"), (8, ".88em", "8px"), (9, ".84em", "6px"), (11, ".8em", None)]
+    for n, size, pad in steps:
+        sel = f".table-wrap table:has(tr>:nth-child({n}))"
+        if size:
+            assert _last(sel, "font-size") == size
+        if pad:
+            assert re.search(re.escape(sel) + r" :is\(th,td\)\{padding-left:" + pad + ";padding-right:" + pad + r"\}", CSS)
+    assert _last(".table-wrap table:has(tr>:nth-child(9)) tbody th", "min-width") == "7em"     # names may wrap

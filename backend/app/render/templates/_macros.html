@@ -29,14 +29,13 @@
 {%- macro meta(key, value) -%}<span data-meta="{{ key }}">{{ value }}</span>{%- endmacro -%}
 
 {%- macro table(b, figures, section, m) -%}
-{#- a table joined over a page break carries that page's anchor on a row: all its rows stay shown -#}
-{%- set long = b.rows|length > 12 and not (b.rows|selectattr("page_start")|list) %}
-{%- if long %}<input type="checkbox" class="rows-toggle" id="{{ b.id }}-all"><label class="rows-toggle-label" for="{{ b.id }}-all"><span class="show">Show all rows</span><span class="hide">Show fewer rows</span></label>{% endif %}
+{#- Every row is shown: a table is never folded behind a "Show all rows" switch (a table shown
+    in part is the table broken up), and a page's anchor on a joined table's row is always shown. -#}
 {#- The caption names the table with the PDF's own words: its section's heading, its caption. A
     table in a section with no heading and no caption gets no caption: a section-type label
     ("Overview") is not text the page prints. -#}
 {%- set named = section.heading or b.caption %}
-<div class="table-wrap{% if long %} is-long{% endif %}" role="region"{% if named %} aria-labelledby="{{ b.id }}-cap"{% endif %} tabindex="0">
+<div class="table-wrap" role="region"{% if named %} aria-labelledby="{{ b.id }}-cap"{% endif %} tabindex="0">
 {#- The table's unit, currency and periods are machine-readable (data attributes here, and the
     schema / figures JSON), never a line of text the PDF doesn't print: the PDF's own unit text
     ("Rs. Cr.", "(₹ in Crores)") stays where the PDF sets it. "Periods" names the columns only
@@ -60,7 +59,7 @@
 {%- for row in b.rows %}
 {#- a row with a name and no values is a group's name ("Expenses"); a row set apart from the one
     above it (a wider gap, a rule) starts a new group of rows -#}
-{%- set cls = (["extra"] if loop.index > 10 and long else []) + (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
+{%- set cls = (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
 <tr{% if row.page_start %} id="p{{ row.page_start }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
