@@ -2492,9 +2492,13 @@ def _anchors(cells: list[Segment]) -> list[float]:
 
 
 def _col_of(seg: Segment, anchors: list[float], width: float) -> int | None:
+    """The column whose right edge `seg` ends nearest, within its reach: from a column's width left
+    of the edge to a little past it. (Values centred in their column, "10" / "1,000" / "1,00,000"
+    as a face-value column sets them, end up to a third of a column past the edge their median
+    sets; the nearest edge still decides between two columns.)"""
     best, dist = None, 1e9
     for k, a in enumerate(anchors):
-        if a - width - 4 <= seg.x1 <= a + 8:
+        if a - width - 4 <= seg.x1 <= a + max(8.0, 0.3 * width):
             d = abs(seg.x1 - a)
             if d < dist:
                 best, dist = k, d

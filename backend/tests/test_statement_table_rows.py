@@ -376,3 +376,20 @@ def test_a_column_name_spans_the_columns_its_drawn_frame_holds():
     # without the boxes nothing says how far each group runs: the names stay a row of their own
     t0 = tables(layout.analyse_page(page(ws), set(), S))[0]
     assert header(t0) != header(t)
+
+
+def test_values_centred_in_their_column_stay_in_it():
+    """A face-value column centres its values ("10", "1,000", "1,00,000"): the widest ends well past
+    the edge the narrow ones set, and is still that column's value, not part of the row's name."""
+    ws = line("Face Value", 0, 60, right=300) + line("Number", 0, 60, right=380) + line("₹ Crores", 0, 60, right=440)
+    spec = [("Aditya Birla Mutual Fund", "10", "2,19,98,900", "28.02"), ("Nippon India Mutual Fund", "10", "1,49,99,250", "19.40"),
+            ("Power Finance Bond 2030", "1,00,000", "5,000", "48.96"), ("SIDBI Bond 2028", "1,00,000", "15,000", "147.96"),
+            ("Edelweiss Mutual Fund", "1,000", "28,65,706", "447.56"), ("HDFC Mutual Fund", "10", "7,61,50,000", "96.21")]
+    for k, (name, fv, num, amt) in enumerate(spec):
+        y = 72 + 10 * k
+        w = 0.5 * S * len(fv)
+        ws += line(name, 40, y) + line(fv, 296 - w / 2, y) + line(num, 0, y, right=380) + line(amt, 0, y, right=440)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert layout.table_problems(t) == []
+    assert cells(t)["Power Finance Bond 2030"] == ["1,00,000", "5,000", "48.96"]
+    assert names(t)[2] == "Power Finance Bond 2030"
