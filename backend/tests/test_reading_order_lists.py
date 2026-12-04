@@ -325,3 +325,13 @@ def test_a_question_over_its_answer_over_a_picture_is_no_picture_title():
     els = layout.analyse_page(page(words, images=[(89, 295, 537, 529)]), set(), 11)
     order = [layout._text(e).split()[0] if isinstance(e, layout.TextEl) else "pic" for e in els]
     assert order == ["Q2.", "ITC's", "pic"]
+
+
+def test_a_backdrop_crossing_the_column_frames_frames_none_of_them():
+    # three framed columns; a backdrop shape runs from the page's left edge across column 2's frame
+    c1 = [_el("a1", "text", (30, 120, 150, 135), "Fabelle"), _el("a2", "text", (30, 300, 150, 315), "Dark Fantasy")]
+    c2 = [_el("b1", "text", (370, 120, 600, 135), "Charmis"), _el("b2", "text", (370, 300, 600, 315), "Dermafique")]
+    c3 = [_el("c1", "text", (690, 120, 930, 135), "Classmate"), _el("c2", "text", (690, 300, 930, 315), "Origami")]
+    frames = [(8, 97, 342, 523), (353, 97, 663, 523), (671, 97, 952, 523), (0, 0, 399, 540)]
+    got = [e.id for e in E.panel_order(c1 + c2 + c3, frames)]
+    assert got == ["a1", "a2", "b1", "b2", "c1", "c2"]

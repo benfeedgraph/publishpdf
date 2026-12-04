@@ -555,13 +555,16 @@ def _dividers(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
 
 
 BOX_MAX_SHARE = 0.25   # a shape or image larger than this share of the page is a backdrop or panel, not one box
+PANEL_MAX_SHARE = 0.6  # ...but a frame up to this share is a column's panel, read whole (a third of a slide's width, its full height)
 BOX_MIN_PT = 8.0       # ... and one narrower or lower than this is a rule, a tick or a speck
 BOX_MAX_PATHS = 3000   # a page of vector artwork (thousands of paths) is a drawing, not boxes: none read
 
 
-def _boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+def _boxes(page: pymupdf.Page, max_share: float = None) -> list[tuple[float, float, float, float]]:
     """Drawn boxes on the page: filled or outlined shapes (rectangles, rounded boxes, arrows) and
-    placed images, each between a rule and a quarter of the page in size."""
+    placed images, each between a rule and a quarter of the page in size (`max_share` of it when
+    given: the frames a page's columns stand in, read whole, PANEL_MAX_SHARE)."""
+    max_share = BOX_MAX_SHARE if max_share is None else max_share
     area = page.rect.width * page.rect.height
     out: list[tuple[float, float, float, float]] = []
     paths = vector_paths(page)
@@ -573,7 +576,7 @@ def _boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     except Exception:  # noqa: BLE001 - the shapes alone are a safe answer
         pass
     for r in rects:
-        if r.width >= BOX_MIN_PT and r.height >= BOX_MIN_PT and r.width * r.height <= BOX_MAX_SHARE * area:
+        if r.width >= BOX_MIN_PT and r.height >= BOX_MIN_PT and r.width * r.height <= max_share * area:
             out.append((r.x0, r.y0, r.x1, r.y1))
     return out
 
