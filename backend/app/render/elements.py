@@ -1635,9 +1635,16 @@ def _split_short(b: dict) -> list[dict]:
     lines = b["lines"]
     if len(lines) < SHORT_MIN_LINES:
         return [b]
+    # Lines each opening with a figure set larger than the words after it ("400+ scientists" /
+    # "900+ patents" / "55 labs"): a list of stats, one a line, whatever their lengths (a line
+    # that opens with no such figure is the one above's wrap).
+    led = [_figure_led(ln) for ln in lines]
     parts: list[list[dict]] = [[lines[0]]]
-    for ln in lines[1:]:
+    for k, ln in enumerate(lines[1:], start=1):
         prev = parts[-1][-1]
+        if led[k] and sum(led) >= 2 and any(led[:k]):
+            parts.append([ln])
+            continue
         size = _text_size(ln) or 10.0
         words = _line_text(ln).split()
         chars = [c for sp in ln["spans"] for c in sp.get("chars", []) if not c["c"].isspace()]
@@ -1672,6 +1679,19 @@ def _split_short(b: dict) -> list[dict]:
     return [{**b, "lines": pl, **({"_after_break": True} if k else {}),
              "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
                       max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for k, pl in enumerate(parts)]
+
+
+FIGURE_LEAD = 1.0   # points: a line's opening figure set this much larger than its words leads the line
+
+
+def _figure_led(ln: dict) -> bool:
+    """The line opens with a figure (its first span's text starts with a digit) set larger than
+    the words that follow it on the line."""
+    spans = [sp for sp in ln["spans"] if (sp.get("text") or "").strip()]
+    if len(spans) < 2 or not spans[0]["text"].strip()[:1].isdigit():
+        return False
+    rest = [sp for sp in spans[1:] if any(ch.isalpha() for ch in sp["text"])]
+    return bool(rest) and spans[0]["size"] >= max(sp["size"] for sp in rest) + FIGURE_LEAD
 
 
 def _side_by_side(b: dict, *, fills: list[tuple] = (), around: list = ()) -> list[dict]:
