@@ -28,7 +28,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFont
 
-from app.extraction.pdf import declared_styles, vector_paths, direction_mark
+from app.extraction.pdf import declared_styles, direction_mark, hide_text, origin_unseen, unseen_origins, vector_paths
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 BG_SCALE = 2.0            # background pixels per PDF point (sharp on high-density screens)
@@ -157,10 +157,27 @@ def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
     return raw
 
 
+def without_unseen(page: pymupdf.Page, raw: dict) -> dict:
+    """The page's rawdict without the runs nobody sees on the page (set in the colour they are
+    printed on, painted over: extraction.pdf.unseen_origins) — they are no text of the page, so
+    they are never laid over its artwork, set as a block or shown as a crop of empty paper."""
+    gone = unseen_origins(page)
+    if not gone:
+        return raw
+    for block in raw.get("blocks", ()):
+        for line in block.get("lines", ()):
+            line["spans"] = [sp for sp in line["spans"] if not sp.get("chars") or not all(
+                ch["c"].isspace() or origin_unseen(ch.get("origin"), gone) for ch in sp["chars"])]
+        if "lines" in block:
+            block["lines"] = [ln for ln in block["lines"] if ln["spans"]]
+    raw["blocks"] = [b for b in raw.get("blocks", ()) if b.get("type") != 0 or b.get("lines")]
+    return raw
+
+
 def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     """The page's text as positioned pieces, in the PDF's reading order."""
     figs = _figure_index(schema, page_no)
-    raw = read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
+    raw = without_unseen(page, read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)))
     # a font whose program doesn't flag it bold can still declare it (its descriptor's weight):
     # the piece is set in the weight the PDF declares, so the web page shows it bold too
     styles = declared_styles(page)
@@ -318,19 +335,7 @@ def _merge_adjacent(pieces: list[Piece]) -> list[Piece]:
     return out
 
 
-_BT = re.compile(rb"(?<![A-Za-z0-9_])BT(?![A-Za-z0-9_])")
-_INLINE_IMAGE = re.compile(rb"(?<![A-Za-z])BI(?![A-Za-z]).*?(?<![A-Za-z])EI(?![A-Za-z])", re.S)
-
-
-def _hide_text(stream: bytes) -> bytes:
-    """Make every text object invisible (render mode 3) — outside inline image data."""
-    out, last = [], 0
-    for m in _INLINE_IMAGE.finditer(stream):
-        out.append(_BT.sub(b"BT 3 Tr", stream[last:m.start()]))
-        out.append(m.group(0))
-        last = m.end()
-    out.append(_BT.sub(b"BT 3 Tr", stream[last:]))
-    return b"".join(out)
+_hide_text = hide_text          # (extraction.pdf: the extractor renders a page without its text too)
 
 
 class Artist:
@@ -366,13 +371,16 @@ class Artist:
         emitted = {tuple(round(v, 1) for v in c["bbox"]) for p in pieces for c in p.chars}
         keep = []
         raw = self.printed[n - 1].get_text("rawdict", flags=pymupdf.TEXT_MEDIABOX_CLIP)
+        # (text nobody sees leaves nothing to copy back: its box holds other things' pixels)
+        gone = unseen_origins(self.printed[n - 1])
         for block in raw["blocks"]:
             for line in block.get("lines", []):
                 for span in line["spans"]:
                     if span["size"] < MIN_PT or span.get("alpha", 255) == 0:
                         continue
                     for c in span["chars"]:
-                        if c["c"].isspace() or tuple(round(v, 1) for v in c["bbox"]) in emitted:
+                        if c["c"].isspace() or tuple(round(v, 1) for v in c["bbox"]) in emitted \
+                                or origin_unseen(c.get("origin"), gone):
                             continue
                         keep.append(c["bbox"])
         pa = self.printed[n - 1].get_pixmap(matrix=m, alpha=False)
