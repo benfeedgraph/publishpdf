@@ -194,28 +194,30 @@ def test_a_panel_title_bar_between_two_panels_heads_the_one_under_it():
 
 
 def test_a_photo_clipped_to_its_frame_is_the_part_inside_the_frame():
-    # a campaign photo placed larger than its slot and clipped to it: its box is the slot, so it
-    # never runs under its neighbours or its caption
+    # a campaign photo placed larger than its slot and clipped to it, its placement running under
+    # a caption: its box is the slot, so it never swallows the caption or runs under its neighbours
     import pymupdf
 
     from app.render.elements import visible_boxes
-    doc = pymupdf.open()
-    page = doc.new_page(width=400, height=300)
-    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
-    pix.clear_with(200)
-    page.insert_image(pymupdf.Rect(50, 50, 250, 200), pixmap=pix)
-    page.clean_contents()
-    xref = page.get_contents()[0]
-    # the slot: x 100..200, y 80..150 on the page (PDF space counts y from the bottom)
-    doc.update_stream(xref, b"q 100 150 100 70 re W n\n" + doc.xref_stream(xref) + b"\nQ\n")
-    page = doc[0]
-    infos = page.get_image_info()
-    assert [tuple(round(v) for v in b) for b in visible_boxes(page, infos)] == [(100, 80, 200, 150)]
-    # an image drawn whole keeps its placement
-    doc2 = pymupdf.open()
-    p2 = doc2.new_page(width=400, height=300)
-    p2.insert_image(pymupdf.Rect(50, 50, 250, 200), pixmap=pix)
-    assert [tuple(round(v) for v in b) for b in visible_boxes(p2, p2.get_image_info())] == [(50, 50, 250, 200)]
+
+    def page_with(caption: bool):
+        doc = pymupdf.open()
+        page = doc.new_page(width=400, height=300)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
+        pix.clear_with(200)
+        page.insert_image(pymupdf.Rect(50, 50, 250, 200), pixmap=pix)
+        page.clean_contents()
+        xref = page.get_contents()[0]
+        # the slot: x 100..200, y 80..150 on the page (PDF space counts y from the bottom)
+        doc.update_stream(xref, b"q 100 150 100 70 re W n\n" + doc.xref_stream(xref) + b"\nQ\n")
+        if caption:
+            doc[0].insert_text((105, 170), "Its caption", fontsize=10)
+        return doc, doc[0]
+    doc, page = page_with(True)
+    assert [tuple(round(v) for v in b) for b in visible_boxes(page, page.get_image_info())] == [(100, 80, 200, 150)]
+    # a clip that hides no word (a pack cut to its outline) leaves the placement as it is
+    doc2, page2 = page_with(False)
+    assert [tuple(round(v) for v in b) for b in visible_boxes(page2, page2.get_image_info())] == [(50, 50, 250, 200)]
 
 
 def test_pictures_in_different_drawn_frames_never_join_into_one_strip():
@@ -224,6 +226,9 @@ def test_pictures_in_different_drawn_frames_never_join_into_one_strip():
     a, b = (265, 299, 468, 466), (518, 300, 700, 473)
     frames = [(254, 96, 478, 516), (493, 96, 725, 516)]
     assert _merge_rows([a, b], [False, False], [frozenset(), frozenset()], frames) == [a, b]
+    # a photo whose reflection runs on below its panel's border is still in that panel
+    a2, b2 = (265, 299, 468, 540), (518, 300, 700, 540)
+    assert _merge_rows([a2, b2], [False, False], [frozenset(), frozenset()], [(254, 96, 478, 489), (493, 96, 725, 489)]) == [a2, b2]
     # in one panel (or with no border drawn) they join
     assert _merge_rows([a, b], [False, False], [frozenset(), frozenset()], [(250, 90, 730, 520)]) == [(265, 299, 700, 473)]
     # a collage never spans two panels either

@@ -387,26 +387,32 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
 
 
 def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
-    """Each image's box as the page shows it: an image placed in a frame that clips it (a photo
-    cropped to its slot in a grid of photos) is only the part inside the frame — the whole
-    placement would run under its neighbours and its caption, and the photos would be read as
-    one. The text layer's image blocks are the clipped boxes, in the order the images are drawn;
-    each image takes the next block inside its placement (else it is shown whole)."""
+    """Each image's box as the page shows it, where that matters: an image placed in a frame that
+    clips it (a photo cropped to its slot in a grid of photos) whose hidden part runs under words
+    the page shows (a neighbour's caption, its own) is only the part inside the frame — the whole
+    placement would swallow those words and run under its neighbours, and the photos would be
+    read as one. The text layer's image blocks are the clipped boxes, in the order the images are
+    drawn; each image takes the next block inside its placement. An image whose clip hides no
+    word keeps its placement (a pack cut to its outline, a bleed)."""
     try:
         blocks = [tuple(b[:4]) for b in page.get_text("blocks", flags=pymupdf.TEXT_PRESERVE_IMAGES
                                                        | pymupdf.TEXT_MEDIABOX_CLIP) if b[6] == 1]
+        words = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words")]
     except Exception:  # noqa: BLE001 - an unreadable page keeps its images' placements
-        blocks = []
+        blocks, words = [], []
     out, j = [], 0
     for info in infos:
         b = tuple(info["bbox"])
         k = next((k for k in range(j, len(blocks)) if _inside(blocks[k], b, pad=1.0)
                   and blocks[k][2] > blocks[k][0] and blocks[k][3] > blocks[k][1]), None)
-        if k is not None:
-            out.append(blocks[k])
-            j = k + 1
-        else:
+        if k is None:
             out.append(b)
+            continue
+        j = k + 1
+        c = blocks[k]
+        hides = any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and not (c[0] <= x <= c[2] and c[1] <= y <= c[3])
+                    for x, y in words)
+        out.append(c if hides else b)
     return out
 
 
@@ -556,7 +562,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
     spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
     pictures = _slices(pictures)
-    frames = drawn_frames(page)
+    # (a border round text and pictures is a panel's; one round a picture alone is the picture's)
+    frames = [f for f in drawn_frames(page)
+              if any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
+                     for t in text_blocks)]
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
                            [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures], frames,
                            {tuple(b) for b in pictures if _lines_inside(b, text_blocks)})
@@ -2314,10 +2323,17 @@ def drawn_frames(page: pymupdf.Page) -> list[tuple]:
 
 
 def _framed_apart(a, b, frames: list | None) -> bool:
-    """Two pictures in different drawn frames: one frame holds one of them and not the other."""
+    """Two pictures in different drawn frames: one frame holds one of them (its middle and most
+    of it: a photo's reflection may run on below the border) and the other lies outside it
+    (nearly all of it). A picture lying across a frame's edge is neither in nor out: it parts
+    nothing."""
     def holds(f, x) -> bool:
-        return _overlap(x, f) >= 0.9 * _area(x)
-    return any(holds(f, a) != holds(f, b) for f in frames or ())
+        cx, cy = (x[0] + x[2]) / 2, (x[1] + x[3]) / 2
+        return f[0] <= cx <= f[2] and f[1] <= cy <= f[3] and _overlap(x, f) >= 0.5 * _area(x)
+
+    def out(f, x) -> bool:
+        return _overlap(x, f) <= 0.1 * _area(x)
+    return any((holds(f, a) and out(f, b)) or (holds(f, b) and out(f, a)) for f in frames or ())
 
 
 def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
