@@ -316,3 +316,12 @@ def test_an_auditors_block_beside_the_boards_signatures_reads_block_by_block():
     els = layout.analyse_page(page(words), set(), 8.8)
     got = [t.split()[0] for t in texts(els)]
     assert got[:9] == ["The", "In", "For", "Chartered", "Firm", "Arvind", "Partner", "Kolkata,", "S."]
+
+
+def test_a_question_over_its_answer_over_a_picture_is_no_picture_title():
+    words = line("Q2. What are the Core Values of ITC?", 58, 243, size=11, bold=True) + \
+        line("ITC's core values are aimed at developing a customer focused organisation", 89, 264, size=11) + \
+        line("which creates value for all its stakeholders", 89, 278, size=11)
+    els = layout.analyse_page(page(words, images=[(89, 295, 537, 529)]), set(), 11)
+    order = [layout._text(e).split()[0] if isinstance(e, layout.TextEl) else "pic" for e in els]
+    assert order == ["Q2.", "ITC's", "pic"]

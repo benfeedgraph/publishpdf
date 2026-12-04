@@ -1830,6 +1830,11 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
             continue
         if any(_in_panel(e, b) and not _in_panel(c, b) for b in shared):
             continue
+        # nor a line with other text set between it and the picture (a question over its
+        # answer, the answer over the picture): the title is the line right over the picture
+        if any(x is not e and isinstance(x, TextEl) and x.bbox[1] >= e.bbox[3] - 1 and x.bbox[3] <= c.bbox[1] + 1
+               and min(x.bbox[2], c.bbox[2]) > max(x.bbox[0], c.bbox[0]) for x in elements):
+            continue
         j = nearest.get(id(c))
         if j is None or abs(e.bbox[3] - c.bbox[1]) < abs(by_el[j].bbox[3] - c.bbox[1]):
             nearest[id(c)] = i

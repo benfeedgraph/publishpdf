@@ -172,9 +172,11 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
                     blocks.insert(j, blocks.pop(i))
                     break
         if prev is not None and out[prev] and blocks and not s.get("heading"):
-            joined = _join_across_pages([out[prev][-1], blocks[0]], apart)
-            if len(joined) == 1:
-                out[prev][-1] = joined[0]
+            # (the previous page's notes at its foot may stand between: _carried_from)
+            tail = out[prev][-(FOOT_LINES_MAX + 1):]
+            joined = _join_across_pages(tail + [blocks[0]], apart)
+            if len(joined) == len(tail):
+                out[prev][-len(tail):] = joined
                 blocks = blocks[1:]
         out[s["id"]] = nest_lists(mend_lists(_join_across_pages(blocks, apart)), apart)
         prev = s["id"]
@@ -246,7 +248,8 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
     A block shown inside a picture is never joined with one shown as text (``apart``)."""
     out: list[dict] = []
     for b in blocks:
-        prev = out[-1] if out else None
+        k = _carried_from(out, b)
+        prev = out[k] if k is not None else None
         if prev and (prev["id"] in apart) == (b["id"] in apart) and not (prev.get("footnote") or b.get("footnote")) \
                 and prev["type"] == b["type"] == "paragraph" and bullet_runs(b) is None \
                 and b.get("source", {}).get("page") == (prev.get("source", {}).get("page") or 0) + 1 + prev.get("_extra_pages", 0):
@@ -254,11 +257,47 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
             if tail and tail[-1] not in ".?!:;\"”’)":
                 # (where the next page's words start, the paragraph carries that page's anchor:
                 # a "#pN" link lands on them, and each page's words stay under its own anchor)
-                out[-1] = {**prev, "runs": prev["runs"] + [{"t": " "}, {"t": "", "pa": b["source"]["page"]}] + b["runs"],
-                           "_extra_pages": prev.get("_extra_pages", 0) + 1}
+                out[k] = {**prev, "runs": prev["runs"] + [{"t": " "}, {"t": "", "pa": b["source"]["page"]}] + b["runs"],
+                          "_extra_pages": prev.get("_extra_pages", 0) + 1}
                 continue
         out.append(b)
     return out
+
+
+FOOT_LINE_WORDS = 4      # a line at a page's foot this short (a note's mark, "Standalone financials") is no body text
+FOOT_LINES_MAX = 6       # at most this many notes at a page's foot between a sentence and its next page
+
+
+def _carried_from(out: list[dict], b: dict) -> int | None:
+    """Which block a page's first block may carry on: the previous page's last block — or, when
+    `b` goes on in lower case (the rest of a sentence), the last body block before what the PDF
+    sets at that page's foot under it (its notes, a note's mark, a short note line), which the
+    sentence runs past ("…being proactively" | notes | next page "mitigated through …")."""
+    if not out:
+        return None
+    k = len(out) - 1
+    first = _run_text(b["runs"][0]).lstrip() if b.get("runs") and "t" in b["runs"][0] else ""
+    if not (first[:1].isalpha() and first[:1].islower()):
+        return k
+    page = (out[k].get("source") or {}).get("page")
+    j = k
+    while j > 0 and (out[j].get("source") or {}).get("page") == page and _foot_line(out[j]):
+        j -= 1
+    if j == k or (out[j].get("source") or {}).get("page") != page:
+        return k
+    body = (out[j].get("source") or {}).get("bbox")
+    # (only what is set under the body block's last line: a note beside it is no foot)
+    if body and all((out[i].get("source") or {}).get("bbox") and out[i]["source"]["bbox"][1] >= body[3] - 1
+                    for i in range(j + 1, k + 1)):
+        return j
+    return k
+
+
+def _foot_line(e: dict) -> bool:
+    """A footnote, or a short line (FOOT_LINE_WORDS words or fewer: a note's mark, a short note)."""
+    if e.get("footnote"):
+        return True
+    return len("".join(_run_text(r) for r in e.get("runs") or []).split()) <= FOOT_LINE_WORDS
 
 
 def inline_anchors(order: dict[str, list[dict]], hidden: set[str] | frozenset[str] = frozenset()) -> dict[int, str]:
