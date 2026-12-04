@@ -488,7 +488,7 @@ def test_a_card_keeps_two_labelled_photo_groups_side_by_side_under_one_banner():
 
 def test_a_line_of_a_list_or_between_two_pictures_is_no_name_beside_a_product():
     from app.render.elements import _captions_beside
-    photo = (0, 90, 118, 340)
+    photo = (0, 200, 118, 330)
     entry = _t("t1", (125, 255, 205, 270), "68-135 Environmental Stewardship")
     above = _t("t2", (125, 225, 205, 240), "62-67 Creating Sustained Economic Value")
     assert list(_captions_beside([photo], [entry], fills=[], skip=set())) == [0]
@@ -528,3 +528,13 @@ def test_a_tiles_label_beside_the_cards_picture_is_not_read_before_it():
     html = ai_layout.render([{"type": "cards", "cards": [card]}], [pic, nxt, nxt_pic],
                             crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
     assert html.index("p4.webp") < html.index("Supply Chain") < html.index("p6.webp")
+
+
+def test_a_word_beside_a_photo_tile_is_no_name_of_it():
+    from app.render.elements import _captions_beside
+    tile = (637, 131, 994, 337)                     # a photo tile, more than twelve lines high
+    badge = _t("t1", (1002, 209, 1036, 218), "On Track")
+    assert _captions_beside([tile], [badge], fills=[], skip=set()) == {}
+    pack = (558, 252, 604, 361)
+    label = _t("t2", (607, 289, 683, 303), "Savlon", bg="#2b5f9e")
+    assert _captions_beside([pack], [label], fills=[], skip=set()) == {}     # a word on a badge: a status

@@ -2180,6 +2180,7 @@ BESIDE_GAP = 1.0        # a caption set beside its picture starts within a line 
 BESIDE_CENTRE = 0.2     # ...its middle level with the picture's: within this share of the picture's height
 BESIDE_WORDS = 30       # a caption is a name and a line or two, never a passage
 BESIDE_MIN_LINES = 3    # the picture is at least this many of the caption's lines high
+BESIDE_MAX_LINES = 12   # ...and at most this many: a product shot, not a photo tile
 
 
 def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tuple],
@@ -2195,8 +2196,10 @@ def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tu
     def lh(t: Element) -> float:
         return (t.bbox[3] - t.bbox[1]) / max(1, t.lines)
 
+    # (a word on a badge of its own beside a picture — "On Track" on its pill — is a status, not its name)
     def ok(t: Element, lines: int = 3) -> bool:
-        return (t.kind == "text" and t.lines <= lines and not t.meta.get("bullet") and any(ch.isalpha() for ch in t.text)
+        return (t.kind == "text" and t.lines <= lines and not t.meta.get("bullet") and not t.meta.get("bg")
+                and any(ch.isalpha() for ch in t.text)
                 and not lead_list_mark(t.text) and not (largest and t.size >= largest - 0.5))
     # (a name opens the caption; the lines under it may run to four: "Coconut | Coriander | Peanut |
     # Tamarind | Tomato Chutney" set narrow beside its packs)
@@ -2239,8 +2242,9 @@ def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tu
                 continue
             ph = p[3] - p[1]
             gap = box[0] - p[2]
-            # (an icon a line or two high beside its text is a list's mark, not a product with its name)
-            if ph < BESIDE_MIN_LINES * line:
+            # (an icon a line or two high beside its text is a list's mark, not a product with its name;
+            # a photo many times the line's height beside a small word is a tile beside a card of text)
+            if not BESIDE_MIN_LINES * line <= ph <= BESIDE_MAX_LINES * line:
                 continue
             if not -0.5 * line <= gap <= BESIDE_GAP * line \
                     or abs((box[1] + box[3]) / 2 - (p[1] + p[3]) / 2) > BESIDE_CENTRE * ph \
