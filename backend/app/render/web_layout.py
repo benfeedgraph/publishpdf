@@ -975,7 +975,7 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
         lone_all = [e for e in els if e.kind == "picture" and not e.meta.get("tile") and not any(inside(e, c) for c in row)
                     and abs(e.bbox[1] - b[1]) <= PANEL_MATCH * h and abs((e.bbox[3] - e.bbox[1]) - h) <= PANEL_MATCH * h
                     and not any(min(e.bbox[2], c[2]) - max(e.bbox[0], c[0]) > 0 for c in row)]
-        for run in _apart(sorted(row + [tuple(e.bbox) for e in lone_all], key=lambda c: c[0]), els, by_box, heads):
+        for run in _row_runs(sorted(row + [tuple(e.bbox) for e in lone_all], key=lambda c: c[0]), els, by_box, heads):
             lone = [e for e in lone_all if tuple(e.bbox) in run]
             row_run = [c for c in run if c in by_box]
             if len(run) < 2 or not row_run:
@@ -984,7 +984,7 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
-def _apart(row: list[tuple], els: list[Element], by_box: dict, heads: dict) -> list[list[tuple]]:
+def _row_runs(row: list[tuple], els: list[Element], by_box: dict, heads: dict) -> list[list[tuple]]:
     """A row of boxes cut where something else stands between two of them (its middle between
     them, across the row's height: a spread's fold, a box of another size, a photo): those are not
     one row of cards."""
