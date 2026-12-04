@@ -147,3 +147,14 @@ def test_a_tab_is_spacing_not_an_unreadable_character():
     words, total, bad = text_layer_words(_Page("(a)\tProperty, Plant\t\x08"))
     assert [w.text for w in words] == ["(a)", "Property,", "Plant"]
     assert total == 21 and bad == 1
+
+
+def test_a_sign_set_with_its_bracket_in_the_symbol_font_is_read_as_signs():
+    """"(₹" set in the rupee font, "cr.)" in the text face: the rupee font's span holds the sign and
+    the bracket round it, so the web page sets it as text ("(₹ cr.)"), never leaving it in pixels."""
+    from app.render import pages
+    doc = _pdf("Revenue in Crores and more words here\n(`", _rupee_on_grave_key())
+    raw = pages.read_as_drawn(doc[0], doc[0].get_text("rawdict"))
+    spans = {"".join(c["c"] for c in s["chars"]).strip(): s for b in raw["blocks"] for ln in b.get("lines", ())
+             for s in ln["spans"]}
+    assert spans["(₹"].get("signs") and not spans["Revenue in Crores and more words here"].get("signs")

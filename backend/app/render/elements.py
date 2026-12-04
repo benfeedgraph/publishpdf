@@ -494,7 +494,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             # whole region, nor its cards of words (those stay the page's text).
             if shapes is None:
                 shapes = _filled_paths(page)
-            for g in _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H):
+            found = _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H) \
+                or _drawn_lines(tuple(bb), page, text_blocks)
+            for g in found:
                 drawn_boxes.add(g)
             continue
         keep = tuple(bb) in whole
@@ -2214,6 +2216,31 @@ def _filled_paths(page: pymupdf.Page) -> list[tuple]:
         page.get_cdrawings(callback=take)
     except Exception:  # noqa: BLE001 - nothing found is a safe answer
         return []
+    return out
+
+
+def _drawn_lines(region: tuple, page: pymupdf.Page, text_blocks: list[dict]) -> list[tuple]:
+    """A line chart inside an extractor's chart region (pdf._line_series: a stroked series over
+    periods with its values by it): the line and its axis, with the words set inside the region
+    round it — its values and period labels, each a short block — one picture. Never a block of
+    running text (wider than the chart)."""
+    out = []
+    for r in pdf_mod._line_series(page):
+        g = (r.x0, r.y0, r.x1, r.y1)
+        if not (region[0] - 1 <= (g[0] + g[2]) / 2 <= region[2] + 1 and region[1] - 1 <= (g[1] + g[3]) / 2 <= region[3] + 1):
+            continue
+        box = list(g)
+        for t in text_blocks:
+            tb = t["bbox"]
+            lines = [_line_text(ln).split() for ln in t["lines"] if _line_text(ln).strip()]
+            # (a block of labels: each line a few words holding a figure or a period, "16%",
+            # "Avg 21%", "FY24" — however many such lines one block holds)
+            labels = lines and all(len(ws) <= 4 and any(any(ch.isdigit() for ch in w) or layout._period_word(w) for w in ws)
+                                   for ws in lines)
+            if labels and region[0] <= (tb[0] + tb[2]) / 2 <= region[2] and region[1] <= (tb[1] + tb[3]) / 2 <= region[3] \
+                    and tb[2] - tb[0] <= 1.5 * (g[2] - g[0]):
+                box = [min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3])]
+        out.append(tuple(box))
     return out
 
 

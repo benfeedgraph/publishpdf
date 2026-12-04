@@ -704,6 +704,72 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
                 elif b.x0 >= g.x1:
                     e.x1 = min(e.x1, b.x0)
             out.append((e.x0, e.y0, e.x1, e.y1))
+    # A line chart: its series drawn as one stroked line (no bars), with its values set by it.
+    for g in _line_series(page):
+        e = (g + (-10, -30, 10, 30)) & page.rect
+        for k, o in enumerate(out):
+            if e.intersects(pymupdf.Rect(o)):        # a line drawn over bars: one chart
+                out[k] = tuple(pymupdf.Rect(o) | e)
+                break
+        else:
+            out.append((e.x0, e.y0, e.x1, e.y1))
+    return out
+
+
+LINE_MIN_POINTS = 4    # a line chart's series joins at least this many points (three periods' line is a chevron)
+
+
+def _line_series(page: pymupdf.Page) -> list[pymupdf.Rect]:
+    """Line charts drawn with strokes: a solid stroked line through LINE_MIN_POINTS or more points,
+    each further right than the one before and not all level (a series over periods, not a rule,
+    an arrow or a connector going back on itself), with three or more numbers set within its
+    width and a line's height or two above or below it (its values). The area is the line with
+    the axis drawn under it (a rule across most of its width, below it and above its period
+    labels). Streamed (see vector_paths)."""
+    m = upright(page)
+    series: list[pymupdf.Rect] = []
+    rules: list[pymupdf.Rect] = []
+
+    def take(d: dict) -> None:
+        if d.get("fill") is not None or not d.get("color"):
+            return
+        r = pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m
+        if r.height <= 1.5 and r.width >= 20:
+            rules.append(r)
+            return
+        items = d.get("items") or []
+        dashes = str(d.get("dashes") or "")
+        # (straight or smoothed segments, "l" or "c", each item (kind, start, …, end); a dashed
+        # stroke is a reference line, an average's, not a series)
+        if len(items) + 1 < LINE_MIN_POINTS or any(it[0] not in ("l", "c") for it in items) or \
+                dashes.replace(" ", "") not in ("", "[]0"):
+            return
+        pts = [items[0][1]] + [it[-1] for it in items]
+        if any(abs(it[1][0] - prev[-1][0]) > 0.5 or abs(it[1][1] - prev[-1][1]) > 0.5 for prev, it in zip(items, items[1:])):
+            return                                     # not one line joined end to end
+        if any(b[0] <= a[0] for a, b in zip(pts, pts[1:])) or max(q[1] for q in pts) - min(q[1] for q in pts) < 2:
+            return
+        series.append(r)
+    page.get_cdrawings(callback=take)
+    if not series:
+        return []
+    words = [(pymupdf.Rect(w[:4]), w[4]) for w in page.get_text("words")]
+    if m is not None:
+        words = [(r * m, t) for r, t in words]
+    out = []
+    for r in series:
+        h = max((wr.height for wr, _t in words), default=10.0)
+        near = [t for wr, t in words if r.x0 - h <= (wr.x0 + wr.x1) / 2 <= r.x1 + h
+                and r.y0 - 2.5 * h <= (wr.y0 + wr.y1) / 2 <= r.y1 + 2.5 * h and any(ch.isdigit() for ch in t)]
+        if len(near) < 3:
+            continue
+        g = pymupdf.Rect(r)
+        for a in rules:
+            if a.y0 >= r.y1 and a.y0 - r.y1 <= 4 * h and min(a.x1, r.x1) - max(a.x0, r.x0) >= 0.8 * r.width:
+                # (by its corners: a hairline's rectangle has no height, and a union skips it)
+                g = pymupdf.Rect(min(g.x0, a.x0), min(g.y0, a.y0), max(g.x1, a.x1), max(g.y1, a.y1))
+                break
+        out.append(g)
     return out
 
 
