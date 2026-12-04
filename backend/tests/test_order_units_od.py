@@ -314,7 +314,8 @@ def test_points_after_a_carried_sentence_go_on_with_the_list():
     from app.render import story
     p1 = [_blk("a", 1, (64, 600, 540, 620), "• FMCG delivers robust performance", 0),
           _blk("b", 1, (85, 625, 540, 640), "- Segment EBITDA margin up", 1),
-          _blk("n1", 1, (69, 783, 200, 792), "Standalone financials")]
+          _blk("n1", 1, (69, 783, 200, 792), "Standalone financials."),
+          _blk("f", 1, (112, 798, 490, 808), "Visit us at the website", fn=True)]
     p2 = [_blk("c", 2, (118, 53, 540, 66), "mitigated through focused cost management"),
           _blk("d", 2, (85, 81, 540, 95), "- Robust momentum continues in Digital-first", 0)]
     schema = {"sections": [{"id": "s1", "heading": "Performance", "blocks": p1}, {"id": "s2", "blocks": p2}]}
@@ -328,3 +329,48 @@ def test_a_title_tab_reaching_over_the_boxs_top_still_heads_it():
     body = [_el("t29", (74, 718, 253, 759), "Initial estimates indicate increase", panel_box=box),
             _el("t30", (61, 752, 264, 793), "15-20% increasing net returns", panel_box=box)]
     assert web_layout._head_over(box, body, [tab] + body, {box: body}) is tab
+
+
+def test_points_of_two_panels_side_by_side_are_two_lists():
+    from app.render import story
+    bl = [_blk("a", 4, (52, 378, 336, 395), "▪ Global GDP growth remains below trend", 0),
+          _blk("b", 4, (72, 448, 499, 484), "- Heightened uncertainty", 1),
+          _blk("c", 4, (52, 492, 372, 509), "▪ Geopolitical & Climate risks", 0),
+          _blk("d", 4, (573, 412, 855, 429), "▪ Real GDP growth expected at 6.4%", 0),
+          _blk("e", 4, (573, 439, 905, 475), "▪ Key monitorable: West Asia", 0)]
+    out = story.nest_lists(bl)
+    opens = [b["list_open"] for b in out]
+    assert opens[0].startswith('<ul class="doc-list">') and opens[3].startswith('<ul class="doc-list">')
+    assert out[2]["list_close"].endswith("</ul>") and out[4]["list_close"].endswith("</ul>")
+
+
+def test_lines_led_by_a_larger_figure_are_one_stat_a_line():
+    def ln(fig, words, y, x=62.0):
+        spans = []
+        if fig:
+            spans.append({"text": fig, "size": 14.0, "flags": 16, "chars": []})
+        spans.append({"text": words, "size": 9.0, "flags": 0, "chars": []})
+        return {"bbox": (x, y, x + 110, y + 14), "spans": spans}
+    lines = [ln("400+", " scientists", 247), ln("900+", " patents", 268), ln("55", " labs", 289),
+             ln("16", " pilot plants for", 310), ln("", "product development", 331)]
+    b = {"lines": lines, "bbox": (62, 247, 185, 345)}
+    parts = E._split_short(b)
+    assert [len(p["lines"]) for p in parts] == [1, 1, 1, 2]
+    # a paragraph whose lines open with plain words stays one block
+    plain = {"lines": [ln("", "The Company has", 247), ln("", "invested in", 268), ln("", "research and", 289)],
+             "bbox": (62, 247, 185, 300)}
+    assert len(E._split_short(plain)) == 1
+
+
+def test_notes_opened_by_a_hanging_mark_are_one_paragraph_each():
+    def note(mark, first, rest, y):
+        ws = [word(mark, 65, y, size=8.5)] + line(first, 76, y, size=8.5)
+        return ws + line(rest, 76, y + 11, size=8.5)
+    words = note("#", "Additional Tier 1 bonds which are perpetual in nature are issued by banks",
+                 "These have been classified as debt instruments by the Company here", 613) \\
+        + note("*", "Investments in Fixed Maturity Plans that are intended to be held to maturity",
+               "cost. The underlying instruments in the portfolio of these plans have minimal", 639) \\
+        + note("**", "Exchange Traded Target Maturity Index Funds follow a passive buy and hold",
+               "except for meeting redemption and rebalancing requirements of the fund", 663)
+    got = texts(layout.analyse_page(page(words), set(), 8.5))
+    assert [t[:2] for t in got] == ["# ", "* ", "**"]

@@ -74,6 +74,15 @@ def bullet_runs(b: dict) -> list[dict] | None:
     return ([{**runs[0], "t": head}] if head else []) + runs[1:]
 
 
+def _next_column(a: dict, b: dict) -> bool:
+    """b is set in the next column or panel of the page, not under a: on the same page, wholly to
+    the right of a and starting above a's foot (the right panel's points after the left panel's).
+    Its points are a list of their own."""
+    sa, sb = a.get("source") or {}, b.get("source") or {}
+    ba, bb = sa.get("bbox"), sb.get("bbox")
+    return bool(ba and bb) and sa.get("page") == sb.get("page") and bb[0] >= ba[2] and bb[1] < ba[3]
+
+
 def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset()) -> list[dict]:
     """List items (paragraphs with the extractor's list level) as nested HTML lists: each item
     gets the markup that opens it ("list_open", before its <li>) and closes it ("list_close",
@@ -90,8 +99,8 @@ def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset(
         if not item(out[i]):
             i += 1
             continue
-        j = i
-        while j < len(out) and item(out[j]):
+        j = i + 1
+        while j < len(out) and item(out[j]) and not _next_column(out[j - 1], out[j]):
             j += 1
         run = out[i:j]
         cur = 0
