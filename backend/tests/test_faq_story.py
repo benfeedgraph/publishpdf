@@ -122,7 +122,8 @@ def test_a_sentence_split_by_a_page_break_is_one_paragraph():
     c = {"id": "p3", "type": "paragraph", "runs": [{"t": "A new point."}], "source": {"page": 6}}
     joined = story._join_across_pages([a, b, c])
     assert [x["id"] for x in joined] == ["p1", "p3"]
-    assert joined[0]["runs"] == [{"t": "Gross Revenue grew"}, {"t": " "}, {"t": "while Net Revenue declined."}]
+    # (the next page's anchor marks where its words start: story.inline_anchors)
+    assert joined[0]["runs"] == [{"t": "Gross Revenue grew"}, {"t": " "}, {"t": "", "pa": 5}, {"t": "while Net Revenue declined."}]
 
 
 def test_visual_floats_beside_text_the_way_the_pdf_wraps_it():

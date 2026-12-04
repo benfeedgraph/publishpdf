@@ -252,10 +252,26 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
                 and b.get("source", {}).get("page") == (prev.get("source", {}).get("page") or 0) + 1 + prev.get("_extra_pages", 0):
             tail = _run_text(prev["runs"][-1]).rstrip() if prev["runs"] and "t" in prev["runs"][-1] else "x"
             if tail and tail[-1] not in ".?!:;\"”’)":
-                out[-1] = {**prev, "runs": prev["runs"] + [{"t": " "}] + b["runs"],
+                # (where the next page's words start, the paragraph carries that page's anchor:
+                # a "#pN" link lands on them, and each page's words stay under its own anchor)
+                out[-1] = {**prev, "runs": prev["runs"] + [{"t": " "}, {"t": "", "pa": b["source"]["page"]}] + b["runs"],
                            "_extra_pages": prev.get("_extra_pages", 0) + 1}
                 continue
         out.append(b)
+    return out
+
+
+def inline_anchors(order: dict[str, list[dict]], hidden: set[str] | frozenset[str] = frozenset()) -> dict[int, str]:
+    """{page: section} for the pages whose anchor a paragraph carried over a page break holds
+    where that page's words start (_join_across_pages), in the sections shown."""
+    out: dict[int, str] = {}
+    for sid, blocks in order.items():
+        if sid in hidden:
+            continue
+        for b in blocks:
+            for r in b.get("runs") or []:
+                if "pa" in r:
+                    out.setdefault(r["pa"], sid)
     return out
 
 
@@ -307,7 +323,9 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     toks: list[dict] = []
     for r in runs:
         style = {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}  # emphasis stays with its words
-        if "f" in r:
+        if "pa" in r:
+            toks.append({"pa": r["pa"], "s": "", "st": {}})      # a page's anchor (_join_across_pages)
+        elif "f" in r:
             toks.append({"f": r["f"], "s": figures[r["f"]]["raw"], "st": style})
         else:
             toks += [{"t": p, "s": p, "st": style} for p in re.split(r"(\s+)", r["t"]) if p]
@@ -318,7 +336,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     while i < len(toks):
         t = toks[i]
         if not _URL_START.match(t["s"]):
-            out.append({"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
+            out.append({"t": "", "pa": t["pa"]} if "pa" in t else {"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
             i += 1
             continue
         group, href, j = [t], t["s"], i + 1
@@ -354,7 +372,8 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     def style(r: dict) -> dict:
         return {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}
     for r in out:
-        if "t" in r and merged and "t" in merged[-1] and style(r) == style(merged[-1]):
+        if "t" in r and "pa" not in r and merged and "t" in merged[-1] and "pa" not in merged[-1] \
+                and style(r) == style(merged[-1]):
             merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}
         else:
             merged.append(r)
