@@ -571,14 +571,17 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # are items of a gallery: never joined to each other
     # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
     spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
-    pictures = _slices(pictures, [t["bbox"] for t in text_blocks])
+    # photos with words of the page set on them (a hotel's name on its photo) are items of their own
+    named = {tuple(b) for b in pictures if _lines_inside(b, text_blocks)
+             and any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos)}
+    pictures = _slices(pictures, named)
     # (a border round text and pictures is a panel's; one round a picture alone is the picture's)
     frames = [f for f in drawn_frames(page)
               if any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
                      for t in text_blocks)]
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
                            [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures], frames,
-                           {tuple(b) for b in pictures if _lines_inside(b, text_blocks)})
+                           {tuple(b) for b in pictures if _lines_inside(b, text_blocks)}, named)
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -2460,16 +2463,13 @@ def _caption_set(pic, text_blocks: list[dict], pictures: list, fills: list[tuple
     return frozenset(i for top, lh, i in found if top <= first + 0.5 * lh)
 
 
-def _slices(boxes: list, texts: list = ()) -> list:
+def _slices(boxes: list, named: set | frozenset = frozenset()) -> list:
     """One image cut into slices stacked edge to edge — the same left and right edges (within
     SEAM points), no gap between them, overlapping by at most a quarter of the shorter — is one
     picture: its slices are never items of their own (a pack drawn as a top and a bottom half).
-    Two pieces that each have words of the page set on them (`texts`: a photo's name on each,
-    in a grid of named photos) are two pictures, each with its own words: never slices."""
+    Two photos that each have words of the page set on them (`named`: a hotel's name on each, in
+    a grid of named photos) are two pictures, each with its own name: never slices."""
     out = [list(b) for b in boxes]
-
-    def named(b) -> bool:
-        return any(b[0] <= (t[0] + t[2]) / 2 <= b[2] and b[1] <= (t[1] + t[3]) / 2 <= b[3] for t in texts)
     changed = True
     while changed:
         changed = False
@@ -2478,7 +2478,7 @@ def _slices(boxes: list, texts: list = ()) -> list:
                 a, b = out[i], out[j]
                 if i != j and abs(a[0] - b[0]) <= SEAM and abs(a[2] - b[2]) <= SEAM \
                         and -0.25 * min(a[3] - a[1], b[3] - b[1]) <= b[1] - a[3] <= SEAM and a[1] < b[1] \
-                        and not (named(a) and named(b)):
+                        and not (tuple(a) in named and tuple(b) in named):
                     out[i] = [min(a[0], b[0]), a[1], max(a[2], b[2]), max(a[3], b[3])]
                     out.pop(j)
                     changed = True
@@ -2530,7 +2530,7 @@ def _framed_apart(a, b, frames: list | None) -> bool:
 
 def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 captions: list[frozenset] | None = None, frames: list | None = None,
-                bars: set | None = None) -> list[tuple]:
+                bars: set | None = None, items: set | None = None) -> list[tuple]:
     """Join pictures that sit in one horizontal row — similar height, same vertical band, a
     small gap between them — into a single strip, the way a row of product packs reads as one
     image in the PDF. Conservative: only near-equal-height neighbours that nearly touch. Two
@@ -2538,13 +2538,14 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
     map and a chart side by side — and are never joined; nor are two pictures over different
     captions of their own (`captions`, _caption_set): each is an item of a gallery; nor are two
     pictures in different drawn frames (`frames`, drawn_frames): a strip never crosses a panel's
-    border. `bars`: pictures with words set on them (a heading bar drawn as an image, a photo
-    with its name on it); two such pictures are two items, each with its own words (a grid of
-    named photos), never one strip: a strip of packs carries no words of the page on each pack."""
+    border. `bars`: pictures with words set on them (a heading bar drawn as an image). `items`:
+    photos with words of the page set on them (a hotel's name on its photo); two such photos are
+    two items of a gallery, each with its own name, never one strip (a strip of packs carries no
+    words of the page on each pack)."""
     rows = [list(b) for b in boxes]
     named = list(titled) if titled else [False] * len(rows)
     caps = list(captions) if captions else [frozenset()] * len(rows)
-    worded = [tuple(b) in (bars or ()) for b in rows]
+    worded = [tuple(b) in (items or ()) for b in rows]
     changed = True
     while changed:
         changed = False

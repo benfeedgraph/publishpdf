@@ -278,16 +278,15 @@ def test_named_photos_of_a_grid_are_never_slices_or_one_strip():
     from app.render.elements import _merge_rows, _slices
     # a column of three framed photos, each just overlapping the next, each with its name set on it
     col = [(6, 75, 310, 223), (6, 219, 311, 372), (6, 369, 310, 521)]
-    names = [(200, 205, 305, 215), (220, 355, 305, 365), (190, 505, 305, 515)]
-    assert sorted(_slices(col, names)) == sorted(col)
-    # one image cut into a top and a bottom half (no words, or words on one half only) is one picture
-    assert _slices(col[:2], []) == [(6, 75, 311, 372)]
-    assert _slices(col[:2], names[:1]) == [(6, 75, 311, 372)]
+    assert sorted(_slices(col, set(col))) == sorted(col)
+    # one image cut into a top and a bottom half (no photo named on each) is one picture
+    assert _slices(col[:2]) == [(6, 75, 311, 372)]
+    assert _slices(col[:2], {col[0]}) == [(6, 75, 311, 372)]
     # a row of photos, each with its name on it, stays a row of photos: no strip
-    # (`bars`: the pictures with words set on them)
     row = [(6, 75, 310, 223), (313, 77, 630, 223), (633, 77, 949, 222)]
     none = [frozenset()] * 3
-    assert sorted(_merge_rows(row, [False] * 3, none, None, set(row))) == sorted(row)
-    # the same row with no words on its pictures (packs), or words on one of them only, is one strip
-    assert _merge_rows(row, [False] * 3, none, None, set()) == [(6, 75, 949, 223)]
-    assert _merge_rows(row, [False] * 3, none, None, {row[0]}) == [(6, 75, 949, 223)]
+    assert sorted(_merge_rows(row, [False] * 3, none, None, set(row), set(row))) == sorted(row)
+    # the same row with no names on its pictures (packs; or a badge beside its labelled bar, words
+    # on each but no photos), or a name on one of them only, is one strip
+    assert _merge_rows(row, [False] * 3, none, None, set(row), set()) == [(6, 75, 949, 223)]
+    assert _merge_rows(row, [False] * 3, none, None, set(), {row[0]}) == [(6, 75, 949, 223)]
