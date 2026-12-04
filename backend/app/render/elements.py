@@ -757,8 +757,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     e.meta["in_card"] = True
     # (a picture with its own title reads from where its title starts; tops within half a line are one row)
     # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
-    from app.extraction.pdf import PANEL_MAX_SHARE, _boxes
-    out = panel_order(out, [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)])
+    # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
+    # a column's: taller than it is wide; a wide frame round a whole diagram is no column)
+    from app.extraction.pdf import BOX_MAX_SHARE, PANEL_MAX_SHARE, _boxes
+    out = panel_order(out, [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
+                            if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]])
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
 
