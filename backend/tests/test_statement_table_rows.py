@@ -444,9 +444,11 @@ def test_a_second_table_under_the_same_column_names_joins_the_first():
 
 
 def test_a_cash_flow_with_its_sub_items_and_totals_in_rows_of_their_own_is_a_table():
-    """Each year has a sub-item column and a total column; the sub-items sit in rows of their own
-    and the total in the row under them, so a year's two columns never share a row. Each column
-    still shares rows with the same column of the other year: a statement, not offset rows."""
+    """Each year has a sub-item column and a total column under one name (the lines drawn down the
+    table frame them); the sub-items sit in rows of their own and the total in the row under them,
+    so a year's two columns never share a row. Each column still shares rows with the same column
+    of the other year: a statement, not offset rows."""
+    from dataclasses import replace
     ws = line("2026", 0, 60, right=448) + line("2025", 0, 60, right=553)
     spec = [("Proceeds from issue of share capital", "404.85", None, "797.33", None),
             ("Repayment of borrowings", "(41.52)", None, "(1.52)", None),
@@ -460,8 +462,10 @@ def test_a_cash_flow_with_its_sub_items_and_totals_in_rows_of_their_own_is_a_tab
         for v, r in ((a, 400), (b, 448), (c, 502), (d, 553)):
             if v:
                 ws += line(v, 0, y, right=r)
-    els = layout.analyse_page(page(ws), set(), S)
+    framed = replace(page(ws), dividers=[(340, 55, 341, 140), (452, 55, 453, 140), (557, 55, 558, 140)])
+    els = layout.analyse_page(framed, set(), S)
     t = tables(els)[0]
     assert layout.table_problems(t) == [] and not any(isinstance(e, layout.ChartEl) for e in els)
+    assert header(t) == [[("2026", 2), ("2025", 2)]]
     assert cells(t)["Dividend paid"] == ["(17967.58)", "", "(17496.65)", ""]
     assert cells(t)["OPENING CASH AND CASH EQUIVALENTS"] == ["", "222.41", "", "198.07"]

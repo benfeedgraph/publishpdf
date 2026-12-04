@@ -527,7 +527,7 @@ def _bar_names(inside: list[Word], outside: list[Word], region) -> list[Word]:
     return [w for ws in title + rows for w in ws] if rows else []
 
 
-def _real_chart_regions(regions: list, words: list[Word]) -> list:
+def _real_chart_regions(regions: list, words: list[Word], frames: tuple | None = None) -> list:
     """Coloured shapes also shade table headers and banded rows. A vector region is table
     shading, not a chart, when a table found on the whole page runs through it and most of
     that table's rows lie outside it (a chart's own data labels stay inside its region)."""
@@ -535,7 +535,7 @@ def _real_chart_regions(regions: list, words: list[Word]) -> list:
         return regions
     med_h = statistics.median(w.h for w in words)
     rows = [Row(split_segments(ln, max(14.0, 2.2 * med_h))) for ln in group_lines(words)]
-    found = [(t, idxs) for t, idxs in _find_tables(rows, med_h) if len(idxs) >= 4]
+    found = [(t, idxs) for t, idxs in _find_tables(rows, med_h, None, frames) if len(idxs) >= 4]
     tables = [idxs for _t, idxs in found]
     # Tables that read as tables (names on the left, values lined up under column names): the
     # words of their rows.
@@ -579,7 +579,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
 
     # Charts first: words inside chart/image regions belong to the chart. A picture that holds
     # running text is a text box drawn as an image: its text is the page's text, not a label.
-    vector = _real_chart_regions(p.chart_regions, words)
+    vector = _real_chart_regions(p.chart_regions, words, (p.dividers or [], p.boxes or []))
     # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
     # own shadow or frame): one region, judged and shown once — the rule the web page builder
     # uses for pictures (render/elements._merge), so no part of the page is shown twice.
@@ -1707,6 +1707,16 @@ def _phrase(cell: list[Word]) -> bool:
     return sum(1 for w in cell if sum(ch.isalpha() for ch in w.text) >= 2) >= 2
 
 
+def _spanned_columns(header_row: list[TableCell]) -> set[int]:
+    """The columns this header row names in groups: each under a name that spans it and another."""
+    out, at = set(), 0
+    for c in header_row:
+        if c.words and c.colspan > 1:
+            out |= set(range(at, at + c.colspan))
+        at += c.colspan
+    return out
+
+
 def table_problems(t: TableEl) -> list[str]:
     """Why a table can't be published as a table — its numbers don't line up in rows and
     columns — or [] when it can. Checked before every table goes out."""
@@ -1764,12 +1774,18 @@ def table_problems(t: TableEl) -> list[str]:
     # halves' values overlap across the page.)
     span = [(min((w.bbox[0] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0),
              max((w.bbox[2] for _, cells in t.rows if cells[k] for w in cells[k]), default=0.0)) for k in range(ncols)]
-    # (Each of a statement's columns still shares rows with another column: the other columns of
-    # its year, or the same column of the other year — a cash flow's sub-items and totals sit in
-    # rows of their own, each year's sub-items in the same rows. Values that share no row with any
-    # other column are offset rows all the same.)
-    linked = all(any(holds[k] & holds[o] for o in range(ncols) if o != k) for k in range(ncols) if holds[k])
-    if any(a and b and not a & b and (not (statement and linked) or _overlap(span[k], span[k + 1]) > 0)
+    # (Each of a statement's columns still shares rows with a neighbour, the other columns of its
+    # year: values that alternate between every pair of columns are offset rows all the same.)
+    linked = all(any(holds[k] & holds[o] for o in (k - 1, k + 1) if 0 <= o < ncols) for k in range(ncols) if holds[k])
+    # (Nor are the columns of a statement whose columns come in named groups — each year's sub-item
+    # and total columns under one name, "For the year ended 31st March, 2026" over both — when its
+    # values sit in rows of their own (a cash flow's items, then their total on the row under them)
+    # and each column shares rows with another, the same column of the other year. Quarters each
+    # under a name of their own, values alternating between them, are offset rows.)
+    grouped = {c for hr in t.header_rows for c in _spanned_columns(hr)}
+    paired = all(any(holds[k] & holds[o] for o in range(ncols) if o != k) for k in range(ncols) if holds[k])
+    in_groups = statement and paired and all(k in grouped for k in range(ncols) if holds[k])
+    if any(a and b and not a & b and (not (statement and (linked or in_groups)) or _overlap(span[k], span[k + 1]) > 0)
            for k, (a, b) in enumerate(zip(holds, holds[1:]))):
         out.append("values in offset rows")
     # A chart's or a donut's leftover numbers: most rows that hold values hold a single one and
