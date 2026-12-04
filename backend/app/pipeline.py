@@ -223,19 +223,29 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     prefix = bundle_prefix(vid)
     kept = artwork_store.read(ctx, prefix)
     layouts, key = None, None
+    # how the AI layout went this time (page_layouts.layouts_for), kept with the build's job result
+    ai_note: dict[str, Any] = {}
     if payload.get("design_only") and kept:
         theirs = artwork_store.layouts_of(kept)
         if site.artwork_key(schema, pdf, None, theirs) == kept.get("key"):
             layouts, key = theirs, kept["key"]
+            ai_note = {"status": "kept", "ai_pages": sorted(theirs)}
     if layouts is None:
         # Without a kept drawing (a page built before drawings were kept), a design change still
         # asks the AI for nothing: the layouts already made for this PDF are the ones the page has.
         try:
             layouts = page_layouts.layouts_for(ctx, vid, v_sha, schema, pdf, mode=build_mode, progress=on_layout,
-                                               cached_only=bool(payload.get("design_only")))
+                                               cached_only=bool(payload.get("design_only")), outcome=ai_note)
         except Exception:  # noqa: BLE001 - layout help is optional: those pages keep their designed look
             log.exception("AI layouts unavailable")
             layouts = {}
+            ai_note = {"status": "error", "ai_pages": []}
+    if ai_note.get("status") in ("over_budget", "quota", "rejected", "busy"):
+        # the whole report fell back to the built-in layout on purpose: said where it can be found
+        with db.session(ctx) as s:
+            audit.record(s, ctx, "pipeline.ai_layout_skipped", target_type="report_version", target_id=vid,
+                         after={k: ai_note.get(k) for k in ("status", "reason", "reset_at", "need_credits",
+                                                            "budget_credits", "asked")})
     memo = artwork_store.memo(ctx, prefix, kept, key or site.artwork_key(schema, pdf, None, layouts))
     reused = bool(memo)
     page_map: list[dict] = []
@@ -284,13 +294,14 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         v.bundle_key, v.bundle_sha256 = prefix, bsha
         v.theme_snapshot = {"theme": theme, "contrast_adjustments": adjustments, "disclaimer": disclaimer}
         if _review_only_change(s, ctx, v, bsha):
-            return {"files": len(files), "bundle_sha256": bsha, "artwork": artwork, "checks": "reused"}
+            return {"files": len(files), "bundle_sha256": bsha, "artwork": artwork, "checks": "reused",
+                    "ai_layout": ai_note}
         enqueue_stage(s, ctx, v, "validate", design_only=bool(payload.get("design_only")))
         # The review screen's as-printed page images: off the critical path (it renders a
         # page on demand until they're stored).
         jobs.enqueue(s, ctx, "pipeline.page_images", {"version_id": str(vid)},
                      idempotency_key=f"page_images:{v_sha}", max_attempts=2)
-    return {"files": len(files), "bundle_sha256": bsha, "artwork": artwork}
+    return {"files": len(files), "bundle_sha256": bsha, "artwork": artwork, "ai_layout": ai_note}
 
 
 @handler("pipeline.page_images")

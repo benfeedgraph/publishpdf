@@ -301,6 +301,55 @@ def _reading(p: Element) -> tuple:
     return (round(top / 6), p.bbox[0])          # the 6pt rows layout._order reads the page in
 
 
+def _span(p: Element) -> tuple[float, float]:
+    """A picture's extent top to bottom: from its own title, when it has one, to its bottom."""
+    top = p.meta["title"].bbox[1] if p.meta.get("title") is not None else p.bbox[1]
+    return min(top, p.bbox[1]), p.bbox[3]
+
+
+def _level(a: Element, b: Element) -> bool:
+    """Two pictures stand level: they overlap top to bottom over at least half of the shorter."""
+    (a0, a1), (b0, b1) = _span(a), _span(b)
+    return min(a1, b1) - max(a0, b0) >= 0.5 * min(a1 - a0, b1 - b0)
+
+
+def _rows(pics: list[Element]) -> list[list[Element]]:
+    """Pictures in rows, top to bottom, each row left to right. A row is the pictures that stand
+    level with each other, every two of them (_level). Their tops may differ by more than a line:
+    a row of titled product shots whose titles are set a few points apart ("Personal Care" over a
+    tall pack, "Foods" over a lower one) is still one row. A tall picture beside two rows of small
+    ones stands level with neither row as a whole: it joins the first, and the second follows."""
+    rows: list[list[Element]] = []
+    for p in sorted(pics, key=lambda p: (_span(p)[0], p.bbox[0])):
+        if rows and all(_level(p, q) for q in rows[-1]):
+            rows[-1].append(p)
+        else:
+            rows.append([p])
+    return [sorted(r, key=lambda p: p.bbox[0]) for r in rows]
+
+
+def _in_rows(pics: list[Element]) -> list[Element]:
+    """Pictures read row by row (_rows), each row left to right."""
+    return [p for r in _rows(pics) for p in r]
+
+
+def _pictures_in_order(cols: list[list[Element]]) -> list[Element]:
+    """The pictures of columns set side by side (the page cut down its gutters), in reading order.
+    When the columns' rows line up — as many rows in each, the k-th row of each level with the
+    k-th of the others (a grid of photos, a row of charts) — they read across, row by row. When
+    they don't (a column of stacked strips beside a column of photos and banners), each column is
+    read top to bottom before the next: reading across would interleave two separate columns."""
+    cols = [[p for p in c if p.kind == "picture"] for c in cols]
+    cols = [c for c in cols if c]
+    every = [p for c in cols for p in c]
+    if len(cols) < 2:
+        return _in_rows(every)
+    rows = [_rows(c) for c in cols]
+    grid = len({len(r) for r in rows}) == 1 and all(
+        _level(rows[0][k][0], r[k][0]) for k in range(len(rows[0])) for r in rows[1:])
+    return _in_rows(every) if grid else [p for r in rows for row in r for p in row]
+
+
 def _charted(p: Element) -> bool:
     """A chart, map or figure with its own title (or its own caption): never merged with other pictures."""
     return p.meta.get("title") is not None or bool(p.meta.get("labels")) or bool(p.meta.get("caption"))
@@ -319,6 +368,7 @@ class _Builder:
                max(p.bbox[2] for p in pics), max(p.bbox[3] for p in pics))
         labels = [lb for p in pics for lb in p.meta.get("labels") or []]      # the words set on them
         g = Element(f"g{len(self.extra) + 1}", "picture", box, meta={"labels": labels} if labels else {})
+        g.meta["members"] = [p.id for p in pics]           # (ai_layout.checked maps the group back to them)
         caps = [c for p in pics for c in p.meta.get("caption") or []]          # (shown under the group)
         if caps:
             g.meta["caption"] = caps
@@ -413,7 +463,7 @@ class _Builder:
         # pictures only, side by side: one picture (they were designed as a set) — unless two or
         # more are charts or titled figures, each its own (elements._titles_over)
         if not any(texts):
-            allp = sorted((p for ps in pics for p in ps), key=_reading)
+            allp = _pictures_in_order(pics)
             if sum(1 for p in allp if _charted(p)) >= 2:
                 return [{"type": "gallery", "items": [{"picture": p.id, "caption": []} for p in allp]}]
             return [{"type": "picture", "picture": self.group(allp), "caption": []}]
