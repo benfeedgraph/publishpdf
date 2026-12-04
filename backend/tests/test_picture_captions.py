@@ -260,6 +260,35 @@ def test_a_strip_grazing_a_heading_bar_joins_but_one_cutting_a_logo_does_not():
     assert (82, 118, 202, 232) not in [tuple(b) for b in _merge_rows(packs + [bar], [False] * 3, none, None, set())]
 
 
+def test_a_name_set_beside_its_product_is_its_caption_not_the_one_above():
+    from app.render.elements import _captions_beside
+    # a grid of products, each named on its right: the bottle's name beside it, and the box's
+    # name beside the box (that name also lies centred right under the bottle above it)
+    bottle, box = (558, 252, 604, 361), (400, 373, 541, 431)
+    texts = [_t("t1", (607, 289, 683, 317), "Savlon Acne Bodywash", lines=2),
+             _t("t2", (545, 378, 637, 392), "Sunfeast Baked"),
+             _t("t3", (543, 395, 637, 438), "Creations French Style Butter Cookies", lines=3)]
+    got = _captions_beside([bottle, box], texts, fills=[], skip=set())
+    assert {k: [c.text for c in v] for k, v in got.items()} == {
+        0: ["Savlon Acne Bodywash"], 1: ["Sunfeast Baked", "Creations French Style Butter Cookies"]}
+    # read alone, the under rule would give the box's name to the bottle
+    assert _captions_under([bottle, box], texts[1:], fills=[], skip=set())[0][0].text == "Sunfeast Baked"
+
+
+def test_a_passage_or_a_far_or_off_centre_text_beside_a_picture_is_no_caption():
+    from app.render.elements import _captions_beside
+    pic = (100, 100, 300, 260)
+    passage = _t("t1", (305, 120, 600, 240), " ".join(["word"] * 40), lines=3)
+    far = _t("t2", (360, 170, 460, 184), "Too far away")
+    high = _t("t3", (305, 96, 400, 110), "Level with its top only")
+    assert _captions_beside([pic], [passage], fills=[], skip=set()) == {}
+    assert _captions_beside([pic], [far], fills=[], skip=set()) == {}
+    assert _captions_beside([pic], [high], fills=[], skip=set()) == {}
+    # nor across another picture between them, nor for a chart (skip)
+    near = _t("t4", (305, 170, 400, 184), "Its name")
+    assert list(_captions_beside([pic], [near], fills=[], skip=set())) == [0]
+    assert _captions_beside([pic], [near], fills=[], skip={0}) == {}
+
 
 def test_words_painted_under_an_opaque_picture_are_no_text_of_the_page():
     import pymupdf

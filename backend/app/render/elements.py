@@ -772,9 +772,13 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         return " ".join(x.split()).casefold()
     heads = {_key(sec.get("heading_text") or "") for sec in schema.get("sections") or []
              if (sec.get("source") or {}).get("page") == n and sec.get("heading_text")}
-    captions = _captions_under(pictures, [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots)
-                                          and _key(t.text) not in heads],
-                               fills, skip, largest)
+    free = [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots) and _key(t.text) not in heads]
+    # (a name set beside its product is that product's, before any is read as the caption of the
+    # product above it)
+    beside = _captions_beside(pictures, free, fills, skip, largest)
+    held = {id(t) for cs in beside.values() for t in cs}
+    captions = _captions_under(pictures, [t for t in free if id(t) not in held], fills, skip | set(beside), largest)
+    captions.update(beside)
     # a chart (drawn with shapes, or read from a picture) takes as its caption only a label bar
     # set under it ("Rapidly urbanising population" on its bar under the bars): its axis, legend
     # and notes under it are none
@@ -2121,6 +2125,75 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
                 break
             cs.append(nxt)
             used.add(id(nxt))
+    return out
+
+
+BESIDE_GAP = 1.0        # a caption set beside its picture starts within a line of its right edge
+BESIDE_CENTRE = 0.2     # ...its middle level with the picture's: within this share of the picture's height
+BESIDE_WORDS = 30       # a caption is a name and a line or two, never a passage
+
+
+def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tuple],
+                     skip: set[int], largest: float = 0.0) -> dict[int, list[Element]]:
+    """{picture index: its caption}: a product's name (and the line or two under it) set right
+    beside the picture on its right — starting within a line of its right edge (or a little over
+    it), its middle level with the picture's middle, within its height (a line over or under it), nothing between
+    them, the same filled panel — as a grid of products names each one at its side. Such a name
+    lies centred under the product below it too, so it is read as the caption of the one it sits
+    beside first, and never as the caption of the one above it (_captions_under). The lines of
+    the caption are a stack of texts each right under the last, sharing its middle or its left
+    edge. Never a caption: a list item, a text in the page's largest type, one with no word in it."""
+    def lh(t: Element) -> float:
+        return (t.bbox[3] - t.bbox[1]) / max(1, t.lines)
+
+    def ok(t: Element, lines: int = 3) -> bool:
+        return (t.kind == "text" and t.lines <= lines and not t.meta.get("bullet") and any(ch.isalpha() for ch in t.text)
+                and not lead_list_mark(t.text) and not (largest and t.size >= largest - 0.5))
+    # (a name opens the caption; the lines under it may run to four: "Coconut | Coriander | Peanut |
+    # Tamarind | Tomato Chutney" set narrow beside its packs)
+    cands = sorted((t for t in texts if ok(t, 4)), key=lambda t: (t.bbox[1], t.bbox[0]))
+    # each picture as it is shown: cut short of the words set on its edge (_trim), as page_elements cuts it
+    pictures = [_trim(p, [t.bbox for t in texts]) for p in pictures]
+    used: set[int] = set()
+    out: dict[int, list[Element]] = {}
+    for t in cands:
+        if id(t) in used or not ok(t):
+            continue
+        # the caption's stack: texts right under it (within half a line), centred on it or flush left
+        stack = [t]
+        for u in cands:
+            last = stack[-1]
+            if len(stack) >= 3 or id(u) in used or u is t or u in stack:
+                continue
+            w = max(u.bbox[2] - u.bbox[0], last.bbox[2] - last.bbox[0])
+            if -1 <= u.bbox[1] - last.bbox[3] <= 0.5 * lh(last) and (
+                    abs((u.bbox[0] + u.bbox[2]) - (last.bbox[0] + last.bbox[2])) / 2 <= 0.25 * w
+                    or abs(u.bbox[0] - last.bbox[0]) <= 0.5 * lh(last)):
+                stack.append(u)
+        box = (min(s.bbox[0] for s in stack), min(s.bbox[1] for s in stack),
+               max(s.bbox[2] for s in stack), max(s.bbox[3] for s in stack))
+        if sum(len(s.text.split()) for s in stack) > BESIDE_WORDS:
+            continue
+        line = lh(t)
+        best = None
+        for k, p in enumerate(pictures):
+            if k in skip or k in out:
+                continue
+            ph = p[3] - p[1]
+            gap = box[0] - p[2]
+            if not -0.5 * line <= gap <= BESIDE_GAP * line \
+                    or abs((box[1] + box[3]) / 2 - (p[1] + p[3]) / 2) > BESIDE_CENTRE * ph \
+                    or box[1] < p[1] - line or box[3] > p[3] + line or _apart(p, box, fills, pictures):
+                continue
+            lane = (min(p[2], box[0]), max(p[1], box[1]), max(p[2], box[0]), min(p[3], box[3]))
+            if any(j != k and _overlap(lane, o) > 0 for j, o in enumerate(pictures)) or \
+                    any(_overlap(box, o) > 0.1 * _area(box) for o in pictures):
+                continue                   # another picture between them, or the words lie on one
+            if best is None or gap < best[0]:
+                best = (gap, k)
+        if best is not None:
+            out[best[1]] = stack
+            used |= {id(s) for s in stack}
     return out
 
 
