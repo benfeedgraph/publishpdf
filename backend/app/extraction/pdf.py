@@ -314,14 +314,19 @@ def _unseen_origins(page: pymupdf.Page) -> frozenset[tuple[int, int]]:
     tmp = pymupdf.open()
     try:
         tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        mat = pymupdf.Matrix(s, s)
+        # both renders from the same fresh copy: the page's own document may hold its pictures
+        # already decoded at another resolution (read earlier for their sizes or hashes), and a
+        # picture drawn from that would differ from the copy's by more than any text does
         bp = tmp[0]
+        pa = bp.get_pixmap(matrix=mat, clip=clip, alpha=False)
         refs = list(bp.get_contents()) + [x[0] for x in bp.get_xobjects() if tmp.xref_get_key(x[0], "Subtype")[1] == "/Form"]
         for xref in set(refs):
             data = tmp.xref_stream(xref)
             if data and b"BT" in data:
                 tmp.update_stream(xref, hide_text(data))
-        mat = pymupdf.Matrix(s, s)
-        pa, pb = page.get_pixmap(matrix=mat, clip=clip, alpha=False), bp.get_pixmap(matrix=mat, clip=clip, alpha=False)
+        bp = tmp.reload_page(bp)
+        pb = bp.get_pixmap(matrix=mat, clip=clip, alpha=False)
         if (pa.width, pa.height) != (pb.width, pb.height):
             return frozenset()
         ia = Image.frombytes("RGB", (pa.width, pa.height), pa.samples)
@@ -357,10 +362,11 @@ def _unseen_origins(page: pymupdf.Page) -> frozenset[tuple[int, int]]:
         # Something painted over it later may be the words drawn again (a picture of the caption
         # set over its text, the words' outlines in their own colour): then the page shows them in
         # their own colour there, and they are the page's text. Painted over by something that
-        # shows none of their colour there (a bar, a panel, an icon), they are hidden. (Words in
-        # the colour they are printed on are hidden whatever shape is painted near them; a picture
-        # over them may still show them, in that colour.)
-        if over(sp) and (over(sp, pictures=True) or not same_as_under(sp)):
+        # shows none of their colour there (a bar, a panel, an icon), they are hidden. Words in
+        # the colour they are printed on show nothing by themselves, so whatever is painted over
+        # them (a logo on a white background over a white label) shows its own pixels, not them:
+        # hidden — any of their colour there is the picture's, not their letters.
+        if over(sp) and not same_as_under(sp):
             here = ia.crop((x0, y0, x1, y1))
             r_, g_, b_ = ImageChops.difference(here, Image.new("RGB", here.size, _rgb(sp["color"]))).split()
             near = ImageChops.lighter(ImageChops.lighter(r_, g_), b_).point(lambda v: 255 if v <= UNSEEN_INK else 0)
