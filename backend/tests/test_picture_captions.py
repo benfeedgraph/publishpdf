@@ -463,6 +463,10 @@ def test_a_title_bar_standing_on_the_picture_under_it_is_no_caption_of_the_one_a
              _t("t3", (161, 387, 250, 401), "Transformation")]
     texts[1].size = texts[2].size = 14.0
     assert 0 not in _captions_under([upper, lower], texts, fills=[], skip=set())
+    # an award's caption under its trophy, the next row's trophy a line further down, stays its caption
+    trophy, next_row = (40, 134, 208, 247), (90, 316, 227, 481)
+    award = [_t("t1", (55, 269, 174, 300), "Inaugural UNDP-ICC Award", lines=2)]
+    assert list(_captions_under([trophy, next_row], award, fills=[], skip=set())) == [0]
 
 
 def test_a_card_keeps_two_labelled_photo_groups_side_by_side_under_one_banner():

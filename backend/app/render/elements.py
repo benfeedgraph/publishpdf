@@ -2164,14 +2164,15 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
                 break
             cs.append(nxt)
             used.add(id(nxt))
-    # a stack of lines nearer the picture under it than the one over it (a title bar's two lines
-    # standing on the photo they name) is the heading of the one under it, never this one's caption
+    # a stack of lines standing on the picture under it — its last line's foot within half a line
+    # of that picture's top — and set apart from the one over it by more than a line (a title
+    # bar's lines over the photo they name) is the heading of the one under it, never this one's caption
     for k, cs in list(out.items()):
         bottom = max(c.bbox[3] for c in cs)
         cx = (cs[0].bbox[0] + cs[0].bbox[2]) / 2
         up = top(cs[0], pictures[k]) - pictures[k][3]
         below = [q[1] - bottom for j, q in enumerate(pictures) if j != k and q[1] >= bottom - 2 and q[0] <= cx <= q[2]]
-        if below and min(below) < up:
+        if below and min(below) <= 0.5 * lh(cs[-1]) and up > lh(cs[0]) and min(below) < up:
             del out[k]
     return out
 
