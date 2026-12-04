@@ -514,6 +514,32 @@ def caption_rows(sections: list[dict], by_id: dict) -> list[dict]:
         for it in items:
             own = [i for i in cap_ids(it.get("picture")) if i not in it["caption"]]
             it["caption"] = own + it["caption"]
+        # pictures read in different drawn panels (elements.panel_order) are never one row: each
+        # panel's pictures are a card of their own, its rows inside it, panels in reading order
+        frames = [by_id[it["picture"]].meta.get("panel_frame") if it.get("picture") in by_id else None for it in items]
+        if len({f for f in frames if f is not None}) >= 2:
+            # (a picture poking a few points past its panel's border is still in it: most of it lies inside)
+            def inside_most(b, f) -> bool:
+                w, h = max(0.0, min(b[2], f[2]) - max(b[0], f[0])), max(0.0, min(b[3], f[3]) - max(b[1], f[1]))
+                return w * h >= 0.8 * max(1e-6, (b[2] - b[0]) * (b[3] - b[1]))
+            known = {f for f in frames if f is not None}
+            frames = [f if f is not None or it.get("picture") not in by_id else
+                      next((g for g in known if inside_most(by_id[it["picture"]].bbox, g)), None)
+                      for it, f in zip(items, frames)]
+            order = {k: i for i, k in enumerate(by_id)}
+            groups: dict = {}
+            for it, f in zip(items, frames):
+                groups.setdefault(f, []).append(it)
+            cards = []
+            for f, its in sorted(groups.items(), key=lambda kv: min(order.get(it.get("picture"), 1 << 30) for it in kv[1])):
+                flow: list[dict] = []
+                rows_of(its, flow)
+                cards.append({"title": [], "body": [], "picture": None, "flow": flow, "panel": True})
+            out.append({"type": "cards", "cards": cards})
+            return
+        rows_of(items, out)
+
+    def rows_of(items: list[dict], out: list[dict]) -> None:
         if len(items) == 1 and items[0].get("picture"):
             out.append({"type": "picture", "picture": items[0]["picture"], "caption": items[0]["caption"]})
             return
@@ -591,8 +617,12 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         for c in e.meta.get("caption") or [] if e.kind == "picture" else []:
             by_id[c.id] = c
     sections = caption_rows(sections, by_id)
-    capped = {it["picture"] for s in sections if s["type"] == "gallery" for it in s["items"] if it.get("picture")} | \
-             {s["picture"] for s in sections if s["type"] == "picture"}
+    # (the pictures whose captions their gallery tile or figure shows: also those of a panel's
+    # card made by caption_rows)
+    tops = sections + [f for s in sections if s["type"] == "cards" for c in s["cards"] if c.get("panel")
+                       for f in c.get("flow") or []]
+    capped = {it["picture"] for s in tops if s["type"] == "gallery" for it in s["items"] if it.get("picture")} | \
+             {s["picture"] for s in tops if s["type"] == "picture"}
 
     def crop(e: Element, cls: str = "ai-pic") -> str:
         inner = _crop(e, cls)
@@ -841,9 +871,18 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         pic = by_id.get(sec.get("picture") or "") if sec.get("type") in ("picture", "media") else None
         return pic is not None and bool(pic.meta.get("title") is not None or pic.meta.get("labels"))
 
+    def sits_on(a: dict, b: dict) -> bool:
+        """Section a is a plain picture set right on top of section b's picture (a logo standing
+        on its caption box: the two touch, a's middle over b)."""
+        pa = by_id.get(a.get("picture") or "") if a.get("type") == "picture" and not charted(a) else None
+        pb = by_id.get(b.get("picture") or "") if b.get("type") in ("picture", "media") else None
+        return pa is not None and pb is not None and -2 <= pb.bbox[1] - pa.bbox[3] <= 4 \
+            and pb.bbox[0] <= (pa.bbox[0] + pa.bbox[2]) / 2 <= pb.bbox[2]
+
     def one_chart_per_card(cards: list[dict]) -> list[dict]:
         """A card whose flow holds two charts or more is cut into one card per chart (each
-        with what follows it): two unrelated charts never share a card."""
+        with what follows it): two unrelated charts never share a card. A plain picture set
+        right on top of the next chart (its logo) goes with it."""
         out = []
         for c in cards:
             flow = c.get("flow")
@@ -854,8 +893,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             first = True
             for f in flow:
                 if charted(f) and any(charted(x) for x in chunk):
+                    lead = []
+                    while chunk and sits_on(chunk[-1], lead[0] if lead else f):
+                        lead.insert(0, chunk.pop())
                     out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
-                    first, chunk = False, []
+                    first, chunk = False, lead
                 chunk.append(f)
             out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
         return out
@@ -892,14 +934,33 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 for c in one_chart_per_card(sec["cards"]):
                     pic = crop(by_id[c["picture"]]) if c["picture"] else ""
                     title = f'<h4{attrs("ai-card-t", c["title"], True)}>{text(c["title"])}</h4>' if c["title"] else ""
-                    body = "".join(draw(c["flow"])) if "flow" in c else items(c["body"])
+                    # the card's text the PDF sets wholly over its picture (a panel's heading
+                    # over its photos) is read before the picture, as printed; the rest after it
+                    flow = c.get("flow")
+                    seq = [_section_ids(f) for f in flow] if flow is not None else [[i] for i in c["body"]]
+                    pb = by_id[c["picture"]].bbox if c["picture"] and c["picture"] in by_id else None
+                    top = pb[1] if pb is not None else None
+
+                    # (over it: above its top and across it — a tile's label beside it, over the next
+                    # tile's photo, is no text over this picture)
+                    def over_pic(i: str) -> bool:
+                        b = by_id[i].bbox
+                        return b[3] <= top + 2 and min(b[2], pb[2]) - max(b[0], pb[0]) >= 0.5 * min(b[2] - b[0], pb[2] - pb[0])
+                    lead_n = 0
+                    while top is not None and lead_n < len(seq) and seq[lead_n] and all(
+                            i in by_id and over_pic(i) for i in seq[lead_n]):
+                        lead_n += 1
+                    if flow is not None:
+                        lead, body = "".join(draw(flow[:lead_n])), "".join(draw(flow[lead_n:]))
+                    else:
+                        lead, body = (items(c["body"][:lead_n]) if lead_n else ""), items(c["body"][lead_n:])
                     # the label above or below the photo, as printed
                     above = c["title"] and c["picture"] and by_id[c["title"][0]].bbox[1] < by_id[c["picture"]].bbox[1]
                     # a tile's own colour from the PDF, as the card's accent
                     accent = c.get("accent")
                     tag = (f'<div class="ai-card ai-tile-card" style="border-top:6px solid {html_mod.escape(accent)}">'
                            if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else '<div class="ai-card">')
-                    cards.append(f'{tag}{title}{pic}{body}</div>' if above else f'{tag}{pic}{title}{body}</div>')
+                    cards.append(f'{tag}{title}{lead}{pic}{body}</div>' if above else f'{tag}{lead}{pic}{title}{body}</div>')
                 # (a row holding a picture with words laid over it wraps rather than shrink them)
                 mw = _mw_style(min_width_of("".join(cards)))
                 parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}{mw}">' + "".join(cards) + "</div>")

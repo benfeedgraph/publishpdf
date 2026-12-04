@@ -293,3 +293,287 @@ def test_named_photos_of_a_grid_are_never_slices_or_one_strip():
     # on each but no photos), or a name on one of them only, is one strip
     assert _merge_rows(row, [False] * 3, none, None, set(row), set()) == [(6, 75, 949, 223)]
     assert _merge_rows(row, [False] * 3, none, None, set(), {row[0]}) == [(6, 75, 949, 223)]
+
+
+def test_a_name_set_beside_its_product_is_its_caption_not_the_one_above():
+    from app.render.elements import _captions_beside
+    # a grid of products, each named on its right: the bottle's name beside it, and the box's
+    # name beside the box (that name also lies centred right under the bottle above it)
+    bottle, box = (558, 252, 604, 361), (400, 373, 541, 431)
+    texts = [_t("t1", (607, 289, 683, 317), "Savlon Acne Bodywash", lines=2),
+             _t("t2", (545, 378, 637, 392), "Sunfeast Baked"),
+             _t("t3", (543, 395, 637, 438), "Creations French Style Butter Cookies", lines=3)]
+    got = _captions_beside([bottle, box], texts, fills=[], skip=set())
+    assert {k: [c.text for c in v] for k, v in got.items()} == {
+        0: ["Savlon Acne Bodywash"], 1: ["Sunfeast Baked", "Creations French Style Butter Cookies"]}
+    # read alone, the under rule would give the box's name to the bottle
+    assert _captions_under([bottle, box], texts[1:], fills=[], skip=set())[0][0].text == "Sunfeast Baked"
+
+
+def test_a_passage_or_a_far_or_off_centre_text_beside_a_picture_is_no_caption():
+    from app.render.elements import _captions_beside
+    pic = (100, 100, 300, 260)
+    passage = _t("t1", (305, 120, 600, 240), " ".join(["word"] * 40), lines=3)
+    far = _t("t2", (360, 170, 460, 184), "Too far away")
+    high = _t("t3", (305, 96, 400, 110), "Level with its top only")
+    assert _captions_beside([pic], [passage], fills=[], skip=set()) == {}
+    assert _captions_beside([pic], [far], fills=[], skip=set()) == {}
+    assert _captions_beside([pic], [high], fills=[], skip=set()) == {}
+    # nor across another picture between them, nor for a chart (skip)
+    near = _t("t4", (305, 170, 400, 184), "Its name")
+    assert list(_captions_beside([pic], [near], fills=[], skip=set())) == [0]
+    assert _captions_beside([pic], [near], fills=[], skip={0}) == {}
+
+
+def test_a_cards_text_set_over_its_picture_is_read_before_it():
+    head = _t("t1", (40, 100, 200, 120), "Healthier & Safer India")
+    pic = Element("p1", "picture", (40, 130, 200, 260))
+    note = _t("t2", (40, 270, 200, 284), "A line under the picture")
+    card = {"title": [], "body": ["t1", "t2"], "picture": "p1",
+            "flow": [{"type": "paragraph", "ids": ["t1"]}, {"type": "paragraph", "ids": ["t2"]}]}
+    html = ai_layout.render([{"type": "cards", "cards": [card]}], [pic, head, note],
+                            crop_url=lambda e: "x.webp", W=960, H=540)
+    assert html.index("Healthier") < html.index("x.webp") < html.index("A line under")
+    # a card whose text all lies under its picture keeps the picture first
+    card2 = {"title": [], "body": ["t2"], "picture": "p1", "flow": [{"type": "paragraph", "ids": ["t2"]}]}
+    html2 = ai_layout.render([{"type": "cards", "cards": [card2]}], [pic, note], crop_url=lambda e: "x.webp", W=960, H=540)
+    assert html2.index("x.webp") < html2.index("A line under")
+
+
+def test_words_painted_under_an_opaque_picture_are_no_text_of_the_page():
+    import pymupdf
+
+    from app.render.pages import covered_text, read_as_drawn
+    doc = pymupdf.open()
+    page = doc.new_page(width=400, height=300)
+    page.insert_text((60, 90), "Hidden label", fontsize=12)          # painted first...
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
+    pix.clear_with(120)
+    page.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=pix)      # ...then covered by a photo
+    page.insert_text((60, 120), "Shown on it", fontsize=12)            # painted on top: seen
+    page.insert_text((60, 260), "Beside it", fontsize=12)
+    assert [t for _b, t in covered_text(page)] == ["Hidden label"]
+    raw = read_as_drawn(page, page.get_text("rawdict"))
+    words = " ".join("".join(ch["c"] for ch in sp["chars"]) for b in raw["blocks"] if b.get("type") == 0
+                     for ln in b["lines"] for sp in ln["spans"])
+    assert "Hidden" not in words and "Shown on it" in words and "Beside it" in words
+    # a picture with a soft mask can let the words show through: nothing is covered
+    doc2 = pymupdf.open()
+    p2 = doc2.new_page(width=400, height=300)
+    p2.insert_text((60, 90), "Seen through", fontsize=12)
+    rgba = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), True)
+    rgba.clear_with(0)
+    p2.insert_image(pymupdf.Rect(50, 60, 250, 210), pixmap=rgba)
+    assert covered_text(p2) == []
+
+
+def test_a_gallery_never_runs_across_drawn_panels():
+    # two panels side by side, two captioned products in each, all four on one row of the PDF
+    left, right = (10, 80, 310, 500), (330, 80, 630, 500)
+    caps = {k: _t(f"p{k}c1", (0, 0, 1, 1), f"Product {k}") for k in range(1, 5)}
+    boxes = {1: (20, 100, 140, 200), 2: (160, 100, 300, 200), 3: (340, 100, 470, 200), 4: (490, 100, 620, 200)}
+    pics = {f"p{k}": Element(f"p{k}", "picture", b, meta={"caption": [caps[k]], "panel_frame": left if k < 3 else right})
+            for k, b in boxes.items()}
+    by_id = {**pics, **{c.id: c for c in caps.values()}}
+    secs = [{"type": "gallery", "items": [{"picture": f"p{k}", "caption": []} for k in (1, 3, 2, 4)]}]
+    out = ai_layout.caption_rows(secs, by_id)
+    assert [s["type"] for s in out] == ["cards"]
+    rows = [[[it["picture"] for it in f["items"]] for f in c["flow"]] for c in out[0]["cards"]]
+    assert rows == [[["p1", "p2"]], [["p3", "p4"]]]
+    html = ai_layout.render(secs, list(pics.values()), crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
+    assert html.count("Product 1") == 1 and html.index("Product 2") < html.index("p3.webp")
+    # with no panels drawn the row stays one gallery
+    for p in pics.values():
+        p.meta.pop("panel_frame")
+    out2 = ai_layout.caption_rows(secs, by_id)
+    assert [[it["picture"] for it in s["items"]] for s in out2] == [["p1", "p2", "p3", "p4"]]
+
+
+def test_panels_side_by_side_are_cut_apart_under_a_line_set_across_them():
+    from app.render import web_layout
+    left, right = (330, 94, 633, 534), (643, 94, 955, 534)
+    tag = _t("t1", (515, 29, 763, 53), "Strong Growth Platforms")        # over both panels
+    h1 = _t("t2", (354, 96, 609, 110), "Adjacencies", panel_frame=left)
+    h2 = _t("t3", (733, 90, 862, 104), "New Core")                       # on its panel's border: in no panel
+    a = [Element(f"a{k}", "picture", (366, 130 + 90 * k, 624, 200 + 90 * k), meta={"panel_frame": left}) for k in range(3)]
+    b = [Element(f"b{k}", "picture", (648, 125 + 90 * k, 950, 205 + 90 * k), meta={"panel_frame": right}) for k in range(3)]
+    tree = web_layout.xy_cut([tag, h1, h2, *a, *b])
+    assert "rows" in tree and [e.id for e in tree["rows"][0]["leaf"]] == ["t1"]
+    cols = tree["rows"][1]["cols"]
+    flat = [sorted(e.id for e in web_layout._flat(c)) for c in cols]
+    assert flat == [["a0", "a1", "a2", "t2"], ["b0", "b1", "b2", "t3"]]
+    # with no panels drawn the line over both keeps them in one column, as before
+    for e in [h1, *a, *b]:
+        e.meta.pop("panel_frame")
+    assert "cols" not in web_layout.xy_cut([tag, h1, h2, *a, *b])
+
+
+def test_a_group_of_pictures_keeps_the_title_over_its_top_picture():
+    from app.render.web_layout import _Builder
+    head = _t("p1t", (340, 100, 600, 150), "Regional tastes & Preferences", lines=2)
+    top = Element("p1", "picture", (337, 166, 624, 386), meta={"title": head})
+    low = Element("p2", "picture", (336, 387, 625, 540))
+    b = _Builder([top, low])
+    gid = b.group([top, low])
+    g = next(e for e in b.extra if e.id == gid)
+    assert g.meta["title"] is head
+    # a title over a lower picture of the group is no title of the whole group
+    b2 = _Builder([top, low])
+    low.meta["title"], top.meta = head, {}
+    gid2 = b2.group([top, low])
+    g2 = next(e for e in b2.extra if e.id == gid2)
+    assert "title" not in g2.meta
+
+
+def test_an_icon_beside_its_line_is_no_product_with_a_caption():
+    from app.render.elements import _captions_beside
+    icon = (572, 367, 616, 407)                     # an icon of a list, about two lines high
+    line = _t("t1", (628, 374, 815, 388), "Capital Markets & Forex Volatility")
+    assert _captions_beside([icon], [line], fills=[], skip=set()) == {}
+
+
+def test_a_logo_standing_on_its_caption_box_stays_in_that_boxs_card():
+    ir, ir_box = Element("p2", "picture", (73, 110, 157, 164)), \
+        Element("p3", "picture", (18, 165, 216, 241), meta={"labels": [_t("l1", (30, 180, 200, 200), "Integrated Report")]})
+    gri, gri_box = Element("p4", "picture", (80, 300, 149, 359)), \
+        Element("p5", "picture", (22, 360, 224, 509), meta={"labels": [_t("l2", (30, 380, 200, 400), "GRI based report")]})
+    card = {"title": [], "body": [], "picture": "p2",
+            "flow": [{"type": "picture", "picture": i, "caption": []} for i in ("p3", "p4", "p5")]}
+    html = ai_layout.render([{"type": "cards", "cards": [card]}], [ir, ir_box, gri, gri_box],
+                            crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
+    cards = html.split('<div class="ai-card">')[1:]
+    assert len(cards) == 2 and "p4.webp" in cards[1] and "p5.webp" in cards[1] and "p4.webp" not in cards[0]
+
+
+def test_every_picture_in_a_box_of_a_row_of_boxes_stays_in_its_card():
+    from app.render.web_layout import panel_cards
+    a, b = (700, 100, 860, 500), (20, 100, 680, 500)
+    els = [_t("t1", (710, 110, 850, 130), "Recent Global Recognitions", panel_box=a),
+           Element("p2", "picture", (720, 140, 840, 180), meta={}), _t("t2", (720, 185, 840, 200), "Rated AA", panel_box=a),
+           Element("p1", "picture", (720, 260, 840, 300), meta={}), _t("t3", (720, 305, 840, 320), "Listed on DJSI", panel_box=a),
+           _t("t4", (30, 110, 300, 130), "Action on Climate Change", panel_box=b), _t("t5", (30, 140, 300, 160), "41.2% renewables", panel_box=b)]
+    for e in els:
+        if e.kind == "text":
+            e.bold = e.text[0].isupper() and len(e.text.split()) > 2
+    out = panel_cards([{"type": "paragraph", "ids": [e.id for e in els]}], els)
+    ids = [i for s in out if s["type"] == "cards" for c in s["cards"] for i in [c["picture"]] + c["body"] if i]
+    assert "p1" in ids and "p2" in ids and sum(1 for s in out if s["type"] == "cards") == 1
+
+
+def test_a_tile_of_photos_is_no_box_of_a_drawing_its_names_stay_apart():
+    from app.render.elements import _node_boxes
+    tile = ((0, 0, 399, 540), "#00153e")
+    texts = [((91, 265, 199, 281), "ITC Master Chef"), ((95, 284, 191, 300), "Frozen Prawns"),
+             ((81, 472, 201, 508), "ITC Farmland\nFrozen Vegetables")]
+    assert _node_boxes([tile], texts, 960) == [(0.0, 0.0, 399.0, 540.0)]
+    photos = [(20, 98, 277, 253), (38, 349, 243, 464)]
+    assert _node_boxes([tile], texts, 960, photos) == []
+
+
+def test_two_images_of_one_product_share_the_caption_centred_on_both():
+    from app.render.elements import _shared_captions
+    spice, pepper, other = (654, 138, 844, 255), (845, 122, 945, 263), (346, 101, 557, 243)
+    blocks = [{"bbox": (759, 264, 864, 300)}, {"bbox": (348, 264, 575, 299)}]
+    caps = [frozenset({0}), frozenset(), frozenset({1})]
+    assert _shared_captions([spice, pepper, other], caps, blocks)[1] == frozenset({0})
+    # a caption centred on its own picture alone is not shared with the picture beside it
+    blocks2 = [{"bbox": (690, 264, 810, 300)}, {"bbox": (348, 264, 575, 299)}]
+    assert _shared_captions([spice, pepper, other], caps, blocks2)[1] == frozenset()
+
+
+def test_photos_under_one_title_are_one_collage_the_next_groups_heading_no_caption():
+    from app.render.elements import _collages
+    shots = [(17, 115, 227, 239), (228, 136, 250, 180), (251, 123, 322, 180), (5, 188, 126, 236), (248, 187, 316, 234)]
+    title, nxt = (100, 103, 265, 119), (137, 239, 228, 255)                  # "Branded Packaged Foods", "Personal Care"
+    next_shots = [(97, 268, 225, 334)]
+    out = _collages(shots + next_shots, [title, nxt], set(), None, {shots[0], next_shots[0]})
+    assert (5, 115, 322, 239) in out and next_shots[0] in out
+    # without the next group under it, the line right under a shot is the region's caption: no collage
+    assert len(_collages(shots, [title, nxt], set(), None, {shots[0]})) == len(shots)
+
+
+def test_a_title_bar_standing_on_the_picture_under_it_is_no_caption_of_the_one_above():
+    upper, lower = (25, 256, 365, 334), (117, 405, 294, 518)
+    texts = [_t("t1", (137, 351, 278, 367), "Foremost Agri Player"), _t("t2", (157, 370, 257, 384), "Pioneering Rural"),
+             _t("t3", (161, 387, 250, 401), "Transformation")]
+    texts[1].size = texts[2].size = 14.0
+    assert 0 not in _captions_under([upper, lower], texts, fills=[], skip=set())
+    # an award's caption under its trophy, the next row's trophy a line further down, stays its caption
+    trophy, next_row = (40, 134, 208, 247), (90, 316, 227, 481)
+    award = [_t("t1", (55, 269, 174, 300), "Inaugural UNDP-ICC Award", lines=2)]
+    assert list(_captions_under([trophy, next_row], award, fills=[], skip=set())) == [0]
+
+
+def test_a_card_keeps_two_labelled_photo_groups_side_by_side_under_one_banner():
+    from app.render import web_layout
+    banner = _t("t1", (254, 77, 414, 93), "Leading FMCG Marketer")
+    foods_t = _t("t2", (100, 96, 265, 110), "Branded Packaged Foods")
+    foods = Element("p1", "picture", (5, 115, 380, 239))
+    pc_t = _t("t3", (137, 242, 228, 256), "Personal Care")
+    pc = Element("p2", "picture", (25, 262, 365, 334))
+    es_t = _t("t4", (431, 96, 584, 110), "Education & Stationery")
+    es = Element("p3", "picture", (401, 133, 621, 219))
+    sm_t = _t("t5", (402, 236, 613, 252), "Safety Matches")
+    sm = Element("p4", "picture", (434, 262, 586, 338))
+    right = [_t("t6", (672, 83, 887, 118), "Paperboards"), Element("p5", "picture", (648, 132, 909, 338))]
+    els = [banner, foods_t, foods, pc_t, pc, es_t, es, sm_t, sm, *right]
+    secs, drawn = web_layout.auto_layout(els)
+    card = next(c for s in secs if s["type"] == "cards" for c in s["cards"] if "p1" in web_layout._section_ids({"type": "cards", "cards": [c]}))
+    inner = [f for f in card["flow"] if f["type"] == "cards"]
+    assert inner, card
+    ids = [web_layout._section_ids({"type": "cards", "cards": [c]}) for c in inner[0]["cards"]]
+    assert any("p1" in x and "p2" in x and "p3" not in x for x in ids) and any("p3" in x and "p4" in x for x in ids)
+
+
+def test_a_line_of_a_list_or_between_two_pictures_is_no_name_beside_a_product():
+    from app.render.elements import _captions_beside
+    photo = (0, 200, 118, 330)
+    entry = _t("t1", (125, 255, 205, 270), "68-135 Environmental Stewardship")
+    above = _t("t2", (125, 225, 205, 240), "62-67 Creating Sustained Economic Value")
+    assert list(_captions_beside([photo], [entry], fills=[], skip=set())) == [0]
+    assert _captions_beside([photo], [entry, above], fills=[], skip=set()) == {}
+    # words set between the two halves of a wreath belong to the wreath
+    left, right = (40, 80, 70, 160), (150, 80, 180, 160)
+    award = _t("t3", (72, 110, 148, 124), "Best Luxury Hotel Chain")
+    assert _captions_beside([left, right], [award], fills=[], skip=set()) == {}
+
+
+def test_pictures_under_different_title_bars_are_never_one_strip():
+    from app.render.elements import _merge_rows
+    infotech, hotel_a, hotel_b = (315, 405, 509, 519), (530, 406, 693, 518), (696, 406, 858, 517)
+    none = [frozenset()] * 3
+    hotels_bar = (530, 346, 857, 404)
+    out = _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none, None, None, [hotels_bar])
+    assert infotech in out and (530, 406, 858, 518) in out
+    assert _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none) == [(315, 405, 858, 519)]
+
+
+def test_a_picture_running_into_the_footer_bar_is_cut_at_the_bar():
+    from app.render.elements import _off_furniture
+    bar = (800, 521, 960, 540)
+    assert _off_furniture((658, 165, 938, 540), [bar], 540) == (658, 165, 938, 521)
+    # a picture beside the bar, or one the cut would mostly remove, keeps its box
+    assert _off_furniture((25, 164, 320, 540), [bar], 540) == (25, 164, 320, 540)
+    assert _off_furniture((820, 500, 900, 540), [bar], 540) == (820, 500, 900, 540)
+
+
+def test_a_tiles_label_beside_the_cards_picture_is_not_read_before_it():
+    # the next tile's label sits level with this picture's top, beside it: it stays after the picture
+    pic = Element("p4", "picture", (179, 262, 305, 340))
+    nxt = _t("t1", (310, 247, 436, 259), "Supply Chain")
+    nxt_pic = Element("p6", "picture", (310, 262, 436, 340))
+    card = {"title": [], "body": ["t1", "p6"], "picture": "p4",
+            "flow": [{"type": "heading", "level": 3, "ids": ["t1"]}, {"type": "picture", "picture": "p6", "caption": []}]}
+    html = ai_layout.render([{"type": "cards", "cards": [card]}], [pic, nxt, nxt_pic],
+                            crop_url=lambda e: f"{e.id}.webp", W=960, H=540)
+    assert html.index("p4.webp") < html.index("Supply Chain") < html.index("p6.webp")
+
+
+def test_a_word_beside_a_photo_tile_is_no_name_of_it():
+    from app.render.elements import _captions_beside
+    tile = (637, 131, 994, 337)                     # a photo tile, more than twelve lines high
+    badge = _t("t1", (1002, 209, 1036, 218), "On Track")
+    assert _captions_beside([tile], [badge], fills=[], skip=set()) == {}
+    pack = (558, 252, 604, 361)
+    label = _t("t2", (607, 289, 683, 303), "Savlon", bg="#2b5f9e")
+    assert _captions_beside([pack], [label], fills=[], skip=set()) == {}     # a word on a badge: a status
