@@ -879,7 +879,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         # million" over "person days of employment" starting where the "▪" starts)
         hangs = len(b.lines) == 1 and _mark_of(last) is not None and abs(last[0].bbox[0] - seg.x0) < 3
         if _bullet(seg.text) or (abs(_text_x(last) - seg.x0) >= 18 and not hangs) or gap >= 1.2 * med_h \
-                or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs):
+                or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs) or _hanging_mark(seg.words, last):
             return False
         # a line in a column doesn't carry on a line above that runs across the column's gutter
         # (a full-width note over the auditor's and the Board's blocks)
@@ -1072,6 +1072,17 @@ def opens_note(line: list[Word], refs: set[str] = frozenset()) -> bool:
     while k < len(first) and _note_mark(first[k]):
         k += 1
     return k > 0 and first[:k] in refs and (k == len(first) or first[k].isalpha())
+
+
+def _hanging_mark(line: list[Word], above: list[Word]) -> bool:
+    """A line opened by a note's mark alone ("#", "*", "**"), set out to the left of the text above
+    it, its words starting where that text starts (a hanging indent: "# Additional Tier 1 bonds…"
+    under the lines of the note before): a note of its own."""
+    if len(line) < 2 or not above:
+        return False
+    first = line[0].text.strip()
+    return bool(first) and all(_note_mark(ch) for ch in first) and line[1].text[:1].isalpha() \
+        and line[0].bbox[0] < above[0].bbox[0] - 1 and abs(line[1].bbox[0] - above[0].bbox[0]) <= 2
 
 
 def _note_mark(ch: str) -> bool:
