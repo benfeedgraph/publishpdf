@@ -640,6 +640,17 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             vals = re.sub(r"<div><dt></dt><dd>.*?</dd></div>", "", vals)
             vals = "" if vals == '<dl class="ai-chart-vals"></dl>' else vals
             return img + (f'<div class="ai-pic-text" style="--vw:{round(bw * 1.6)}px">{vals}</div>' if vals else "")
+        # no cut-out to lay a chart's own words on: they are listed under it like any picture's
+        # words (each value with the category the page proves for it), never left only in pixels
+        shown = [lb for lb in charted if lb.safe and any(ch.isalnum() for ch in lb.text)]
+        if e.kind == "picture" and shown and not e.meta.get("pair"):
+            keep = {id(lb) for lb in labels + shown}
+            words = [lb for lb in e.meta.get("labels") or [] if id(lb) in keep]
+            form = picture_text(e, words)
+            form = ("words", "".join(f'<p class="ai-pic-words">{lb.html}</p>' for lb in words)) \
+                if form[0] == "callout" else form
+            if not alt:
+                alt = " ".join(t for lb in words for t in lb.text.split() if not has_digit(t))[:240].strip()
         img = head + (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
                f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
         return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")
