@@ -18,7 +18,7 @@ import pymupdf
 from app.extraction import layout
 from app.extraction import pdf as pdf_mod
 from app.extraction.pdf import (MIN_VISIBLE_PT, PAGE_SIZED, declared_styles, direction_mark, lead_list_mark,
-                               unseen_span, vector_paths)
+                               list_mark, unseen_span, vector_paths)
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -416,7 +416,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def is_bold(sp: dict) -> bool:
         return bool(sp["flags"] & 16) or styles.get(sp["font"], (False, False))[0]
     marks, fills = _drawn(page)
-    text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
+    text_blocks = _mark_columns(_split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0],
+                                                                fills=fills, pictures=boxes)))
     # the boxes of a drawing, each with one short label; shapes drawn into each other (a cycle's
     # arcs) are one drawing, its labels laid on it
     nodes = _node_boxes(fills, [(tuple(b["bbox"]), "\n".join(" ".join(sp["text"] for sp in ln["spans"]).strip()
@@ -565,7 +566,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     for bi, blk in enumerate(text_blocks):
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
-        bullet = _mark_for(bx, (first[1], first[3]), marks)
+        bullet = _mark_for(bx, (first[1], first[3]), marks) or blk.get("_bullet")
         panel = _panel_for(bx, fills)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
         # chart's words, not a label bar: it stays with the chart — and so for a chart the
@@ -774,6 +775,7 @@ def _drawn_mark_pieces(page: pymupdf.Page, pieces: list) -> list:
 
 
 STACK_GAP_EM = 1.5     # a piece this close under another (in the smaller type) is stacked on it: a value over its label
+ROW_CENTRE = 0.25      # pieces whose middles are this share of the shorter one's height apart stand on one row
 
 
 def _order_box(e: Element) -> tuple:
@@ -838,6 +840,11 @@ def reading_order(els: list[Element]) -> list[Element]:
         if alike(i, j) and any((c := beside(i, side)) is not None and (d := beside(j, side)) is not None
                                and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
             continue                                   # a grid's rows: read across
+        # a line alone on its row over one picture of a row of pictures ("FMCG" over Foods,
+        # Personal Care, Education) heads the row: read before the row, not as that one picture's
+        if els[j].kind == "picture" and beside(i, 1) is None and beside(i, -1) is None \
+                and any(beside(j, side) is not None and els[beside(j, side)].kind == "picture" for side in (1, -1)):
+            continue
         nxt[i] = j
     heads = sorted((i for i in range(n) if i not in set(nxt.values())), key=lambda i: (boxes[i][1], boxes[i][0]))
 
@@ -851,9 +858,16 @@ def reading_order(els: list[Element]) -> list[Element]:
         return 0.0
     # pieces whose tops lie within half a line of the first of them are one row, read left to
     # right (a label set a point or two lower than its values is still on their row)
+    # ...or whose middles lie within a quarter of the shorter's height of each other: tiles of one
+    # row set centred on a line ("12 / Future-ready Businesses" a little higher than "69,446 cr. /
+    # FY24 Gross Revenue" beside it, as its icon is taller) are one row, read left to right
+    def centred(i: int, j: int) -> bool:
+        a, b = boxes[i], boxes[j]
+        return abs((a[1] + a[3]) - (b[1] + b[3])) / 2 <= ROW_CENTRE * min(a[3] - a[1], b[3] - b[1])
     rows: list[list[int]] = []
     for i in heads:
-        if rows and boxes[i][1] - boxes[rows[-1][0]][1] <= max(3.0, 0.5 * (line(rows[-1][0]) or 12.0)):
+        if rows and (boxes[i][1] - boxes[rows[-1][0]][1] <= max(3.0, 0.5 * (line(rows[-1][0]) or 12.0))
+                     or centred(i, rows[-1][0])):
             rows[-1].append(i)
         else:
             rows.append([i])
@@ -1363,6 +1377,57 @@ def _split_bullets(b: dict) -> list[dict]:
         return [b]
     return [{**b, "lines": pl, "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
                                         max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for pl in parts]
+
+
+def _mark_only(text: str) -> bool:
+    """A line that is nothing but a list mark ("⁻", "•", "–")."""
+    t = text.strip()
+    return bool(t) and all(list_mark(ch) or ch.isspace() for ch in t)
+
+
+def _mark_columns(blocks: list[dict]) -> list[dict]:
+    """List marks the PDF sets as a text block of their own, a column of bare marks ("⁻" / "⁻" /
+    "⁻") beside the block holding the points' text: each mark opens the line it stands on, so the
+    text block is cut into one point per mark (each a bullet point: "_bullet"), and the column of
+    marks, said by the points now, is dropped. A mark with no line beside it stays as it is."""
+    out = [b for b in blocks]
+    for mb in [b for b in blocks if b.get("lines") and all(_mark_only(_line_text(ln)) for ln in b["lines"])]:
+        starts: dict[int, dict[int, str]] = {}
+        placed = 0
+        for ml in mb["lines"]:
+            colour = _hex(next((sp.get("color") or 0 for sp in ml["spans"] if (sp.get("text") or "x").strip()), 0))
+            size = _text_size(ml) or 10.0
+            my = (ml["bbox"][1] + ml["bbox"][3]) / 2
+            for k, tb in enumerate(out):
+                if tb is mb or not tb.get("lines"):
+                    continue
+                hit = next((i for i, ln in enumerate(tb["lines"]) if abs((ln["bbox"][1] + ln["bbox"][3]) / 2 - my) <= 0.5 * size
+                            and 0 <= ln["bbox"][0] - ml["bbox"][2] <= 3 * size), None)
+                if hit is not None:
+                    starts.setdefault(k, {})[hit] = colour
+                    placed += 1
+                    break
+        if placed != len(mb["lines"]):
+            continue                          # (not every mark opens a line: leave them as they are)
+        new: list[dict] = []
+        for k, tb in enumerate(out):
+            if tb is mb:
+                continue
+            if k not in starts:
+                new.append(tb)
+                continue
+            cuts = sorted(set(starts[k]) | {0})
+            for a, z in zip(cuts, cuts[1:] + [len(tb["lines"])]):
+                ls = tb["lines"][a:z]
+                if not ls:
+                    continue
+                piece = {**tb, "lines": ls, "bbox": (min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
+                                                     max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))}
+                if a in starts[k]:
+                    piece["_bullet"] = starts[k][a]          # the mark's own colour
+                new.append(piece)
+        out = new
+    return out
 
 
 def _split_short(b: dict) -> list[dict]:

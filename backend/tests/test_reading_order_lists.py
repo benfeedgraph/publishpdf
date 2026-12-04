@@ -221,3 +221,80 @@ def test_a_joining_mark_opening_a_wrapped_line_is_no_note():
     got = texts(layout.analyse_page(page(words), set(), 9))
     assert not any(t == "& Sustainability" for t in got)
     assert "&" not in layout.page_reference_marks(words)
+
+
+def test_a_label_and_a_value_in_two_framed_cards_are_no_tile():
+    # "renewable sources" ends the top card; "90%" opens the card under it (the cards overlap a
+    # little, as the PDF draws them): two cards' words, never one KPI tile
+    words = line("41.3%", 412, 40, size=40) + line("of ITC's energy is from", 412, 92) + \
+        line("renewable sources", 412, 110) + line("12 ITC units met more than", 412, 148) + \
+        line("90%", 412, 170, size=40) + line("of their electrical energy", 412, 225)
+    els = layout.analyse_page(page(words, boxes=[(374, 11, 648, 148), (374, 134, 648, 292)]), set(), BODY)
+    assert not any(isinstance(e, layout.StatEl) for e in els)
+    assert "of ITC's energy is from renewable sources" in texts(els)
+
+
+def test_a_text_column_beside_stacked_panels_reads_column_then_panels():
+    left = [w for k in range(8) for w in line(f"Column line {k} of running text here", 40, 100 + 20 * k)]
+    p1 = line("Approach", 420, 110) + line("Identify the stakeholders", 420, 140)
+    p2 = line("Governance", 420, 230) + line("Committee of the Board", 420, 260)
+    title = line("Stakeholder Engagement across the whole page", 40, 50, size=24)
+    els = layout.analyse_page(page(title + left + p1 + p2, boxes=[(400, 95, 700, 170), (400, 215, 700, 290)]), set(), BODY)
+    got = [t.split()[0] for t in texts(els)]
+    assert got == ["Stakeholder", "Column", "Approach", "Identify", "Governance", "Committee"]
+
+
+def test_a_full_height_picture_beside_a_page_of_columns():
+    # a spread: a photo page on the left; on the right a title across the page over two columns,
+    # each of two paragraphs set at the same heights as the other column's
+    words = line("A title across the whole right page", 520, 40, size=24)
+    for col, x in (("Left", 520), ("Right", 740)):
+        for para, y0 in ((0, 100), (1, 200)):
+            for k in range(3):
+                words += line(f"{col} para {para} line {k} and more", x, y0 + 20 * k)
+    els = layout.analyse_page(page(words, images=[(10, 10, 480, 530)]), set(), BODY)
+    got = [" ".join(layout._text(e).split()[:3]) if isinstance(e, layout.TextEl) else "pic" for e in els]
+    assert got == ["pic", "A title across", "Left para 0", "Left para 1", "Right para 0", "Right para 1"]
+
+
+def test_a_column_of_bare_marks_opens_the_lines_beside_it():
+    def ln(text, x, y, size=10.0, colour=0):
+        chars, cx = [], x
+        for ch in text:
+            chars.append({"c": ch, "bbox": (cx, y, cx + 0.5 * size, y + size)})
+            cx += 0.5 * size
+        return {"bbox": (x, y, cx, y + size), "spans": [{"text": text, "size": size, "color": colour, "chars": chars}]}
+    marks = {"type": 0, "bbox": (53, 100, 58, 140), "lines": [ln("⁻", 53, 100), ln("⁻", 53, 130)]}
+    text = {"type": 0, "bbox": (75, 100, 300, 150),
+            "lines": [ln("Sustained investments over 4 decades", 75, 100), ln("3x scale-up in last 2 decades", 75, 130),
+                      ln("fresh investments, de-bottlenecking", 75, 141)]}
+    out = E._mark_columns([marks, text])
+    assert [[E._line_text(x) for x in b["lines"]] for b in out] == \
+        [["Sustained investments over 4 decades"], ["3x scale-up in last 2 decades", "fresh investments, de-bottlenecking"]]
+    assert all(b.get("_bullet") for b in out)
+    # a mark with no line beside it leaves the blocks as they are
+    lone = {"type": 0, "bbox": (53, 300, 58, 310), "lines": [ln("⁻", 53, 300)]}
+    assert E._mark_columns([lone, text]) == [lone, text]
+
+
+def test_a_label_ending_in_a_colon_keeps_its_value():
+    assert not layout.short_line([150.0], 400.0, 60.0, "Kolkata (West Bengal)", 10.0, "Headquarters:")
+    words = line("Headquarters:", 26, 100, size=9) + line("Kolkata (West Bengal) and a long line of other words", 26, 112, size=9)
+    assert texts(layout.analyse_page(page(words), set(), 9)) == ["Headquarters: Kolkata (West Bengal) and a long line of other words"]
+
+
+def test_tiles_centred_on_one_row_read_left_to_right():
+    # three value-over-label tiles of one row, the third set higher (its icon is taller)
+    a = _el("a", "text", (118, 115, 278, 167), "69,446 cr. FY24 Gross Revenue", size=20)
+    b = _el("b", "text", (443, 111, 567, 187), "24,479 cr. FY24 EBITDA Margins", size=20)
+    c = _el("c", "text", (762, 100, 870, 176), "12 Future-ready Businesses", size=20)
+    d = _el("d", "text", (113, 261, 304, 337), "25+ World-class Mother Brands", size=20)
+    assert [e.id for e in E.reading_order([c, d, b, a])] == ["a", "b", "c", "d"]
+
+
+def test_a_row_heading_over_one_picture_heads_the_whole_row():
+    head = _el("h", "text", (426, 66, 476, 86), "FMCG", size=14)
+    foods = _el("p9", "picture", (85, 121, 311, 240))
+    care = _el("p6", "picture", (383, 98, 573, 237))
+    edu = _el("p4", "picture", (594, 102, 836, 213))
+    assert [e.id for e in E.reading_order([care, edu, head, foods])] == ["h", "p9", "p6", "p4"]
