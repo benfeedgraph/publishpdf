@@ -2091,21 +2091,21 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     def key(e):
         return (round(e.bbox[1] / 6), e.bbox[0])
     keys = {id(e): (*key(e), 0) for e in elements}
-    # A mark of a few characters on one line (a step's number in its badge) set level with the
-    # first line of a text just right of it ("1" | "Hotels Business has matured …") is read on
-    # that line's row, so before it: the row grid of a few points must not part them.
+    # A step's number (one to three digits or a letter, alone on its line, in its badge) set level
+    # with the first line of the text right beside it ("1" | "Hotels Business has matured …") is
+    # read on that line's row, so before it: the row grid of a few points must not put it after.
     texts = [e for e in elements if isinstance(e, TextEl)]
     for e in texts:
-        if len(e.lines) != 1 or len(_text(e).strip()) > BADGE_CHARS:
+        mark = _text(e).strip().rstrip(".)")
+        if len(e.lines) != 1 or not mark or len(mark) > BADGE_CHARS or not (mark.isdigit() or (len(mark) == 1 and mark.isalpha())):
             continue
         mid = (e.bbox[1] + e.bbox[3]) / 2
-        for f in texts:
-            if f is e or f.bbox[0] < e.bbox[2] or not f.lines or len(_text(f).strip()) <= BADGE_CHARS:
-                continue
-            y0, y1 = min(w.bbox[1] for w in f.lines[0]), max(w.bbox[3] for w in f.lines[0])
-            if y0 <= mid <= y1 and f.bbox[0] - e.bbox[2] <= BADGE_GAP * (y1 - y0):
-                keys[id(e)] = (keys[id(f)][0], e.bbox[0], 0)
-                break
+        beside = [f for f in texts if f is not e and f.lines and f.bbox[0] >= e.bbox[2] and len(_text(f).strip()) > BADGE_CHARS
+                  and min(w.bbox[1] for w in f.lines[0]) <= mid <= max(w.bbox[3] for w in f.lines[0])]
+        f = min(beside, key=lambda f: f.bbox[0], default=None)
+        if f is not None and keys[id(e)][0] > keys[id(f)][0] and \
+                f.bbox[0] - e.bbox[2] <= BADGE_GAP * (max(w.bbox[3] for w in f.lines[0]) - min(w.bbox[1] for w in f.lines[0])):
+            keys[id(e)] = (keys[id(f)][0], e.bbox[0], 0)
     charts = [e for e in elements if isinstance(e, ChartEl)]
     captions: dict[int, ChartEl] = {}
     titles: dict[int, ChartEl] = {}

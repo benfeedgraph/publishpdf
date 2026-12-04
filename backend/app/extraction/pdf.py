@@ -885,6 +885,7 @@ def _blank_boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     m = upright(page)
     painted: list[tuple[pymupdf.Rect, bool]] = []      # (rect, white fill) in paint order
     out: list[tuple[float, float, float, float]] = []
+    outlined: list[pymupdf.Rect] = []                   # shapes drawn with an outline
 
     def white(fill) -> bool:
         return bool(fill) and all(c >= PAPER_WHITE for c in fill)
@@ -898,7 +899,12 @@ def _blank_boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
                 out.append((r.x0, r.y0, r.x1, r.y1))
         if fill or d.get("color"):
             painted.append((r, white(fill) and not d.get("color")))
+        if d.get("color"):
+            outlined.append(r)
     page.get_cdrawings(callback=take)
+    # (a white box whose outline is drawn as a path of its own is seen: its frame)
+    out = [b for b in out if not any(abs(q.x0 - b[0]) <= 1 and abs(q.y0 - b[1]) <= 1 and abs(q.x1 - b[2]) <= 1
+                                     and abs(q.y1 - b[3]) <= 1 for q in outlined)]
     if not out:
         return []
     try:
