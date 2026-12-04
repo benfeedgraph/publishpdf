@@ -878,6 +878,14 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         for i, r in enumerate(rows):
             if not used[i]:
                 r.segments[:] = [piece for sg in r.segments for piece in _split_at_gutters(sg, gutters)]
+    # ...and so is one run across a line the PDF draws down between columns (a grid's or a
+    # panel's divider, pdf._dividers), set apart there by more than a word space: the words on
+    # each side are two cells' ("Gross Revenue" | "Net Revenue", each over its own tile), never
+    # one phrase (a title set across the line with a word space at it stays whole)
+    if p.dividers:
+        for i, r in enumerate(rows):
+            if not used[i]:
+                r.segments[:] = [piece for sg in r.segments for piece in _split_at_dividers(sg, p.dividers)]
 
     # Remaining rows -> headings and paragraphs, per column.
     blocks: list[TextEl] = []
@@ -2396,6 +2404,21 @@ def _split_at_gutters(seg: Segment, gutters: list) -> list[Segment]:
     for w in seg.words[1:]:
         prev = out[-1][-1]
         if any(prev.bbox[2] <= g[0] + 0.5 and w.bbox[0] >= g[2] - 0.5 and g[1] - 1 <= w.yc <= g[3] + 1 for g in gutters):
+            out.append([w])
+        else:
+            out[-1].append(w)
+    return [Segment(ws) for ws in out]
+
+
+def _split_at_dividers(seg: Segment, dividers: list) -> list[Segment]:
+    """A segment cut where a drawn divider runs between two of its words set more than a word
+    space apart (over 0.6 of their type size): the two sides are two cells."""
+    out = [[seg.words[0]]]
+    for w in seg.words[1:]:
+        prev = out[-1][-1]
+        size = max(prev.size or prev.h, w.size or w.h)
+        if w.bbox[0] - prev.bbox[2] > 0.6 * size and any(
+                prev.bbox[2] <= d[0] + 0.5 and w.bbox[0] >= d[2] - 0.5 and d[1] - 1 <= w.yc <= d[3] + 1 for d in dividers):
             out.append([w])
         else:
             out[-1].append(w)
