@@ -1932,18 +1932,8 @@ def _captions_after(order: list, captions: dict) -> list:
     return out
 
 
-def _text_words(e) -> list[Word]:
-    """The words of a text element, or of the text inside a panel read as one block (_Panel): a
-    panel's text is text of its column, so a column gutter beside it is found as beside any text."""
-    if isinstance(e, TextEl):
-        return e.words
-    if isinstance(e, _Panel):
-        return [w for m in e.members for w in _text_words(m)]
-    return []
-
-
 def _read_order(elements: list, dividers, keys: dict, key, extra=()) -> list:
-    words = [w for e in elements for w in _text_words(e)]
+    words = [w for e in elements if isinstance(e, TextEl) for w in e.words]
     gutters = column_gutters(words, _obstacles(elements, words)) + list(extra)
     # a line drawn down the page between columns, with no text across it, divides them too
     for x0, y0, x1, y1 in dividers or []:
@@ -2177,7 +2167,10 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                 return None
         if not (left and right):
             return None
-        if isinstance(g, _Channel) and any(isinstance(e, _Panel) for e in left) and any(isinstance(e, _Panel) for e in right):
+        # (a panel's edge carried down the page parts a column of panels from a column with none,
+        # and nothing else: not two columns of panels (a grid of tiles reads by rows), nor lines
+        # with no panel on either side)
+        if isinstance(g, _Channel) and any(isinstance(e, _Panel) for e in left) == any(isinstance(e, _Panel) for e in right):
             return None
         # Rows of a list or a table (an item and its value, a name and its role) set as one line
         # each, side by side at the same height, are read across, row by row: not columns.
