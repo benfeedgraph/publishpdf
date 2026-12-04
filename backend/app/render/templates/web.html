@@ -89,15 +89,19 @@
     <div class="web-main">
       {{ sections_menu(nav, current.slug, base_path) }}
       {{ breadcrumb(company, current.title) }}
-      {%- if is_home %}
+      {#- on the home page the chapter's title heads its own section, where the PDF sets it: sections
+          of the pages before it (an untitled page, a page titled otherwise) come first, in order -#}
+      {%- set start_at = current.section_ids.index(current.start_id) if current.start_id in current.section_ids else 0 %}
+      {%- if not is_home %}
+      <h1 class="web-sec-title{% if current.start_id in titled_starts %} sr-only{% endif %}">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h1>
+      {%- endif %}
+      {%- for sid in current.section_ids %}
+      {%- if is_home and loop.index0 == start_at %}
       {#- the first section's own page anchor goes before its heading (its page may be the one after
           the cover): a link to that page lands on its heading, and the heading counts on its page -#}
       {%- for n in anchors.get(start.id, []) %}{% if not (cover and n == cover.n) %}<span class="pa" id="p{{ n }}"></span>{% endif %}{% endfor %}
       <h2 class="web-sec-title" id="start">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h2>
-      {%- else %}
-      <h1 class="web-sec-title{% if current.start_id in titled_starts %} sr-only{% endif %}">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h1>
       {%- endif %}
-      {%- for sid in current.section_ids %}
       {{ section_body(sections_by_id[sid], 'h2', sid != current.start_id) }}
       {%- endfor %}
       {{ prevnext(prev, next) }}
