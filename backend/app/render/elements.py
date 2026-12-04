@@ -2499,10 +2499,28 @@ INK_TOLERANCE = 0.1
 INK_STRAY = 0.05
 
 
-def one_ink(page: pymupdf.Page, b) -> bool:
-    """A picture drawn in one ink on its ground, as shown on the page (`_one_ink`; False when it
-    can't be told)."""
-    return bool(_one_ink(page, b))
+FLAT_COLOURS = 4        # a bar or panel drawn without its words: a few colours (its fill, a shading, its edge)
+FLAT_SHARE = 0.95       # ...that cover nearly all of it
+
+
+def flat_image(img) -> bool:
+    """A picture (a PIL image, cut from the page's artwork without its words) that is only a
+    fill — a bar or panel, plain or shaded — not a photo, a chart or a drawing: its FLAT_COLOURS
+    commonest colours (in steps of an eighth of each channel) cover FLAT_SHARE of it."""
+    try:
+        small = img.convert("RGB")
+        small.thumbnail((96, 96))
+        raw = small.tobytes()
+    except Exception:  # noqa: BLE001 - a picture we can't read is never taken for a bar
+        return False
+    if not raw:
+        return False
+    counts: dict[tuple, int] = {}
+    for i in range(0, len(raw) - 2, 3):
+        k = (raw[i] // 32, raw[i + 1] // 32, raw[i + 2] // 32)
+        counts[k] = counts.get(k, 0) + 1
+    total = sum(counts.values())
+    return sum(sorted(counts.values(), reverse=True)[:FLAT_COLOURS]) >= FLAT_SHARE * total
 
 
 def _one_ink(page: pymupdf.Page, b) -> bool | None:

@@ -501,9 +501,11 @@ def inner_pictures(els: list, overlaid=None) -> list[str]:
 
 def bare_bars(els: list, overlay, plain) -> list[str]:
     """The ids of the pictures that are only the bar their words were printed on: cut out with
-    no word laid over it (`overlay(o)` gives its words' HTML, none), drawn in one ink on its
-    ground (`plain(o)`: a flat bar, not a photo or a chart), and every word printed on it set
-    on the page as text elsewhere (a text block, a picture's title or caption)."""
+    no word laid over it (`overlay(o)` gives its words' HTML, none), a flat fill as cut from
+    the page's artwork (`plain(o)`, elements.flat_image: a bar, not a photo or a chart), and
+    every word printed on it set
+    on the page as text elsewhere (a text block, a picture's title or caption) — or a flat
+    picture behind the page's text (a backdrop: its text is the page's)."""
     from app.extraction.page_titles import key as _key
     shown: set[str] = set()
     for e in els:
@@ -513,9 +515,13 @@ def bare_bars(els: list, overlay, plain) -> list[str]:
             shown |= set(_key(t).split())
     out = []
     for e in els:
-        lbs = e.meta.get("labels") or [] if e.kind == "picture" else []
+        if e.kind != "picture":
+            continue
+        lbs = e.meta.get("labels") or []
         words = set(_key(" ".join(lb.text for lb in lbs)).split())
-        if not words or not words <= shown or e.meta.get("backdrop"):
+        # (a picture behind text — a backdrop — lays none of the text over itself: the text is the
+        # page's own; a flat one is only the bar or panel that text was printed on)
+        if not e.meta.get("backdrop") and (not words or not words <= shown):
             continue
         ov = overlay(e)
         if ov is not None and not re.sub(r"<[^>]+>|\s", "", ov[1]) and plain(e):
@@ -653,6 +659,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
             art_name = f"pages/p{n:04d}.webp"
             c0 = (tops or {}).get(n)
             overlay = None
+            artwork = None
             if art_name in art and c0 is not None and (schema["metadata"].get("extraction") or {}).get("methods", {}).get(str(n)) != "ocr":
                 artwork = Image.open(io.BytesIO(art[art_name]))
                 ax = artwork.width / W
@@ -713,8 +720,15 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                 # a bar its words were printed on (a grey label bar over a chart), cut out with none of
                 # them left on it because the page sets them as text (the chart's title): a blank bar,
                 # never a picture of its own
-                for eid in bare_bars(drawn, lambda o, _ov=overlay: _ov(o),
-                                     lambda o, _p=page: elements.one_ink(_p, o.bbox)):
+                def plain(o, _ov=overlay, _art=artwork, _c0=c0, _W=W):
+                    # the picture as cut from the page's artwork, which is drawn without its words
+                    got = _ov(o)
+                    if got is None or _art is None:
+                        return False
+                    x0, y0, x1, y1 = got[2]
+                    k = _art.width / _W
+                    return elements.flat_image(_art.crop((int(x0 * k), int((y0 - _c0) * k), int(x1 * k), int((y1 - _c0) * k))))
+                for eid in bare_bars(drawn, lambda o, _ov=overlay: _ov(o), plain):
                     secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
             out[n] = Markup(alts_unrepeated(str(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay)),
                                             f"{(titles or {}).get(n) or ''} {(subtitles or {}).get(n) or ''}"))

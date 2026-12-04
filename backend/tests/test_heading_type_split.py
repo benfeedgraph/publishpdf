@@ -85,3 +85,35 @@ def test_the_company_name_is_over_the_hero_only_when_the_first_page_prints_it():
     assert not company_printed(_pdf(None), 1, "ITC Limited")                           # the logo only: no text
     assert not company_printed(_pdf("ITCs and others"), 1, "ITC Limited")              # whole words only
     assert company_printed(None, 1, "ITC Limited")                                     # no PDF: as before
+
+
+def test_a_blank_bar_whose_words_are_text_elsewhere_is_not_a_picture():
+    from app.render.elements import Element
+    from app.render.site import bare_bars
+    title = Element("t1", "text", (180, 70, 410, 85), text="ITC’s ranking amongst listed private sector cos.")
+    bar = Element("p4", "picture", (135, 66, 630, 111), meta={"labels": [Element("l1", "text", (180, 70, 410, 85),
+                                                                                    text="ITC’s ranking amongst listed")]})
+    photo = Element("p5", "picture", (135, 120, 630, 300), meta={"labels": [Element("l2", "text", (180, 130, 260, 140), text="Clouds")]})
+    backdrop = Element("p6", "picture", (0, 300, 960, 540), meta={"backdrop": True})
+    empty = lambda e: ("u", "", e.bbox)                                                   # noqa: E731
+    assert bare_bars([title, bar, photo, backdrop], empty, lambda e: e.id in ("p4", "p6")) == ["p4", "p6"]
+    assert bare_bars([title, bar], lambda e: ("u", '<span class="w">ITC’s</span>', e.bbox), lambda e: True) == []
+    assert bare_bars([title, bar, backdrop], empty, lambda e: False) == []                # a photo, not a flat bar
+
+
+def test_a_shaded_bar_is_flat_and_a_photo_is_not():
+    import random
+    from PIL import Image
+    from app.render.elements import flat_image
+    bar = Image.new("RGB", (500, 45))
+    for x in range(500):
+        for y in range(45):
+            g = 200 + int(40 * y / 45)                       # a grey bar shaded top to bottom
+            bar.putpixel((x, y), (g, g, g) if 2 < y < 42 else (120, 120, 120))
+    rng = random.Random(7)
+    photo = Image.new("RGB", (200, 120))
+    for x in range(200):
+        for y in range(120):
+            photo.putpixel((x, y), (rng.randrange(256), (x * 3) % 256, (y * 5 + x) % 256))
+    assert flat_image(bar)
+    assert not flat_image(photo)
