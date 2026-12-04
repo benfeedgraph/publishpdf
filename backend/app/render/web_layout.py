@@ -349,7 +349,9 @@ def _frame_cols(els: list[Element]) -> dict | None:
     mid = {"cols": [xy_cut(g, 1) for g in groups]}
     # (what lies over the panels — the slide's title, its tagline — is read column by column as
     # one run of lines, never cut into cards of its own)
-    head = {"leaf": [e for g in _spans(above, 0, COL_GAP) for e in reading_order(g)]} if above else None
+    # (pictures over the panels — a banner of photos — are cut as any region is)
+    head = None if not above else xy_cut(above, 1) if any(e.kind == "picture" for e in above) else \
+        {"leaf": [e for g in _spans(above, 0, COL_GAP) for e in reading_order(g)]}
     rows = ([head] if head else []) + [mid] + ([xy_cut(below, 1)] if below else [])
     return {"rows": rows} if len(rows) > 1 else mid
 
