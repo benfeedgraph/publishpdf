@@ -1557,11 +1557,11 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .tchart-note{margin:10px 0 0;font-size:.8em;color:var(--c-muted)}
 @media (max-width:560px){.tc-row{grid-template-columns:1fr}}
 @media (max-width:640px){.ai-page{--ww:100%}}
-@media (max-width:760px){.ai-list[data-cols]{columns:1}.ai-cards,.ai-media{grid-template-columns:1fr}.ai-media-right .ai-media-pic{order:0}.ai-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:760px){.ai-list[data-cols]{columns:1}.ai-cards,.ai-media{grid-template-columns:1fr}.ai-media-right .ai-media-pic{order:-1}.ai-gallery{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:480px){.ai-gallery{grid-template-columns:1fr}}
 /* a picture-beside-text row inside a card or beside another picture is in a box half the page wide
    or less: its picture and text stack, so the text keeps a readable width */
-.ai-card .ai-media,.ai-media-body .ai-media{grid-template-columns:minmax(0,1fr)}.ai-card .ai-media-pic,.ai-media-body .ai-media-pic{order:0}
+.ai-card .ai-media,.ai-media-body .ai-media{grid-template-columns:minmax(0,1fr)}.ai-card .ai-media-pic,.ai-media-body .ai-media-pic{order:-1}
 .to-top{position:fixed;right:20px;bottom:20px;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;background:var(--c-primary);color:var(--c-on-primary);text-decoration:none;font-weight:700;box-shadow:0 8px 20px -8px rgba(0,0,0,.45)}
 /* the back-to-top button (44px, 20px from the edge) stays out of the content column: from tablet
    width up, the column's right gutter is at least 76px (wider screens already have it) */

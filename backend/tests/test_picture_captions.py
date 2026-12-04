@@ -165,3 +165,96 @@ def test_a_caption_set_over_its_picture_is_shown_over_it():
                             crop_url=lambda e: "x.webp", W=960, H=540)
     assert html.index("Hygiene") < html.index("x.webp")
 
+
+
+def test_a_caption_level_with_its_rows_captions_belongs_to_the_short_pack_over_it():
+    # three packs in a row; the middle one is short, its name sits on the row's caption line
+    pics = [(110, 325, 253, 411), (319, 317, 438, 442), (490, 320, 680, 430)]
+    texts = [_t("t1", (113, 456, 259, 470), "Sunfeast Marie Light Vita"),
+             _t("t2", (330, 450, 430, 464), "YiPPee! WoW Chicken"),
+             _t("t3", (500, 450, 670, 464), "Bingo! Red Chilli")]
+    caps = _captions_under(pics, texts, fills=[], skip=set())
+    assert {k: [c.text for c in v] for k, v in caps.items()} == {
+        0: ["Sunfeast Marie Light Vita"], 1: ["YiPPee! WoW Chicken"], 2: ["Bingo! Red Chilli"]}
+
+
+def test_packs_of_one_product_set_overlapping_join_under_their_caption():
+    from app.render.elements import _merge_rows
+    packs = [(82, 138, 135, 229), (121, 118, 174, 209), (160, 146, 202, 232)]
+    one = frozenset({8})
+    assert _merge_rows(packs, [False] * 3, [one, one, one]) == [(82, 118, 202, 232)]
+
+
+def test_a_panel_title_bar_between_two_panels_heads_the_one_under_it():
+    # two panels, each a title bar over its photo; the second bar sits right under the first photo
+    pics = [(10, 40, 400, 200), (10, 236, 400, 400)]
+    texts = [_t("t1", (20, 10, 390, 30), "Leading FMCG Marketer", bg="#1f3864"),
+             _t("t2", (20, 206, 390, 226), "Foremost Agri Player", bg="#1f3864")]
+    assert _captions_under(pics, texts, fills=[], skip=set()) == {}
+
+
+def test_a_photo_clipped_to_its_frame_is_the_part_inside_the_frame():
+    # a campaign photo placed larger than its slot and clipped to it, its placement running under
+    # a caption: its box is the slot, so it never swallows the caption or runs under its neighbours
+    import pymupdf
+
+    from app.render.elements import visible_boxes
+
+    def page_with(caption: bool):
+        doc = pymupdf.open()
+        page = doc.new_page(width=400, height=300)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 30), False)
+        pix.clear_with(200)
+        page.insert_image(pymupdf.Rect(50, 50, 250, 200), pixmap=pix)
+        page.clean_contents()
+        xref = page.get_contents()[0]
+        # the slot: x 100..200, y 80..150 on the page (PDF space counts y from the bottom)
+        doc.update_stream(xref, b"q 100 150 100 70 re W n\n" + doc.xref_stream(xref) + b"\nQ\n")
+        if caption:
+            doc[0].insert_text((105, 170), "Its caption", fontsize=10)
+        return doc, doc[0]
+    doc, page = page_with(True)
+    assert [tuple(round(v) for v in b) for b in visible_boxes(page, page.get_image_info())] == [(100, 80, 200, 150)]
+    # a clip that hides no word (a pack cut to its outline) leaves the placement as it is
+    doc2, page2 = page_with(False)
+    assert [tuple(round(v) for v in b) for b in visible_boxes(page2, page2.get_image_info())] == [(50, 50, 250, 200)]
+
+
+def test_pictures_in_different_drawn_frames_never_join_into_one_strip():
+    from app.render.elements import _collages, _merge_rows
+    # two photos side by side, each inside its own panel's border
+    a, b = (265, 299, 468, 466), (518, 300, 700, 473)
+    frames = [(254, 96, 478, 516), (493, 96, 725, 516)]
+    assert _merge_rows([a, b], [False, False], [frozenset(), frozenset()], frames) == [a, b]
+    # a photo whose reflection runs on below its panel's border is still in that panel
+    a2, b2 = (265, 299, 468, 540), (518, 300, 700, 540)
+    assert _merge_rows([a2, b2], [False, False], [frozenset(), frozenset()], [(254, 96, 478, 489), (493, 96, 725, 489)]) == [a2, b2]
+    # in one panel (or with no border drawn) they join
+    assert _merge_rows([a, b], [False, False], [frozenset(), frozenset()], [(250, 90, 730, 520)]) == [(265, 299, 700, 473)]
+    # a collage never spans two panels either
+    tiles = [(20, 150, 120, 250), (121, 150, 220, 250), (240, 150, 340, 250), (341, 150, 440, 250)]
+    two = [(10, 100, 230, 300), (232, 100, 450, 300)]
+    assert len(_collages(tiles, [], set(), two)) == 4
+    assert len(_collages(tiles, [], set(), [])) == 1
+
+
+def test_one_line_under_a_collage_is_its_caption_two_under_its_photos_make_a_gallery():
+    from app.render.elements import _collages
+    tiles = [(40, 150, 200, 250), (201, 150, 360, 250), (40, 251, 200, 350), (201, 251, 360, 350)]
+    # one caption, a line and a half under the region: the collage's own caption
+    one = [(150, 368, 250, 380)]
+    assert len(_collages(tiles, one, set())) == 1
+    # a caption that far under each of two photos: each photo is an item of a gallery
+    two = [(70, 368, 170, 380), (230, 368, 330, 380)]
+    assert len(_collages(tiles, two, set())) == 4
+
+
+def test_a_strip_grazing_a_heading_bar_joins_but_one_cutting_a_logo_does_not():
+    from app.render.elements import _merge_rows
+    bar = (175, 82, 351, 127)          # a heading bar drawn as an image, with words on it
+    packs = [(82, 118, 174, 229), (175, 146, 202, 232)]
+    none = [frozenset()] * 3
+    # the packs' strip reaches a few points into the bar's foot: it grazes the bar, cuts nothing
+    assert (82, 118, 202, 232) in [tuple(b) for b in _merge_rows(packs + [bar], [False] * 3, none, None, {bar})]
+    # into a picture with no words on it (a logo of a logo wall) the same strip cuts: no join
+    assert (82, 118, 202, 232) not in [tuple(b) for b in _merge_rows(packs + [bar], [False] * 3, none, None, set())]
