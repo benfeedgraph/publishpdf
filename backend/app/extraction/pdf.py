@@ -437,8 +437,13 @@ def _image_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
 
 
 def _logo_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
-    """Small placed images (logos, icons, badges): under 3% of the page and narrow in both
-    directions. A page cut into many image strips (some scanners do this) has none."""
+    """Small placed images (logos, icons, badges, packs): under 3% of the page and narrow across
+    it. A small picture may stand taller than a fifth of the page (a bottle or a portrait shot on
+    a slide): under 3% of the page it is still no picture region (_image_regions), so a height
+    cap left it in neither list and the page lost it. An image as tall as the page is an edge
+    strip, not a picture. A page cut into many image tiles (some scanners do this) has none: its
+    small images together cover much of the page (TILED_COVER). Many small pictures that cover
+    little of it are a page's logos and packs (a brand table, a strip of brand logos), kept."""
     area = page.rect.width * page.rect.height
     out = []
     try:
@@ -452,9 +457,13 @@ def _logo_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]
             continue
         for r in (_shown(page, r) for r in rects):
             if 0.0002 * area < r.width * r.height <= 0.03 * area and r.width < 0.3 * page.rect.width \
-                    and r.height < 0.2 * page.rect.height:
+                    and r.height < 0.9 * page.rect.height:
                 out.append((r.x0, r.y0, r.x1, r.y1))
-    return out if len(out) <= 20 else []
+    tiled = len(out) > 20 and sum((r[2] - r[0]) * (r[3] - r[1]) for r in out) >= TILED_COVER * area
+    return [] if tiled else out
+
+
+TILED_COVER = 0.5     # small images covering half the page or more between them are a scan's tiles
 
 
 def vector_paths(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, tuple | None]]:
