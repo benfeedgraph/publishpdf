@@ -945,7 +945,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     # tile's photo, is no text over this picture)
                     def over_pic(i: str) -> bool:
                         b = by_id[i].bbox
-                        return b[3] <= top + 2 and min(b[2], pb[2]) - max(b[0], pb[0]) >= 0.5 * min(b[2] - b[0], pb[2] - pb[0])
+                        w = by_id[i].meta.get("bg_box") or b        # (a label on its bar: the bar's width)
+                        return b[3] <= top + 2 and min(w[2], pb[2]) - max(w[0], pb[0]) >= 0.5 * min(w[2] - w[0], pb[2] - pb[0])
                     lead_n = 0
                     while top is not None and lead_n < len(seq) and seq[lead_n] and all(
                             i in by_id and over_pic(i) for i in seq[lead_n]):
