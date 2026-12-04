@@ -3151,22 +3151,18 @@ def _drawn_into(nodes: list[tuple], pictures: list[tuple], texts: list[tuple[tup
     for s0 in shapes:
         if s0 in seen:
             continue
-        group, todo, deep = [], [s0], 0
+        group, todo = [], [s0]
         while todo:
             x = todo.pop()
             if x in seen:
                 continue
             seen.add(x)
             group.append(x)
-            for y in shapes:
-                if y not in seen and y not in todo:
-                    if into(x, y) or staggered(x, y):
-                        # (pictures packed into each other with no label among them are a
-                        # collage, no drawing: only a link with a labelled shape counts)
-                        deep += 1 if x in labelled or y in labelled else 0
-                        todo.append(y)
-                    elif meets(x, y):
-                        todo.append(y)
+            todo += [y for y in shapes if y not in seen and y not in todo and (into(x, y) or staggered(x, y) or meets(x, y))]
+        # (pictures packed into each other with no label among them are a collage, no drawing:
+        # only a link with a labelled shape at one end counts)
+        deep = sum(1 for i, x in enumerate(group) for y in group[i + 1:]
+                   if (x in labelled or y in labelled) and (into(x, y) or staggered(x, y)))
         # (set round in two directions, as a cycle's shapes: a row of overlapping tabs or chevrons,
         # their middles level, is a row of headings — _interlocked)
         mids = [(g[1] + g[3]) / 2 for g in group]
