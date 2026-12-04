@@ -1514,6 +1514,21 @@ def category_pairs(values: list[tuple], units: list[tuple]) -> dict[int, int]:
         return not any(left <= xc(v) <= right and top <= (v[1] + v[3]) / 2 <= bottom for v in values)
     axes = [r for r in rows if axis(r)]
 
+    def under_one(v, r: list[int]) -> list[int]:
+        return [i for i in r if abs(xc(v) - xc(units[i][0])) <= 0.5 * max(units[i][0][2] - units[i][0][0], v[2] - v[0])
+                + 0.5 * units[i][1]]
+
+    def titles_band(r: list[int], nxt: list[int]) -> bool:
+        """Row `r` titles the values set between it and row `nxt` under it: two or more of them,
+        across its width, each right under one of its names, no name over two (a chart's axis
+        row has the next chart's values scattered under it, some under none of its names)."""
+        top, bottom = max(units[i][0][3] for i in r), min(units[i][0][1] for i in nxt)
+        left, right = min(units[i][0][0] for i in r), max(units[i][0][2] for i in r)
+        band = [v for v in values if v[1] >= top - 0.25 * (v[3] - v[1]) and v[3] <= bottom + 0.25 * (v[3] - v[1])
+                and left <= xc(v) <= right]
+        hits = [under_one(v, r) for v in band]
+        return len(band) >= 2 and all(len(h) == 1 for h in hits) and len({h[0] for h in hits}) == len(hits)
+
     pairs: dict[int, int] = {}
     for vi, v in enumerate(values):
         vh = v[3] - v[1]
@@ -1523,6 +1538,12 @@ def category_pairs(values: list[tuple], units: list[tuple]) -> dict[int, int]:
             continue
         below = sorted((r for r in axes if min(units[i][0][1] for i in r) >= v[3] - 0.25 * vh),
                        key=lambda r: min(units[i][0][1] for i in r))
+        # a value under a row of titles, each with one value of its own right under it (a grid of
+        # tiles: "Specific Energy Consumption*" over "30%"), is its title's figure: the row of
+        # names under it titles the next tiles, it is no axis of this value — not proven
+        above = [r for r in axes if max(units[i][0][3] for i in r) <= v[1] + 0.25 * vh]
+        if above and below and titles_band(max(above, key=lambda r: max(units[i][0][3] for i in r)), below[0]):
+            continue
         for r in below:
             if not min(units[i][0][0] for i in r) - vh <= xc(v) <= max(units[i][0][2] for i in r) + vh:
                 continue                     # a row beside the value, not under it

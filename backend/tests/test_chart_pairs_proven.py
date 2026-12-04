@@ -104,6 +104,20 @@ def test_category_pairs_takes_a_two_line_name_and_leaves_a_far_row_alone():
     assert set(layout.category_pairs(values, boxes)) == {0, 1}
 
 
+def test_a_tile_grids_values_are_never_paired_with_the_next_tiles_titles():
+    # two rows of tiles, each title set over its value: the second row's titles sit under the
+    # first row's values, but each value has its own title right over it, nearer: no pairing
+    # (Morgan p27 read "Specific Water Consumption 30%", the value of the tile above it)
+    def unit(x0, y0, x1, y1):
+        return ((x0, y0, x1, y1), 16.0, True, False)
+    titles = [unit(55, 107, 133, 142), unit(190, 107, 293, 142), unit(344, 107, 432, 142),
+              unit(108, 299, 208, 334), unit(268, 298, 369, 333), unit(394, 299, 540, 334)]
+    values = [(188, 187, 230, 211), (336, 187, 378, 211), (107, 379, 149, 403)]
+    assert layout.category_pairs(values, titles) == {}
+    # a chart's values with a row of names right under them and none over them stay paired
+    assert set(layout.category_pairs(values[:2], titles[3:])) == {0, 1}
+
+
 # ------------------------------------------------------------------ the web page's picture words
 
 def _label(id_, box, text, size=10.0):
