@@ -793,6 +793,26 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             and lowest <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words) \
             and not _apart_boxes(ls.bbox, vseg.bbox, p.boxes)
 
+    def owned_above(j: int, ls: Segment, vseg: Segment) -> bool:
+        """`ls` ends the name set under a value above it — a number over its name ("62-67" over
+        "Creating Sustained / Economic Value", then "68-135" under that): the name's lines, stacked
+        at its left edge, hang from that value, nearer to it than `ls` is to `vseg` under it. Then
+        `ls` names the value above, never the one under it."""
+        top, lh = ls, ls.y1 - ls.y0
+        for k in range(j - 1, -1, -1):
+            if rows[k].y1 < top.y0 - 3 * lh:
+                break
+            sg = next((s for s in rows[k].segments if abs(s.x0 - top.x0) < 25 and s.y1 <= top.y0 + 0.5 * lh), None)
+            if sg is None:
+                continue                         # (a line of another column)
+            if valueish(sg):
+                return top.y0 - sg.y1 < vseg.y0 - ls.y1
+            if top.y0 - sg.y1 <= 0.5 * lh and abs((sg.y1 - sg.y0) - lh) <= 0.25 * lh:
+                top = sg                         # a line of the same name, right over it
+                continue
+            return False                         # other words over the name: it hangs from no value
+        return False
+
     for i, row in enumerate(rows):
         if used[i]:
             continue
@@ -804,7 +824,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                     continue
                 # (never across a drawn box's edge: a label in one framed card and a value in the
                 # card under it are two cards' words, not one tile — _apart_boxes)
-                cand = next((ls for ls in rows[j].segments if tile_label(ls, vseg)), None)
+                # (nor the last line of the name hanging under a value above it: owned_above)
+                cand = next((ls for ls in rows[j].segments if tile_label(ls, vseg) and not owned_above(j, ls, vseg)), None)
                 if cand is not None:
                     elements.append(StatEl(cand.words, vseg.words))
                     consumed.update({id(cand), id(vseg)})
@@ -1727,6 +1748,15 @@ def _demote_labels(blocks: list[TextEl], others: list, boxes=()) -> None:
         for h in group:
             if not (h.size >= big and big >= 1.15 * min(x.size for x in group)) and h is not title:
                 h.kind = "paragraph"
+    # ...and a short one set on one baseline with such a label, in its size and weight, is one of
+    # that row's labels ("PAT" beside "EBITDA" over a grid's tiles): never a section title that
+    # cuts the grid in two
+    labels = [h for h in short if h.kind == "paragraph"]
+    for h in short:
+        if h.kind == "heading" and h is not title and any(
+                abs(lb.bbox[3] - h.bbox[3]) <= 0.25 * h.size and abs(lb.size - h.size) <= 0.5
+                and all(w.bold for w in lb.words) == all(w.bold for w in h.words) for lb in labels):
+            h.kind = "paragraph"
     bare = [h for h in short if h.kind == "heading" and h is not title and not _introduces(h, others + blocks)]
     if len(bare) >= 3:
         # the labels share a size; a heading set larger than them stays a heading
