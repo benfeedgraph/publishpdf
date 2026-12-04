@@ -15,10 +15,11 @@ headers, and no text is written here.
 from __future__ import annotations
 
 import html
+import math
 import re
 from statistics import median
 
-from app.extraction.layout import not_a_title
+from app.extraction.layout import _period_word, not_a_title
 from app.extraction.numbers import has_digit
 from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, reading_order, stray
 
@@ -288,9 +289,23 @@ def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
     hold text, none overlaps another top to bottom, and nothing on the page straddles a border."""
     boxes = sorted({tuple(e.meta["panel_box"]) for e in els if e.kind == "text" and e.meta.get("panel_box")},
                    key=lambda b: b[1])
-    if len(boxes) < 2 or any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
+    if len(boxes) < 2:
         return None
-    cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
+    if any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
+        # bands laid one over the next one's edge, each running on below the one before (the
+        # page tags each text with the band it is seen on: elements._panel_at): cut between the
+        # last text of one band and the first of the next, when no text of one runs past them
+        if not all(b[1] < a[3] - 1 and b[3] > a[3] + 1 for a, b in zip(boxes, boxes[1:])):
+            return None
+        mem = {b: [e for e in els if e.kind == "text" and tuple(e.meta.get("panel_box") or ()) == b] for b in boxes}
+        cuts = []
+        for a, b in zip(boxes, boxes[1:]):
+            lo, hi = max(e.bbox[3] for e in mem[a]), min(e.bbox[1] for e in mem[b])
+            if lo > hi + 1:
+                return None
+            cuts.append((lo + hi) / 2)
+    else:
+        cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
     if any(e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
         return None
     groups: list[list[Element]] = [[] for _ in range(len(cuts) + 1)]
@@ -330,6 +345,89 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
             return {"cols": [xy_cut(c, depth + 1) for c in cols]}
     # a region no cut divides: top to bottom, a value read with the label stacked under it
     return {"leaf": reading_order(els)}
+
+
+def words_in_order(pieces: list, blocks: list[tuple]) -> list:
+    """The positioned words laid over a picture (pages.Piece) in the order the drawing reads:
+    each of the page's text blocks set on it (`blocks`: a box's label, a laurel's lines) whole,
+    its words as the PDF writes them, and the blocks round a cycle or wheel as _ring reads them,
+    else in the order xy_cut reads regions — along the widest white space first, so a framework's
+    columns read one after another, each from its name down its boxes, and a grid of awards each
+    award whole — never row by row across the whole picture, which runs the columns' words into
+    each other. A word in no block is a block of its own. A chart's words stay row by row."""
+    def mid(q) -> tuple[float, float]:
+        return (q.x0 + q.x1) / 2, q.baseline - 0.3 * q.size
+    own: dict[int, list] = {}
+    for q in pieces:
+        x, y = mid(q)
+        hit = [k for k, b in enumerate(blocks) if b[0] - 1 <= x <= b[2] + 1 and b[1] - 1 <= y <= b[3] + 1]
+        k = min(hit, key=lambda k: (blocks[k][2] - blocks[k][0]) * (blocks[k][3] - blocks[k][1])) if hit else None
+        own.setdefault(k if k is not None else -1 - len(own), []).append(q)
+    # a chart's words (more than half its blocks a figure or a period: values over an axis) read
+    # row by row, as before: its values line up with its periods row by row
+    def figure(qs) -> bool:
+        return all(_period_word(w) or (has_digit(w) and len(w) <= 6) for q in qs for w in q.text.split())
+    if 2 * sum(1 for qs in own.values() if figure(qs)) > len(own):
+        return sorted(pieces, key=lambda q: (round(q.baseline / 4), q.x0))
+    items = []
+    for k, qs in own.items():
+        x0, y0 = min(q.x0 for q in qs), min(q.baseline - q.size for q in qs)
+        x1, y1 = max(q.x1 for q in qs), max(q.baseline + 0.25 * q.size for q in qs)
+        items.append(Element(str(k), "text", (x0, y0, x1, y1), size=median(q.size for q in qs)))
+    rank = {e.id: i for i, e in enumerate(_ring(items) or _flat(xy_cut(items)))}
+    # (a block's words as the PDF writes them: two labels set as one text object side by side
+    # read one after the other, never line by line across both)
+    return [q for k in sorted(own, key=lambda k: rank[str(k)]) for q in own[k]]
+
+
+RING_SPREAD = 1.5        # a ring's labels lie about one distance from its middle: the farthest at most this much farther than the nearest
+
+
+def _ring(items: list[Element]) -> list[Element] | None:
+    """Blocks set round a middle (a cycle, a wheel: words_in_order) in the order the drawing goes
+    round: a heading set over all of them first, then a hub at the middle, then the ring clockwise
+    from the block the page reads first (the top one, the left of two level ones). A ring is four
+    blocks or more, each about one distance from their middle (within RING_SPREAD), all the way
+    round it (no gap of half a turn), never three level with each other or in one column (rows
+    and columns of a grid, which xy_cut reads). None when the blocks are no ring."""
+    rest = sorted(items, key=lambda e: (e.bbox[1], e.bbox[0]))
+    heads = []
+    while len(rest) > 4 and all(rest[0].bbox[3] <= e.bbox[1] for e in rest[1:]):
+        heads.append(rest.pop(0))
+    # (a ring's own top block is set over the others too: when the blocks under the heading make
+    # no ring, the top block is the ring's)
+    return (_round(heads, rest) if heads else None) or _round([], items)
+
+
+def _round(heads: list[Element], rest: list[Element]) -> list[Element] | None:
+    """`heads`, then `rest` read round as _ring reads a ring, or None when `rest` is none."""
+    if len(rest) < 4:
+        return None
+
+    def mid(e):
+        return (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+    cx = sum(mid(e)[0] for e in rest) / len(rest)
+    cy = sum(mid(e)[1] for e in rest) / len(rest)
+    r = {e.id: math.hypot(mid(e)[0] - cx, mid(e)[1] - cy) for e in rest}
+    near = min(rest, key=lambda e: r[e.id])
+    hub = [near] if r[near.id] <= 0.5 * sorted(r.values())[len(r) // 2] else []
+    ring = [e for e in rest if e not in hub]
+    if len(ring) < 4 or max(r[e.id] for e in ring) > RING_SPREAD * min(r[e.id] for e in ring):
+        return None
+    for axis in (0, 1):
+        for e in ring:
+            h = (e.bbox[3] - e.bbox[1]) if axis == 0 else (e.bbox[2] - e.bbox[0])
+            if sum(1 for f in ring if abs(mid(f)[1 - axis] - mid(e)[1 - axis]) <= 0.5 * h) >= 3:
+                return None
+    # clockwise on the page (y runs down): the angle from the top, turning right
+    ang = {e.id: math.atan2(mid(e)[0] - cx, -(mid(e)[1] - cy)) % (2 * math.pi) for e in ring}
+    turn = sorted(ring, key=lambda e: ang[e.id])
+    gaps = [(ang[b.id] - ang[a.id]) % (2 * math.pi) for a, b in zip(turn, turn[1:] + turn[:1])]
+    if max(gaps) >= math.pi:
+        return None
+    first = min(ring, key=lambda e: (round(e.bbox[1] / max(1.0, 0.5 * (e.bbox[3] - e.bbox[1]))), e.bbox[0]))
+    k = turn.index(first)
+    return heads + hub + turn[k:] + turn[:k]
 
 
 def _overlaps(a: tuple, b: tuple) -> bool:
@@ -650,7 +748,8 @@ def _without(sec: dict, drop: set[str]) -> dict | None:
         if sec["picture"] in drop:
             return {"type": "paragraph", "ids": [i for b in body for i in _section_ids(b)]} if body else None
         s["body"] = body
-        return s if body else None
+        # (its picture stays when all its text went elsewhere: a picture is never dropped)
+        return s if body else {"type": "picture", "picture": sec["picture"], "caption": []}
     return s
 
 
@@ -717,7 +816,13 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     for e in els:
         if e.kind == "text" and e.meta.get("panel_box") and not e.meta.get("tile") and e.meta.get("band") is None:
             by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
-    boxes = [b for b, ms in by_box.items() if len(ms) >= 2]
+    # (a panel holding one text block is a box of the row too: elements._panels only takes it for
+    # a panel when it is large — a tile of the row, never a label's bar; panels drawn into each
+    # other — circles of one drawing — are no row of boxes)
+    def into(a, b) -> bool:
+        return _overlaps(a, b) and not (a[0] >= b[0] - 1 and a[1] >= b[1] - 1 and a[2] <= b[2] + 1 and a[3] <= b[3] + 1) \
+            and not (b[0] >= a[0] - 1 and b[1] >= a[1] - 1 and b[2] <= a[2] + 1 and b[3] <= a[3] + 1)
+    boxes = [b for b, ms in by_box.items() if len(ms) >= 2 or not any(into(b, c) for c in by_box if c != b)]
     done: set[tuple] = set()
     out = secs
     for b in sorted(boxes, key=lambda b: (b[1], b[0])):
@@ -762,6 +867,58 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
                 new.append(rest_sec)
         if not placed:
             new.append({"type": "cards", "cards": cards})
+        out = new
+    return out
+
+
+def box_units(secs: list[dict], els: list[Element]) -> list[dict]:
+    """A box the PDF draws round some of its text (elements: meta["in_box"], a framed or filled box
+    holding two texts or more, set one under another) is one unit: when the layout scattered its texts among other units
+    (a bullet box's points set beside the logos of the next column, a panel's lines dealt out
+    row by row with the panel beside it), they are gathered into one card — its first line its
+    title when it reads as one, the rest in the page's reading order — set where its first text
+    stood. Texts already placed as one unit (a tile, a diagram's group, a row of panels) are left
+    as they are, and so is a box its texts already sit in alone."""
+    by_box: dict[tuple, list[Element]] = {}
+    for e in els:
+        if e.kind == "text" and e.meta.get("in_box") and not (e.meta.get("tile") or e.meta.get("dg") or e.meta.get("band") is not None):
+            by_box.setdefault(tuple(e.meta["in_box"]), []).append(e)
+    order = {e.id: k for k, e in enumerate(els)}
+    out = secs
+    for box, ms in sorted(by_box.items(), key=lambda kv: min(order[e.id] for e in kv[1])):
+        ids = {e.id for e in ms}
+        # (one column of text, each block over the next: a box of points; a box holding columns
+        # side by side is a panel of its own groups, left to the rules for those)
+        col = sorted(ms, key=lambda e: e.bbox[1])
+        if len(ids) < 2 or any(min(a.bbox[2], b.bbox[2]) <= max(a.bbox[0], b.bbox[0]) for a, b in zip(col, col[1:])):
+            continue
+        hits = [k for k, sec in enumerate(out) if ids & set(_section_ids(sec))]
+        # (a box holding pictures keeps them with their captions as the layout set them)
+        if not hits or any(e.kind == "picture" and box[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= box[2]
+                           and box[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= box[3] for e in els):
+            continue
+        # scattered: its texts are dealt out to two units or more (sections, or cards of a row),
+        # and a unit holding them holds another unit's words or pictures too, or a section of other
+        # units comes between two of theirs
+        units = [set(_section_ids(c if "type" in c else {"type": "cards", "cards": [c]}))
+                 for k in hits for c in (out[k]["cards"] if out[k]["type"] == "cards" else [out[k]])]
+        if sum(1 for u in units if u & ids) < 2:
+            continue
+        mixed = any(set(_section_ids(out[k])) - ids for k in hits)
+        apart = any(k not in hits for k in range(hits[0], hits[-1] + 1))
+        if not (mixed or apart):
+            continue
+        mine = sorted(ms, key=lambda e: order[e.id])
+        first = mine[0]
+        title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= TITLE_MAX_WORDS else []
+        card = {"title": title, "body": [e.id for e in mine if e.id not in title], "picture": None}
+        new: list[dict] = []
+        for k, sec in enumerate(out):
+            rest = _without(sec, ids) if k in hits else sec
+            if k == hits[0]:
+                new.append({"type": "cards", "cards": [card]})
+            if rest:
+                new.append(rest)
         out = new
     return out
 
@@ -882,29 +1039,33 @@ def diagram_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     shown as one unit wherever the layout scattered them: one card per group — its name as the
     card's title, its boxes' labels as a list in the drawing's order — set where the diagram's
     first word was placed. Only words the layout placed are moved; nothing is added."""
-    marked = {e.id: e.meta["dg"] for e in els if e.kind == "text" and e.meta.get("dg")}
+    marked = {e.id: e.meta["dg"] for e in els if e.meta.get("dg")}
     node = {e.id: e.meta.get("node") for e in els if e.kind == "text"}
     placed = list(dict.fromkeys(i for s in secs for i in _section_ids(s) if i in marked))
     if not placed:
         return secs
     drop = set(placed)
+    # (set before the first section holding words the page reads after the diagram's first word:
+    # the units the page reads before it stay before it, however the layout interleaved them)
+    order = {e.id: k for k, e in enumerate(els)}
+    first = min(order.get(i, len(els)) for i in placed)
     out: list[dict] = []
-    at = None
     for s in secs:
-        if at is None and drop & set(_section_ids(s)):
-            at = len(out)
         rest = _without(s, drop)
         if rest is not None:
             out.append(rest)
+    at = next((k for k, s in enumerate(out) if any(order.get(i, -1) > first for i in _section_ids(s))), None)
     groups: dict[int, dict[str, list]] = {}
     for i in placed:
         g, role, k = marked[i]
-        groups.setdefault(g, {"head": [], "item": []})[role].append((k, i))
+        groups.setdefault(g, {"head": [], "item": [], "pic": []})[role].append((k, i))
     cards = []
     for g in sorted(groups):
         head = [i for _k, i in sorted(groups[g]["head"])]
         items = [i for _k, i in sorted(groups[g]["item"])]
-        card = {"title": head, "body": [], "picture": None}
+        pics = [i for _k, i in sorted(groups[g]["pic"])]
+        # (a name bar drawn as a picture, its words on it, heads the card as its picture)
+        card = {"title": head, "body": [], "picture": pics[0] if pics else None}
         if items:
             # one item a box (a box's title and its note together), each at one level: the boxes
             # stand side by side in the drawing, not indented under each other
@@ -959,9 +1120,10 @@ def node_cards(secs: list[dict], els: list[Element]) -> list[dict]:
 
 def structure(secs: list[dict], els: list[Element]) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
-    side-by-side boxes as groups, pictures with their labels as one grid, a list cut into
-    pieces joined again, and a diagram's boxes as one unit, group by group."""
-    return diagram_cards(node_cards(join_lists(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els)
+    side-by-side boxes as groups, pictures with their labels as one grid, a box's text kept
+    together, a list cut into pieces joined again, and a diagram's boxes as one unit, group by
+    group."""
+    return diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
