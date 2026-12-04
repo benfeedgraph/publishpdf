@@ -2475,24 +2475,29 @@ def _slices(boxes: list) -> list:
 def drawn_frames(page: pymupdf.Page) -> list[tuple]:
     """The outlines the page draws round a group (a panel's border: a stroked rectangle or rounded
     rectangle, a closed path, at least PANEL_MIN_SHARE of the page and short of PANEL_MAX_SHARE).
-    Lines and open strokes (a chart's line, an arrow) are no frame."""
+    Lines and open strokes (a chart's line, an arrow) are no frame.
+    (Paths are read one at a time through a callback, never page.get_drawings: a page of vector
+    artwork can hold tens of thousands of paths — see extraction.pdf.vector_paths.)"""
     W, H = page.rect.width, page.rect.height
-    out = []
+    lo, hi = PANEL_MIN_SHARE * W * H, PANEL_MAX_SHARE * W * H
+    out: list[tuple] = []
+
+    def take(d: dict) -> None:
+        x0, y0, x1, y1 = d["rect"]
+        items = d.get("items") or []
+        if d.get("type") not in ("s", "fs") or not items or not lo <= (x1 - x0) * (y1 - y0) < hi:
+            return
+        kinds = {it[0] for it in items}
+        if kinds <= {"re", "qu"}:
+            out.append((x0, y0, x1, y1))
+            return
+        if not kinds <= {"l", "c"}:
+            return
+        first, last = items[0][1], items[-1][-1]
+        if d.get("closePath") or abs(first[0] - last[0]) + abs(first[1] - last[1]) <= 2:
+            out.append((x0, y0, x1, y1))
     try:
-        for d in page.get_drawings():
-            r, items = d["rect"], d.get("items") or []
-            if d.get("type") not in ("s", "fs") or not items \
-                    or not PANEL_MIN_SHARE * W * H <= r.width * r.height < PANEL_MAX_SHARE * W * H:
-                continue
-            kinds = {it[0] for it in items}
-            if kinds <= {"re", "qu"}:
-                out.append((r.x0, r.y0, r.x1, r.y1))
-                continue
-            if not kinds <= {"l", "c"}:
-                continue
-            first, last = items[0][1], items[-1][-1]
-            if d.get("closePath") or abs(first.x - last.x) + abs(first.y - last.y) <= 2:
-                out.append((r.x0, r.y0, r.x1, r.y1))
+        page.get_cdrawings(callback=take)
     except Exception:  # noqa: BLE001 - no frames found is a safe answer
         return []
     return out
