@@ -862,6 +862,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         if _bullet(seg.text) or (abs(_text_x(last) - seg.x0) >= 18 and not hangs) or gap >= 1.2 * med_h \
                 or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs):
             return False
+        # a line in a column doesn't carry on a line above that runs across the column's gutter
+        # (a full-width note over the auditor's and the Board's blocks)
+        if any(g[1] - 1 <= seg.y0 <= g[3] and max(w.bbox[3] for w in last) <= g[1] + 1
+               and min(w.bbox[0] for w in last) < g[0] and max(w.bbox[2] for w in last) > g[2] for g in gutters):
+            return False
         if ends_short([max(w.bbox[2] for w in ln) for ln in b.lines], seg.words, size, " ".join(w.text for w in last),
                       measures.get(id(seg), 0.0)):
             return False
@@ -1973,6 +1978,18 @@ class _Drawn(tuple):
 PICTURE_COLUMN = 0.8
 
 
+# Lines of two blocks side by side whose middles are this share of a line apart are not one row
+# (a row of a table or list sets both sides on one baseline, to a fraction of a point)
+OFF_ROW = 0.15
+BAND_TOUCH = 1.0   # points: boxes overlapping by no more than this only touch
+GUTTER_APART_LINES = 3
+
+
+class _Apart(_Drawn):
+    """A gutter between two blocks whose lines don't share rows (column_gutters): columns, never
+    a table's rows read across."""
+
+
 class _Channel(_Drawn):
     """A drawn panel's edge carried down the page (_panels_first): a gutter only between a column
     of panels and a column with none."""
@@ -2026,12 +2043,16 @@ def _pieces(xs: list[tuple], min_w: float) -> list[tuple[float, float, int, int]
     with letters, 1 when the run opens with a list mark)."""
     out: list[list] = []
     for a, b, n, *m in sorted(xs):
+        yc = m[1] if len(m) > 1 else None
         if out and a - out[-1][1] < min_w:
             out[-1][1] = max(out[-1][1], b)
             out[-1][2] += n
+            if yc is not None:
+                out[-1][5].append(yc)
         else:
-            out.append([a, b, n, m[0] if m else 0])
-    return [tuple(p) for p in out]
+            out.append([a, b, n, m[0] if m else 0, None, [] if yc is None else [yc]])
+    # (the fifth field: the run's middle height, the mean of its words' — None for a picture)
+    return [(p[0], p[1], p[2], p[3], statistics.mean(p[5]) if p[5] else None) for p in out]
 
 
 def _row_spans(ln: list[Word]) -> list[tuple[float, float, int, int]]:
@@ -2044,8 +2065,14 @@ def _row_spans(ln: list[Word]) -> list[tuple[float, float, int, int]]:
         mark = int(nxt is not None and w.text.strip() and all(list_mark(ch) for ch in w.text.strip())
                    and bool(lead_list_mark(w.text.strip() + " " + nxt.text)))
         out.append((w.bbox[0], max(w.bbox[2], nxt.bbox[0]) if mark else w.bbox[2],
-                    int(any(ch.isalpha() for ch in w.text)), mark))
+                    int(any(ch.isalpha() for ch in w.text)), mark, w.yc))
     return out
+
+
+def _off_row(a: tuple, b: tuple, med_h: float) -> int:
+    """1 when two runs of words on one swept line sit at different heights (their middles more
+    than OFF_ROW of a line apart): lines of two blocks set at their own pitch, not one row."""
+    return int(a[4] is not None and b[4] is not None and abs(a[4] - b[4]) > OFF_ROW * med_h)
 
 
 def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tuple[float, float, float, float]]:
@@ -2091,14 +2118,16 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
                 right = [p for p in pieces if p[0] >= x1 - 0.5]
                 if left and right:
                     g["both"].append((sum(p[2] for p in left), sum(p[2] for p in right), left[-1][1],
-                                      int(bool(left[-1][3] and right[0][3] and left[-1][2] and right[0][2]))))
+                                      int(bool(left[-1][3] and right[0][3] and left[-1][2] and right[0][2])),
+                                      _off_row(left[-1], right[0], med_h)))
             alive.append(g)
         active = alive
         if is_text:
             for a, b in zip(pieces, pieces[1:]):
                 if not any(g["x0"] < b[0] and a[1] < g["x1"] for g in active):
                     active.append({"x0": a[1], "x1": b[0], "y0": y0, "y1": y1, "last": y1,
-                                   "both": [(a[2], b[2], a[1], int(bool(a[3] and b[3] and a[2] and b[2])))]})
+                                   "both": [(a[2], b[2], a[1], int(bool(a[3] and b[3] and a[2] and b[2])),
+                                             _off_row(a, b, med_h))]})
     out = []
     for g in done + active:
         both = g["both"]
@@ -2109,6 +2138,15 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
         marked = sum(b[3] for b in both)
         if marked >= GUTTER_LIST_LINES and 2 * marked >= len(both):
             out.append(_extend(g, rows, min_w, med_h))
+            continue
+        # Two blocks of lines side by side whose lines don't share rows (an auditor's block
+        # beside the Board's signatures, each set at its own line pitch): most lines across the
+        # band (half or more) have the words on its two sides at different heights. Separate columns, however
+        # short their lines: a list of labels and values, or names and roles, keeps each row's
+        # two sides on one line.
+        apart = sum(b[4] for b in both)
+        if len(both) >= GUTTER_APART_LINES and 2 * apart >= len(both) and all(b[0] and b[1] for b in both):
+            out.append(_Apart(_extend(g, rows, min_w, med_h)))
             continue
         if len(both) < GUTTER_LINES:
             continue
@@ -2218,7 +2256,9 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
         bands: list[list] = []
         bottom = None
         for e in sorted(es, key=lambda e: (e.bbox[1], e.bbox[3])):
-            if bands and e.bbox[1] < bottom:
+            # (lines whose boxes touch by a point — a descender over the next line's ascender —
+            # don't overlap: BAND_TOUCH)
+            if bands and e.bbox[1] < bottom - BAND_TOUCH:
                 bands[-1].append(e)
                 bottom = max(bottom, e.bbox[3])
             else:

@@ -300,3 +300,19 @@ def test_a_row_heading_over_one_picture_heads_the_whole_row():
     care = _el("p6", "picture", (383, 98, 573, 237))
     edu = _el("p4", "picture", (594, 102, 836, 213))
     assert [e.id for e in E.reading_order([care, edu, head, foods])] == ["h", "p9", "p6", "p4"]
+
+
+def test_an_auditors_block_beside_the_boards_signatures_reads_block_by_block():
+    # the auditor's lines at one pitch on the left; the Board's names and titles at another on
+    # the right (their lines a few points off the left block's rows)
+    left = ["In terms of our report attached", "For S R B C & CO LLP", "Chartered Accountants",
+            "Firm Registration Number: 324982E", "Arvind Sethi", "Partner", "Kolkata, May 21, 2026"]
+    words = line("The accompanying notes 1 to 32 are an integral part of the Financial Statements.", 34, 706, size=8.5)
+    for k, t in enumerate(left):
+        words += line(t, 34, 719 + 10 * k, size=8.8)
+    for name, title, y in (("S. PURI", "Chairman & Managing Director", 731), ("S. DUTTA", "Director & CFO", 752),
+                           ("R. K. SINGHI", "Company Secretary", 773)):
+        words += line(name, 341, y, size=8.8) + line(title, 440, y, size=8.8) + line("(DIN : 0028)", 341, y + 10, size=8.2)
+    els = layout.analyse_page(page(words), set(), 8.8)
+    got = [t.split()[0] for t in texts(els)]
+    assert got[:9] == ["The", "In", "For", "Chartered", "Firm", "Arvind", "Partner", "Kolkata,", "S."]
