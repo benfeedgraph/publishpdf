@@ -2116,7 +2116,10 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
         if len(e.lines) != 1 or not mark or len(mark) > BADGE_CHARS or not (mark.isdigit() or (len(mark) == 1 and mark.isalpha())):
             continue
         mid = (e.bbox[1] + e.bbox[3]) / 2
-        beside = [f for f in texts if f is not e and f.lines and f.bbox[0] >= e.bbox[2] and len(_text(f).strip()) > BADGE_CHARS
+        # (not before a heading: a heading opens a section of its own, and the number read
+        # before it would end the section above, cut off from its heading)
+        beside = [f for f in texts if f is not e and f.lines and f.kind != "heading" and f.bbox[0] >= e.bbox[2]
+                  and len(_text(f).strip()) > BADGE_CHARS
                   and min(w.bbox[1] for w in f.lines[0]) <= mid <= max(w.bbox[3] for w in f.lines[0])]
         f = min(beside, key=lambda f: f.bbox[0], default=None)
         if f is not None and keys[id(e)][0] > keys[id(f)][0] and \
