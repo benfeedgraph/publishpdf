@@ -981,6 +981,33 @@ def reading_order(els: list[Element]) -> list[Element]:
     return out
 
 
+HEAD_GAP = 1.5          # a panel's head sits no further above its frame than this many of its type sizes
+
+
+def _head_over_frame(box: tuple, els: list[Element], taken: set, frames: list) -> "Element | None":
+    """The short heading set right over drawn frame `box` (panel_order): a text of a title's few
+    words, not a point of a list, within the frame's width, its foot no further above the frame's
+    top than HEAD_GAP of its size, nothing set between them; None as well when it stands over
+    two frames side by side."""
+    best = None
+    for e in els:
+        if id(e) in taken or e.kind != "text" or is_bullet(e) or len(e.text.split()) > TITLE_MAX_WORDS:
+            continue
+        if not (e.bbox[0] >= box[0] - 2 and e.bbox[2] <= box[2] + 2 and e.bbox[3] <= box[1] + 2
+                and box[1] - e.bbox[3] <= HEAD_GAP * (e.size or 10.0)):
+            continue
+        if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= box[1] + 1
+               and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in els):
+            continue
+        if best is None or e.bbox[3] > best.bbox[3]:
+            best = e
+    if best is not None and any(f != box and best.bbox[0] < f[2] - 2 and best.bbox[2] > f[0] + 2
+                                and best.bbox[3] - 2 <= f[1] <= box[1] + (best.size or 10.0)
+                                and not _inside(f, box, pad=1.0) for f in frames):
+        return None
+    return best
+
+
 def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
     """Elements in reading order with each drawn panel read whole (layout._panels_first, on the web
     page's elements): the outermost boxes holding two or more elements, and not all of them, are
@@ -1016,6 +1043,15 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
         taken |= {id(m) for m in ms}
     if not units:
         return reading_order(els)
+    # a short heading set right over a panel's frame, nothing between them, is the panel's head:
+    # read with it, first (layout._heads_over: each column's name, then that column)
+    frames = [u.meta["box"] for u in units]
+    for u in units:
+        h = _head_over_frame(u.meta["box"], els, taken, frames)
+        if h is not None:
+            u.meta["members"].insert(0, h)
+            taken.add(id(h))
+            u.bbox = (min(u.bbox[0], h.bbox[0]), h.bbox[1], max(u.bbox[2], h.bbox[2]), u.bbox[3])
 
     def cut(items: list[Element]) -> list[Element]:
         """Bands down the page, each cut at a panel's edge when it can be."""
@@ -2040,6 +2076,10 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
     for ti, t in enumerate(texts):
         if t.kind != "text" or t.lines > 3 or t.meta.get("bullet") or not any(ch.isalpha() for ch in t.text) \
                 or lead_list_mark(t.text) or (largest and t.size >= largest - 0.5):
+            continue
+        # (nor a title on a bar with text set right under the bar: a box's title tab — the box's
+        # heading, read with it, however near a picture over the row of boxes)
+        if t.meta.get("bg_box") and _heads_text(t.meta["bg_box"], [b for b in boxes if b != t.bbox]):
             continue
         for k, p in enumerate(pictures):
             if k in skip or not fits(t, k, p[3]):
