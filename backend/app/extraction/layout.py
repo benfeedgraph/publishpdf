@@ -732,7 +732,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     rows = [Row(split_segments(ln, gap)) for ln in lines]
 
     used = [False] * len(rows)
-    for tbl, idxs in _find_tables(rows, med_h, p.rules, (p.dividers or [], p.boxes or [])):
+    for tbl, idxs in _under_one_header(_find_tables(rows, med_h, p.rules, (p.dividers or [], p.boxes or [])), rows):
         if table_problems(tbl):
             # Its numbers don't line up into rows and columns (a chart's data labels, a
             # diagram): kept as it looks in the PDF, its numbers still checked one by one.
@@ -2306,6 +2306,36 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
+    return out
+
+
+def _under_one_header(found: list[tuple[TableEl, list[int]]], rows: list[Row]) -> list[tuple[TableEl, list[int]]]:
+    """Two tables on a page under one row of column names: the second has no names of its own,
+    and its values stand in the first one's columns exactly (each column's right edge within a
+    few points), with nothing between them but name-only lines (the next note's title, "6. Other
+    Financial Assets", under "5. Loans"). The PDF prints the names once for both: one table, the
+    lines between them its group rows."""
+    out: list[tuple[TableEl, list[int]]] = []
+    for tbl, idxs in found:
+        if out and not any(c.words for hr in tbl.header_rows for c in hr) and not tbl.text_cells:
+            prev, pidx = out[-1]
+            between = list(range(max(pidx) + 1, min(idxs)))
+            if any(c.words for hr in prev.header_rows for c in hr) and len(prev.anchors) == len(tbl.anchors) \
+                    and all(abs(a - b) <= 4 for a, b in zip(prev.anchors, tbl.anchors)) \
+                    and len(between) <= 3 and all(rows[k].segments and not rows[k].numeric for k in between):
+                gap_rows = [([w for sg in rows[k].segments for w in sg.words], [None] * len(prev.anchors)) for k in between]
+                n0 = len(prev.rows) + len(gap_rows)
+                ws = [w for k in between for sg in rows[k].segments for w in sg.words]
+                bbox = (min([prev.bbox[0], tbl.bbox[0]] + [w.bbox[0] for w in ws]), prev.bbox[1],
+                        max([prev.bbox[2], tbl.bbox[2]] + [w.bbox[2] for w in ws]), tbl.bbox[3])
+                merged = _replace(prev, bbox=bbox, rows=prev.rows + gap_rows + tbl.rows,
+                                 unplaced=prev.unplaced + tbl.unplaced,
+                                 stray_rows=prev.stray_rows + [n0 + k for k in tbl.stray_rows],
+                                 side_rows=prev.side_rows + tbl.side_rows,
+                                 group_starts=sorted(set(prev.group_starts) | {len(prev.rows)} | {n0 + k for k in tbl.group_starts}))
+                out[-1] = (merged, pidx + between + idxs)
+                continue
+        out.append((tbl, idxs))
     return out
 
 

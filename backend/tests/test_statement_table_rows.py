@@ -414,3 +414,30 @@ def test_column_names_ending_in_years_are_the_header_not_a_row_of_values():
     assert [c for c, _ in header(t)[-1]] == ["As at 31st March, 2024", "Additions", "As at 31st March, 2025"]
     assert names(t)[0] == "3A. Property, Plant and Equipment"
     assert " ".join(w.text for w in t.corner_words) == "Particulars"
+
+
+def test_a_second_table_under_the_same_column_names_joins_the_first():
+    """Two notes on one page under one row of column names ("5. Loans", then "6. Other Financial
+    Assets"): the second has no names of its own and its values stand in the first one's columns,
+    so it is the same table, the note's title a group row; a second table in other columns is not."""
+    rights = (380, 431, 485, 536)
+    ws = []
+    for r, nm in zip(rights, ("Current", "Non-Current", "Current", "Non-Current")):
+        ws += line(nm, 0, 60, right=r)
+    ws += line("5. Loans", 34, 74)
+    for k, name in enumerate(("Employees", "TOTAL")):
+        ws += line(name, 51, 86 + 10 * k) + [w for j, r in enumerate(rights) for w in line(f"{7 + j}.95", 0, 86 + 10 * k, right=r)]
+    ws += line("6. Other Financial Assets", 34, 150)
+    for k, name in enumerate(("Security Deposits", "Other Receivables", "TOTAL")):
+        ws += line(name, 51, 166 + 10 * k) + [w for j, r in enumerate(rights) for w in line(f"{26 + j}.78", 0, 166 + 10 * k, right=r)]
+    els = layout.analyse_page(page(ws), set(), S)
+    ts = tables(els)
+    assert len(ts) == 1 and not any(isinstance(e, layout.ChartEl) for e in els)
+    assert names(ts[0]) == ["5. Loans", "Employees", "TOTAL", "6. Other Financial Assets", "Security Deposits",
+                            "Other Receivables", "TOTAL"]
+    assert [c for c, _ in header(ts[0])[-1]] == ["Current", "Non-Current", "Current", "Non-Current"]
+    # values in other columns: a table of its own
+    other = ws[: len(ws)] + line("7. Inventories", 34, 220) + line("Raw materials", 51, 232) + line("100.00", 0, 232, right=300) + \
+        line("Finished goods", 51, 242) + line("200.00", 0, 242, right=300)
+    assert len([t for t in tables(layout.analyse_page(page(other), set(), S))]) + \
+        sum(1 for e in layout.analyse_page(page(other), set(), S) if isinstance(e, layout.ChartEl)) == 2
