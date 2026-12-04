@@ -18,7 +18,7 @@ import pymupdf
 from app.extraction import layout
 from app.extraction import pdf as pdf_mod
 from app.extraction.pdf import (MIN_VISIBLE_PT, PAGE_SIZED, declared_styles, direction_mark, lead_list_mark,
-                               unseen_span, vector_paths)
+                               list_mark, unseen_span, vector_paths)
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -416,7 +416,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def is_bold(sp: dict) -> bool:
         return bool(sp["flags"] & 16) or styles.get(sp["font"], (False, False))[0]
     marks, fills = _drawn(page)
-    text_blocks = _split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes))
+    text_blocks = _mark_columns(_split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0],
+                                                                fills=fills, pictures=boxes)))
     # the boxes of a drawing, each with one short label; shapes drawn into each other (a cycle's
     # arcs) are one drawing, its labels laid on it
     nodes = _node_boxes(fills, [(tuple(b["bbox"]), "\n".join(" ".join(sp["text"] for sp in ln["spans"]).strip()
@@ -565,7 +566,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     for bi, blk in enumerate(text_blocks):
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
-        bullet = _mark_for(bx, (first[1], first[3]), marks)
+        bullet = _mark_for(bx, (first[1], first[3]), marks) or blk.get("_bullet")
         panel = _panel_for(bx, fills)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
         # chart's words, not a label bar: it stays with the chart — and so for a chart the
@@ -1355,6 +1356,57 @@ def _split_bullets(b: dict) -> list[dict]:
         return [b]
     return [{**b, "lines": pl, "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
                                         max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for pl in parts]
+
+
+def _mark_only(text: str) -> bool:
+    """A line that is nothing but a list mark ("⁻", "•", "–")."""
+    t = text.strip()
+    return bool(t) and all(list_mark(ch) or ch.isspace() for ch in t)
+
+
+def _mark_columns(blocks: list[dict]) -> list[dict]:
+    """List marks the PDF sets as a text block of their own, a column of bare marks ("⁻" / "⁻" /
+    "⁻") beside the block holding the points' text: each mark opens the line it stands on, so the
+    text block is cut into one point per mark (each a bullet point: "_bullet"), and the column of
+    marks, said by the points now, is dropped. A mark with no line beside it stays as it is."""
+    out = [b for b in blocks]
+    for mb in [b for b in blocks if b.get("lines") and all(_mark_only(_line_text(ln)) for ln in b["lines"])]:
+        starts: dict[int, dict[int, str]] = {}
+        placed = 0
+        for ml in mb["lines"]:
+            colour = _hex(next((sp.get("color") or 0 for sp in ml["spans"] if (sp.get("text") or "x").strip()), 0))
+            size = _text_size(ml) or 10.0
+            my = (ml["bbox"][1] + ml["bbox"][3]) / 2
+            for k, tb in enumerate(out):
+                if tb is mb or not tb.get("lines"):
+                    continue
+                hit = next((i for i, ln in enumerate(tb["lines"]) if abs((ln["bbox"][1] + ln["bbox"][3]) / 2 - my) <= 0.5 * size
+                            and 0 <= ln["bbox"][0] - ml["bbox"][2] <= 3 * size), None)
+                if hit is not None:
+                    starts.setdefault(k, {})[hit] = colour
+                    placed += 1
+                    break
+        if placed != len(mb["lines"]):
+            continue                          # (not every mark opens a line: leave them as they are)
+        new: list[dict] = []
+        for k, tb in enumerate(out):
+            if tb is mb:
+                continue
+            if k not in starts:
+                new.append(tb)
+                continue
+            cuts = sorted(set(starts[k]) | {0})
+            for a, z in zip(cuts, cuts[1:] + [len(tb["lines"])]):
+                ls = tb["lines"][a:z]
+                if not ls:
+                    continue
+                piece = {**tb, "lines": ls, "bbox": (min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
+                                                     max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))}
+                if a in starts[k]:
+                    piece["_bullet"] = starts[k][a]          # the mark's own colour
+                new.append(piece)
+        out = new
+    return out
 
 
 def _split_short(b: dict) -> list[dict]:

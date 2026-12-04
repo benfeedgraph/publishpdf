@@ -255,3 +255,23 @@ def test_a_full_height_picture_beside_a_page_of_columns():
     els = layout.analyse_page(page(words, images=[(10, 10, 480, 530)]), set(), BODY)
     got = [" ".join(layout._text(e).split()[:3]) if isinstance(e, layout.TextEl) else "pic" for e in els]
     assert got == ["pic", "A title across", "Left para 0", "Left para 1", "Right para 0", "Right para 1"]
+
+
+def test_a_column_of_bare_marks_opens_the_lines_beside_it():
+    def ln(text, x, y, size=10.0, colour=0):
+        chars, cx = [], x
+        for ch in text:
+            chars.append({"c": ch, "bbox": (cx, y, cx + 0.5 * size, y + size)})
+            cx += 0.5 * size
+        return {"bbox": (x, y, cx, y + size), "spans": [{"text": text, "size": size, "color": colour, "chars": chars}]}
+    marks = {"type": 0, "bbox": (53, 100, 58, 140), "lines": [ln("⁻", 53, 100), ln("⁻", 53, 130)]}
+    text = {"type": 0, "bbox": (75, 100, 300, 150),
+            "lines": [ln("Sustained investments over 4 decades", 75, 100), ln("3x scale-up in last 2 decades", 75, 130),
+                      ln("fresh investments, de-bottlenecking", 75, 141)]}
+    out = E._mark_columns([marks, text])
+    assert [[E._line_text(x) for x in b["lines"]] for b in out] == \
+        [["Sustained investments over 4 decades"], ["3x scale-up in last 2 decades", "fresh investments, de-bottlenecking"]]
+    assert all(b.get("_bullet") for b in out)
+    # a mark with no line beside it leaves the blocks as they are
+    lone = {"type": 0, "bbox": (53, 300, 58, 310), "lines": [ln("⁻", 53, 300)]}
+    assert E._mark_columns([lone, text]) == [lone, text]
