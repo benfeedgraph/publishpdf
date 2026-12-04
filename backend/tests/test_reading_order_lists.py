@@ -335,3 +335,14 @@ def test_a_backdrop_crossing_the_column_frames_frames_none_of_them():
     frames = [(8, 97, 342, 523), (353, 97, 663, 523), (671, 97, 952, 523), (0, 0, 399, 540)]
     got = [e.id for e in E.panel_order(c1 + c2 + c3, frames)]
     assert got == ["a1", "a2", "b1", "b2", "c1", "c2"]
+
+
+def test_a_dash_opening_a_point_keeps_the_number_after_it():
+    words = line("• Fresh Food Business continued its robust growth", 64, 576, size=10.6)
+    for k, t in enumerate(["GMV grew 53% YoY; ARR crosses Rs. 320 cr.", "7 new kitchens opened during the quarter",
+                           "Prasuma Chilli Chow launched"]):
+        y = 605 + 16 * k
+        words += [word("-", 81, y, size=10.6), *line(t, 99, y, size=10.6)]
+    got = texts(layout.analyse_page(page(words), set(), 10.6))
+    assert got[1:] == ["- GMV grew 53% YoY; ARR crosses Rs. 320 cr.", "- 7 new kitchens opened during the quarter",
+                       "- Prasuma Chilli Chow launched"]

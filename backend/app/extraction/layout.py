@@ -222,8 +222,14 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         sa, sb = prev.size or prev.h, w.size or w.h
         size = max(sa, sb, 1.0)
         alike = max(sa, sb) < 1.5 * max(min(sa, sb), 1.0)
-        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text)) \
-                or (alike and g > size and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
+        # (a list mark opening its line keeps the word after it, a number too, when words follow:
+        # "-  7 new kitchens opened"; a nil "-" in a table's row is no line's first word)
+        k = line.index(w)
+        opens = len(segs) == 1 and len(segs[-1]) == 1 and prev.text.strip() and all(list_mark(ch) for ch in prev.text.strip()) \
+            and k + 1 < len(line) and any(ch.isalpha() for ch in line[k + 1].text)
+        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text) and not opens) \
+                or (alike and g > size and not opens
+                    and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
             segs.append([w])
         else:
             segs[-1].append(w)
