@@ -3246,8 +3246,9 @@ def _diagram_groups(els: list[Element], nodes: list[tuple], fills: list[tuple], 
       - boxes drawn inside bigger boxes, filled or framed (a framework's columns): each outermost
         such box is a group, its loose text (the column's name) its head — or, with none, a name
         bar drawn as a picture over its boxes, or the box set alone on the group's top row over its
-        other boxes — everything else in it its items in reading order. Such a box holds every box it touches whole (a fill whose edge runs
-        through boxes is a backdrop, not a group), and every box of the diagram is in one;
+        other boxes — everything else in it its items in reading order. Such a box holds every
+        box it touches whole (a fill whose edge runs through boxes is a backdrop, not a group),
+        and every box of the diagram is in one;
       - else a row of stages over columns of boxes (a value chain): the top row's boxes, all set
         at one height, are the heads, and every other box lies under exactly one of them; each
         stage's boxes are read column by column, top to bottom."""
