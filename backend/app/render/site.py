@@ -1294,7 +1294,7 @@ WEB_CSS = """
 .web .doc-q{font-size:clamp(1.3em,2.3vw,1.65em);line-height:1.28;letter-spacing:-.02em}
 .web .doc-body{font-size:1.09em;line-height:1.78}
 .web .doc-body p:not(.li){text-align:left;hyphens:manual}
-.pa{display:block;height:0;scroll-margin-top:92px}
+.pa{display:block;height:0;scroll-margin-top:92px}tr[id^="p"]{scroll-margin-top:92px}
 .web .doc-sec{scroll-margin-top:80px}
 /* Visuals may run wider than the text column, up to their own size. */
 /* A visual is shown at its own size, never wider than the content column (it would run over the
@@ -1702,6 +1702,70 @@ def repeated_heads(c: dict, by_id: dict) -> set[str]:
         if sid != c["start_id"] and t == last:
             out.add(sid)
         last = t
+    return out
+
+
+def _plain_runs(runs: list[dict] | None, figures: dict) -> str:
+    return " ".join("".join(figures[r["f"]]["raw"] if "f" in r and r["f"] in figures else r.get("t", "")
+                            for r in (runs or [])).split())
+
+
+def _table_head(b: dict, figures: dict) -> tuple:
+    """A table's column names as printed (its corner and header rows), to tell its continuation."""
+    return (_plain_runs(b.get("corner"), figures),
+            tuple(tuple((_plain_runs(c["runs"], figures), c.get("colspan", 1)) for c in hr) for hr in b.get("header_rows") or []))
+
+
+def join_continued_tables(sections: list[dict], doc_order: dict, figures: dict, anchors: dict, *, quiet: set,
+                          hidden: set, pictures: dict, chapter_of: dict | None = None, skip: frozenset = frozenset(),
+                          silent=lambda b: False) -> dict:
+    """A table carried over to the next PDF page is one table on the web page. When a section's
+    shown blocks end with a table and the next section's (the next PDF page's) open with a table
+    of the same columns under the same column names, with nothing between them but a repeat of
+    the running title (the same heading, or none), the second table's rows join the first: its
+    header is not shown again and its first row carries the page's anchor (#pN), so links and the
+    page map still land on where that page starts. The joined block replaces the first table in
+    `doc_order`; the next section keeps the rest of its page. Changes `doc_order` and `anchors` in
+    place; returns {"rows": {page: id of the section whose table now opens it}, "moved": {id of a table whose rows moved},
+    "emptied": {section left with nothing to show}}."""
+    out = {"rows": {}, "moved": set(), "emptied": set()}
+    prev = None                      # (section, its heading) whose shown blocks end where the next may join
+
+    def shown(bl: list[dict]) -> list[dict]:         # (`silent`: a block that draws nothing here, a page's corner logo)
+        return [b for b in bl if not silent(b)]
+    for sec in sections:
+        sid = sec["id"]
+        blocks = doc_order.get(sid, sec.get("blocks") or [])
+        if sid in quiet or sid in skip or not shown(blocks):
+            if shown(blocks) or sid in quiet or sid in skip:
+                prev = None
+            continue
+        first = shown(blocks)[0]
+        if prev is not None and first.get("type") == "table" and first["id"] not in hidden \
+                and not pictures.get(sid) and not sec.get("subheading") \
+                and (not chapter_of or (chapter_of.get(sid) == chapter_of.get(prev[0]["id"]) and chapter_of.get(sid) is not None
+                                        and not chapter_of.get(("start", sid)))) \
+                and (_norm_title(sec.get("heading_text") or "") in ("", prev[1])):
+            psec = prev[0]
+            pblocks = doc_order.get(psec["id"], psec.get("blocks") or [])
+            last = shown(pblocks)[-1]
+            n = (first.get("source") or {}).get("page")
+            if last.get("type") == "table" and last["id"] not in hidden and n \
+                    and last.get("_last_page", (last.get("source") or {}).get("page")) == n - 1 \
+                    and len(last.get("columns") or []) == len(first.get("columns") or []) \
+                    and bool(last.get("text")) == bool(first.get("text")) and first.get("rows") \
+                    and _table_head(last, figures) == _table_head(first, figures):
+                rows = [dict(first["rows"][0], page_start=n)] + list(first["rows"][1:])
+                joined = {**last, "rows": list(last["rows"]) + rows, "_last_page": n}
+                doc_order[psec["id"]] = [joined if b is last else b for b in pblocks]
+                doc_order[sid] = blocks = [b for b in blocks if b is not first]
+                anchors[sid] = [x for x in anchors.get(sid, []) if x != n]
+                out["rows"][n] = psec["id"]
+                out["moved"].add(first["id"])
+                if not shown(blocks):
+                    out["emptied"].add(sid)
+                    continue                 # the joined table may carry on to the page after
+        prev = (sec, _norm_title(sec.get("heading_text") or ""))
     return out
 
 
@@ -2451,6 +2515,25 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                         if not re.sub(r"<[^>]+>|\s", "", str(rest)) and "<img" not in str(rest) and first.get(n) == st["id"]:
                             for sid in pictures:
                                 pictures[sid] = [p for p in pictures[sid] if p["n"] != n]
+        # a table carried over to the next PDF page is one table (its continuation's rows join it)
+        chapter_of = None
+        if chapters:
+            chapter_of = {sid: i for i, c in enumerate(chapters) for sid in c["section_ids"]}
+            chapter_of.update({("start", c["start_id"]): True for c in chapters})
+        joins = join_continued_tables(sections, web_ctx["doc_order"], schema["figures"], anchors, quiet=quiet,
+                                      hidden=in_graphic, pictures=pictures, chapter_of=chapter_of,
+                                      skip=frozenset({front["id"]}) if front else frozenset(),
+                                      silent=lambda b: (b["id"] in in_graphic and b["id"] not in region_at) or (
+                                          b["type"] == "chart" and not crops.get(b["id"]) and not b.get("stats")
+                                          and not b.get("series_table") and not b.get("extracted") and not b.get("texts")))
+        # (a section left with nothing but its running title, already shown above the table, shows none)
+        web_ctx["entry_heads"] = web_ctx["entry_heads"] | joins["emptied"]
+        row_anchor_hidden = in_graphic | joins["moved"]
+
+        def with_row_anchors(c: dict, ca: dict) -> dict:
+            """A chapter's anchors without the pages a joined table's row already anchors."""
+            here = {n for n, sid in joins["rows"].items() if sid in c["section_ids"]}
+            return {sid: [n for n in ns if n not in here] for sid, ns in ca.items()}
         if page_map_sink is not None:
             page_map_sink.extend(page_map(schema, sections, chapters, first=first, owner_of=owner_of, left_out=skip,
                                           cover=cover["n"] if cover else None, pictures=pictures, ai_pages=ai_pages,
@@ -2472,7 +2555,10 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # each key figure links to the chapter page that shows its PDF page, at that page's anchor
             shown_at: dict[int, str] = {}
             for c in chapters:
-                ca = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                ca = with_row_anchors(c, chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, row_anchor_hidden))
+                for n, sid in joins["rows"].items():
+                    if sid in c["section_ids"]:
+                        shown_at.setdefault(n, f"{c_href[c['slug']]}#p{n}")
                 for sid in c["section_ids"]:
                     for n in ca.get(sid, []):
                         shown_at.setdefault(n, f"{c_href[c['slug']]}#p{n}")
@@ -2484,7 +2570,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             web_ctx["key_figures"] = linked_key_figures(key_figs, shown_at, sections)
             ctx = dict(**web_ctx, sections_by_id=sections_by_id)
             for i, c in enumerate(chapters):
-                c_anchors = chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors, in_graphic)
+                c_anchors = with_row_anchors(c, chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors,
+                                                                row_anchor_hidden))
                 c_repeats = repeated_heads(c, sections_by_id)
                 # digit-safe meta description: plain_excerpt is digit-free, prefix is metadata only
                 ex = story.plain_excerpt(sections_by_id[c["start_id"]])
@@ -2500,7 +2587,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     description=(desc if is_first else sdesc),
                     jsonld=(Markup(_jsonld(schema, base)) if is_first else None)).encode()
         else:
-            shown_at = {n: f"#p{n}" for ns in anchors.values() for n in ns}
+            shown_at = {n: f"#p{n}" for ns in anchors.values() for n in ns} | {n: f"#p{n}" for n in joins["rows"]}
             shown_at |= {p["n"]: f"#p{p['n']}" for ps in pictures.values() for p in ps if p["n"] in picture_anchors}
             if cover:
                 shown_at[cover["n"]] = f"#p{cover['n']}"

@@ -29,7 +29,8 @@
 {%- macro meta(key, value) -%}<span data-meta="{{ key }}">{{ value }}</span>{%- endmacro -%}
 
 {%- macro table(b, figures, section, m) -%}
-{%- set long = b.rows|length > 12 %}
+{#- a table joined over a page break carries that page's anchor on a row: all its rows stay shown -#}
+{%- set long = b.rows|length > 12 and not (b.rows|selectattr("page_start")|list) %}
 {%- if long %}<input type="checkbox" class="rows-toggle" id="{{ b.id }}-all"><label class="rows-toggle-label" for="{{ b.id }}-all"><span class="show">Show all rows</span><span class="hide">Show fewer rows</span></label>{% endif %}
 {#- The caption names the table with the PDF's own words: its section's heading, its caption. A
     table in a section with no heading and no caption gets no caption: a section-type label
@@ -60,7 +61,7 @@
 {#- a row with a name and no values is a group's name ("Expenses"); a row set apart from the one
     above it (a wider gap, a rule) starts a new group of rows -#}
 {%- set cls = (["extra"] if loop.index > 10 and long else []) + (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
-<tr{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
+<tr{% if row.page_start %} id="p{{ row.page_start }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>
