@@ -372,26 +372,49 @@ def _blk(i, page, bbox, text, lst=None, fn=False):
     return b
 
 
-def test_a_sentence_carried_over_a_page_runs_past_the_notes_at_the_foot():
+def test_the_notes_at_a_pages_foot_stay_before_the_next_pages_words():
+    # press release Q1 p1-p2: the PDF reads p1's bullet, p1's notes and footer, then p2's
+    # "mitigated through …": p2's words never move ahead of p1's notes (they'd fall under p1's
+    # anchor and p1's notes under p2's)
     from app.render import story
     blocks = [_blk("a", 1, (100, 716, 539, 741), "▪ Sharp cost increase, being proactively", 2),
               _blk("b", 1, (69, 783, 147, 792), "Standalone financials"),
               _blk("c", 1, (113, 798, 492, 808), "FMCG | PAPERBOARDS | AGRI-BUSINESS", fn=True),
               _blk("d", 2, (118, 53, 539, 76), "mitigated through focused cost management")]
-    out = story._join_across_pages(blocks)
-    assert [b["id"] for b in out] == ["a", "b", "c"]
+    assert [b["id"] for b in story._join_across_pages(blocks)] == ["a", "b", "c", "d"]
+    # with nothing set between, the sentence is still one paragraph across the break
+    out = story._join_across_pages([blocks[0], blocks[3]])
+    assert [b["id"] for b in out] == ["a"]
     assert "".join(r.get("t", "") for r in out[0]["runs"]).endswith("mitigated through focused cost management")
 
 
 def test_a_list_broken_off_by_a_page_goes_on_with_the_next_pages_sub_points():
     from app.render import story
     prev = [_blk("p1", 1, (64, 625, 360, 639), "• FMCG Segment sustains growth", 0),
-            _blk("p2", 1, (81, 654, 539, 678), "- Biscuits, Snacks", 1),
-            _blk("n1", 1, (63, 761, 111, 770), "1. Like to like")]
+            _blk("p2", 1, (81, 654, 539, 678), "- Biscuits, Snacks", 1)]
     nxt = [_blk("q1", 2, (81, 52, 532, 63), "- Digital-first portfolio", 0),
            _blk("q2", 2, (64, 115, 538, 128), "• Cigarettes Business", 0)]
     at, moved = story._list_carried_over(prev, nxt, frozenset())
     assert at == 2 and [b["id"] for b in moved] == ["q1"] and moved[0]["list"] == 1
+    assert moved[0]["runs"][0] == {"t": "", "pa": 2}
+
+
+def test_a_list_broken_off_before_the_pages_notes_goes_on_after_them():
+    # press release Q2 p1-p2: p1's list, p1's notes and footer, then p2's first points, as the
+    # PDF reads them; each page's words under its own anchor
+    from app.render import story
+    p1 = [_blk("p1", 1, (64, 625, 360, 639), "• FMCG Segment sustains growth", 0),
+          _blk("p2", 1, (81, 654, 539, 678), "- Biscuits, Snacks", 1),
+          _blk("n1", 1, (63, 761, 111, 770), "1. Like to like"),
+          _blk("f1", 1, (113, 798, 492, 808), "Visit us at the company's site", fn=True)]
+    p2 = [_blk("q1", 2, (81, 52, 532, 63), "- Digital-first portfolio", 0),
+          _blk("q2", 2, (64, 115, 538, 128), "• Cigarettes Business", 0)]
+    assert story._list_carried_over(p1, p2, frozenset()) == (0, [])
+    schema = {"sections": [{"id": "s1", "heading": [{"t": "Results"}], "blocks": p1},
+                           {"id": "s2", "heading": [], "blocks": p2}]}
+    order = story.document_order(schema, {})
+    assert [b["id"] for b in order["s1"]] == ["p1", "p2", "n1", "f1"]
+    assert [b["id"] for b in order["s2"]] == ["q1", "q2"]
 
 
 def test_a_bold_line_under_other_text_in_its_card_is_no_heading():

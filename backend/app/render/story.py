@@ -171,12 +171,13 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
                 if p["type"] == "paragraph" and p["source"]["page"] == pg and bb and bb[1] < y1 - 6 and bb[3] > y0 + 6:
                     blocks.insert(j, blocks.pop(i))
                     break
+        # (both only from the previous page's last block: notes and a footer the PDF sets at
+        # that page's foot are read before this page's words and stay before them, so each
+        # page's words stay under its own anchor)
         if prev is not None and out[prev] and blocks and not s.get("heading"):
-            # (the previous page's notes at its foot may stand between: _carried_from)
-            tail = out[prev][-(FOOT_LINES_MAX + 1):]
-            joined = _join_across_pages(tail + [blocks[0]], apart)
-            if len(joined) == len(tail):
-                out[prev][-len(tail):] = joined
+            joined = _join_across_pages([out[prev][-1], blocks[0]], apart)
+            if len(joined) == 1:
+                out[prev][-1] = joined[0]
                 blocks = blocks[1:]
         if prev is not None and out[prev] and blocks and not s.get("heading"):
             # a list the previous page breaks off goes on with this page's first points
@@ -194,16 +195,15 @@ LIST_INDENT_SLACK = 4.0   # points: a point this close to a point's indent on th
 
 def _list_carried_over(prev: list[dict], blocks: list[dict], apart) -> tuple[int, list[dict]]:
     """(where, the points): a page whose first blocks are points of the list the page before
-    ends with — that page's last body block (past the notes at its foot, _carried_from) is a
-    point, and each of these opens at the indent of one of its list's points — goes on with that
-    list there, each point at the level of the point it lines up with ("- Digital-first …" under
-    the page before's "• FMCG Segment …", not a list of its own at the top), up to the first point
-    at that list's top level, which opens the page's own list. The first moved point
-    carries its page's anchor, so "#pN" still lands on that page's first words."""
+    ends with — that page's last block is a point, and each of these opens at the indent of one
+    of its list's points — goes on with that list there, each point at the level of the point it
+    lines up with ("- Digital-first …" under the page before's "• FMCG Segment …", not a list of
+    its own at the top), up to the first point at that list's top level, which opens the page's
+    own list. The first moved point carries its page's anchor, so "#pN" still lands on that
+    page's first words. When notes or a footer end the page before, the PDF reads them before
+    these points: they stay where they are, after them (nothing is moved)."""
     k = len(prev) - 1
     page = (prev[k].get("source") or {}).get("page")
-    while k > 0 and (prev[k].get("source") or {}).get("page") == page and _foot_line(prev[k]) and prev[k].get("list") is None:
-        k -= 1
     if prev[k].get("list") is None or prev[k]["id"] in apart:
         return 0, []
     run = []
@@ -294,8 +294,9 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
     A block shown inside a picture is never joined with one shown as text (``apart``)."""
     out: list[dict] = []
     for b in blocks:
-        k = _carried_from(out, b)
-        prev = out[k] if k is not None else None
+        # (only the page's last block: notes at its foot stand between a sentence and the rest
+        # of it on the next page, and the PDF reads them first)
+        prev = out[-1] if out else None
         if prev and (prev["id"] in apart) == (b["id"] in apart) and not (prev.get("footnote") or b.get("footnote")) \
                 and prev["type"] == b["type"] == "paragraph" and bullet_runs(b) is None \
                 and b.get("source", {}).get("page") == (prev.get("source", {}).get("page") or 0) + 1 + prev.get("_extra_pages", 0):
@@ -303,51 +304,11 @@ def _join_across_pages(blocks: list[dict], apart: set[str] | frozenset[str] = fr
             if tail and tail[-1] not in ".?!:;\"”’)":
                 # (where the next page's words start, the paragraph carries that page's anchor:
                 # a "#pN" link lands on them, and each page's words stay under its own anchor)
-                out[k] = {**prev, "runs": prev["runs"] + [{"t": " "}, {"t": "", "pa": b["source"]["page"]}] + b["runs"],
-                          "_extra_pages": prev.get("_extra_pages", 0) + 1}
+                out[-1] = {**prev, "runs": prev["runs"] + [{"t": " "}, {"t": "", "pa": b["source"]["page"]}] + b["runs"],
+                           "_extra_pages": prev.get("_extra_pages", 0) + 1}
                 continue
         out.append(b)
     return out
-
-
-FOOT_LINE_WORDS = 4      # a line at a page's foot this short (a note's mark, "Standalone financials") is no body text
-FOOT_LINES_MAX = 6       # at most this many notes at a page's foot between a sentence and its next page
-
-
-def _carried_from(out: list[dict], b: dict) -> int | None:
-    """Which block a page's first block may carry on: the previous page's last block — or, when
-    `b` goes on in lower case (the rest of a sentence), the last body block before what the PDF
-    sets at that page's foot under it (its notes, a note's mark, a short note line), which the
-    sentence runs past ("…being proactively" | notes | next page "mitigated through …")."""
-    if not out:
-        return None
-    k = len(out) - 1
-    first = _run_text(b["runs"][0]).lstrip() if b.get("runs") and "t" in b["runs"][0] else ""
-    if not (first[:1].isalpha() and first[:1].islower()):
-        return k
-    page = (out[k].get("source") or {}).get("page")
-    j = k
-    while j > 0 and (out[j].get("source") or {}).get("page") == page and _foot_line(out[j]):
-        j -= 1
-    if j == k or (out[j].get("source") or {}).get("page") != page:
-        return k
-    body = (out[j].get("source") or {}).get("bbox")
-    # (only what is set under the body block's last line: a note beside it is no foot)
-    if body and all((out[i].get("source") or {}).get("bbox") and out[i]["source"]["bbox"][1] >= body[3] - 1
-                    for i in range(j + 1, k + 1)):
-        return j
-    return k
-
-
-def _foot_line(e: dict) -> bool:
-    """A footnote, or a short line (FOOT_LINE_WORDS words or fewer: a note's mark, a short note),
-    or a short note opened by its number ("2 Century Pulp and Paper undertaking": a figure, then
-    no more than twice that many words)."""
-    if e.get("footnote"):
-        return True
-    runs = e.get("runs") or []
-    n = len("".join(_run_text(r) for r in runs).split())
-    return n <= FOOT_LINE_WORDS or (bool(runs) and "t" not in runs[0] and n <= 2 * FOOT_LINE_WORDS)
 
 
 def inline_anchors(order: dict[str, list[dict]], hidden: set[str] | frozenset[str] = frozenset()) -> dict[int, str]:
