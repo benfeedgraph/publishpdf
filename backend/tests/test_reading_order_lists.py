@@ -275,3 +275,9 @@ def test_a_column_of_bare_marks_opens_the_lines_beside_it():
     # a mark with no line beside it leaves the blocks as they are
     lone = {"type": 0, "bbox": (53, 300, 58, 310), "lines": [ln("⁻", 53, 300)]}
     assert E._mark_columns([lone, text]) == [lone, text]
+
+
+def test_a_label_ending_in_a_colon_keeps_its_value():
+    assert not layout.short_line([150.0], 400.0, 60.0, "Kolkata (West Bengal)", 10.0, "Headquarters:")
+    words = line("Headquarters:", 26, 100, size=9) + line("Kolkata (West Bengal) and a long line of other words", 26, 112, size=9)
+    assert texts(layout.analyse_page(page(words), set(), 9)) == ["Headquarters: Kolkata (West Bengal) and a long line of other words"]

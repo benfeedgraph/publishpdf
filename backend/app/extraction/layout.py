@@ -1052,11 +1052,14 @@ def short_line(rights: list[float], next_right: float, first_width: float, next_
     a word space (SHORT_ROOM): they would have fitted on it, so the PDF broke the line on purpose and the
     next line is no wrap of it but a line of its own (a definition, a note, an item of a list set
     one a line). Not when the next line goes on in lower case, nor when the line above stops
-    unfinished (on a connector, a comma, an open bracket): a line broken by hand mid-phrase."""
+    unfinished (on a connector, a comma, an open bracket): a line broken by hand mid-phrase; nor
+    after a label ending in a colon, whose value is the next line."""
     lead = next((ch for ch in next_text if ch.isalpha()), "")
     if not rights or not next_text.strip() or lead.islower() or unfinished(last_text) \
-            or not any(ch.isalnum() for ch in last_text):
-        return False                      # (a mark set alone, raised over its note's first line, opens it)
+            or not any(ch.isalnum() for ch in last_text) or last_text.rstrip().endswith(":"):
+        # (a mark set alone, raised over its note's first line, opens it; a label ending in a colon
+        # — "Headquarters:" over "Kolkata (West Bengal)" — is one item with the value under it)
+        return False
     return max(rights + [next_right]) - rights[-1] > first_width + SHORT_ROOM * size
 
 
