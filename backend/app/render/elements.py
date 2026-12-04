@@ -533,6 +533,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     photos = photo_boxes(page)
     backdrops = set()
     kept = []
+    text_boxes, labelled = [], []
     for b in pictures:
         lines = _lines_inside(b, text_blocks)
         photo = any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos)
@@ -548,9 +549,18 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 if not drawing(b) and not any(_overlap(b, d) > 0 for d in drawings) \
                         and not _boxed_words(b, text_blocks, _word_box_shapes(page, fills)):
                     backdrops.add(tuple(b))
+            else:
+                text_boxes.append(tuple(b))
         else:
             kept.append(b)
-    pictures = kept
+            if lines:
+                labelled.append(tuple(b))
+    # ...but boxes of one set are shown alike: a box with more words than a label, set in a column
+    # or row of boxes like it (_alike) one of which keeps its shape (its words a short label), is a
+    # card of that set — a picture with its words laid over it, icon and frame and all — never a
+    # bare line of text beside its neighbours' cards
+    cards = {b for b in text_boxes if any(_alike(b, c) for c in labelled)}
+    pictures = [b for b in pictures if tuple(b) not in text_boxes or tuple(b) in cards]
     # A plain bar drawn as an image round a short label (the caption bar under an award photo) is
     # the label's background, not a picture: its words stay the page's text (and become the
     # caption of the picture they sit against, _captions_under).
@@ -2846,6 +2856,21 @@ def _one_ink(page: pymupdf.Page, b) -> bool | None:
         if sum((c[j] - ground[j] - t * d[j]) ** 2 for j in range(3)) > tol2:
             stray += 1
     return stray <= INK_STRAY * len(px)
+
+
+ALIKE = 0.1      # boxes of one set (cards from one template): each side within a tenth of the other's
+
+
+def _alike(a, b) -> bool:
+    """Two boxes of one set: the same size (width and height each within ALIKE of the larger) and
+    set in one column (left edges within ALIKE of the width) or one row (tops within ALIKE of the
+    height), apart from each other."""
+    wa, ha, wb, hb = a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1]
+    if min(wa, ha, wb, hb) <= 0 or abs(wa - wb) > ALIKE * max(wa, wb) or abs(ha - hb) > ALIKE * max(ha, hb):
+        return False
+    if _overlap(a, b) > 0.1 * min(_area(a), _area(b)):
+        return False
+    return abs(a[0] - b[0]) <= ALIKE * max(wa, wb) or abs(a[1] - b[1]) <= ALIKE * max(ha, hb)
 
 
 def _word_boxes(text_blocks: list[dict]) -> list[tuple]:

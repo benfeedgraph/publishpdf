@@ -261,6 +261,19 @@ def test_a_strip_grazing_a_heading_bar_joins_but_one_cutting_a_logo_does_not():
 
 
 
+def test_boxes_of_one_set_are_alike():
+    from app.render.elements import _alike
+    # a column of four framed cards drawn from one template, a few points apart
+    cards = [(569, 86, 950, 169), (569, 177, 948, 266), (569, 274, 948, 362), (568, 368, 947, 453)]
+    assert all(_alike(a, b) for a in cards for b in cards if a != b)
+    # a row of the same cards is a set too
+    assert _alike((20, 100, 200, 300), (220, 102, 400, 298))
+    # a box of another size, one set elsewhere (neither in its column nor its row), or the same
+    # box over itself is no card of the set
+    assert not _alike(cards[0], (569, 177, 948, 300))
+    assert not _alike(cards[0], (300, 300, 681, 383))
+    assert not _alike(cards[0], (570, 90, 951, 172))
+
 def test_named_photos_of_a_grid_are_never_slices_or_one_strip():
     from app.render.elements import _merge_rows, _slices
     # a column of three framed photos, each just overlapping the next, each with its name set on it
