@@ -279,9 +279,12 @@ def test_named_photos_of_a_grid_are_never_slices_or_one_strip():
     # a column of three framed photos, each just overlapping the next, each with its name set on it
     col = [(6, 75, 310, 223), (6, 219, 311, 372), (6, 369, 310, 521)]
     assert sorted(_slices(col, set(col))) == sorted(col)
-    # one image cut into a top and a bottom half (no photo named on each) is one picture
+    # one image cut into a top and a bottom half (no photo named on each, or halves meeting at the
+    # seam) is one picture
     assert _slices(col[:2]) == [(6, 75, 311, 372)]
     assert _slices(col[:2], {col[0]}) == [(6, 75, 311, 372)]
+    cut = [(294, 420, 945, 478), (294, 477, 945, 535)]
+    assert _slices(cut, set(cut)) == [(294, 420, 945, 535)]
     # a row of photos, each with its name on it, stays a row of photos: no strip
     row = [(6, 75, 310, 223), (313, 77, 630, 223), (633, 77, 949, 222)]
     none = [frozenset()] * 3

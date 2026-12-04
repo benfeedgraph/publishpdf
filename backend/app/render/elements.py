@@ -556,10 +556,13 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             if lines:
                 labelled.append(tuple(b))
     # ...but boxes of one set are shown alike: a box with more words than a label, set in a column
-    # or row of boxes like it (_alike) one of which keeps its shape (its words a short label), is a
-    # card of that set — a picture with its words laid over it, icon and frame and all — never a
-    # bare line of text beside its neighbours' cards
-    cards = {b for b in text_boxes if any(_alike(b, c) for c in labelled)}
+    # or row of SET_MIN boxes or more like it (_alike) one of which keeps its shape (its words a
+    # short label), is a card of that set — a picture with its words laid over it, icon and frame
+    # and all — never a bare line of text beside its neighbours' cards
+    boxes_ = text_boxes + labelled
+    cards = {b for b in text_boxes if any(_alike(b, c) for c in labelled)
+             and any(sum(1 for o in boxes_ if o == b or (_alike(b, o) and abs(o[k] - b[k]) <= ALIKE * (b[k + 2] - b[k])))
+                     >= SET_MIN for k in (0, 1))}
     pictures = [b for b in pictures if tuple(b) not in text_boxes or tuple(b) in cards]
     # A plain bar drawn as an image round a short label (the caption bar under an award photo) is
     # the label's background, not a picture: its words stay the page's text (and become the
@@ -2468,7 +2471,8 @@ def _slices(boxes: list, named: set | frozenset = frozenset()) -> list:
     SEAM points), no gap between them, overlapping by at most a quarter of the shorter — is one
     picture: its slices are never items of their own (a pack drawn as a top and a bottom half).
     Two photos that each have words of the page set on them (`named`: a hotel's name on each, in
-    a grid of named photos) are two pictures, each with its own name: never slices."""
+    a grid of named photos) and run over each other's edge (by more than SEAM: a cut image's
+    slices meet at the seam) are two framed photos laid one by one, each with its own name."""
     out = [list(b) for b in boxes]
     changed = True
     while changed:
@@ -2478,7 +2482,7 @@ def _slices(boxes: list, named: set | frozenset = frozenset()) -> list:
                 a, b = out[i], out[j]
                 if i != j and abs(a[0] - b[0]) <= SEAM and abs(a[2] - b[2]) <= SEAM \
                         and -0.25 * min(a[3] - a[1], b[3] - b[1]) <= b[1] - a[3] <= SEAM and a[1] < b[1] \
-                        and not (tuple(a) in named and tuple(b) in named):
+                        and not (tuple(a) in named and tuple(b) in named and b[1] - a[3] < -SEAM):
                     out[i] = [min(a[0], b[0]), a[1], max(a[2], b[2]), max(a[3], b[3])]
                     out.pop(j)
                     changed = True
@@ -2860,6 +2864,7 @@ def _one_ink(page: pymupdf.Page, b) -> bool | None:
 
 
 ALIKE = 0.1      # boxes of one set (cards from one template): each side within a tenth of the other's
+SET_MIN = 3      # a set of cards is three or more in one column or row (two alike boxes may be a pair)
 
 
 def _alike(a, b) -> bool:
