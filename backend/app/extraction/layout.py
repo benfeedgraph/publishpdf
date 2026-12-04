@@ -2491,14 +2491,28 @@ def _anchors(cells: list[Segment]) -> list[float]:
     return [statistics.median(c) for c in keep]
 
 
-def _col_of(seg: Segment, anchors: list[float], width: float) -> int | None:
+def _anchor_reach(cells: list[Segment], anchors: list[float], width: float) -> list[float]:
+    """How far past each column's right edge its own values end: the edge is the median of their
+    right edges, and values centred in their column ("10" / "1,000" / "1,00,000" in a face-value
+    column) end further right, each within a few points of the next (as the edge's values are), up
+    to a third of a column past it. A column whose values are right-aligned reaches its edge."""
+    xs = sorted(sg.x1 for sg in cells)
+    out = []
+    for a in anchors:
+        r = a
+        for x in xs:
+            if r < x <= r + 7 and x <= a + 0.3 * width:
+                r = x
+        out.append(r)
+    return out
+
+
+def _col_of(seg: Segment, anchors: list[float], width: float, reach: list[float] | None = None) -> int | None:
     """The column whose right edge `seg` ends nearest, within its reach: from a column's width left
-    of the edge to a little past it. (Values centred in their column, "10" / "1,000" / "1,00,000"
-    as a face-value column sets them, end up to a third of a column past the edge their median
-    sets; the nearest edge still decides between two columns.)"""
+    of the edge to a little past it, or as far as its own centred values run (_anchor_reach)."""
     best, dist = None, 1e9
     for k, a in enumerate(anchors):
-        if a - width - 4 <= seg.x1 <= a + max(8.0, 0.3 * width):
+        if a - width - 4 <= seg.x1 <= max(a + 8, reach[k] + 1 if reach else 0.0):
             d = abs(seg.x1 - a)
             if d < dist:
                 best, dist = k, d
@@ -2512,6 +2526,7 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     body: list[tuple[list[Word], list[list[Word] | None]]] = []
     unplaced = 0
     stray_rows: list[int] = []
+    reach = _anchor_reach([sg for k in members for sg in rows[k].numeric], anchors, colw)
     for k in members:
         row = rows[k]
         cells: list[list[Word] | None] = [None] * len(anchors)
@@ -2521,7 +2536,7 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             if _item_number(row.segments, si):
                 label.extend(seg.words)          # the number of the row's name ("2  Current assets")
                 continue
-            col = _col_of(seg, anchors, colw) if seg.is_numeric else None
+            col = _col_of(seg, anchors, colw, reach) if seg.is_numeric else None
             if col is not None and cells[col] is None:
                 cells[col] = seg.words
             elif seg.x1 < anchors[0] - colw * 0.6 or (not seg.is_numeric and seg.x0 < anchors[0] - colw):
@@ -2532,7 +2547,7 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
                 stray = stray or (seg.is_numeric and not _looks_like_header(Row([seg])))
                 label.extend(seg.words)
             else:
-                col = _col_of(seg, anchors, colw)
+                col = _col_of(seg, anchors, colw, reach)
                 if col is not None and cells[col] is None:
                     cells[col] = seg.words
                 else:
