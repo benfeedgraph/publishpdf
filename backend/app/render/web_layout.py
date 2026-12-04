@@ -582,7 +582,9 @@ def _section_ids(sec: dict) -> list[str]:
     if t == "picture":
         return [sec["picture"], *sec["caption"]]
     if t == "media":
-        return [sec["picture"]] + [i for b in sec["body"] for i in _section_ids(b)]
+        # (in the order the web page gives them: the column on the left first)
+        body = [i for b in sec["body"] for i in _section_ids(b)]
+        return [sec["picture"]] + body if sec.get("side") == "left" else body + [sec["picture"]]
     return []
 
 

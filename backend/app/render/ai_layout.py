@@ -887,8 +887,12 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     # template furniture): the picture alone, full width — never beside an empty column
                     parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}</figure>')
                     continue
-                parts.append(f'<div class="ai-media ai-media-{side}"><figure class="ai-media-pic">{crop(by_id[sec["picture"]])}</figure>'
-                             f'<div class="ai-media-body">{body}</div></div>')
+                # the two in the page's reading order (the column on the left first), so crawlers
+                # and screen readers read them as the PDF does; the stylesheet sets them side by side
+                pic = f'<figure class="ai-media-pic">{crop(by_id[sec["picture"]])}</figure>'
+                text_col = f'<div class="ai-media-body">{body}</div>'
+                parts.append(f'<div class="ai-media ai-media-{side}">'
+                             + (pic + text_col if side == "left" else text_col + pic) + '</div>')
         return parts
 
     parts = draw(sections)
