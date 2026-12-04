@@ -377,3 +377,12 @@ def test_a_list_broken_off_by_a_page_goes_on_with_the_next_pages_sub_points():
            _blk("q2", 2, (64, 115, 538, 128), "• Cigarettes Business", 0)]
     at, moved = story._list_carried_over(prev, nxt, frozenset())
     assert at == 2 and [b["id"] for b in moved] == ["q1"] and moved[0]["list"] == 1
+
+
+def test_a_bold_line_under_other_text_in_its_card_is_no_heading():
+    from app.render import web_layout
+    e = _el("t5", "text", (71, 194, 257, 212), "Strong presence in North", size=12)
+    e.bold = True
+    assert web_layout.heading_level(e, 12) == 3
+    e.meta["in_card"] = True
+    assert web_layout.heading_level(e, 12) is None

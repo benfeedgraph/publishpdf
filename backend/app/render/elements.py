@@ -748,6 +748,13 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 if pc:
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
+        # a bold line set under other text in its card is that card's emphasis, not a heading
+        # opening a section inside it (web_layout.heading_level): the card stays one unit
+        for e in out:
+            if e.kind == "text" and e.bold and e.meta.get("panel"):
+                if any(o is not e and o.kind == "text" and o.meta.get("panel") == e.meta["panel"]
+                       and o.bbox[3] <= e.bbox[1] + 1 for o in out):
+                    e.meta["in_card"] = True
     # (a picture with its own title reads from where its title starts; tops within half a line are one row)
     # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
     from app.extraction.pdf import PANEL_MAX_SHARE, _boxes
