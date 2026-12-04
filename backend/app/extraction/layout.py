@@ -587,6 +587,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     for tbl, ids in box_tables(words, p.boxes):
         elements.append(tbl)
         boxed |= ids
+    # A two-column table of words in a drawn frame ("Buildings | 30-60 Years"), read the same way.
+    for tbl, ids in framed_text_tables([w for w in words if id(w) not in boxed], p.boxes):
+        elements.append(tbl)
+        boxed |= ids
     if boxed:
         def mostly_table(r) -> bool:
             over = [w for w in words if _inside(w, r)]
@@ -1797,10 +1801,24 @@ def table_problems(t: TableEl) -> list[str]:
     # a value cell holding words, or a row with no name whose values are years or periods (column
     # names set over two lines, read as values). One such row in a long table is a slip; more is
     # not a table.
+    figures = [Segment(c) for _, cells in t.rows for c in cells if c and Segment(c).is_numeric]
+
+    def word_value(k: int, c: list[Word]) -> bool:
+        # (words standing for a value in a column of figures, "No par value" in a face-value
+        # column: no digit, set over that column's figures only; or the words that go with the
+        # figure under them, "Nepalese Rupee (NRs) 50")
+        seg = Segment(c)
+        if not _word_value(seg) and not (len(c) > 1 and _word_value(Segment(c[:-1])) and Segment(c[-1:]).is_numeric):
+            return False
+        mine = [Segment(cs[k]) for _, cs in t.rows if cs[k] and Segment(cs[k]).is_numeric]
+        return len(mine) >= 2 and bool(_column_of_words(seg, figures)) and \
+            all(any(v.words == m.words for m in mine) for v in _column_of_words(seg, figures))
+
     def mixed_up(i: int, lab: list[Word], cells: list[list[Word] | None]) -> bool:
         # (in a table drawn as boxes each value has a box of its own: a number followed by its
         # unit's words, "0.4 Mn sqft", is one value, not a phrase)
-        return i in t.stray_rows or any(c and _phrase(c) and not (t.boxed and _box_value(c)) for c in cells) or \
+        return i in t.stray_rows or any(c and _phrase(c) and not (t.boxed and _box_value(c)) and not word_value(k, c)
+                                        for k, c in enumerate(cells)) or \
             (not lab and sum(1 for c in cells if c and _looks_like_header(Row([Segment(c)]))) >= 2)
     mixed = sum(1 for i, (lab, cells) in enumerate(t.rows) if mixed_up(i, lab, cells))
     if mixed > TABLE_MAX_MIXED * nrows:
@@ -2667,6 +2685,27 @@ def _nil_row(row: Row, rows: list[Row], members: list[int]) -> bool:
     return len(segs) >= 2 and segs[0].x1 < left and all(sg.is_nil and sg.x0 >= left - 4 for sg in segs[1:])
 
 
+def _word_value(seg: Segment) -> bool:
+    """Words standing for a value ("No par value", "Nepalese" / "Rupee (NRs)" over a face value of
+    50): no digit, at most four words."""
+    return not seg.is_numeric and not seg.is_nil and len(seg.words) <= 4 and _letters(seg.text) \
+        and not any(ch.isdigit() for ch in seg.text)
+
+
+def _column_of_words(seg: Segment, values: list[Segment]) -> list[Segment] | None:
+    """The values of the one value column `seg` is set over: values it overlaps across the page,
+    all of one column (each overlapping the others), with no other column's values reached (it
+    ends before the next column's values start and starts after the last column's end). None
+    when it is set over no column, or over two."""
+    over = [v for v in values if v.x0 < seg.x1 and seg.x0 < v.x1]
+    if not over or max(v.x0 for v in over) >= min(v.x1 for v in over):
+        return None
+    lo, hi = min(v.x0 for v in over), max(v.x1 for v in over)
+    if any(v.x0 > hi + 2 and v.x0 < seg.x1 + 2 or v.x1 < lo - 2 and v.x1 > seg.x0 - 2 for v in values):
+        return None
+    return over
+
+
 def _name_only_run(rows: list[Row], core: list, start: int, members: list[int], med_h: float) -> list[int]:
     """The rows from `start` that hold only names, set left of the table's values, with a row of
     values right after them and no wider gap between any two of them than a table row's: their
@@ -2688,8 +2727,13 @@ def _name_only_run(rows: list[Row], core: list, start: int, members: list[int], 
         # that ends just short of them ("(B) total outstanding dues of creditors other" against the
         # Note column) is still the row's name, set in the row-name column
         refs = [sg for sg in row.segments if sg.x1 > left]
-        if not row.segments or len(refs) == len(row.segments) or \
-                any(len(sg.words) > 3 or not any(abs(sg.x1 - e) <= 7 for e in edges) for sg in refs):
+        # (words standing for a value in one of the table's value columns, "No par value", or a
+        # value's words wrapped over the name's lines, "Nepalese" / "Rupee (NRs)" over the face
+        # value "50" on the name's last line, are that column's cell, not text across the table)
+        values = [sg for m in members for sg in rows[m].numeric]
+        cell = [sg for sg in refs if _word_value(sg) and _column_of_words(sg, values)]
+        if not row.segments or len(refs) == len(row.segments) and not (run and len(cell) == len(refs)) or \
+                any(sg not in cell and (len(sg.words) > 3 or not any(abs(sg.x1 - e) <= 7 for e in edges)) for sg in refs):
             return []
         run.append(k)
         k += 1
@@ -2794,7 +2838,8 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
     body: list[tuple[list[Word], list[list[Word] | None]]] = []
     unplaced = 0
     stray_rows: list[int] = []
-    reach = _anchor_reach([sg for k in members for sg in rows[k].numeric], anchors, colw)
+    values = [sg for k in members for sg in rows[k].numeric]
+    reach = _anchor_reach(values, anchors, colw)
     for k in members:
         row = rows[k]
         cells: list[list[Word] | None] = [None] * len(anchors)
@@ -2816,6 +2861,11 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
                 label.extend(seg.words)
             else:
                 col = _col_of(seg, anchors, colw, reach)
+                over = _column_of_words(seg, values) if col is None and _word_value(seg) else None
+                if over:
+                    # words standing for a value, set over one value column ("No par value")
+                    col = _col_of(Segment([max((w for v in over for w in v.words), key=lambda w: w.bbox[2])]),
+                                  anchors, colw, reach)
                 if col is not None and cells[col] is None:
                     cells[col] = seg.words
                 else:
@@ -2856,8 +2906,11 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         # (a line of the periods the columns fall under, "As at 31st March, 2025 | 2025 | As at
         # 31st March, 2026 | 2026", set apart in its own band over the column names, is the
         # header's top row all the same)
+        # (so is a name repeated over each group of columns, the same words but for its year,
+        # "As at 31st March, 2025 | As at 31st March, 2026", "Amount in CWIP for a period of" twice)
         periods = len(row.segments) >= 2 and all(s.x0 >= left_edge - 12 for s in row.segments) \
-            and (_period_row(row) or _names_with_years(row))
+            and (_period_row(row) or _names_with_years(row)
+                 or len({re.sub(r"\d", "#", s.text) for s in row.segments}) == 1 and _letters(row.segments[0].text))
         if apart and not periods and not _over_all_columns(row, span_lo, span_hi, colw):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
@@ -2874,10 +2927,29 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         spans: list[list[int]] = []
         corner = [w for s in row.segments if s not in segs for w in s.words] + corner
         segs = [piece for s in segs for piece in _split_at_columns(s, anchors, col_left)]
-        for s in segs:
+
+        def overlap_cols(s: Segment) -> list[int]:
             seg_w = s.x1 - s.x0 + 1
-            span_cols = [c for c, a in enumerate(anchors)
-                         if _overlap((s.x0, s.x1), (a - colw, a + 4)) > (0.2 * seg_w if seg_w < colw else 0.35 * colw)]
+            return [c for c, a in enumerate(anchors)
+                    if _overlap((s.x0, s.x1), (a - colw, a + 4)) > (0.2 * seg_w if seg_w < colw else 0.35 * colw)]
+        line_cols = [overlap_cols(s) for s in segs]
+        # One name repeated over each group of columns ("As at 31st March, 2025 | … 2026", the
+        # same words but for the year), the columns falling into as many equal groups and each
+        # name centred on its own group: each is over its whole group (the year's Total too).
+        if len(segs) >= 2 and len(anchors) % len(segs) == 0 and _letters(segs[0].text) \
+                and len({re.sub(r"\d", "#", sg.text) for sg in segs}) == 1:
+            size = len(anchors) // len(segs)
+            edges = [anchors[0] - colw] + list(anchors)
+            blocks = [list(range(b * size, (b + 1) * size)) for b in range(len(segs))]
+            if all(abs((sg.x0 + sg.x1) / 2 - (edges[b[0]] + edges[b[-1] + 1]) / 2) <= 0.25 * colw
+                   for sg, b in zip(segs, blocks)):
+                line_cols = blocks
+        for si, s in enumerate(segs):
+            span_cols = line_cols[si]
+            # (a drawn frame round the name says which columns it holds: no centring then)
+            if len(span_cols) >= 2 and not _framed_columns(s, segs, frames, anchors, col_left):
+                span_cols = _centred_span(s, span_cols, [c for o, cs in enumerate(line_cols) if o != si for c in cs],
+                                          anchors, col_left, colw)
             if not span_cols:
                 c = _col_of(s, anchors, colw)
                 span_cols = [c] if c is not None else []
@@ -2914,6 +2986,30 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
                    stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
+
+
+def _centred_span(seg: Segment, cols: list[int], taken: list[int], anchors: list[float], col_left: list[float],
+                  colw: float) -> list[int]:
+    """The columns a name over several columns is centred on: a group's name is set centred over
+    its group ("As at 31st March, 2025" over that year's five columns, Total among them), so of
+    the runs of columns that hold the columns it overlaps, and none another name of its line is
+    over, the one it sits most evenly within (its margins to the run's edges most alike). Taken
+    only when clearly more even than the columns it overlaps (by a quarter of a column)."""
+    def unevenness(i: int, j: int) -> float:
+        return abs((seg.x0 - col_left[i]) - (anchors[j] - seg.x1))
+    best, best_u = (cols[0], cols[-1]), unevenness(cols[0], cols[-1])
+    for i in range(cols[0], -1, -1):
+        if i in taken:
+            break
+        for j in range(cols[-1], len(anchors)):
+            if j in taken:
+                break
+            u = unevenness(i, j)
+            if u < best_u - 1e-6:
+                best, best_u = (i, j), u
+    if best_u <= unevenness(cols[0], cols[-1]) - 0.25 * colw:
+        return list(range(best[0], best[1] + 1))
+    return cols
 
 
 def _framed_columns(seg: Segment, line: list[Segment], frames: tuple | None, anchors: list[float],
@@ -3258,6 +3354,20 @@ def _join_wrapped_names(body: list, stray_rows: list[int], med_h: float) -> tupl
                 rows[k - 1] = joined(prev, rows[k], prev[0] + lab, [pc or c for pc, c in zip(prev[1], cells)], prev[2])
                 del rows[k]
                 continue
+        # A value's words wrapped over the lines of its row's name ("Surya Nepal Private Limited
+        # (Ordinary Shares) | Nepalese" / "Rupee (NRs)" / "50  2,45,95,200 …"): a line with no name,
+        # set right under a named row whose cells hold only words (no figure) — closer than rows
+        # are to each other — carries that row's cells on, its words or values after the words
+        # above them. One row: "Nepalese Rupee (NRs) 50" its face value.
+        if not lab and any(cells) and not stray and k:
+            prev = rows[k - 1]
+            if prev[0] and not prev[2] and any(prev[1]) and prev[3] and rows[k][3] \
+                    and rows[k][3][0] - prev[3][1] < close \
+                    and not any(ch.isdigit() for c in prev[1] if c for w in c for ch in w.text):
+                rows[k - 1] = joined(prev, rows[k], prev[0], [((pc or []) + (c or [])) or None for pc, c in zip(prev[1], cells)],
+                                     prev[2])
+                del rows[k]
+                continue
         k += 1
     return [(lab, cells) for lab, cells, _s, _b in rows], [i for i, r in enumerate(rows) if r[2]]
 
@@ -3460,3 +3570,68 @@ def box_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]
     ids = {id(w) for r in rows for c in r for w in c[1]} | {id(w) for c in header or [] for w in c[1]} | \
         {id(w) for g in groups for w in g[2]}
     return [(t, ids)]
+
+
+FRAMED_TEXT_MIN_ROWS = 3    # a drawn frame holding names and their values in two columns on this many rows is a table
+
+
+def framed_text_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]:
+    """Two-column tables of words set in a drawn frame (its rows banded in colour): each row a name
+    and its value in words ("Buildings | 30-60 Years", "Leasehold Improvements | Shorter of lease
+    period or / estimated useful lives"). The frame holds only these lines, every word of them
+    inside it, and its words fall into two columns: each line's first word at one left edge, and
+    a second edge that three or more lines have a word starting at, after a gap wider than a word
+    space, with no word across it. A line holding only the value column, or whose value goes on
+    in lower case, carries the row above on (a name or value wrapped over lines). Rows of figures
+    are left to the table finder. [(table, the ids of its words)]."""
+    out: list[tuple[TableEl, set[int]]] = []
+    for f in merge_overlapping([b for b in boxes or []]):
+        inside = [w for w in words if _inside(w, f)]
+        if len(inside) < 2 * FRAMED_TEXT_MIN_ROWS:
+            continue
+        # (the frame holds its lines whole: no line runs on out of it, as a passage's would)
+        ids = {id(w) for w in inside}
+        lines = group_lines(inside)
+        if any(id(w) not in ids and w.yc and ln[0].bbox[1] - 1 <= w.yc <= ln[0].bbox[3] + 1
+               and (f[0] - 3 * (w.size or w.h) < w.bbox[2] <= f[0] or f[2] <= w.bbox[0] < f[2] + 3 * (w.size or w.h))
+               for ln in lines for w in words):
+            continue
+        size = statistics.median(w.size or w.h for w in inside)
+        c0 = min(ln[0].bbox[0] for ln in lines)
+        if any(ln[0].bbox[0] > c0 + 2 and ln[0].bbox[0] - c0 < 3 * size for ln in lines):
+            continue                   # an indented line: a list or a passage, not two columns
+        starts = [w.bbox[0] for ln in lines for a, w in zip([None] + ln[:-1], ln)
+                  if w.bbox[0] > c0 + 2 and (a is None or w.bbox[0] - a.bbox[2] > 0.8 * size)]
+        edges = []
+        for x in sorted(starts):
+            if edges and x - edges[-1][-1] <= 2:
+                edges[-1].append(x)
+            else:
+                edges.append([x])
+        edges = [e for e in edges if len(e) >= FRAMED_TEXT_MIN_ROWS]
+        if len(edges) != 1:
+            continue
+        c1 = min(edges[0])
+        rows: list[tuple[list[Word], list[Word]]] = []
+        ok = True
+        for ln in lines:
+            name = [w for w in ln if w.bbox[0] < c1 - 2]
+            value = [w for w in ln if w.bbox[0] >= c1 - 2]
+            if name and name[-1].bbox[2] > c1 - 0.5 * size:
+                ok = False             # a word set across the second column's edge
+                break
+            if not name and not rows:
+                ok = False
+                break
+            if rows and (not name and value or value and _continues(" ".join(w.text for w in value))):
+                rows[-1] = (rows[-1][0] + name, rows[-1][1] + value)
+            else:
+                rows.append((name, value))
+        if not ok or len(rows) < FRAMED_TEXT_MIN_ROWS or not all(n and v for n, v in rows):
+            continue
+        if all(is_numeric_cell(" ".join(w.text for w in v)) for _n, v in rows):
+            continue                   # figures: the table finder's
+        bbox = (min(w.bbox[0] for w in inside), min(w.bbox[1] for w in inside),
+                max(w.bbox[2] for w in inside), max(w.bbox[3] for w in inside))
+        out.append((TableEl(bbox, [bbox[2]], [], [[]], [(n, [v]) for n, v in rows], text_cells=True), ids))
+    return out

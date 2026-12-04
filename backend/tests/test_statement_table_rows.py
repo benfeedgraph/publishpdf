@@ -513,8 +513,8 @@ def lease_table_page(shaded=True):
     sit on a tinted band (a vector chart region over its half), and the years' names are set in a
     band of their own over the column names, a little apart from them."""
     right = [228, 272, 317, 361, 406, 450, 495, 539]
-    ws = line("As at 31st March, 2025", 200, 620) + line("2025", 345, 620) + \
-        line("As at 31st March, 2026", 380, 620) + line("2026", 523, 620)
+    ws = line("As at 31st March, 2025", 209, 620) + line("2025", 345, 620) + \
+        line("As at 31st March, 2026", 387, 620) + line("2026", 523, 620)
     for k, r in enumerate(right):
         ws += line("Accum.", 0, 642, right=r) if k % 4 == 1 else []
         ws += line(["Gross", "Depr.", "Net", "Charge"][k % 4], 0, 652, right=r)
@@ -554,6 +554,8 @@ def test_the_years_band_set_apart_over_the_column_names_is_the_headers_top_row()
     t = tables(layout.analyse_page(lease_table_page(shaded=False), set(), S))[0]
     top = [" ".join(w.text for w in c.words) for c in t.header_rows[0]]
     assert "As at 31st March, 2025" in top and "As at 31st March, 2026" in top
+    # (each year's name centred over its three columns, Gross to Net, not only the two it overlaps)
+    assert [c.colspan for c in t.header_rows[0] if c.words] == [3, 3]
     last = [" ".join(w.text for w in c.words) for c in t.header_rows[-1]]
     assert last == ["Gross", "Accum. Depr.", "Net", "2025 Charge", "Gross", "Accum. Depr.", "Net", "2026 Charge"]
 
@@ -574,3 +576,99 @@ def test_a_bracketed_qualifier_in_lower_case_carries_the_row_name_on():
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
     assert cells(t)["Redemption / maturity of bank deposits (original maturity more than 3 months)"] == ["2815.61", "5920.74"]
     assert "(b) Loans" in names(t)
+
+
+def test_words_standing_for_a_value_in_a_face_value_column_are_that_columns_cells():
+    """An investments schedule: a face value given in words ("No par value"), or a currency's name
+    wrapped over the name's lines ("Nepalese" / "Rupee (NRs)" over the face value "50" on the
+    name's last line). They are the face-value column's cells: one table to "Carried over", the
+    wrapped words and the value one cell, never a second table headed by "Rupee (NRs)"."""
+    ws = line("Face Value", 290, 60) + line("Number", 0, 60, right=399) + line("Crores", 0, 60, right=447) + \
+        line("Number", 0, 60, right=507) + line("Crores", 0, 60, right=555)
+
+    def row(name, fv, a, b, c, d, y, fv_x=None):
+        out = line(name, 78, y) if name else []
+        if fv:
+            out += line(fv, fv_x, y) if fv_x else line(fv, 0, y, right=319)
+        for v, r in ((a, 399), (b, 447), (c, 507), (d, 555)):
+            if v:
+                out += line(v, 0, y, right=r)
+        return out
+    ws += row("Gold Flake Corporation Limited", "10", "1,59,98,385", "16.00", "1,59,98,385", "16.00", 74)
+    ws += row("ITC Infotech India Limited", "10", "9,08,50,000", "1014.06", "9,08,50,000", "1014.50", 90)
+    ws += row("Surya Nepal Private Limited", "Nepalese", None, None, None, None, 106, fv_x=297)
+    ws += row(None, "Rupee (NRs)", None, None, None, None, 116, fv_x=293)
+    ws += row(None, "50", "2,45,95,200", "164.37", "2,37,88,800", "10.15", 126)
+    ws += row("Technico Agri Sciences Limited", "10", "3,79,62,800", "121.00", "3,79,62,800", "121.00", 142)
+    ws += row("Fyve Elements LLC", "No par value", None, "94.00", None, "–", 158, fv_x=291)
+    ws += row("Sresta Global FZE", "No par value", None, "0.98", None, "–", 174, fv_x=291)
+    ws += row("ITC Hotels Limited", "1", "83,00,00,000", "4298.32", "83,00,00,000", "4298.32", 190)
+    ws += row("Carried over", None, None, "7142.32", None, "6706.73", 206)
+    els = layout.analyse_page(page(ws), set(), S)
+    assert not any(isinstance(e, layout.ChartEl) for e in els)
+    [t] = tables(els)
+    assert layout.table_problems(t) == []
+    assert cells(t)["Surya Nepal Private Limited"] == ["Nepalese Rupee (NRs) 50", "2,45,95,200", "164.37", "2,37,88,800", "10.15"]
+    assert cells(t)["Fyve Elements LLC"] == ["No par value", "", "94.00", "", "–"]
+    assert names(t)[-1] == "Carried over" and "" not in names(t)
+
+
+def useful_lives_page(framed=True):
+    """A two-column page: on the left, the useful lives of assets in a frame of banded rows (name
+    | life in words), one life wrapped over two lines; on the right, running text level with it."""
+    ws = []
+    spec = [("Buildings", ["30-60 Years"]), ("Leasehold Improvements", ["Shorter of lease period or", "estimated useful lives"]),
+            ("Plant and Equipment", ["3-25 Years"]), ("Furniture and Fixtures", ["8-10 Years"]), ("Vehicles", ["8-10 Years"])]
+    y = 203
+    for name, life in spec:
+        ws += line(name, 57, y)
+        for k, part in enumerate(life):
+            ws += line(part, 177, y + 11 * k)
+        y += 11 * len(life) + 4
+    text = ["The useful life of an intangible asset is", "considered finite where the rights to such",
+            "assets are limited to a specified period", "of time by contract or law and the asset",
+            "is amortised over that period on a straight", "line basis from the date it is ready"]
+    for k, t in enumerate(text):
+        ws += line(t, 320, 203 + 13 * k)
+    return PageData(1, W, H, "text_layer", ws, "test", boxes=[(51, 201, 292, 290), (51, 216, 292, y + 2)] if framed else [])
+
+
+def test_names_and_their_values_in_words_in_a_drawn_frame_are_a_table():
+    els = layout.analyse_page(useful_lives_page(), set(), S)
+    [t] = tables(els)
+    assert t.text_cells and names(t) == ["Buildings", "Leasehold Improvements", "Plant and Equipment",
+                                          "Furniture and Fixtures", "Vehicles"]
+    assert cells(t)["Leasehold Improvements"] == ["Shorter of lease period or estimated useful lives"]
+    assert cells(t)["Vehicles"] == ["8-10 Years"]
+    prose = [" ".join(w.text for ln in e.lines for w in ln) for e in els if isinstance(e, layout.TextEl)]
+    assert any(p.startswith("The useful life of an intangible asset is considered finite") for p in prose)
+
+
+def test_without_a_frame_the_lines_are_not_taken_for_a_table():
+    assert not tables(layout.analyse_page(useful_lives_page(framed=False), set(), S))
+
+
+def test_a_name_repeated_over_each_years_columns_heads_all_of_them():
+    """An ageing schedule: each year's five columns (four periods and a Total) under the year's
+    name and "Amount in CWIP for a period of", set in a band of their own over the column names.
+    The names are the header's top row, each over its year's five columns (Total among them)."""
+    right = [208, 244, 281, 318, 355, 392, 429, 466, 502, 539]
+    ws = line("Ageing schedule", 34, 124)
+    ws += line("At March, 2025", 241, 145) + line("At March, 2026", 425, 145)
+    ws += line("Amount for a period of", 222, 158) + line("Amount for a period of", 406, 158)
+    for k, r in enumerate(right):
+        ws += line(["<1y", "1-2y", "2-3y", ">3y", "Total"][k % 5], 0, 182, right=r)
+    ws += line("Particulars", 40, 182)
+    for k, (name, vals) in enumerate([("Projects in Progress", ["803.32", "172.34", "61.25", "30.88", "1067.79",
+                                                                 "914.98", "356.39", "131.95", "69.24", "1472.56"]),
+                                      ("Projects suspended", ["–"] * 10),
+                                      ("TOTAL", ["803.32", "172.34", "61.25", "30.88", "1067.79",
+                                                 "914.98", "356.39", "131.95", "69.24", "1472.56"])]):
+        y = 200 + 13 * k
+        ws += line(name, 40, y)
+        for v, r in zip(vals, right):
+            ws += line(v, 0, y, right=r)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    top = [(" ".join(w.text for w in c.words), c.colspan) for c in t.header_rows[0]]
+    assert top == [("At March, 2025 Amount for a period of", 5), ("At March, 2026 Amount for a period of", 5)]
+    assert len(t.header_rows[-1]) == 10
