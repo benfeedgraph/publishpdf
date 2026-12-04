@@ -3928,6 +3928,11 @@ def framed_text_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, se
     are left to the table finder. [(table, the ids of its words)]."""
     out: list[tuple[TableEl, set[int]]] = []
     for f in merge_overlapping([b for b in boxes or []]):
+        # (a table's frame is drawn in bands, two or more shapes across its whole width — its
+        # rows' fills; one box round two cards side by side is a panel, not a table)
+        bands = [b for b in boxes if _inside_box(b, f) and b[2] - b[0] >= 0.9 * (f[2] - f[0])]
+        if len(bands) < 2:
+            continue
         inside = [w for w in words if _inside(w, f)]
         if len(inside) < 2 * FRAMED_TEXT_MIN_ROWS:
             continue

@@ -673,3 +673,12 @@ def test_a_name_repeated_over_each_years_columns_heads_all_of_them():
     top = [(" ".join(w.text for w in c.words), c.colspan) for c in t.header_rows[0]]
     assert top == [("At March, 2025 Amount for a period of", 5), ("At March, 2026 Amount for a period of", 5)]
     assert len(t.header_rows[-1]) == 10
+
+
+def test_two_cards_side_by_side_in_one_box_are_no_table():
+    """One box round two event cards ("Immunology / Pipeline Update / October 30, 2025" beside
+    "Meet Novartis / Management / November 19-20, 2025"): a panel, not a table — a table's frame
+    is drawn in bands, two or more shapes across its width."""
+    p = useful_lives_page()
+    one = PageData(1, W, H, "text_layer", p.words, "test", boxes=[(51, 201, 292, 330)])
+    assert not tables(layout.analyse_page(one, set(), S))
