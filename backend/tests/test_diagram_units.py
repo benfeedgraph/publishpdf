@@ -283,48 +283,11 @@ def test_a_box_scattered_by_the_layout_is_gathered_its_pictures_never_dropped():
     secs = [{"type": "media", "picture": "p1", "body": [{"type": "list", "items": [["t1"], ["t2"]]}]},
             {"type": "media", "picture": "p2", "body": [{"type": "paragraph", "ids": ["t3"]}]}]
     out = web_layout.box_units(secs, [logos[0], pts[0], pts[1], logos[1], pts[2]])
-    assert out[0] == {"type": "cards", "cards": [{"title": [], "body": ["t1", "t2", "t3"], "picture": None}]}
-    assert [s["picture"] for s in out[1:]] == ["p1", "p2"]                 # the logos stay, in order
-
-
-# ------------------------------------------------------------------ panels: layered bands, rows of tiles
-
-def test_a_text_on_two_bands_laid_one_over_the_other_is_in_the_band_drawn_on_top():
-    inputs, activities = (40, 143, 1151, 429), (40, 335, 1151, 573)
-    panels = [(0, activities, "#e4deeb"), (1, inputs, "#e5f1e8")]        # smallest first
-    assert elements._panel_at((60, 360, 200, 380), panels, {inputs: 1, activities: 2}) == (0, "#e4deeb")
-    assert elements._panel_at((60, 360, 200, 380), panels, {inputs: 2, activities: 1}) == (1, "#e5f1e8")
-    # a card inside a section stays the card's (the smallest), whatever the order
-    card, section = (60, 350, 300, 420), (40, 143, 1151, 573)
-    assert elements._panel_at((80, 360, 200, 380), [(0, card, "#fff"), (1, section, "#eee")], {card: 1, section: 2}) == (0, "#fff")
-
-
-def test_bands_laid_one_over_the_next_read_band_by_band():
-    bands = [(40, 143, 1151, 429), (40, 335, 1151, 573), (41, 519, 906, 791)]
-    rows = [(160, 200, 360), (380, 420, 540), (600, 640, 760)]               # each band's text tops
-    els = []
-    for b, tops in zip(bands, rows):
-        for k, y in enumerate(tops):
-            x = 60 + 300 * k
-            els.append(Element(f"t{len(els) + 1}", "text", (x, y, x + 200, y + 20), text="w", html="w", size=10,
-                               meta={"panel_box": b}))
-    got = web_layout._panel_bands(els)
-    assert got is not None and [[e.id for e in g] for g in got] == [["t1", "t2", "t3"], ["t4", "t5", "t6"], ["t7", "t8", "t9"]]
-    # a band's text running past the next band's first text: no clean cut, read as before
-    els[2].bbox = (660, 380, 860, 560)
-    assert web_layout._panel_bands(els) is None
-
-
-def test_a_row_of_tiles_each_holding_one_block_is_a_row_of_cards_overlapping_circles_are_not():
-    def t(i, box, panel):
-        return Element(i, "text", box, text=i, html=i, size=12, meta={"panel_box": panel, "panel": (0, "#e2f0d9")})
-    a, b = (64, 112, 436, 245), (480, 112, 852, 245)
-    els = [t("t1", (71, 129, 271, 169), a), t("t2", (71, 194, 257, 212), a), t("t3", (487, 151, 775, 212), b)]
-    secs = [{"type": "cards", "cards": [{"title": [], "body": ["t1", "t2", "t3"], "picture": None}]}]
-    out = web_layout.panel_cards(secs, els)
-    assert [c["title"] + c["body"] for c in out[0]["cards"]] == [["t1", "t2"], ["t3"]]
-    # circles of one drawing, each holding one block, two of them set level: no row of cards
-    c1, c2, c3 = (622, 390, 738, 500), (767, 390, 877, 500), (694, 298, 805, 408)
-    els = [t("t11", (640, 430, 720, 460), c1), t("t13", (780, 430, 860, 460), c2), t("t14", (710, 330, 790, 370), c3)]
-    secs = [{"type": "cards", "cards": [{"title": [], "body": ["t14", "t11", "t13"], "picture": None}]}]
-    assert web_layout.panel_cards(secs, els) == secs
+    # the logos stay; the box's card stands where the page reads it (after the first logo, before the next)
+    assert [s.get("picture") for s in out] == ["p1", None, "p2"]
+    assert out[1] == {"type": "cards", "cards": [{"title": [], "body": ["t1", "t2", "t3"], "picture": None}]}
+    # a box of a table's figures is no box of points
+    nums = [Element(f"n{k}", "text", (300, 100 + 20 * k, 360, 115 + 20 * k), text=f"– {k}0.5{k}", html="x", size=9,
+                    meta={"in_box": box}) for k in (1, 2, 3)]
+    secs = [{"type": "paragraph", "ids": ["n1", "p1"]}, {"type": "paragraph", "ids": ["n2", "n3"]}]
+    assert web_layout.box_units(secs, nums + logos) == secs

@@ -289,23 +289,9 @@ def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
     hold text, none overlaps another top to bottom, and nothing on the page straddles a border."""
     boxes = sorted({tuple(e.meta["panel_box"]) for e in els if e.kind == "text" and e.meta.get("panel_box")},
                    key=lambda b: b[1])
-    if len(boxes) < 2:
+    if len(boxes) < 2 or any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
         return None
-    if any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
-        # bands laid one over the next one's edge, each running on below the one before (the
-        # page tags each text with the band it is seen on: elements._panel_at): cut between the
-        # last text of one band and the first of the next, when no text of one runs past them
-        if not all(b[1] < a[3] - 1 and b[3] > a[3] + 1 for a, b in zip(boxes, boxes[1:])):
-            return None
-        mem = {b: [e for e in els if e.kind == "text" and tuple(e.meta.get("panel_box") or ()) == b] for b in boxes}
-        cuts = []
-        for a, b in zip(boxes, boxes[1:]):
-            lo, hi = max(e.bbox[3] for e in mem[a]), min(e.bbox[1] for e in mem[b])
-            if lo > hi + 1:
-                return None
-            cuts.append((lo + hi) / 2)
-    else:
-        cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
+    cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
     if any(e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
         return None
     groups: list[list[Element]] = [[] for _ in range(len(cuts) + 1)]
@@ -378,6 +364,12 @@ def words_in_order(pieces: list, blocks: list[tuple]) -> list:
     # (a block's words as the PDF writes them: two labels set as one text object side by side
     # read one after the other, never line by line across both)
     return [q for k in sorted(own, key=lambda k: rank[str(k)]) for q in own[k]]
+
+
+def _figure_text(t: str) -> bool:
+    """Text of figures and periods only, list marks aside ("– 1589.30", "FY24 12.5%")."""
+    ws = [w for w in t.split() if any(c.isalnum() for c in w)]
+    return bool(ws) and all(_period_word(w) or (has_digit(w) and len(w) <= 10) for w in ws)
 
 
 RING_SPREAD = 1.5        # a ring's labels lie about one distance from its middle: the farthest at most this much farther than the nearest
@@ -816,13 +808,7 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     for e in els:
         if e.kind == "text" and e.meta.get("panel_box") and not e.meta.get("tile") and e.meta.get("band") is None:
             by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
-    # (a panel holding one text block is a box of the row too: elements._panels only takes it for
-    # a panel when it is large — a tile of the row, never a label's bar; panels drawn into each
-    # other — circles of one drawing — are no row of boxes)
-    def into(a, b) -> bool:
-        return _overlaps(a, b) and not (a[0] >= b[0] - 1 and a[1] >= b[1] - 1 and a[2] <= b[2] + 1 and a[3] <= b[3] + 1) \
-            and not (b[0] >= a[0] - 1 and b[1] >= a[1] - 1 and b[2] <= a[2] + 1 and b[3] <= a[3] + 1)
-    boxes = [b for b, ms in by_box.items() if len(ms) >= 2 or not any(into(b, c) for c in by_box if c != b)]
+    boxes = [b for b, ms in by_box.items() if len(ms) >= 2]
     done: set[tuple] = set()
     out = secs
     for b in sorted(boxes, key=lambda b: (b[1], b[0])):
@@ -872,13 +858,14 @@ def panel_cards(secs: list[dict], els: list[Element]) -> list[dict]:
 
 
 def box_units(secs: list[dict], els: list[Element]) -> list[dict]:
-    """A box the PDF draws round some of its text (elements: meta["in_box"], a framed or filled box
-    holding two texts or more, set one under another) is one unit: when the layout scattered its texts among other units
-    (a bullet box's points set beside the logos of the next column, a panel's lines dealt out
-    row by row with the panel beside it), they are gathered into one card — its first line its
-    title when it reads as one, the rest in the page's reading order — set where its first text
-    stood. Texts already placed as one unit (a tile, a diagram's group, a row of panels) are left
-    as they are, and so is a box its texts already sit in alone."""
+    """A box the PDF draws round some of its text (elements: meta["in_box"], a framed or filled
+    box holding two texts or more, set one under another, points among them) is one unit: when
+    the layout scattered its texts among other units (a bullet box's points set beside the logos
+    of the next column, a panel's points dealt out row by row with the panel beside it), they are
+    gathered into one card — its first line its title when it reads as one, the rest in the
+    page's reading order — set before the first section the page reads after its first text.
+    Texts already placed as one unit (a tile, a diagram's group) are left as they are, and so is
+    a box whose texts already sit in one unit."""
     by_box: dict[tuple, list[Element]] = {}
     for e in els:
         if e.kind == "text" and e.meta.get("in_box") and not (e.meta.get("tile") or e.meta.get("dg") or e.meta.get("band") is not None):
@@ -890,8 +877,9 @@ def box_units(secs: list[dict], els: list[Element]) -> list[dict]:
         # (one column of text, each block over the next: a box of points; a box holding columns
         # side by side is a panel of its own groups, left to the rules for those)
         col = sorted(ms, key=lambda e: e.bbox[1])
-        if len(ids) < 2 or any(min(a.bbox[2], b.bbox[2]) <= max(a.bbox[0], b.bbox[0]) for a, b in zip(col, col[1:])):
-            continue
+        if len(ids) < 2 or any(min(a.bbox[2], b.bbox[2]) <= max(a.bbox[0], b.bbox[0]) for a, b in zip(col, col[1:])) \
+                or not any(is_bullet(e) for e in ms) or 2 * sum(1 for e in ms if _figure_text(e.text)) > len(ms):
+            continue                                    # (points in words: a box of a table's figures is no unit of points)
         hits = [k for k, sec in enumerate(out) if ids & set(_section_ids(sec))]
         # (a box holding pictures keeps them with their captions as the layout set them)
         if not hits or any(e.kind == "picture" and box[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= box[2]
@@ -912,13 +900,16 @@ def box_units(secs: list[dict], els: list[Element]) -> list[dict]:
         first = mine[0]
         title = [first.id] if not is_bullet(first) and title_like([first]) and _words(first) <= TITLE_MAX_WORDS else []
         card = {"title": title, "body": [e.id for e in mine if e.id not in title], "picture": None}
-        new: list[dict] = []
-        for k, sec in enumerate(out):
-            rest = _without(sec, ids) if k in hits else sec
-            if k == hits[0]:
-                new.append({"type": "cards", "cards": [card]})
-            if rest:
-                new.append(rest)
+        new = [r for r in ((_without(sec, ids) if k in hits else sec) for k, sec in enumerate(out)) if r]
+        # (set before the first section the page reads after the box's first text: units the
+        # page reads before the box stay before it)
+        start = order[first.id]
+
+        def after(sec) -> bool:
+            known = [order[i] for i in _section_ids(sec) if i in order]
+            return bool(known) and min(known) > start
+        at = next((k for k, sec in enumerate(new) if after(sec)), len(new))
+        new.insert(at, {"type": "cards", "cards": [card]})
         out = new
     return out
 

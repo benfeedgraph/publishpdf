@@ -838,7 +838,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if panels:
         for e in out:
             if e.kind == "text":
-                pc = _panel_at(e.bbox, panels, {tuple(f): k for k, (f, _c) in enumerate(fills)})
+                pc = _panel_at(e.bbox, panels)
                 if pc:
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
@@ -858,11 +858,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                    if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]]
     out = panel_order(out, whole_boxes)
     # (a box no bigger than BOX_MAX_SHARE of the page, holding some of the page's text: each text
-    # in it is tagged with it, so the web page keeps its contents together — web_layout.box_units)
+    # wholly in it is tagged with it, so the web page keeps its contents together —
+    # web_layout.box_units; a row of text running across a shaded column is not in the column)
     for e in out:
         if e.kind == "text":
-            cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
-            held = [b for b in whole_boxes if _area(b) <= BOX_MAX_SHARE * W * H and b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
+            held = [b for b in whole_boxes if _area(b) <= BOX_MAX_SHARE * W * H and _inside(e.bbox, b, pad=2.0)]
             if held:
                 e.meta["in_box"] = min(held, key=_area)
     assert len([e for e in out if e.kind == "text"]) == n_text
@@ -1414,22 +1414,13 @@ def _panels(fills: list[tuple], text_blocks: list[dict], W: float, H: float) -> 
     return [(i, f, colour) for i, (f, colour) in enumerate(kept)]
 
 
-def _panel_at(bbox: tuple, panels: list[tuple], drawn: dict | None = None) -> tuple | None:
-    """The (id, colour) of the smallest panel whose box contains this element's centre — or,
-    given the order the page draws its fills in (`drawn`: box -> place), of two panels laid one
-    over the other's edge (bands, each drawn over the foot of the one before), neither holding
-    the other, the one drawn over the other: the one the text is seen on."""
+def _panel_at(bbox: tuple, panels: list[tuple]) -> tuple | None:
+    """The (id, colour) of the smallest panel whose box contains this element's centre."""
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
-    hits = [(pid, f, colour) for pid, f, colour in panels       # smallest first: the first is the tightest
-            if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2]
-    if not hits:
-        return None
-    best = hits[0]
-    if drawn:
-        for h in hits[1:]:
-            if not _inside(best[1], h[1], pad=1.0) and drawn.get(tuple(h[1]), -1) > drawn.get(tuple(best[1]), -1):
-                best = h
-    return (best[0], best[2])
+    for pid, f, colour in panels:                   # smallest first: the first hit is the tightest
+        if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2:
+            return (pid, colour)
+    return None
 
 
 def _lum(colour: str) -> float:
@@ -2741,13 +2732,13 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
     each as one text card with the PDF's colour as its accent (web_layout.tile_cards)."""
     texts = [e for e in els if e.kind == "text"]
     heads = []
-    for f, colour in fills:
+    for k, (f, colour) in enumerate(fills):
         if _lum(colour) >= TILE_MIN_DARK:
             continue
         # a column drawn as one coloured fill with its body panel laid over its lower part (a
         # pillar: its name on the colour, its points on the panel): the part above the panel is
-        # the tile, the panel its explanation under it
-        for g in dict.fromkeys((_over_panel(f, fills), f)):
+        # the tile, the panel its explanation under it (a panel drawn after it: laid over it)
+        for g in dict.fromkeys((_over_panel(f, fills[k + 1:]), f)):
             on = [e for e in texts if _inside(e.bbox, g, pad=1.0)]
             # a box, not a label bar: clearly taller than its one line of title (a pillar's name is
             # a phrase, which may take a line more on the narrow column)
@@ -2783,9 +2774,9 @@ def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
 
 
 def _over_panel(f: tuple, fills: list[tuple]) -> tuple:
-    """The part of fill `f` above a panel laid over its lower part: another fill with the same
-    sides (each within SEAM_SHARE of `f`'s width: one column), its top inside `f` and its foot at
-    `f`'s foot or past it. `f` itself when no fill is laid on it so."""
+    """The part of fill `f` above a panel laid over its lower part: another fill (of `fills`, those
+    drawn after it) with the same sides (each within SEAM_SHARE of `f`'s width: one column), its
+    top inside `f` and its foot at `f`'s foot or past it. `f` itself when no fill is laid on it so."""
     w = f[2] - f[0]
     tops = [g[1] for g, _c in fills if g != f and abs(g[0] - f[0]) <= SEAM_SHARE * w and abs(g[2] - f[2]) <= SEAM_SHARE * w
             and f[1] + 2 < g[1] < f[3] - 2 and g[3] >= f[3] - 2]
