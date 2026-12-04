@@ -178,9 +178,55 @@ def document_order(schema: dict, layout: dict[str, dict], apart: set[str] | froz
             if len(joined) == len(tail):
                 out[prev][-len(tail):] = joined
                 blocks = blocks[1:]
+        if prev is not None and out[prev] and blocks and not s.get("heading"):
+            # a list the previous page breaks off goes on with this page's first points
+            at, moved = _list_carried_over(out[prev], blocks, apart)
+            if moved:
+                out[prev] = nest_lists(out[prev][:at] + moved + out[prev][at:], apart)
+                blocks = blocks[len(moved):]
         out[s["id"]] = nest_lists(mend_lists(_join_across_pages(blocks, apart)), apart)
         prev = s["id"]
     return out
+
+
+LIST_INDENT_SLACK = 4.0   # points: a point this close to a point's indent on the page before is at its level
+
+
+def _list_carried_over(prev: list[dict], blocks: list[dict], apart) -> tuple[int, list[dict]]:
+    """(where, the points): a page whose first blocks are points of the list the page before
+    ends with — that page's last body block (past the notes at its foot, _carried_from) is a
+    point, and each of these opens at the indent of one of its list's points — goes on with that
+    list there, each point at the level of the point it lines up with ("- Digital-first …" under
+    the page before's "• FMCG Segment …", not a list of its own at the top), up to the first point
+    at that list's top level, which opens the page's own list. The first moved point
+    carries its page's anchor, so "#pN" still lands on that page's first words."""
+    k = len(prev) - 1
+    page = (prev[k].get("source") or {}).get("page")
+    while k > 0 and (prev[k].get("source") or {}).get("page") == page and _foot_line(prev[k]) and prev[k].get("list") is None:
+        k -= 1
+    if prev[k].get("list") is None or prev[k]["id"] in apart:
+        return 0, []
+    run = []
+    i = k
+    while i >= 0 and prev[i].get("list") is not None and (prev[i].get("source") or {}).get("page") == page:
+        run.append(prev[i])
+        i -= 1
+    moved: list[dict] = []
+    for b in blocks:
+        bb = (b.get("source") or {}).get("bbox")
+        if b.get("list") is None or not bb or b["id"] in apart or (b.get("source") or {}).get("page") != (page or 0) + 1:
+            break
+        match = next((q for q in run if (q.get("source") or {}).get("bbox")
+                      and abs(q["source"]["bbox"][0] - bb[0]) <= LIST_INDENT_SLACK), None)
+        # (only the broken-off sub-points: a point at the list's own top level starts the page's
+        # own list, as the page sets it)
+        if match is None or match["list"] <= min(q["list"] for q in run):
+            break
+        nb = {**b, "list": match["list"]}
+        if not moved:
+            nb["runs"] = [{"t": "", "pa": b["source"]["page"]}] + list(b.get("runs") or [])
+        moved.append(nb)
+    return k + 1, moved
 
 
 def _directly_below(a: dict, b: dict) -> bool:
@@ -294,10 +340,14 @@ def _carried_from(out: list[dict], b: dict) -> int | None:
 
 
 def _foot_line(e: dict) -> bool:
-    """A footnote, or a short line (FOOT_LINE_WORDS words or fewer: a note's mark, a short note)."""
+    """A footnote, or a short line (FOOT_LINE_WORDS words or fewer: a note's mark, a short note),
+    or a short note opened by its number ("2 Century Pulp and Paper undertaking": a figure, then
+    no more than twice that many words)."""
     if e.get("footnote"):
         return True
-    return len("".join(_run_text(r) for r in e.get("runs") or []).split()) <= FOOT_LINE_WORDS
+    runs = e.get("runs") or []
+    n = len("".join(_run_text(r) for r in runs).split())
+    return n <= FOOT_LINE_WORDS or (bool(runs) and "t" not in runs[0] and n <= 2 * FOOT_LINE_WORDS)
 
 
 def inline_anchors(order: dict[str, list[dict]], hidden: set[str] | frozenset[str] = frozenset()) -> dict[int, str]:

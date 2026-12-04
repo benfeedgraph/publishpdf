@@ -346,3 +346,34 @@ def test_a_dash_opening_a_point_keeps_the_number_after_it():
     got = texts(layout.analyse_page(page(words), set(), 10.6))
     assert got[1:] == ["- GMV grew 53% YoY; ARR crosses Rs. 320 cr.", "- 7 new kitchens opened during the quarter",
                        "- Prasuma Chilli Chow launched"]
+
+
+def _blk(i, page, bbox, text, lst=None, fn=False):
+    b = {"id": i, "type": "paragraph", "runs": [{"t": text}], "source": {"page": page, "bbox": list(bbox)}}
+    if lst is not None:
+        b["list"] = lst
+    if fn:
+        b["footnote"] = True
+    return b
+
+
+def test_a_sentence_carried_over_a_page_runs_past_the_notes_at_the_foot():
+    from app.render import story
+    blocks = [_blk("a", 1, (100, 716, 539, 741), "▪ Sharp cost increase, being proactively", 2),
+              _blk("b", 1, (69, 783, 147, 792), "Standalone financials"),
+              _blk("c", 1, (113, 798, 492, 808), "FMCG | PAPERBOARDS | AGRI-BUSINESS", fn=True),
+              _blk("d", 2, (118, 53, 539, 76), "mitigated through focused cost management")]
+    out = story._join_across_pages(blocks)
+    assert [b["id"] for b in out] == ["a", "b", "c"]
+    assert "".join(r.get("t", "") for r in out[0]["runs"]).endswith("mitigated through focused cost management")
+
+
+def test_a_list_broken_off_by_a_page_goes_on_with_the_next_pages_sub_points():
+    from app.render import story
+    prev = [_blk("p1", 1, (64, 625, 360, 639), "• FMCG Segment sustains growth", 0),
+            _blk("p2", 1, (81, 654, 539, 678), "- Biscuits, Snacks", 1),
+            _blk("n1", 1, (63, 761, 111, 770), "1. Like to like")]
+    nxt = [_blk("q1", 2, (81, 52, 532, 63), "- Digital-first portfolio", 0),
+           _blk("q2", 2, (64, 115, 538, 128), "• Cigarettes Business", 0)]
+    at, moved = story._list_carried_over(prev, nxt, frozenset())
+    assert at == 2 and [b["id"] for b in moved] == ["q1"] and moved[0]["list"] == 1
