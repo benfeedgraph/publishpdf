@@ -367,9 +367,9 @@ def test_notes_opened_by_a_hanging_mark_are_one_paragraph_each():
         ws = [word(mark, 65, y, size=8.5)] + line(first, 76, y, size=8.5)
         return ws + line(rest, 76, y + 11, size=8.5)
     words = note("#", "Additional Tier 1 bonds which are perpetual in nature are issued by banks",
-                 "These have been classified as debt instruments by the Company here", 613) \\
+                 "These have been classified as debt instruments by the Company here", 613) \
         + note("*", "Investments in Fixed Maturity Plans that are intended to be held to maturity",
-               "cost. The underlying instruments in the portfolio of these plans have minimal", 639) \\
+               "cost. The underlying instruments in the portfolio of these plans have minimal", 639) \
         + note("**", "Exchange Traded Target Maturity Index Funds follow a passive buy and hold",
                "except for meeting redemption and rebalancing requirements of the fund", 663)
     got = texts(layout.analyse_page(page(words), set(), 8.5))
