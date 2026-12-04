@@ -507,3 +507,12 @@ def test_pictures_under_different_title_bars_are_never_one_strip():
     out = _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none, None, None, [hotels_bar])
     assert infotech in out and (530, 406, 858, 518) in out
     assert _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none) == [(315, 405, 858, 519)]
+
+
+def test_a_picture_running_into_the_footer_bar_is_cut_at_the_bar():
+    from app.render.elements import _off_furniture
+    bar = (800, 521, 960, 540)
+    assert _off_furniture((658, 165, 938, 540), [bar], 540) == (658, 165, 938, 521)
+    # a picture beside the bar, or one the cut would mostly remove, keeps its box
+    assert _off_furniture((25, 164, 320, 540), [bar], 540) == (25, 164, 320, 540)
+    assert _off_furniture((820, 500, 900, 540), [bar], 540) == (820, 500, 900, 540)

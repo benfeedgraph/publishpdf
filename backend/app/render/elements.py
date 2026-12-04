@@ -837,7 +837,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             meta["caption"] = captions[k - 1]       # the text set right under it, in reading order
         # a drawing of pieces is kept whole: its pieces are what it draws (a wheel's round rim
         # under a callout's words beside it is no edge to pull back), its own words are on it
-        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else _trim(p, [e.bbox for e in texts] + cap_boxes), meta=meta))
+        out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else
+                           _off_furniture(_trim(p, [e.bbox for e in texts] + cap_boxes), drawn_furniture.get(page.number, []), H),
+                           meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
     _mark_diagram(out, nodes, fills, W, H)
@@ -866,6 +868,22 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                             if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]])
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
+
+
+def _off_furniture(pic: tuple, furniture: list[tuple], H: float) -> tuple:
+    """A picture running down into the page's footer bar (a photo set to the page's foot, the
+    slide's running bar drawn over its corner) is cut at the bar's top: the bar is page furniture,
+    never part of the picture. Only a bar in the bottom band that the picture's foot runs into,
+    and only when the cut keeps most of the picture (FURNITURE_KEEP)."""
+    x0, y0, x1, y1 = pic
+    for f in furniture:
+        if f[1] >= H * (1 - FURNITURE_BAND) and f[1] < y1 <= f[3] + 2 and f[1] > y0 and min(f[2], x1) - max(f[0], x0) > 0 \
+                and f[1] - y0 >= FURNITURE_KEEP * (y1 - y0):
+            y1 = f[1]
+    return (x0, y0, x1, y1)
+
+
+FURNITURE_KEEP = 0.8     # a cut at the footer bar keeps this share of the picture's height or more
 
 
 def _drawn_mark_pieces(page: pymupdf.Page, pieces: list) -> list:
