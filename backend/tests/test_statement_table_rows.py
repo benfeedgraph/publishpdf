@@ -16,6 +16,8 @@
 
 from __future__ import annotations
 
+import re
+
 from app.extraction import layout
 from app.extraction.pdf import PageData, Word
 
@@ -174,7 +176,10 @@ def test_row_number_and_values_set_between_the_names_two_lines_make_one_row():
     assert cells(t)[names(t)[1]] == ["23.44", "12.88"]
 
 
-def test_numbered_note_and_dash_separated_descriptions_are_text_not_a_table():
+def test_numbered_note_and_dash_separated_descriptions_are_a_text_table_not_figures():
+    """The note's number is no value, and names with a dash and a description lined up on each line
+    are a two-column table of words (names, descriptions in reading order), never a figures table
+    (its only "values" would be dashes) nor loose paragraphs."""
     ws = line("(2)", 30, 128) + line("The business groups comprise the following :", 63, 128)
     rows = [("FMCG : Cigarettes", "Cigarettes, Cigars etc."),
             ("Paperboards, Paper & Packaging", "Paperboards, Paper including Specialty Paper & Packaging."),
@@ -184,15 +189,31 @@ def test_numbered_note_and_dash_separated_descriptions_are_text_not_a_table():
     for name, desc in rows:
         ws += line(name, 63, y) + line("-", 216, y) + line(desc, 276, y)
         y += 20
+    ws += line(": Others", 100, y) + line("-", 216, y)                 # a name whose description wraps under it
+    ws += line("Branded Packaged Foods Businesses (Staples & Meals;", 276, y + 7) + line("Snacks; Dairy & Beverages).", 276, y + 16)
     els = layout.analyse_page(page(ws), set(), S)
-    assert not tables(els) and not any(isinstance(e, layout.ChartEl) for e in els)
+    assert not any(isinstance(e, layout.ChartEl) for e in els)
+    t = tables(els)[0]
+    assert t.text_cells and layout.table_problems(t) == []
+    assert names(t) == ["FMCG : Cigarettes", "Paperboards, Paper & Packaging", "Agri Business", "Others", ": Others"]
+    assert cells(t)["Agri Business"] == ["Agri commodities such as wheat, rice, spices and potato."]
+    assert cells(t)[": Others"] == ["Branded Packaged Foods Businesses (Staples & Meals; Snacks; Dairy & Beverages)."]
     text = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl)]
-    assert "The business groups comprise the following :" in text
-    # read in the PDF's order: each name before its description, the next name after it
-    flat = " | ".join(text)
-    assert flat.index("FMCG : Cigarettes") < flat.index("Cigarettes, Cigars etc.") < flat.index("Agri Business") \
-        < flat.index("Agri commodities")
+    assert "The business groups comprise the following :" in text and not any(tx == "-" for tx in text)
+    # fewer than three such lines are just text
+    few = line("Agri Business", 63, 147) + line("-", 216, 147) + line("Agri commodities.", 276, 147)
+    assert not tables(layout.analyse_page(page(few), set(), S))
 
+
+def test_a_text_table_renders_its_descriptions_as_text():
+    from app.render import site
+    b = {"id": "b3", "type": "table", "text": True, "header_rows": [], "columns": [{"label": ""}], "unit": None,
+         "caption": None, "rows": [{"label": [{"t": "Agri Business"}], "label_text": "Agri Business",
+                                     "cells": [{"runs": [{"t": "Agri commodities such as wheat."}]}]}]}
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    html = site._ENV.from_string(src).render(b=b, figures={}, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert 'class="t-text"' in html and '<th scope="col"></th>' not in html      # no empty header band
+    assert "table.t-text td{text-align:left;white-space:normal}" in site.BASE_CSS
 
 def header(t):
     return [[(" ".join(w.text for w in c.words), c.colspan) for c in hr] for hr in t.header_rows]
@@ -295,3 +316,128 @@ def test_a_wider_line_printed_under_a_name_is_that_names_next_line_not_a_group_o
     t = tables(layout.analyse_page(page(ws), set(), S))[0]
     assert [c for c, _ in header(t)[-1] if c] == ["As at 31st March, 2026", "As at 31st March, 2025"]
     assert not any(c == "31st March, 2026" for row in header(t) for c, _ in row)
+
+
+def test_a_stacked_column_name_keeps_its_printed_lines_on_the_web_page():
+    """The web header cell breaks where the PDF's name does, so the column is as narrow as printed
+    (run into one line, seven such names made the table twice the page's width)."""
+    from app.extraction.schema_builder import Builder
+    from app.render import site
+    words = results_header_words()
+    p = page(words)
+    t = tables(layout.analyse_page(p, set(), S))[0]
+    meta = {"company_name": "Acme Ltd", "report_type": "annual_report", "fiscal_year": 2026, "period": "fy",
+            "currency": "INR", "reporting_unit": "₹ crore", "reporting_unit_canonical": "crore"}
+    b = Builder(meta, [p])
+    block = b.table_block(t, 1, "s1", "b1")
+    last = block["header_rows"][-1]
+    texts = ["".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in c["runs"]) for c in last]
+    assert texts[1] == "Corresponding\n3 Months\nended\n30.09.2025\n(Unaudited)"
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    html = site._ENV.from_string(src).render(b=block, figures=b.figures, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert "Corresponding\n3 Months\nended\n30.09.2025\n(Unaudited)" in re.sub(r"<[^>]+>", "", html)
+    # the header cell honours those breaks and wraps a long line rather than widening its column
+    assert "white-space:pre-line" in re.search(r"thead th\{[^}]*\}", site.BASE_CSS).group(0)
+
+
+def test_a_column_name_spans_the_columns_its_drawn_frame_holds():
+    """A year's name between the lines drawn down the table either side of that year's sub-item
+    and total columns spans both (a cash flow statement); a group name in a drawn box spans the
+    years under the box (Previous GAAP / Ind AS). A box round a whole row of names names none."""
+    from dataclasses import replace
+    ws = []
+    for yr, right in (("2026", 430), ("2025", 520)):
+        ws += line("Half year ended", 0, 60, right=right) + line(f"30th Sept, {yr}", 0, 69, right=right)
+    rows = [("Depreciation", 0, "491.00", "434.00"), ("Finance costs", 0, "38.27", "20.05"),
+            ("Operating profit", 1, "6100.10", "5900.20"), ("Inventories", 0, "(180.69)", "(1.74)"),
+            ("Cash generated", 1, "5200.30", "4800.40")]
+    sub, tot = (385, 475), (430, 520)
+    for k, (name, c, a, b) in enumerate(rows):
+        y = 84 + 10 * k
+        ws += line(name, 130, y) + line(a, 0, y, right=(sub, tot)[c][0]) + line(b, 0, y, right=(sub, tot)[c][1])
+        if c:
+            ws += line("1.00", 0, y, right=385) + line("2.00", 0, y, right=475)
+    p = replace(page(ws), dividers=[(343, 55, 344, 140), (432, 55, 433, 140), (521, 55, 522, 140)])
+    t = tables(layout.analyse_page(p, set(), S))[0]
+    assert len(t.anchors) == 4
+    assert header(t) == [[("Half year ended 30th Sept, 2026", 2), ("Half year ended 30th Sept, 2025", 2)]]
+
+    ws = line("Previous GAAP", 330, 50) + line("Ind AS", 470, 50)
+    years = ("2012", "2013", "2014", "2015")
+    for k, yr in enumerate(years):
+        ws += line(yr, 0, 60, right=300 + 60 * k)
+    for j, name in enumerate(("Net Worth", "EBITDA", "PAT")):
+        ws += line(name, 40, 72 + 10 * j)
+        for k in range(4):
+            ws += line(f"{100 + 7 * j + k}.5", 0, 72 + 10 * j, right=300 + 60 * k)
+    boxes = [(30, 48, 388, 59), (392, 48, 500, 59), (30, 59, 500, 69)]    # the two groups' boxes, the years' row
+    t = tables(layout.analyse_page(replace(page(ws), boxes=boxes), set(), S))[0]
+    assert header(t) == [[("Previous GAAP", 2), ("Ind AS", 2)], [(y, 1) for y in years]]
+    # without the boxes nothing says how far each group runs: the names stay a row of their own
+    t0 = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert header(t0) != header(t)
+
+
+def test_values_centred_in_their_column_stay_in_it():
+    """A face-value column centres its values ("10", "1,000", "1,00,000"): the widest ends well past
+    the edge the narrow ones set, and is still that column's value, not part of the row's name."""
+    ws = line("Face Value", 0, 60, right=300) + line("Number", 0, 60, right=380) + line("₹ Crores", 0, 60, right=440)
+    spec = [("Aditya Birla Mutual Fund", "10", "2,19,98,900", "28.02"), ("Nippon India Mutual Fund", "10", "1,49,99,250", "19.40"),
+            ("Power Finance Bond 2030", "1,00,000", "5,000", "48.96"), ("SIDBI Bond 2028", "1,00,000", "15,000", "147.96"),
+            ("Edelweiss Mutual Fund", "1,000", "28,65,706", "447.56"), ("HDFC Mutual Fund", "10", "7,61,50,000", "96.21")]
+    for k, (name, fv, num, amt) in enumerate(spec):
+        y = 72 + 10 * k
+        w = 0.5 * S * len(fv)
+        ws += line(name, 40, y) + line(fv, 296 - w / 2, y) + line(num, 0, y, right=380) + line(amt, 0, y, right=440)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert layout.table_problems(t) == []
+    assert cells(t)["Power Finance Bond 2030"] == ["1,00,000", "5,000", "48.96"]
+    assert names(t)[2] == "Power Finance Bond 2030"
+
+
+def test_column_names_ending_in_years_are_the_header_not_a_row_of_values():
+    """"As at 31st March, | 2024" over one column, "Additions" over the next: the line of column
+    names holds years, and is still the header; the section name under it is the first group row."""
+    rights = (300, 360, 420)
+    ws = line("As at", 0, 60, right=300) + line("As at", 0, 60, right=420)
+    ws += line("31st March,", 0, 69, right=300) + line("31st March,", 0, 69, right=420)
+    ws += line("Particulars", 40, 78) + line("2024", 0, 78, right=300) + line("Additions", 0, 78, right=360) + \
+        line("2025", 0, 78, right=420)
+    ws += line("3A. Property, Plant and Equipment", 40, 92)
+    for k, name in enumerate(("Land", "Buildings", "Vehicles")):
+        y = 102 + 10 * k
+        ws += line(name, 40, y)
+        for j, r in enumerate(rights):
+            ws += line(f"{1000 + 37 * k + j}.14", 0, y, right=r)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert layout.table_problems(t) == []
+    assert [c for c, _ in header(t)[-1]] == ["As at 31st March, 2024", "Additions", "As at 31st March, 2025"]
+    assert names(t)[0] == "3A. Property, Plant and Equipment"
+    assert " ".join(w.text for w in t.corner_words) == "Particulars"
+
+
+def test_a_second_table_under_the_same_column_names_joins_the_first():
+    """Two notes on one page under one row of column names ("5. Loans", then "6. Other Financial
+    Assets"): the second has no names of its own and its values stand in the first one's columns,
+    so it is the same table, the note's title a group row; a second table in other columns is not."""
+    rights = (380, 431, 485, 536)
+    ws = []
+    for r, nm in zip(rights, ("Current", "Non-Current", "Current", "Non-Current")):
+        ws += line(nm, 0, 60, right=r)
+    ws += line("5. Loans", 34, 74)
+    for k, name in enumerate(("Employees", "TOTAL")):
+        ws += line(name, 51, 86 + 10 * k) + [w for j, r in enumerate(rights) for w in line(f"{7 + j}.95", 0, 86 + 10 * k, right=r)]
+    ws += line("6. Other Financial Assets", 34, 150)
+    for k, name in enumerate(("Security Deposits", "Other Receivables", "TOTAL")):
+        ws += line(name, 51, 166 + 10 * k) + [w for j, r in enumerate(rights) for w in line(f"{26 + j}.78", 0, 166 + 10 * k, right=r)]
+    els = layout.analyse_page(page(ws), set(), S)
+    ts = tables(els)
+    assert len(ts) == 1 and not any(isinstance(e, layout.ChartEl) for e in els)
+    assert names(ts[0]) == ["5. Loans", "Employees", "TOTAL", "6. Other Financial Assets", "Security Deposits",
+                            "Other Receivables", "TOTAL"]
+    assert [c for c, _ in header(ts[0])[-1]] == ["Current", "Non-Current", "Current", "Non-Current"]
+    # values in other columns: a table of its own
+    other = ws[: len(ws)] + line("7. Inventories", 34, 220) + line("Raw materials", 51, 232) + line("100.00", 0, 232, right=300) + \
+        line("Finished goods", 51, 242) + line("200.00", 0, 242, right=300)
+    assert len([t for t in tables(layout.analyse_page(page(other), set(), S))]) + \
+        sum(1 for e in layout.analyse_page(page(other), set(), S) if isinstance(e, layout.ChartEl)) == 2
