@@ -227,7 +227,11 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         k = line.index(w)
         opens = len(segs) == 1 and len(segs[-1]) == 1 and prev.text.strip() and all(list_mark(ch) for ch in prev.text.strip()) \
             and k + 1 < len(line) and any(ch.isalpha() for ch in line[k + 1].text)
-        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text) and not opens) \
+        # (nor is a dash set between words of a sentence a table's nil value: "Ind AS 116 – Leases,"
+        # — a dash a word space from the words after it is the sentence's punctuation)
+        dash = is_nil_cell(w.text) and k + 1 < len(line) and any(ch.isalpha() for ch in line[k + 1].text) \
+            and line[k + 1].bbox[0] - w.bbox[2] <= g + 1
+        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text) and not opens and not dash) \
                 or (alike and g > size and not opens
                     and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
             segs.append([w])
@@ -1872,6 +1876,11 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
         if j is None or abs(e.bbox[3] - c.bbox[1]) < abs(by_el[j].bbox[3] - c.bbox[1]):
             nearest[id(c)] = i
     titles = {i: c for i, c in titles.items() if nearest.get(id(c)) == i}
+    # (a heading over a drawn panel is that panel's head, read with it: no caption of a picture
+    # above it, nor a title of one beside it)
+    heads = {id(h) for b in shared for h in [_head_over(b, elements, set(), shared)] if h is not None}
+    captions = {i: c for i, c in captions.items() if i not in heads}
+    titles = {i: c for i, c in titles.items() if i not in heads}
     order = _panels_first(elements, boxes or [], lambda es, extra=(): _read_order(es, dividers, keys, key, extra), keys, key)
     return _tiles_in_turn(_titles_before(_captions_after(order, captions), titles))
 
@@ -1924,6 +1933,7 @@ def _panels_first(elements: list, boxes: list, read, keys: dict, key) -> list:
         taken |= {id(m) for m in ms}
     if not panels:
         return read(elements)
+    _heads_over(panels, elements, taken)
     for q in panels:
         keys[id(q)] = (*key(q), 0)
     edges = [_Drawn(g) for q in panels for g in ((q.bbox[0] - 2, q.bbox[1], q.bbox[0], q.bbox[3]),
@@ -1942,6 +1952,55 @@ def _panels_first(elements: list, boxes: list, read, keys: dict, key) -> list:
         else:
             out.append(e)
     return out
+
+
+# A panel's head sits right over its frame: no further above it than this many of its own line
+# heights (a heading set over a box, its padding between them; a slide title is set further up)
+HEAD_GAP = 1.5
+HEAD_MAX_LINES = 2
+
+
+def _head_over(box: tuple, elements: list, skip: set, frames: list) -> "TextEl | None":
+    """The short heading set right over drawn panel `box`, within its width, with nothing between
+    them (None if there is none, or if it stands over another frame of `frames` as well)."""
+    x0, y0, x1, _ = box
+    best = None
+    for e in elements:
+        if id(e) in skip or not isinstance(e, TextEl) or not e.words or len(e.lines) > HEAD_MAX_LINES:
+            continue
+        if e.list_level is not None or _bullet(_text(e)):
+            continue
+        h = max(w.h for w in e.words)
+        if not (e.bbox[0] >= x0 - 2 and e.bbox[2] <= x1 + 2 and e.bbox[3] <= y0 + 2 and y0 - e.bbox[3] <= HEAD_GAP * h):
+            continue
+        # (nothing set between the heading and the frame)
+        if any(o is not e and o.bbox[1] >= e.bbox[3] - 1 and o.bbox[3] <= y0 + 1
+               and min(o.bbox[2], e.bbox[2]) > max(o.bbox[0], e.bbox[0]) for o in elements):
+            continue
+        if best is None or e.bbox[3] > best.bbox[3]:
+            best = e
+    # (one panel's head only: a heading over two frames side by side, their tops both right under
+    # it, heads neither)
+    if best is not None:
+        h = max(w.h for w in best.words)
+        if any(f != box and best.bbox[0] < f[2] - 2 and best.bbox[2] > f[0] + 2 and best.bbox[3] - 2 <= f[1] <= y0 + h
+               and not (f[0] >= x0 - 1 and f[2] <= x1 + 1) for f in frames):
+            return None
+    return best
+
+
+def _heads_over(panels: list, elements: list, taken: set) -> None:
+    """A short heading set right over a drawn panel, within the panel's width, with nothing between
+    them, is that panel's head: it joins the panel and is read with it, first (a row of framed
+    columns each headed by its name above the frame reads name, its column, next name, next
+    column — not all the names and then the columns)."""
+    frames = [q.box for q in panels]
+    for q in panels:
+        best = _head_over(q.box, elements, taken, frames)
+        if best is not None:
+            q.members.insert(0, best)
+            taken.add(id(best))
+            q.bbox = (min(q.bbox[0], best.bbox[0]), best.bbox[1], max(q.bbox[2], best.bbox[2]), q.bbox[3])
 
 
 def _titles_before(order: list, titles: dict) -> list:
@@ -2071,8 +2130,13 @@ def _obstacles(elements: list, words: list[Word]) -> list[tuple[float, float, fl
         b = e.bbox
         if any(b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3] for w in words):
             continue
-        out.append(tuple(b))
+        out.append(_PanelBox(b) if isinstance(e, _Panel) else tuple(b))
     return out
+
+
+class _PanelBox(tuple):
+    """A drawn panel's box among a page's obstacles (_obstacles): a column's own block of text in
+    a frame, so a gutter beside it runs on up (or down) past it (_extend)."""
 
 
 def _pieces(xs: list[tuple], min_w: float) -> list[tuple[float, float, int, int]]:
@@ -2130,7 +2194,8 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
     min_w = GUTTER_MIN * med_h
     rows = [(min(w.bbox[1] for w in ln), max(w.bbox[3] for w in ln), _row_spans(ln), True)
             for ln in group_lines(words)]
-    rows += [(b[1], b[3], [(b[0], b[2], 0, 0)], False) for b in (obstacles or [])]
+    # (a panel's row is marked None: no text of the sweep, but a column's own text, see _extend)
+    rows += [(b[1], b[3], [(b[0], b[2], 0, 0)], None if isinstance(b, _PanelBox) else False) for b in (obstacles or [])]
     rows.sort(key=lambda r: (r[0], r[1]))
     active: list[dict] = []
     done: list[dict] = []
@@ -2157,7 +2222,7 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
                 if left and right:
                     g["both"].append((sum(p[2] for p in left), sum(p[2] for p in right), left[-1][1],
                                       int(bool(left[-1][3] and right[0][3] and left[-1][2] and right[0][2])),
-                                      _off_row(left[-1], right[0], med_h)))
+                                      _off_row(left[-1], right[0], med_h), left[-1][0], right[0][0], right[0][1]))
             alive.append(g)
         active = alive
         if is_text:
@@ -2165,7 +2230,7 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
                 if not any(g["x0"] < b[0] and a[1] < g["x1"] for g in active):
                     active.append({"x0": a[1], "x1": b[0], "y0": y0, "y1": y1, "last": y1,
                                    "both": [(a[2], b[2], a[1], int(bool(a[3] and b[3] and a[2] and b[2])),
-                                             _off_row(a, b, med_h))]})
+                                             _off_row(a, b, med_h), a[0], b[0], b[1])]})
     out = []
     for g in done + active:
         both = g["both"]
@@ -2186,6 +2251,13 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
         if len(both) >= GUTTER_APART_LINES and 2 * apart >= len(both) and all(b[0] and b[1] for b in both):
             out.append(_Apart(_extend(g, rows, min_w, med_h)))
             continue
+        # Two stacks of lines side by side, each set flush to one edge with lines of different
+        # lengths (two signatories' "Sd/-", title and DIN, each stack flush right), words on both
+        # sides of every line: two blocks, each read whole — however few their lines, and though
+        # they share baselines (a table's text columns are set flush left, its figures carry no words).
+        if len(both) >= GUTTER_APART_LINES and all(b[0] and b[1] for b in both) and _flush_stacks(both, med_h):
+            out.append(_Apart(_extend(g, rows, min_w, med_h)))
+            continue
         if len(both) < GUTTER_LINES:
             continue
         sides = (statistics.median(b[0] for b in both), statistics.median(b[1] for b in both))
@@ -2196,24 +2268,40 @@ def column_gutters(words: list[Word], obstacles: list | None = None) -> list[tup
     return out
 
 
+FLUSH = 1.0   # points: line ends this close are set flush to one edge
+
+
+def _flush_stacks(both: list, med_h: float) -> bool:
+    """The lines on each side of a band end flush right (their right edges within FLUSH of each
+    other) while starting at different places (a ragged left edge, by more than a line's height),
+    on both sides: stacks set flush right, as signatures are. (both: column_gutters' records —
+    left end, left start, right start, right end at fields 2, 5, 6, 7.)"""
+    def flush_right(ends, starts):
+        return max(ends) - min(ends) <= FLUSH and max(starts) - min(starts) > med_h
+    return flush_right([b[2] for b in both], [b[5] for b in both]) and \
+        flush_right([b[7] for b in both], [b[6] for b in both])
+
+
 def _extend(g: dict, rows: list, min_w: float, med_h: float) -> tuple[float, float, float, float]:
     """A gutter's full height: from where its band first has text on both sides, up and down
     through the lines that leave the band empty (a column that starts higher or runs on lower
     than its neighbour), to a line or picture across it or a break in the text."""
     def free(r):
         return not any(a < g["x1"] - 0.5 and b > g["x0"] + 0.5 for a, b, *_ in _pieces(r[2], min_w))
+    # A drawn panel set in one column (a framed heading at the column's head) is that column's
+    # text: the gutter runs on past it as past a line of the column (r[3] is None for a panel).
     y0, y1 = g["y0"], g["y1"]
     for r in sorted((r for r in rows if r[1] <= y0), key=lambda r: -r[1]):
         if not free(r):
             break
-        if r[3]:
+        if r[3] or r[3] is None:
             if y0 - r[1] > GUTTER_BREAK * med_h:
                 break
             y0 = r[0]
     for r in sorted((r for r in rows if r[0] >= y1), key=lambda r: r[0]):
         if not free(r):
             break
-        if r[3]:
+        if r[3] or r[3] is None:
             if r[0] - y1 > GUTTER_BREAK * med_h:
                 break
             y1 = r[1]
@@ -2282,12 +2370,37 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             return None
         return left, right
 
+    def carried(es, g):
+        """The set's top band (its elements above the first white space across both columns)
+        when the band's left column ends mid-sentence and its right column opens in lower case:
+        a text set in two columns within the band (its sentence carried from the left column to
+        the right), read band by band, not each column down the whole page."""
+        order = sorted(es, key=lambda e: (e.bbox[1], e.bbox[3]))
+        bottom = order[0].bbox[3]
+        for k, e in enumerate(order[1:], start=1):
+            if e.bbox[1] >= bottom - BAND_TOUCH:
+                band = order[:k]
+                left = [x for x in band if isinstance(x, TextEl) and x.bbox[2] <= g[2] - 1]
+                right = [x for x in band if isinstance(x, TextEl) and x.bbox[0] >= g[0] + 1]
+                if not left or not right:
+                    return None
+                last = _text(max(left, key=lambda x: x.bbox[3])).rstrip()
+                nxt = _text(min(right, key=lambda x: x.bbox[1]))
+                if last and last[-1] not in ".!?:;)\"”’" and _starts_lower(nxt):
+                    return band, order[k:]
+                return None
+            bottom = max(bottom, e.bbox[3])
+        return None
+
     def xy(es):
         if len(es) <= 1:
             return list(es)
         for g in sorted(gutters, key=lambda g: g[1] - g[3]):
             sides = cut(es, g)
             if sides:
+                flow = None if rtl else carried(es, g)
+                if flow:
+                    return xy(flow[0]) + xy(flow[1])
                 first, second = (sides[1], sides[0]) if rtl else sides
                 return xy(first) + xy(second)
         # bands across the set, at the white space between its elements
@@ -2320,20 +2433,45 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                         if rtl:
                             first, second = second, first
                         return xy(first) + xy(second)
-            return sorted(es, key=key)
+            return loose(es)
         merged: list[list] = [bands[0]]
         for band in bands[1:]:
             # (a panel's edge carried down the page joins two bands into one set of columns only
             # when it parts each of them on its own: a text column running on beside a second
             # panel, not a lone address box over the lines under it)
+            # (nor does a picture set across the gutter between them part a column's lines from
+            # the lines above: their text is cut the same way, the picture is placed by loose())
+            def words_only(es):
+                return [e for e in es if isinstance(e, (TextEl, _Panel))]
             if any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
-                   for g in gutters):
+                   for g in gutters) or (len(words_only(band)) < len(band) and words_only(band) and any(
+                    not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters)):
                 merged[-1] = merged[-1] + band
             else:
                 merged.append(band)
         if len(merged) == 1:
-            return sorted(es, key=key)
+            return loose(es)
         return [e for band in merged for e in xy(band)]
+
+    def loose(es):
+        # A picture set across two columns (an icon cluster between them) chains their lines into
+        # one band, read row by row across both. The text is read on its own (its bands and
+        # columns), and each such picture is put back before the first text under it that it
+        # stands over (or by its place on the page): one column, then the next.
+        pics = [e for e in es if not isinstance(e, (TextEl, _Panel))]
+        text = [e for e in es if isinstance(e, (TextEl, _Panel))]
+        if not pics or len(text) < 2:
+            return sorted(es, key=key)
+        order = xy(text)
+        if order == sorted(text, key=key):
+            return sorted(es, key=key)
+        out = list(order)
+        for pic in sorted(pics, key=key):
+            under = [k for k, x in enumerate(out) if x.bbox[1] >= pic.bbox[1] - 1
+                     and min(x.bbox[2], pic.bbox[2]) > max(x.bbox[0], pic.bbox[0])]
+            i = under[0] if under else next((k for k, x in enumerate(out) if key(x) > key(pic)), len(out))
+            out.insert(i, pic)
+        return out
 
     return xy(elements)
 
