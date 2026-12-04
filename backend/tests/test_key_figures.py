@@ -89,7 +89,7 @@ def test_a_label_and_its_value_in_one_line_of_text():
 
 
 def test_a_direction_mark_stays_with_its_number():
-    h = '<data value="3016" data-fig="f1">3016</data> cr. <span class="dir" style="color:#00b050">▲</span> <strong>35.9%</strong>'
+    h = '<data value="3016" data-fig="f1">3016</data> cr. <span class="dir" data-pc="#00b050">▲</span> <strong>35.9%</strong>'
     assert site._mark_with_number(h).endswith('▲</span>&nbsp;<strong>35.9%</strong>')
 
 

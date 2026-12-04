@@ -379,11 +379,11 @@ def test_direction_marks_keep_their_colour():
     jsonschema.validate(runs, {"$defs": defs, "$ref": "#/$defs/runs"})
     tpl = site._ENV.from_string('{% import "_macros.html" as m %}{{ m.runs(rs, figs) }}')
     figs = {runs[-1]["f"]: {**b.figures[runs[-1]["f"]]}}
-    assert '<span class="dir" style="color:#1e9e5a">▲</span>' in tpl.render(rs=runs, figs=figs)
+    assert '<span class="dir" data-pc="#1e9e5a">▲</span>' in tpl.render(rs=runs, figs=figs)
     # on a page rebuilt as web sections too
     from app.render.pages import Piece
     ps = [Piece(10, 20, 20, 12, 0xDC3545, "c", 700, False, "f", "▼"), Piece(24, 50, 20, 12, 0, "c", 700, False, "f", "Margin")]
-    assert elements._join(ps, {}, bold=True, color=0, italic=False).startswith('<span class="dir" style="color:#dc3545">▼</span>')
+    assert elements._join(ps, {}, bold=True, color=0, italic=False).startswith('<span class="dir" data-pc="#dc3545">▼</span>')
 
 
 def test_no_chart_is_drawn_from_a_table():

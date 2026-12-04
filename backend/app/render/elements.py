@@ -2959,7 +2959,8 @@ def _join_pc(html_: str) -> str:
 
 def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool, body: int | None = None) -> str:
     if p.text.strip() and all(direction_mark(ch) or ch.isspace() for ch in p.text) and p.color not in (0, 0xFFFFFF):
-        return f'<span class="dir" style="color:#{p.color:06x}">{html_}</span>'   # ▲ green, ▼ red: as printed
+        # ▲ green, ▼ red: as printed, in the theme's readable shade of that colour (site.emphasis_css)
+        return f'<span class="dir" data-pc="#{p.color:06x}">{html_}</span>'
     if not any(ch.isalnum() for ch in p.text):
         return html_                                   # a mark or a bracket carries no emphasis
     pc = body is not None and own_colour(p.color, body)

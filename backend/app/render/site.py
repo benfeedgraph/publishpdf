@@ -1644,8 +1644,10 @@ def emphasis_css(theme: dict, colours) -> str:
     and on the table header band (theme.emphasis_colors) — never the PDF's colour unchecked."""
     out = []
     for col, (page, bar, deep) in sorted(theming.emphasis_colors(theme, colours).items()):
-        sel = f'.pc[data-pc="{col}"]'
-        out.append(f"{sel}{{color:{page}}}:is({_ON_PRIMARY}) {sel}{{color:{bar}}}.doc thead th {sel}{{color:{deep}}}")
+        # (and a direction mark, ▲ ▼ ↑, in its printed colour too: a yellow arrow from a navy
+        # title bar is never left yellow on a white chip, where nobody sees it)
+        for sel in (f'.pc[data-pc="{col}"]', f'.dir[data-pc="{col}"]'):
+            out.append(f"{sel}{{color:{page}}}:is({_ON_PRIMARY}) {sel}{{color:{bar}}}.doc thead th {sel}{{color:{deep}}}")
     return "".join(out)
 
 
