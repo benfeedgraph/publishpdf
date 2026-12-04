@@ -66,6 +66,7 @@ def heading_level(e: Element, body: float) -> int | None:
 
 
 LABELS_MIN = 3           # this many headings with nothing under them on one page: a graphic's labels
+SIZE_SAME = 0.5          # type sizes within half a point are one size (elements._same_style)
 
 
 def title_like(els: list[Element]) -> bool:
@@ -157,12 +158,29 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
             elif t == "media":
                 s["body"] = visit(s["body"], beside_picture=True)
             out.append(s)
+
+        def bare(k: int) -> bool:
+            """out[k], a heading, has nothing of its own under it."""
+            nxt = out[k + 1] if k + 1 < len(out) else None
+            # (text set beside a picture: the picture is what its last heading is about)
+            return (nxt is None and not beside_picture) or (nxt is not None and nxt["type"] == "heading" and nxt["level"] <= out[k]["level"])
+
         for k, s in enumerate(out):
-            if s["type"] == "heading":
-                nxt = out[k + 1] if k + 1 < len(out) else None
-                # (text set beside a picture: the picture is what its last heading is about)
-                if (nxt is None and not beside_picture) or (nxt is not None and nxt["type"] == "heading" and nxt["level"] <= s["level"]):
-                    empty.append(("heading", s))
+            if s["type"] == "heading" and bare(k):
+                empty.append(("heading", s))
+        # A heading with nothing of its own under it, set right under a heading of its level in
+        # larger type and not on a label bar itself, is that heading's text: a bar's line of
+        # explanation in smaller bold ("Platform: Inputs" over "On-demand service marketplace"),
+        # never a second heading stacked on the first with neither holding anything. (Both still
+        # count as headings with nothing under them: a page of LABELS_MIN such labels keeps them
+        # all as text, as before.)
+        for k in range(1, len(out)):
+            s, prev = out[k], out[k - 1]
+            if s["type"] == "heading" and prev["type"] == "heading" and s["level"] == prev["level"] and bare(k):
+                e, p = by_id.get(s["ids"][0]), by_id.get(prev["ids"][0])
+                if e is not None and p is not None and not e.meta.get("bg") and e.size < p.size - SIZE_SAME:
+                    s["type"] = "paragraph"
+                    s.pop("level", None)
         return out
 
     out = visit(secs)
