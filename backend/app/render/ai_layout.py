@@ -717,6 +717,14 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 alt = " ".join(t for lb in words for t in lb.text.split() if not has_digit(t))[:240].strip()
         img = head + (f'<div class="{cls}" style="aspect-ratio:{w:.1f}/{h:.1f};--vw:{round(w * 1.6)}px">'
                f'<img src="{html_mod.escape(crop_url(e))}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async"></div>')
+        # (a picture cut from the page as printed shows its own words in its pixels: listed again
+        # under it, they would be read twice — so the plain list of its words is there for screen
+        # readers and search only; values paired with their categories stay in view)
+        if form[0] == "words" and form[1]:
+            k = form[1].find('<dl class="ai-chart-vals">')
+            said, vals = (form[1][:k], form[1][k:]) if k >= 0 else (form[1], "")
+            return img + (f'<div class="ai-pic-text sr-only">{said}</div>' if said else "") + \
+                (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{vals}</div>' if vals else "")
         return img + (f'<div class="ai-pic-text" style="--vw:{round(w * 1.6)}px">{form[1]}</div>' if form[1] else "")
 
     def title_over(e: Element) -> str:

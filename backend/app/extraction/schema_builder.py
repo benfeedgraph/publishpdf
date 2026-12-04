@@ -673,8 +673,37 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     per_page = {p.number: (_legible(p, els, smallest), title_body[p.number], p.height) for p, _b, els in page_els}
     titles = page_titles.page_titles(per_page)
     on_pictures = page_titles.picture_titles(per_page, titles)
+    # a title bar drawn as a picture with the title printed on it, the page's text title set beside
+    # it in smaller type: the picture's line names the page, the text is the bar's tagline
+    bar_tags: dict[int, layout.TextEl] = {}
+    running_titles = page_titles.running_lines(per_page)
+    for n, t in list(titles.items()):
+        ws = page_titles.picture_title_beside(*per_page[n], t, running=running_titles)
+        if ws:
+            on_pictures[n], bar_tags[n] = ws, t
+            del titles[n]
 
+    # a running header set as a heading ("Notes to the Standalone Financial Statements" at the top
+    # of every page of the notes): the report's running title (page_titles.running_lines), page
+    # furniture after the page it first heads — it opens no section there again
+    # (one printed on at least half the report's pages: a section heading that comes back on a
+    # few pages, a statement's "STANDALONE" over each of its tables, stays each page's heading)
+    on_pages: dict[tuple, set[int]] = {}
+    for p, _b, els in page_els:
+        for e in els:
+            if isinstance(e, layout.TextEl) and e.kind == "heading" and e.lines and page_titles._placed(e.words) in running_titles:
+                on_pages.setdefault(page_titles._placed(e.words), set()).add(p.number)
+    furniture = {k for k, ns in on_pages.items() if 2 * len(ns) >= len(page_els)}
+    seen_running: set[tuple] = set()
     for p, page_body, els in page_els:
+        if p.method == "text_layer" and furniture:
+            again = [e for e in els if isinstance(e, layout.TextEl) and e.kind == "heading" and e.lines
+                     and page_titles._placed(e.words) in furniture and page_titles._placed(e.words) in seen_running]
+            seen_running |= {page_titles._placed(e.words) for e in els if isinstance(e, layout.TextEl) and e.kind == "heading"
+                             and e.lines and page_titles._placed(e.words) in furniture}
+            if again:
+                els = [e for e in els if not any(e is a for a in again)]
+                exclude[p.number] = exclude[p.number] | {id(w) for a in again for w in a.words}
         _combine_small_charts(page_charts)
         page_charts = []
         # Every page opens a section of its own: a page break ends a section, so a page whose
@@ -703,6 +732,13 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                                       titles[p.number].size)
                 els = [whole if e is titles[p.number] else e for e in els if not any(e is m for m in more)]
                 titles[p.number] = whole
+        if p.number in bar_tags:
+            # (with the lines that carry the tagline on: "Cost Reduction | Speed to market" over
+            # "De-risking Supply Chain | Sustainability")
+            t = bar_tags[p.number]
+            more = page_titles.title_continuation(els, t)
+            bar_tags[p.number] = layout.TextEl(t.kind, t.lines + [ln for m in more for ln in m.lines], t.size)
+            els = [e for e in els if e is not t and not any(e is m for m in more)]
         bar = titles.get(p.number) or page_titles.bar_title(els, title_body[p.number], p.height)
         tags = page_titles.taglines(els, bar) if bar is not None and p.method == "text_layer" else []
         names_company = bar is not None and p.method == "text_layer" and \
@@ -743,6 +779,8 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 beside = page_titles.picture_taglines(per_page[p.number][0], ws)
                 if beside:
                     pic_sub, ws = beside[1:] + [ws], beside[0]
+            if p.number in bar_tags:
+                pic_sub = pic_sub + [list(ln) for ln in bar_tags[p.number].lines if ln]
             sid = f"s{len(sections) + 1}"
             current = new_section(b.emphasised_runs(ws, p.number, emphasis=False, section_id=sid, role="heading"),
                                   " ".join(w.text for w in ws), p.number,
@@ -757,6 +795,11 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             page_info[-1]["title"] = current["heading_text"]
             page_info[-1]["title_on_picture"] = True
             opened = True
+        if p.method == "text_layer":
+            els = _band_labels(els, p.boxes, keep=(bar, titles.get(p.number)))
+            els = _heading_tails(els, keep=(bar, titles.get(p.number)))
+            els = _heading_runons(els, keep=(bar, titles.get(p.number)))
+            els = _trailing_heads(els)
         chart_notes = _marked_notes_off_charts(els, body_size, p.height) if p.method == "text_layer" else []
         els = els + chart_notes
         notes = (_footnotes(els, body_size, p.height) | {id(e) for e in chart_notes}) if p.method == "text_layer" else set()
@@ -818,6 +861,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 current["blocks"].append(b.text_block(el, p.number, current["id"], bid))
 
     _combine_small_charts(page_charts)
+    sections = _join_badge_split_titles(sections, head_size, b.figures)
 
     # Merge empty heading-only sections into the following one (e.g. a title line).
     merged: list[dict] = []
@@ -856,6 +900,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             continue
         merged.append(s)
     sections = merged
+    _continued_headings(sections)
 
     for s in sections:
         s["sample_text"] = _sample(s)
@@ -910,6 +955,53 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                    "chart_regions": [_bbox(r) for r in p.chart_regions]} for p in pages],
     }
     return schema, artifact
+
+
+def _badge(block: dict, sec: dict) -> bool:
+    """`block` is the number set beside a card's title (a numbered card's badge, "5" in a circle at
+    the title's top right): a paragraph of figures and marks only, no letter, to the right of the
+    heading and level with its first line (it starts within a line of the heading's top and ends
+    within the heading's height)."""
+    hb, bb = (sec.get("source") or {}).get("bbox"), (block.get("source") or {}).get("bbox")
+    if block["type"] != "paragraph" or not hb or not bb or not block.get("runs"):
+        return False
+    if any(any(c.isalpha() for c in r.get("t") or "") for r in block["runs"]) or \
+            not any(r.get("f") or any(c.isdigit() for c in r.get("t") or "") for r in block["runs"]):
+        return False
+    line = bb[3] - bb[1]
+    return bb[0] >= hb[2] - 1 and bb[1] < hb[1] + line and bb[3] <= hb[3] + 1
+
+
+def _join_badge_split_titles(sections: list[dict], head_size: dict[str, float], figures: dict) -> list[dict]:
+    """A card's title read in two pieces around the number set beside it ("Innovation and Consumer
+    / Brand", its badge "5", "Preference"): a heading whose only block is its badge (`_badge`),
+    followed on the same page by a heading in the same type (size and weight) set right under it
+    (no more than half a line of its type below, the same left edge), is one heading; the badge
+    stays at the head of the section's text. No title is ever made of two of the page's titles:
+    neither piece may be the page's own title or carry a subheading."""
+    out: list[dict] = []
+    for s in sections:
+        prev = out[-1] if out else None
+        pb, sb = ((prev or {}).get("source") or {}).get("bbox"), (s.get("source") or {}).get("bbox")
+        size = head_size.get((prev or {}).get("id"), 0.0)
+        if prev and pb and sb and size and prev.get("heading") and s.get("heading") \
+                and not prev.get("page_title") and not s.get("page_title") \
+                and not prev.get("subheading") and not s.get("subheading") \
+                and prev["source"].get("page") == s["source"].get("page") \
+                and len(prev["blocks"]) == 1 and _badge(prev["blocks"][0], prev) \
+                and abs(head_size.get(s["id"], 0.0) - size) <= 0.5 \
+                and all(r.get("b") for r in prev["heading"]) == all(r.get("b") for r in s["heading"]) \
+                and -0.25 * size <= sb[1] - pb[3] <= 0.5 * size and abs(sb[0] - pb[0]) <= 0.5 * size:
+            prev["heading"] = prev["heading"] + [{"t": " "}] + s["heading"]
+            prev["heading_text"] = f"{prev['heading_text']} {s['heading_text']}"
+            prev["source"] = {**prev["source"], "bbox": [min(pb[0], sb[0]), pb[1], max(pb[2], sb[2]), max(pb[3], sb[3])]}
+            prev["blocks"] = prev["blocks"] + s["blocks"]
+            for f in figures.values():
+                if f["section_id"] == s["id"]:
+                    f["section_id"] = prev["id"]
+            continue
+        out.append(s)
+    return out
 
 
 def _running_logos(pages: list[PageData]) -> dict[int, list]:
@@ -1208,8 +1300,10 @@ def _footnotes(els: list, body: float, page_height: float) -> set[int]:
         return set()
     out: set[int] = set()
     for e in sorted(els, key=lambda e: -e.bbox[3]):
+        # (to a tenth of a point, as the PDF's sizes are given: a 9 pt note under 10.6 pt text is
+        # the step down it is set to be)
         small = isinstance(e, layout.TextEl) and e.kind == "paragraph" and e.words and \
-            max(w.size for w in e.words) <= NOTE_SIZE * body and e.list_level is None and \
+            max(w.size for w in e.words) <= NOTE_SIZE * body + 0.1 and e.list_level is None and \
             not layout.list_item(" ".join(w.text for w in e.lines[0]))
         if not small or e.bbox[3] < (1 - FOOT) * page_height:
             break
@@ -1312,6 +1406,148 @@ def _legible(p: PageData, els: list, smallest: float = 0.0) -> list:
     by its largest legible line instead."""
     return [e for e in els if not (p.method == "ocr" and isinstance(e, layout.TextEl)
                                    and (_ocr_garbage_text(e) or _read_off_a_photo(e, smallest)))]
+
+
+def _heading_tails(els: list, keep: tuple = ()) -> list:
+    """A heading that stops mid-phrase ("Q21. … philosophy & Environment, Social &") carries on
+    into the first text after it when only pictures stand between them and that text is one line
+    set in the heading's type (size and weight), under it and starting within its width: the
+    heading's last line, set under the picture the PDF put in its way ("Governance (ESG)
+    credentials."). Without a picture between them the page reader joins such lines already.
+    Elements in `keep` (the page's title and title bar, matched by identity later) are left as they are."""
+    out = list(els)
+    i = -1
+    while i + 1 < len(out):
+        i += 1
+        e = out[i]
+        if any(e is k for k in keep if k is not None):
+            continue
+        if not (isinstance(e, layout.TextEl) and e.lines and e.list_level is None
+                and (e.kind == "heading" or layout._QMARK.match(" ".join(w.text for w in e.words)))
+                and layout.unfinished(" ".join(w.text for w in e.words))):
+            continue
+        j = i + 1
+        while j < len(out) and isinstance(out[j], layout.ChartEl):
+            j += 1
+        if j == i + 1 or j >= len(out):
+            continue
+        n = out[j]
+        bold = 2 * sum(w.bold for w in e.words) >= len(e.words)
+        if isinstance(n, layout.TextEl) and n.kind == "paragraph" and len(n.lines) == 1 and n.list_level is None \
+                and abs(n.size - e.size) <= 0.5 and (2 * sum(w.bold for w in n.words) >= len(n.words)) == bold \
+                and n.bbox[1] >= e.bbox[3] and e.bbox[0] - 1 <= n.bbox[0] < e.bbox[2]:
+            out[i] = layout.TextEl(e.kind, e.lines + n.lines, e.size, e.list_level)
+            del out[j]
+    return out
+
+
+def _band_labels(els: list, boxes: list, keep: tuple = ()) -> list:
+    """A photo tile's label: a line set on a band drawn right under a picture (a drawn box that
+    starts at the picture's foot, no more than a line of the label's type below it, edge to edge
+    with it), within the picture's width ("Environmental Stewardship" on the green band under its
+    photo). It names the
+    picture, not a part of the page: its text, never a section heading. A heading under a picture
+    with no band of its own (a card's title on the page) stays a heading. Elements in `keep` stay."""
+    pics = [e for e in els if isinstance(e, layout.ChartEl)]
+    out = []
+    for e in els:
+        if isinstance(e, layout.TextEl) and e.kind == "heading" and e.lines and not any(e is k for k in keep if k is not None):
+            x0, y0, x1, y1 = e.bbox
+            for c in pics:
+                cx0, _cy0, cx1, cy1 = c.bbox
+                if not (x0 >= cx0 - 2 and x1 <= cx1 + 2 and cy1 - 2 <= y0 <= cy1 + 1.5 * e.size):
+                    continue
+                # (the band as wide as the picture, edge to edge: a pill set under a banner that runs
+                # across the slide is the banner's neighbour, not its label)
+                if any(layout._in_panel(e, b) and cy1 - 2 <= b[1] <= cy1 + e.size
+                       and abs(b[0] - cx0) <= e.size and abs(b[2] - cx1) <= e.size for b in boxes):
+                    e = layout.TextEl("paragraph", e.lines, e.size, e.list_level)
+                    break
+        out.append(e)
+    return out
+
+
+def _open_quote(text: str) -> bool:
+    """The text stops inside a quotation: the last quote mark in it opens one (Unicode initial
+    punctuation, "‘A" in "… CDP Forest ‘A"), so the words after it are still the quote's."""
+    marks = [c for c in text if unicodedata.category(c) in ("Pi", "Pf")]
+    return bool(marks) and unicodedata.category(marks[-1]) == "Pi"
+
+
+def _heading_runons(els: list, keep: tuple = ()) -> list:
+    """A sentence the page reader cut into a heading and the text around it: two blocks one right
+    under the other, in the same type (size, colour, weight), at one left edge, at least one of
+    them read as a heading, where the first does not end where the second begins — the second
+    starts in lower case, or the first stops mid-phrase or inside a quotation ("Anchored on the
+    values of trusteeship, transparency, ethical corporate" / "citizenship, empowerment &
+    accountability and control."; a pull quote "… its debut on the CDP Forest ‘A" / "List’ and
+    becoming …"): one block, never a heading cut mid-sentence with its end as text. A heading
+    still when it is a heading's length; a passage set large (`layout._reads_as_text`) is a
+    paragraph. Elements in `keep` stay as they are."""
+    out: list = []
+    for e in els:
+        prev = out[-1] if out else None
+        if isinstance(prev, layout.TextEl) and isinstance(e, layout.TextEl) and "heading" in (prev.kind, e.kind) \
+                and prev.lines and e.lines and prev.list_level is None and e.list_level is None \
+                and not any(prev is k or e is k for k in keep if k is not None) \
+                and abs(prev.size - e.size) <= 0.5 and page_titles._ink(prev.words) == page_titles._ink(e.words) \
+                and (2 * sum(w.bold for w in prev.words) >= len(prev.words)) == (2 * sum(w.bold for w in e.words) >= len(e.words)) \
+                and -0.25 * prev.size <= e.bbox[1] - prev.bbox[3] <= 0.5 * prev.size \
+                and abs(e.bbox[0] - prev.bbox[0]) <= 0.5 * prev.size:
+            first, then = " ".join(w.text for w in prev.words), " ".join(w.text for w in e.words)
+            lower = next((c.islower() for c in then if c.isalpha()), False)     # its first letter
+            # (or the first is running text that has not ended its sentence, and so is the second)
+            # (a figure with its sign, "70+", is no phrase that runs on: words only)
+            if sum(c.isalpha() for c in first) < sum(c.isdigit() for c in first) + 2:
+                out.append(e)
+                continue
+            if lower or (not first.rstrip().endswith((".", "!", "?", ";", ":"))
+                                               and (layout.unfinished(first) or _open_quote(first)
+                                                    or (layout._reads_as_text(prev) and layout._reads_as_text(e)))):
+                whole = layout.TextEl("heading", prev.lines + e.lines, prev.size)
+                out[-1] = layout.TextEl("paragraph", whole.lines, whole.size) if layout._reads_as_text(whole) else whole
+                continue
+        out.append(e)
+    return out
+
+
+def _trailing_heads(els: list) -> list:
+    """A paragraph whose last line is a short phrase set wholly in bold, after a line in the
+    paragraph's own type that ends a sentence ("… recognised in the Statement of Profit and
+    Loss." over a bold "Other Intangible Assets"), ends before it: that line is the heading of
+    the text that follows, on a line of its own as the PDF sets it, never glued to the end of the
+    paragraph above. Its own line, as a paragraph (sections are not changed)."""
+    out = []
+    for e in els:
+        if isinstance(e, layout.TextEl) and e.kind == "paragraph" and e.list_level is None and len(e.lines) >= 2:
+            last, before = e.lines[-1], e.lines[-2]
+            text = " ".join(w.text for w in last)
+            if last and before and all(w.bold for w in last) and not any(w.bold for w in before) \
+                    and before[-1].text.rstrip("”’\")'").endswith((".", ";", "!", "?")) \
+                    and len(last) <= layout.LABEL_MAX_WORDS and page_titles.is_wordy(text, last) \
+                    and not text.rstrip().endswith((".", ";", "!", "?")):
+                out += [layout.TextEl("paragraph", e.lines[:-1], e.size), layout.TextEl("paragraph", [last], e.size)]
+                continue
+        out.append(e)
+    return out
+
+
+def _continued_headings(sections: list[dict]) -> None:
+    """A heading that repeats the heading before it with only a bracketed note after it ("1.
+    Material Accounting Policies (Contd.)") carries that section on over the page break: no new
+    heading of its own (its page still opens a section, untitled, so its content stays under
+    the page's anchor). Decided by the text and the brackets alone, never by the note's words."""
+    last = ""
+    for s in sections:
+        text = (s.get("heading_text") or "").strip()
+        if not text:
+            continue
+        m = re.fullmatch(r"(.+?)\s*\([^()]*\)", text)
+        # (only the heading the text before it runs under: the section it carries on)
+        if m and last and page_titles.key(m.group(1)) == last and not s.get("page_title") and not s.get("subheading"):
+            s["heading"], s["heading_text"] = [], ""
+            continue
+        last = page_titles.key(text)
 
 
 def _numbered_title(el: layout.TextEl) -> bool:

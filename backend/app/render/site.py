@@ -343,6 +343,120 @@ def graphic_labels(paras: list[dict]) -> list[dict]:
     return [b for b in paras if 0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS and b.get("list") is None]
 
 
+def running_pictures(page_blocks: dict[int, list]) -> set[str]:
+    """The pictures that are page furniture (a logo in the page's corner): the same box, to the
+    point, on RUNNING_PAGES or more pages — as a running title is (page_titles.RUNNING_PAGES) —
+    and in the page's margin there: no other block on the page starts above its foot (a header)
+    or ends below its top (a footer). Full-page photos set in the same box on several pages are
+    the pages' own pictures: text runs over them, so they are in no margin."""
+    from app.extraction.page_titles import RUNNING_PAGES
+    seen: dict[tuple, list[tuple[int, dict]]] = {}
+    for pg, bl in page_blocks.items():
+        for b in bl:
+            if b["type"] == "chart" and (b.get("source") or {}).get("bbox"):
+                seen.setdefault(tuple(round(v) for v in b["source"]["bbox"]), []).append((pg, b))
+    out: set[str] = set()
+    for _box, at in seen.items():
+        if len({pg for pg, _ in at}) < RUNNING_PAGES:
+            continue
+        for pg, b in at:
+            x0, y0, x1, y1 = b["source"]["bbox"]
+            # (a picture under the whole of it, the page's backdrop, is behind it, not beside it)
+            others = [o["source"]["bbox"] for o in page_blocks[pg] if o is not b and (o.get("source") or {}).get("bbox")
+                      and not (o["type"] == "chart" and o["source"]["bbox"][0] <= x0 + 1 and o["source"]["bbox"][1] <= y0 + 1
+                               and o["source"]["bbox"][2] >= x1 - 1 and o["source"]["bbox"][3] >= y1 - 1)]
+            if all(o[1] >= y1 - 1 for o in others) or all(o[3] <= y0 + 1 for o in others):
+                out.add(b["id"])
+    return out
+
+
+def graphic_parts(members: list[dict], box: list, bl: list[dict], heads: list[dict]) -> list[tuple[tuple, list[str]]]:
+    """A graphic's cut-out, cut where the page's running text crosses it: a heading or a
+    paragraph that is not one of the graphic's blocks, set across it in a gap between its blocks
+    (a panel, a section heading and its paragraph, then a second panel), is the page's text, not
+    part of a picture — one cut-out over it would show those words twice, in the picture and as
+    text. Each part spans the graphic's width (a photo in a panel is wider than its labels) and
+    reaches up to a heading set on it (a panel's title). [(box, its block ids)], top to bottom;
+    each part's ids start with the block it is drawn at: its first block in reading order after
+    the running text above it (a caption the reader put before that text still belongs to the
+    picture under it)."""
+    pos = {b["id"]: i for i, b in enumerate(bl)}
+    ids = {b["id"] for b in members}
+    bb = lambda b: b["source"]["bbox"]  # noqa: E731
+    # the running text: headings opened on the page, and paragraphs that are not the graphic's
+    # (a heading's place in reading order: just before its section's first block on the page)
+    seps: list[tuple[list, float, bool]] = []
+    for x in heads:
+        first = next((pos[b["id"]] for b in x["blocks"] if b["id"] in pos), None)
+        seps.append((x["source"]["bbox"], (first if first is not None else len(bl)) - 0.5, False))
+    seps += [(bb(b), pos[b["id"]], _words(b) > GRAPHIC_FRAGMENT_WORDS) for b in bl if b["type"] == "paragraph"
+             and b["id"] not in ids and (b.get("source") or {}).get("bbox")]
+    seps = [(s, p, t) for s, p, t in seps if s[0] < box[2] and s[2] > box[0]]
+    # columns of the graphic (no block of it spans the gap between them), one of which has running
+    # text of its own set over it ("Executive Management" and its line of text over a table, beside
+    # a diagram): each column is a unit of its own, read in turn under its own text
+    cols: list[list[dict]] = []
+    for b in sorted(members, key=lambda b: bb(b)[0]):
+        if cols and bb(b)[0] < max(bb(o)[2] for o in cols[-1]):
+            cols[-1].append(b)
+        else:
+            cols.append([b])
+    if len(cols) > 1:
+        spans = [(min(bb(o)[0] for o in c), max(bb(o)[2] for o in c), min(bb(o)[1] for o in c)) for c in cols]
+        # (text set over the graphic as a whole — above every block of it — over one column only)
+        top_all = min(bb(o)[1] for o in members)
+
+        def heads_one(sb) -> bool:
+            over = [(x0, x1, top) for x0, x1, top in spans if sb[0] < x1 and sb[2] > x0]
+            return len(over) == 1 and sb[3] <= top_all + 1
+        if any(t and heads_one(sb) for sb, _p, t in seps):
+            out: list[tuple[tuple, list[str]]] = []
+            for c, (x0, x1, _top) in zip(cols, spans):
+                cb = [x0, min(bb(o)[1] for o in c), x1, max(bb(o)[3] for o in c)]
+                out += graphic_parts(c, cb, bl, heads)
+            return sorted(out, key=lambda part: pos[part[1][0]])
+    parts: list[list[dict]] = []
+    bottom = None
+    for b in sorted(members, key=lambda b: (bb(b)[1], pos[b["id"]])):
+        # (only running text cuts it — a paragraph of more words than a label: a heading alone in
+        # a gap may be a label of the diagram, which stays one picture)
+        if bottom is not None and any(t and bottom - 1 <= s[1] and s[3] <= bb(b)[1] + 1 for s, _, t in seps):
+            parts.append([b])
+        elif parts:
+            parts[-1].append(b)
+        else:
+            parts.append([b])
+        bottom = bb(b)[3] if bottom is None else max(bottom, bb(b)[3])
+    # a paragraph whose middle lies on a part is in its picture (the words laid over a cut-out
+    # are those whose middle is on it, pages.words_on): it is that part's, shown once, there, and
+    # the part reaches over the whole of it
+    loose = [b for b in bl if b["type"] == "paragraph" and b["id"] not in ids and (b.get("source") or {}).get("bbox")]
+
+    def absorb(x0: float, y0: float, x1: float, y1: float, part: list[dict]) -> tuple:
+        for b in loose:
+            cx, cy = (bb(b)[0] + bb(b)[2]) / 2, (bb(b)[1] + bb(b)[3]) / 2
+            if b not in part and x0 <= cx <= x1 and y0 <= cy <= y1:
+                part.append(b)
+                x0, y0, x1, y1 = min(x0, bb(b)[0]), min(y0, bb(b)[1]), max(x1, bb(b)[2]), max(y1, bb(b)[3])
+        return x0, y0, x1, y1
+    if len(parts) == 1:
+        part = list(members)
+        whole = absorb(*box, part)
+        return [(tuple(whole), [b["id"] for b in bl if any(b is m for m in part)])]
+    out = []
+    for part in parts:
+        y0, y1 = min(bb(b)[1] for b in part), max(bb(b)[3] for b in part)
+        # a heading set on the part's top edge (it starts above the part and reaches into it)
+        y0 = min([y0] + [s[1] for s, _, _ in seps if s[1] < y0 < s[3] <= y1])
+        x0, y0, x1, y1 = absorb(box[0], y0, box[2], y1, part)
+        above = [p for s, p, _ in seps if s[3] <= y0 + 1]
+        after = max(above) if above else -1.0
+        order = sorted(part, key=lambda b: pos[b["id"]])
+        start = next((b for b in order if pos[b["id"]] > after), order[0])
+        out.append(((x0, y0, x1, y1), [start["id"]] + [b["id"] for b in order if b is not start]))
+    return out
+
+
 def _drop_id(sec: dict, eid: str) -> dict | None:
     """The layout section without element `eid` (wherever it sits, nested ones included), or
     None when nothing is left of it."""
@@ -370,6 +484,38 @@ def _drop_id(sec: dict, eid: str) -> dict | None:
     if t == "media":
         return {**sec, "body": [x for x in (_drop_id(b, eid) for b in sec["body"]) if x]}
     return sec
+
+
+def _without_picture(secs: list[dict], eid: str) -> list[dict]:
+    """The layout sections without picture `eid`: a picture section becomes its caption's text
+    (nothing when it has none), a picture beside text leaves the text, a card keeps its title and
+    text. A picture in a gallery stays (a tile is its picture). Nested sections too."""
+    out: list[dict] = []
+    for sec in secs:
+        t = sec["type"]
+        if t == "picture" and sec.get("picture") == eid:
+            if sec.get("caption"):
+                out.append({"type": "paragraph", "ids": list(sec["caption"])})
+            continue
+        if t == "media":
+            body = _without_picture(sec.get("body") or [], eid)
+            if sec.get("picture") == eid:
+                out += body
+                continue
+            sec = {**sec, "body": body}
+        if t == "cards":
+            cards = []
+            for c in sec["cards"]:
+                c = {**c, "picture": None if c.get("picture") == eid else c.get("picture")}
+                if "flow" in c:
+                    c["flow"] = _without_picture(c["flow"], eid)
+                if c["title"] or c["body"] or c["picture"] or c.get("flow"):
+                    cards.append(c)
+            if not cards:
+                continue
+            sec = {**sec, "cards": cards}
+        out.append(sec)
+    return out
 
 
 def _holds(sec: dict, eid: str) -> bool:
@@ -507,6 +653,36 @@ def inner_pictures(els: list, overlaid=None) -> list[str]:
                     and (overlaid is None or overlaid(o)):
                 out.append(t.id)
                 break
+    return out
+
+
+def printed_bars(els: list, overlay, plain, head: str = "", printed=None) -> list[str]:
+    """The ids of the pictures that are only a bar with words printed on it, which can't be cut
+    out without them (`overlay(o)` is None: it runs into the page's running band, a title bar at
+    the slide's top), every one of those words set on the page as text already — the page's title
+    and its tagline (`head`), a text block, a picture's title or caption: the bar as printed
+    would show those words a second time, in its pixels. A flat fill as cut from the page as
+    printed (`plain(o)`: a bar, never a photo or a chart). Its words are its labels, the text
+    blocks set on it and, given `printed(o)`, the words the page prints in its box (a title the
+    page took for its heading is no block of its own)."""
+    from app.extraction.page_titles import key as _key
+    shown: set[str] = set(_key(head).split())
+    for e in els:
+        texts = [e.text] if e.kind == "text" else [t.text for t in ([e.meta["title"]] if e.meta.get("title") is not None else [])
+                                                   + list(e.meta.get("caption") or [])]
+        for t in texts:
+            shown |= set(_key(t).split())
+    out = []
+    for e in els:
+        if e.kind != "picture" or e.meta.get("backdrop"):
+            continue
+        x0, y0, x1, y1 = e.bbox
+        on = [lb.text for lb in e.meta.get("labels") or []] + \
+             [t.text for t in els if t.kind == "text" and x0 <= (t.bbox[0] + t.bbox[2]) / 2 <= x1
+              and y0 <= (t.bbox[1] + t.bbox[3]) / 2 <= y1] + (list(printed(e)) if printed else [])
+        words = set(_key(" ".join(on)).split())
+        if words and words <= shown and overlay(e) is None and plain(e):
+            out.append(e.id)
     return out
 
 
@@ -741,6 +917,36 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     return elements.flat_image(_art.crop((int(x0 * k), int((y0 - _c0) * k), int(x1 * k), int((y1 - _c0) * k))))
                 for eid in bare_bars(drawn, lambda o, _ov=overlay: _ov(o), plain):
                     secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
+            # a bar shown as printed, its words in its pixels, whose words the page sets as text
+            # already (a title bar in the running band, under the page's own title): never twice
+            def printed_plain(o, _sheet=sheet, _sx=sx, _sy=sy, _drawn=drawn, _page=page):
+                # the bar as printed, its words painted out in its own commonest colour (the
+                # printed page still has them: they are not what makes it a photo)
+                x0, y0, x1, y1 = o.bbox
+                box = (max(0, int(x0 * _sx)), max(0, int(y0 * _sy)), min(_sheet.width, int(round(x1 * _sx))),
+                       min(_sheet.height, int(round(y1 * _sy))))
+                if box[2] <= box[0] or box[3] <= box[1]:
+                    return False
+                img = _sheet.crop(box).convert("RGB")
+                ground = max(img.getcolors(img.width * img.height) or [(0, (255, 255, 255))])[1]
+                boxes = [w.bbox for w in list(o.meta.get("labels") or []) + [t for t in _drawn if t.kind == "text"]] + \
+                    [tuple(w[:4]) for w in _page.get_text("words")]
+                from PIL import ImageDraw
+                pen = ImageDraw.Draw(img)
+                for b in boxes:
+                    if x0 <= (b[0] + b[2]) / 2 <= x1 and y0 <= (b[1] + b[3]) / 2 <= y1:
+                        # (a little past the word's box: its shadow and the letters' soft edges)
+                        pad = 0.25 * (b[3] - b[1])
+                        pen.rectangle([(b[0] - x0 - pad) * _sx, (b[1] - y0 - pad) * _sy,
+                                       (b[2] - x0 + pad) * _sx, (b[3] - y0 + pad) * _sy], fill=ground)
+                return elements.flat_image(img)
+            def printed_words(o, _page=page):
+                # the words the page prints with their middle in the picture's box
+                x0, y0, x1, y1 = o.bbox
+                return [w[4] for w in _page.get_text("words") if x0 <= (w[0] + w[2]) / 2 <= x1 and y0 <= (w[1] + w[3]) / 2 <= y1]
+            for eid in printed_bars(drawn, overlay or (lambda o: None), printed_plain,
+                                    f"{(titles or {}).get(n) or ''} {(subtitles or {}).get(n) or ''}", printed_words):
+                secs = _without_picture([x for x in (_drop_id(sec, eid) for sec in secs) if x], eid)
             out[n] = Markup(alts_unrepeated(str(ai_layout.render(secs, drawn, crop_url=crop_url, W=W, H=H, overlay=overlay)),
                                             f"{(titles or {}).get(n) or ''} {(subtitles or {}).get(n) or ''}"))
     finally:
@@ -813,30 +1019,42 @@ def company_printed(pdf_bytes: bytes | None, page: int, company: str | None) -> 
         return True
     if not company:
         return False
-    import pymupdf
     from app.extraction.detect import _LEGAL_SUFFIX
     from app.extraction.page_titles import key
     core = key(_LEGAL_SUFFIX.sub("", " " + company.strip()).strip()) or key(company)
+    return bool(core) and f" {core} " in f" {printed_text(pdf_bytes, page)} "
+
+
+def printed_text(pdf_bytes: bytes | None, page: int) -> str | None:
+    """The words PDF page `page` prints in its text layer, compared as titles are
+    (`page_titles.key`). None without the PDF."""
+    if not pdf_bytes:
+        return None
+    import pymupdf
+    from app.extraction.page_titles import key
     try:
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-    except Exception:  # noqa: BLE001 - an unreadable PDF names nothing
-        return False
+    except Exception:  # noqa: BLE001 - an unreadable PDF prints nothing
+        return ""
     try:
-        text = key(doc[page - 1].get_text()) if 0 < page <= doc.page_count else ""
+        return key(doc[page - 1].get_text()) if 0 < page <= doc.page_count else ""
     finally:
         doc.close()
-    return bool(core) and f" {core} " in f" {text} "
 
 
-def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[str, float] | None = None) -> dict | None:
+def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[str, float] | None = None,
+                 printed: str | None = None) -> dict | None:
     """The title the cover prints, when it has one of its own: the heading of the section that
     page opens, found as that page's title (its top line in its largest type, page_titles), and
     more than the company's name. A cover whose title is set lower than where pages carry their
     titles (centred under a picture, so the page has no title of its own) is titled by its
     heading in the largest type, given `sizes` (section id -> its heading's type size in the
     PDF, `heading_sizes`). {"runs": its runs, "kind_shown": whether the report's period and
-    kind add words the title doesn't already say}. None: the hero names the report by its period
-    and kind, as before."""
+    kind add words the title doesn't already say — and, given `printed` (the cover's own text,
+    `page_titles.key` form), only words the cover prints: under the cover's own title the hero
+    shows no words the PDF doesn't (the report's period and kind as entered for it, "Q2 FY2024-25
+    Investor Presentation" over a sustainability report's cover, stay for screen readers)}.
+    None: the hero names the report by its period and kind, as before."""
     from app.extraction.page_titles import key
     if not cover:
         return None
@@ -858,7 +1076,9 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
     if not text or text == key(m.get("company") or ""):
         return None
     kind = key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}")
-    return {"runs": sec["heading"], "kind_shown": not set(kind.split()) <= set(text.split())}
+    said = set(kind.split())
+    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split())
+            and (printed is None or said <= set(printed.split()))}
 
 
 def page1_is_cover(schema: dict) -> bool:
@@ -1873,6 +2093,18 @@ def repeated_heads(c: dict, by_id: dict) -> set[str]:
     return out
 
 
+def unrepeated_title(page_html: str, title: str) -> str:
+    """A rebuilt page without its own title heading where the web page shows that title already
+    (a slide carrying the previous slide's title over, on the same chapter page: `repeated_heads`):
+    the page's first heading, when it says only that title; the panel it leaves empty goes too."""
+    from app.extraction.page_titles import key as _key
+    m = re.search(r"<(h[1-6])\b[^>]*>(.*?)</\1>", page_html, re.S)
+    if not m or _key(html.unescape(re.sub(r"<[^>]+>", " ", m.group(2)))) != _key(title):
+        return page_html
+    out = page_html[:m.start()] + page_html[m.end():]
+    return re.sub(r'<div class="ai-panel">\s*</div>', "", out, count=1)
+
+
 def _plain_runs(runs: list[dict] | None, figures: dict) -> str:
     return " ".join("".join(figures[r["f"]]["raw"] if "f" in r and r["f"] in figures else r.get("t", "")
                             for r in (runs or [])).split())
@@ -2164,6 +2396,14 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
     if not starts and index_links:
         slugs = {sl for links in index_links.values() for sl in links.values()}
         starts = [(s["id"], (s.get("heading_text") or "").strip()) for s in heads if s["slug"] in slugs]
+        # a contents table whose every entry is a numbered question (an FAQ's index) that skips
+        # some questions ("Q8." set on Q7's page): each numbered question is a chapter all the
+        # same, as its listed siblings are, never folded into the question before it
+        from app.extraction.layout import _QMARK
+        if len(starts) >= 2 and all(_QMARK.match(t) for _, t in starts):
+            listed = {sid for sid, _ in starts}
+            starts = [(s["id"], (s.get("heading_text") or "").strip()) for s in heads
+                      if s["id"] in listed or _QMARK.match((s.get("heading_text") or "").strip())]
     if not starts and ai_starts:
         head_ids = {s["id"] for s in heads}
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
@@ -2388,6 +2628,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         designed = design_led_pages(schema) - skip
         for pg in designed:
             in_graphic.update(b["id"] for b in page_blocks.get(pg, []))
+        furniture = running_pictures(page_blocks)
         for pg, bl in page_blocks.items():
             if pg in designed:
                 vis_boxes.pop(pg, None)
@@ -2395,25 +2636,35 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox")]
             paras = [b for b in bl if b["type"] == "paragraph" and b["source"].get("bbox")]
             frags = graphic_labels(paras)
+            # (a running logo — the same picture at the same place page after page — is page
+            # furniture, part of no graphic: it would stretch the graphic's cut-out to the page's
+            # top and draw the page's own title and text as a picture)
+            g_charts = [b for b in charts if b["id"] not in furniture]
             # (a table shown as it looks in the PDF is a table area, not part of a graphic: its
             # page keeps its text, the table cut out on its own)
             # (or: the page's only text is a few labels between two or more diagrams. Separator
             # marks such as "| |" are no longer paragraphs, so they no longer count as labels)
             # (nor is a page with a table: its short lines beside the table, a statement's
             # signatures, are the page's text, not a graphic's labels — as design_led_pages)
-            if charts and not any(c.get("from_table") for c in charts) and pg not in table_pages and \
+            if g_charts and not any(c.get("from_table") for c in charts) and pg not in table_pages and \
                     ((len(frags) >= 4 and len(frags) * 2 >= len(paras))
-                     or (len(charts) >= 2 and len(frags) >= 2 and len(frags) == len(paras))):
-                members = charts + frags
+                     or (len(g_charts) >= 2 and len(frags) >= 2 and len(frags) == len(paras))):
+                members = g_charts + frags
                 box = [min(b["source"]["bbox"][0] for b in members), min(b["source"]["bbox"][1] for b in members),
                        max(b["source"]["bbox"][2] for b in members), max(b["source"]["bbox"][3] for b in members)]
                 inside = lambda bb: bb[0] >= box[0] - 2 and bb[1] >= box[1] - 2 and bb[2] <= box[2] + 2 and bb[3] <= box[3] + 2  # noqa: E731
                 members += [b for b in paras if b not in members and inside(b["source"]["bbox"])]
-                rid = f"graphic-p{pg}"
-                vis_boxes[pg] = [(rid, box)]
-                region_at[next(b["id"] for b in bl if b in members)] = rid
-                region_members[rid] = [b["id"] for b in bl if b in members]
-                in_graphic.update(b["id"] for b in members)
+                heads = [x for x in sections if (x.get("source") or {}).get("page") == pg and x.get("heading")
+                         and (x.get("source") or {}).get("bbox")]
+                vis_boxes[pg] = []
+                for k, (part_box, ids) in enumerate(graphic_parts(members, box, bl, heads)):
+                    rid = f"graphic-p{pg}" + (f"-{k + 1}" if k else "")
+                    vis_boxes[pg].append((rid, part_box))
+                    region_at[ids[0]] = rid
+                    region_members[rid] = ids
+                    in_graphic.update(ids)
+                # the running logo stays as it is on the report's other pages: cut out on its own
+                vis_boxes[pg] += [(b["id"], tuple(b["source"]["bbox"])) for b in charts if b["id"] in furniture]
                 continue
             boxes = sorted(([b["id"], list(b["source"]["bbox"])] for b in charts), key=lambda x: x[1][1])
             for (_, a), (_, nxt) in zip(boxes, boxes[1:]):
@@ -2502,10 +2753,15 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         # appears only as its pictures (no stray heading above a page that already has it).
         picture_pages = ({p["n"] for ps in pictures.values() for p in ps}
                          | ({cover["n"]} if cover else set()))
+        # (and the title set over the contents list, "Index" over its table: it names a list the
+        # web page leaves out, so it would head whatever follows it instead)
+        titled = story.heading_like(schema)
         for x in sections:
-            for b in x["blocks"]:
-                if (b.get("source") or {}).get("page") in picture_pages or \
-                        ((b.get("source") or {}).get("page") in skip and _contents_entry(b)):
+            for i, b in enumerate(x["blocks"]):
+                pg = (b.get("source") or {}).get("page")
+                if pg in picture_pages or (pg in skip and _contents_entry(b)) or \
+                        (pg in skip and b["id"] in titled and i + 1 < len(x["blocks"])
+                         and (x["blocks"][i + 1].get("source") or {}).get("page") == pg and _contents_entry(x["blocks"][i + 1])):
                     in_graphic.add(b["id"])
         lead = sections[0] if sections and not sections[0].get("heading") else None
         def quiet_sections() -> set[str]:
@@ -2644,7 +2900,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             company_shown=company_printed(pdf_bytes, 1, m.get("company")),
             cover_title=_cover_title(sections, cover, m, heading_sizes(
                 pdf_bytes, [x for x in sections if cover and x.get("heading")
-                            and (x.get("source") or {}).get("page") == cover["n"]])[0]),
+                            and (x.get("source") or {}).get("page") == cover["n"]])[0],
+                printed=printed_text(pdf_bytes, cover["n"]) if cover else None),
             ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
             inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
@@ -2781,13 +3038,20 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 c_anchors = with_row_anchors(c, chapter_anchors(c, sections_by_id, anchors, pictures, picture_anchors,
                                                                 row_anchor_hidden, inline))
                 c_repeats = repeated_heads(c, sections_by_id)
+                # (a rebuilt page whose section repeats the heading over it shows that heading once)
+                c_ai = dict(ctx["ai_pages"])
+                for sid in c_repeats:
+                    pg = ((sections_by_id.get(sid) or {}).get("source") or {}).get("page")
+                    if pg in c_ai:
+                        c_ai[pg] = Markup(unrepeated_title(str(c_ai[pg]), sections_by_id[sid].get("heading_text") or ""))
                 # digit-safe meta description: plain_excerpt is digit-free, prefix is metadata only
                 ex = story.plain_excerpt(sections_by_id[c["start_id"]])
                 sdesc = (f"{m['company']} {m['period_label']} {type_label}" + (f": {ex}" if ex else ""))[:300]
                 is_first = i == 0
                 path = "index.html" if is_first else c["slug"] + "/index.html"
                 files[base.lstrip("/") + path] = tmpl.render(
-                    **{**ctx, "anchors": c_anchors, "entry_heads": ctx["entry_heads"] | c_repeats}, mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
+                    **{**ctx, "anchors": c_anchors, "entry_heads": ctx["entry_heads"] | c_repeats, "ai_pages": c_ai},
+                    mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
                     start_href="#start" if is_first else None,
                     prev=(nav[i - 1] if i > 0 else None), next=(nav[i + 1] if i + 1 < len(chapters) else None),
                     page_title=(title if is_first else f"{c['title']} · {title}"),

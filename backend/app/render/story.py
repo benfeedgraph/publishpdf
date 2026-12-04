@@ -400,18 +400,52 @@ def inline_anchors(order: dict[str, list[dict]], hidden: set[str] | frozenset[st
 
 
 def heading_like(schema: dict) -> set[str]:
-    """Short title lines the PDF sets above a table or chart ("Index") — shown as headings. Only
-    lines that can be titles at all (layout.not_a_title): never a lone mark or a number."""
-    from app.extraction.layout import not_a_title
+    """Short title lines the PDF sets above a table or chart ("Index") — shown as headings. On a
+    page of running text, also a short line set wholly in bold over the text that follows it on
+    its page ("Media Statement", "FMCG – CIGARETTES" in a press release): the PDF's own section
+    heading, set at body size. Only lines that can be titles at all (layout.not_a_title): never a
+    lone mark or a number, nor a line holding a figure (a date, an amount)."""
+    from app.extraction.layout import LABEL_MAX_WORDS, not_a_title
+    from app.render.site import REFLOW_MIN_WORDS, _words
+    words: dict[int, int] = {}
+    for s in schema["sections"]:
+        for b in s["blocks"]:
+            if b["type"] == "paragraph" and (b.get("source") or {}).get("page"):
+                words[b["source"]["page"]] = words.get(b["source"]["page"], 0) + _words(b)
     ids = set()
     for s in schema["sections"]:
         bl = s["blocks"]
         for i, b in enumerate(bl[:-1]):
-            if b["type"] != "paragraph" or bl[i + 1]["type"] not in ("table", "chart"):
+            if b["type"] != "paragraph":
+                continue
+            pg = (b.get("source") or {}).get("page")
+            nxt, before = bl[i + 1], (bl[i - 1] if i else None)
+
+            def all_bold(x: dict) -> bool:
+                return all(r.get("b") for r in x.get("runs") or [] if (r.get("t") or "").strip())
+            bb, nb = (b.get("source") or {}).get("bbox"), (nxt.get("source") or {}).get("bbox")
+            pb = (before.get("source") or {}).get("bbox") if before and (before.get("source") or {}).get("page") == pg else None
+            # (standing alone: space above it — half its own height at least — and running text after
+            # it on its page, more words than a label, or the points of a list; a bold line over
+            # another short line, a bold lead-in or a bold first word of a paragraph is emphasis)
+            # (nor a label that introduces what follows it, "Note: …": a colon in it)
+            bold = all_bold(b) and len("".join(r.get("t", "") for r in b["runs"]).split()) <= LABEL_MAX_WORDS and \
+                ":" not in "".join(r.get("t", "") for r in b["runs"]) and \
+                words.get(pg, 0) >= REFLOW_MIN_WORDS and b.get("list") is None and not b.get("footnote") and \
+                nxt["type"] == "paragraph" and (nxt.get("source") or {}).get("page") == pg and \
+                (bullet_runs(nxt) is not None or _words(nxt) > LABEL_MAX_WORDS) and \
+                bool(bb) and bool(nb) and nb[1] >= bb[3] - 1 and \
+                (pb is None or bb[1] - pb[3] >= 0.5 * (bb[3] - bb[1]))
+            if bl[i + 1]["type"] not in ("table", "chart") and not bold:
                 continue
             text = "".join(r.get("t", "") for r in b["runs"]).strip()
+            # (a line of several letters whose box is taller than it is wide is set running up or
+            # down the page: a side tab printed in the margin, "ITC Limited" beside a statement,
+            # never the title of the table next to it)
+            bb = (b.get("source") or {}).get("bbox")
+            turned = bool(bb) and len(text) > 1 and bb[3] - bb[1] > bb[2] - bb[0]
             if text and len(text.split()) <= 6 and all("t" in r for r in b["runs"]) and text[-1] not in ".,;:!?" \
-                    and not not_a_title(text):
+                    and not not_a_title(text) and not turned:
                 ids.add(b["id"])
     return ids
 

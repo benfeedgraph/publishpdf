@@ -205,6 +205,10 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     styles = declared_styles(page)
     pieces: list[Piece] = []
     placed: set[str] = set()
+    # text the page paints out and prints anew in its place is not shown: the reader sees only
+    # the text on top (extraction.pdf.painted_over)
+    from app.extraction.pdf import painted_over, under_paint
+    painted = painted_over(page, shown=False)
     # a figure set in more than one span ("₹" in a font of its own, then "808.67"): the opening
     # part, held until the rest of the figure completes it on the same baseline
     partial: dict[str, tuple[str, list, float]] = {}
@@ -222,6 +226,8 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                 # (and so is a sign a symbol font draws on another key, read as drawn: "₹")
                 if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only
                                                                             and not span.get("signs")):
+                    continue
+                if painted and any(under_paint(span["bbox"], span["size"], int(span.get("color") or 0), o) for o in painted):
                     continue
                 fam, weight, italic, stem = face_for(span["font"], span["flags"] | (16 if styles.get(span["font"], (False, False))[0] else 0))
                 base = span["origin"][1]
@@ -484,7 +490,12 @@ def piece_html(p: Piece, W: float, H: float, figures: dict, y0: float = 0.0, x0:
     ws = 0.0
     if gaps and natural > 0:
         ws = (target / k - natural) / gaps          # extra (or less) per word gap, before scaling
-        ws = max(-0.25 * p.size, min(ws, 1.5 * p.size))
+        # (a word gap never closes up: at least an eighth of the type size stays between words,
+        # the gap that makes two words two, as _merge_adjacent reads it — a line set tighter than
+        # our face allows is fitted by its letters instead, below; "Well-established player in"
+        # never reads "Well-establishedplayerin")
+        floor = max(-0.25 * p.size, 0.12 * p.size - measure(" ", p.stem, p.weight, p.size))
+        ws = max(floor, min(ws, 1.5 * p.size))
         rendered = k * (natural + ws * gaps)
         if rendered > target * 1.01:                # still too long: tighten letters a little more
             k = max(0.6, k * target / rendered)
