@@ -3,6 +3,7 @@ usable and from OCR otherwise. Also finds image regions and vector-chart regions
 
 from __future__ import annotations
 
+import re
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal
@@ -191,6 +192,205 @@ def unseen_span(span: dict) -> bool:
 
 MIN_VISIBLE_PT = 2.5   # text smaller than this can't be read by a person (hidden layers behind images)
 
+_BT = re.compile(rb"(?<![A-Za-z0-9_])BT(?![A-Za-z0-9_])")
+_INLINE_IMAGE = re.compile(rb"(?<![A-Za-z])BI(?![A-Za-z]).*?(?<![A-Za-z])EI(?![A-Za-z])", re.S)
+
+
+def hide_text(stream: bytes) -> bytes:
+    """A content stream with every text object made invisible (render mode 3) — outside inline image data."""
+    out, last = [], 0
+    for m in _INLINE_IMAGE.finditer(stream):
+        out.append(_BT.sub(b"BT 3 Tr", stream[last:m.start()]))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(_BT.sub(b"BT 3 Tr", stream[last:]))
+    return b"".join(out)
+
+
+# A pixel the text changes by less than this (of 255 on its most changed channel, ~1/8 of full
+# contrast) shows a reader nothing: the page looks the same with that text and without it.
+UNSEEN_INK = 32
+_PAINT = {"fill-path", "stroke-path", "fill-image", "fill-shade", "fill-imgmask"}
+
+
+def unseen_origins(page: pymupdf.Page) -> frozenset[tuple[int, int]]:
+    """Where (origin, in quarter points) the characters of each text-layer run that leaves no mark
+    on the page as shown are set: words set in the colour of the shape they are printed on (white
+    words on a white disc), or painted over by a later shape or picture. They are in the file (a
+    template's leftover, a value hidden under an icon) but nobody sees them, so they are not the
+    page's text and never one of its figures. A run is looked at only when the page's own paint
+    order puts it at risk (something is painted over it later, or the fill it is printed on has its
+    colour); it is unseen when the page rendered with its text and without it differ nowhere on it
+    (UNSEEN_INK) outside the other runs' boxes — and, where something is painted over it, that
+    shows none of its colour there (a picture of the words set over them shows them). When unseen
+    runs hold more than half the page's characters, the text layer is the page's search layer under
+    its artwork (a scan): left as it is."""
+    doc = getattr(page, "parent", None)
+    if doc is None:
+        return _unseen_origins(page)             # (no document to keep it on: a page stand-in)
+    cache = getattr(doc, "_unseen_origins", None)
+    if cache is None:
+        cache = {}
+        try:
+            doc._unseen_origins = cache
+        except Exception:  # noqa: BLE001 - no place to keep it: computed each time
+            pass
+    if page.number in cache:
+        return cache[page.number]
+    cache[page.number] = out = _unseen_origins(page)
+    return out
+
+
+def _unseen_origins(page: pymupdf.Page) -> frozenset[tuple[int, int]]:
+    if getattr(page, "rotation", 0) % 360:
+        return frozenset()                       # (a turned page's clip and trace disagree: not looked at)
+    try:
+        trace = page.get_texttrace()
+        log = page.get_bboxlog()
+    except Exception:  # noqa: BLE001 - nothing to look at is a safe answer
+        return frozenset()
+    def inked(sp: dict) -> tuple | None:
+        """The box of a run's printed characters (its white space left out: a run padded with
+        spaces reaches over its neighbours)."""
+        bs = [c[3] for c in sp["chars"] if c[0] >= 0 and not chr(c[0]).isspace()]
+        if not bs:
+            return None
+        return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs))
+    for sp in trace:
+        sp["bbox"] = inked(sp) or sp["bbox"]
+    spans = [sp for sp in trace if sp.get("type", 0) != 3 and (sp.get("opacity") or 0) > 0
+             and float(sp.get("size") or 0) >= MIN_VISIBLE_PT and any(not chr(c[0]).isspace() for c in sp["chars"] if c[0] >= 0)]
+    if not spans:
+        return frozenset()
+    fills: dict[int, tuple] = {}
+
+    def take(d: dict) -> None:
+        if d.get("fill") is not None and (d.get("fill_opacity") or 1.0) >= 0.99 and d.get("seqno") is not None:
+            fills[d["seqno"]] = tuple(d["fill"])
+    page.get_cdrawings(callback=take)
+    import numpy as np
+    # every painted area in paint order, as arrays (a page of vector art paints thousands)
+    # (a shading the log gives no extent, only the clip it is drawn through, says nothing of where
+    # it paints: left out)
+    W, H = page.rect.width, page.rect.height
+    kinds = [(i, kind, b) for i, (kind, b) in enumerate(log) if kind in _PAINT
+             and -W <= b[0] and -H <= b[1] and b[2] <= 2 * W and b[3] <= 2 * H]
+    if not kinds:
+        idx = np.zeros(0, dtype=int)
+        box = np.zeros((0, 4))
+    else:
+        idx = np.array([i for i, _k, _b in kinds])
+        box = np.array([tuple(b) for _i, _k, b in kinds], dtype=float)
+    image = np.array([k == "fill-image" for _i, k, _b in kinds], dtype=bool)
+    # (what a run is printed on is the last area filled under it: an outline drawn round a panel
+    # paints nothing inside it)
+    fill = np.array([k != "stroke-path" for _i, k, _b in kinds], dtype=bool)
+
+    def over(sp: dict, pictures: bool = False) -> bool:
+        """Something (a picture, with `pictures`) is painted over it later."""
+        x0, y0, x1, y1 = sp["bbox"]
+        hit = (idx > sp["seqno"]) & (box[:, 0] < x1) & (box[:, 2] > x0) & (box[:, 1] < y1) & (box[:, 3] > y0)
+        return bool((hit & image).any() if pictures else hit.any())
+
+    def same_as_under(sp: dict) -> bool:
+        """Set in the colour of the area filled under it (white words on a white disc)."""
+        x0, y0, x1, y1 = sp["bbox"]
+        cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+        hit = fill & (idx < sp["seqno"]) & (box[:, 0] <= cx) & (box[:, 2] >= cx) & (box[:, 1] <= cy) & (box[:, 3] >= cy)
+        under = int(idx[hit].max()) if hit.any() else None
+        col = fills.get(under) if under is not None else (1.0,) * len(sp["color"])   # (nothing: the white paper)
+        return col is not None and len(col) == len(sp["color"]) and all(abs(a - b) <= 0.06 for a, b in zip(col, sp["color"]))
+    risky = [sp for sp in spans if over(sp) or same_as_under(sp)]
+    if not risky:
+        return frozenset()
+    from PIL import Image, ImageChops, ImageDraw
+    clip = pymupdf.Rect(risky[0]["bbox"])
+    for sp in risky[1:]:
+        clip |= pymupdf.Rect(sp["bbox"])
+    clip = (clip + (-1, -1, 1, 1)) & page.rect
+    if clip.is_empty:
+        return frozenset()
+    s = 2.0                                      # (small type still has whole pixels of ink)
+    tmp = pymupdf.open()
+    try:
+        tmp.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
+        bp = tmp[0]
+        refs = list(bp.get_contents()) + [x[0] for x in bp.get_xobjects() if tmp.xref_get_key(x[0], "Subtype")[1] == "/Form"]
+        for xref in set(refs):
+            data = tmp.xref_stream(xref)
+            if data and b"BT" in data:
+                tmp.update_stream(xref, hide_text(data))
+        mat = pymupdf.Matrix(s, s)
+        pa, pb = page.get_pixmap(matrix=mat, clip=clip, alpha=False), bp.get_pixmap(matrix=mat, clip=clip, alpha=False)
+        if (pa.width, pa.height) != (pb.width, pb.height):
+            return frozenset()
+        ia = Image.frombytes("RGB", (pa.width, pa.height), pa.samples)
+        ib = Image.frombytes("RGB", (pb.width, pb.height), pb.samples)
+    except Exception:  # noqa: BLE001 - a page we can't render twice: nothing is taken for unseen
+        return frozenset()
+    finally:
+        tmp.close()
+    r_, g_, b_ = ImageChops.difference(ia, ib).split()
+    ink = ImageChops.lighter(ImageChops.lighter(r_, g_), b_).point(lambda v: 255 if v > UNSEEN_INK else 0)
+
+    def px(r: pymupdf.Rect) -> tuple[int, int, int, int]:
+        return (int((r.x0 - clip.x0) * s), int((r.y0 - clip.y0) * s), int((r.x1 - clip.x0) * s) + 1, int((r.y1 - clip.y0) * s) + 1)
+    gone, chars = [], sum(1 for sp in trace for c in sp["chars"] if c[0] >= 0 and not chr(c[0]).isspace())
+    boxes = [pymupdf.Rect(o["bbox"]) for o in trace]
+    for sp in risky:
+        b = pymupdf.Rect(sp["bbox"]) & clip
+        x0, y0, x1, y1 = px(b)
+        x1, y1 = min(x1, ink.width), min(y1, ink.height)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        # (only its own box is looked at: the ink of the runs round it, where they overlap it, is theirs)
+        mask = Image.new("L", (x1 - x0, y1 - y0), 255)
+        draw = ImageDraw.Draw(mask)
+        for o, ob in zip(trace, boxes):
+            if o is not sp and ob.intersects(b):
+                ox0, oy0, ox1, oy1 = px(ob + (-0.5, -0.5, 0.5, 0.5))
+                draw.rectangle((ox0 - x0, oy0 - y0, ox1 - x0, oy1 - y0), fill=0)
+        if mask.getbbox() is None:
+            continue                             # covered by other runs' boxes: can't tell, kept
+        if ImageChops.multiply(ink.crop((x0, y0, x1, y1)), mask).getbbox() is not None:
+            continue                             # the page shows it
+        # Something painted over it later may be the words drawn again (a picture of the caption
+        # set over its text, the words' outlines in their own colour): then the page shows them in
+        # their own colour there, and they are the page's text. Painted over by something that
+        # shows none of their colour there (a bar, a panel, an icon), they are hidden. (Words in
+        # the colour they are printed on are hidden whatever shape is painted near them; a picture
+        # over them may still show them, in that colour.)
+        if over(sp) and (over(sp, pictures=True) or not same_as_under(sp)):
+            here = ia.crop((x0, y0, x1, y1))
+            r_, g_, b_ = ImageChops.difference(here, Image.new("RGB", here.size, _rgb(sp["color"]))).split()
+            near = ImageChops.lighter(ImageChops.lighter(r_, g_), b_).point(lambda v: 255 if v <= UNSEEN_INK else 0)
+            if ImageChops.multiply(near, mask).getbbox() is not None:
+                continue
+        gone.append(sp)
+    n = sum(1 for sp in gone for c in sp["chars"] if c[0] >= 0 and not chr(c[0]).isspace())
+    if not gone or 2 * n > chars:
+        return frozenset()
+    return frozenset((round(c[2][0] * 4), round(c[2][1] * 4)) for sp in gone for c in sp["chars"])
+
+
+def _rgb(c) -> tuple[int, int, int]:
+    """A colour as MuPDF reports it (gray, RGB or CMYK, 0..1) in 0..255 RGB."""
+    c = tuple(float(v) for v in c or (0.0,))
+    if len(c) == 1:
+        c = c * 3
+    elif len(c) == 4:
+        k = c[3]
+        c = tuple((1 - v) * (1 - k) for v in c[:3])
+    return tuple(max(0, min(255, round(v * 255))) for v in c[:3])
+
+
+def origin_unseen(origin, gone: frozenset) -> bool:
+    """A character set at `origin` (x, y) is one of unseen_origins' (within a quarter point)."""
+    if not gone or origin is None:
+        return False
+    x, y = round(origin[0] * 4), round(origin[1] * 4)
+    return any((x + dx, y + dy) in gone for dx in (-1, 0, 1) for dy in (-1, 0, 1))
+
 
 _FD_ITALIC, _FD_FORCE_BOLD = 1 << 6, 1 << 18     # PDF font descriptor flags (PDF 32000 table 121)
 
@@ -262,6 +462,8 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             elif abs(dx) < 0.1:
                 up += n
     rereads = glyphs.page_rereads(page, used)
+    # characters nobody sees (set in the colour they are printed on, painted over): unseen_origins
+    gone = unseen_origins(page) if m is None else frozenset()
     painted = [0]                                # words made so far, in the order the page draws them
     for block in raw["blocks"]:
         if block.get("type") != 0:
@@ -284,9 +486,10 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             cur_size, cur_bold, cur_font = 0.0, False, ""
             cur_styles: list[tuple[bool, bool, bool, int]] = []
             cur_unseen = True
+            cur_gone = True
 
             def flush() -> None:
-                nonlocal cur, cur_unseen
+                nonlocal cur, cur_unseen, cur_gone
                 if cur:
                     text = "".join(c for c, _ in cur).strip()
                     xs0 = min(b[0] for _, b in cur)
@@ -303,10 +506,11 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)
-                    else:
+                    elif not cur_gone:           # (a word nobody sees is no word of the page)
                         words.append(w)
                 cur = []
                 cur_unseen = True
+                cur_gone = True
                 cur_styles.clear()
 
             for span in line["spans"]:
@@ -340,6 +544,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     cur_styles.append((c.isalnum(), bold, italic,
                                        int(span.get("color") or 0)))
                     cur_unseen = cur_unseen and unseen
+                    cur_gone = cur_gone and bool(gone) and origin_unseen(ch.get("origin"), gone)
                     # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,
                     # so the value is a number and the bullet a bullet (a mark after a word, "®",
                     # stays with it)

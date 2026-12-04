@@ -29,7 +29,7 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFont
 
-from app.extraction.pdf import declared_styles, vector_paths, direction_mark
+from app.extraction.pdf import declared_styles, direction_mark, hide_text, origin_unseen, unseen_origins, vector_paths
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 BG_SCALE = 2.0            # background pixels per PDF point (sharp on high-density screens)
@@ -123,6 +123,17 @@ def _figure_index(schema: dict, page_no: int) -> list[dict]:
             continue          # wraps across lines: left in the artwork, shown as printed
         out.append(f)
     return out
+
+
+def _of_fig(text: str, f: dict) -> bool:
+    """A word set where figure `f` is printed is part of it unless it is a word of letters, no
+    digit, that is no part of the figure's printed text: "March," of "31st March, 2026", the "₹"
+    of "₹808.67" and the punctuation printed against it are; a small label tucked inside a big
+    number's line box ("districts" beside "275", "covered" beside a figure) is its own word."""
+    if not any(ch.isalpha() for ch in text) or any(ch.isdigit() for ch in text):
+        return True
+    t = text.strip().strip(",.;:()")
+    return t in f["raw"]
 
 
 def _fig_at(figs: list[dict], cx: float, cy: float) -> dict | None:
@@ -226,10 +237,27 @@ def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
     return raw
 
 
+def without_unseen(page: pymupdf.Page, raw: dict) -> dict:
+    """The page's rawdict without the runs nobody sees on the page (set in the colour they are
+    printed on, painted over: extraction.pdf.unseen_origins) — they are no text of the page, so
+    they are never laid over its artwork, set as a block or shown as a crop of empty paper."""
+    gone = unseen_origins(page)
+    if not gone:
+        return raw
+    for block in raw.get("blocks", ()):
+        for line in block.get("lines", ()):
+            line["spans"] = [sp for sp in line["spans"] if not sp.get("chars") or not all(
+                ch["c"].isspace() or origin_unseen(ch.get("origin"), gone) for ch in sp["chars"])]
+        if "lines" in block:
+            block["lines"] = [ln for ln in block["lines"] if ln["spans"]]
+    raw["blocks"] = [b for b in raw.get("blocks", ()) if b.get("type") != 0 or b.get("lines")]
+    return raw
+
+
 def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     """The page's text as positioned pieces, in the PDF's reading order."""
     figs = _figure_index(schema, page_no)
-    raw = read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
+    raw = without_unseen(page, read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)))
     # a font whose program doesn't flag it bold can still declare it (its descriptor's weight):
     # the piece is set in the weight the PDF declares, so the web page shows it bold too
     styles = declared_styles(page)
@@ -289,6 +317,8 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                     cx = [(c["bbox"][0] + c["bbox"][2]) / 2 for c in w]
                     cy = [(c["bbox"][1] + c["bbox"][3]) / 2 for c in w]
                     f = None if bad else next((g for g in (_fig_at(figs, x, y) for x, y in zip(cx, cy)) if g), None)
+                    if f is not None and not _of_fig(text, f):
+                        f = None
                     if f is not None:
                         close()
                         # every following word of the same figure joins it (e.g. "31st March, 2026")
@@ -299,12 +329,14 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                             t = "".join(c["c"] for c in nxt)
                             if t.isspace():
                                 if j + 1 < len(words) and _fig_at(figs, (words[j + 1][0]["bbox"][0] + words[j + 1][0]["bbox"][2]) / 2,
-                                                                  (words[j + 1][0]["bbox"][1] + words[j + 1][0]["bbox"][3]) / 2) is f:
+                                                                  (words[j + 1][0]["bbox"][1] + words[j + 1][0]["bbox"][3]) / 2) is f \
+                                        and _of_fig("".join(c["c"] for c in words[j + 1]), f):
                                     group += nxt
                                     j += 1
                                     continue
                                 break
-                            if _fig_at(figs, (nxt[0]["bbox"][0] + nxt[0]["bbox"][2]) / 2, (nxt[0]["bbox"][1] + nxt[0]["bbox"][3]) / 2) is f:
+                            if _fig_at(figs, (nxt[0]["bbox"][0] + nxt[0]["bbox"][2]) / 2, (nxt[0]["bbox"][1] + nxt[0]["bbox"][3]) / 2) is f \
+                                    and _of_fig(t, f):
                                 group += nxt
                                 j += 1
                                 continue
@@ -387,19 +419,7 @@ def _merge_adjacent(pieces: list[Piece]) -> list[Piece]:
     return out
 
 
-_BT = re.compile(rb"(?<![A-Za-z0-9_])BT(?![A-Za-z0-9_])")
-_INLINE_IMAGE = re.compile(rb"(?<![A-Za-z])BI(?![A-Za-z]).*?(?<![A-Za-z])EI(?![A-Za-z])", re.S)
-
-
-def _hide_text(stream: bytes) -> bytes:
-    """Make every text object invisible (render mode 3) — outside inline image data."""
-    out, last = [], 0
-    for m in _INLINE_IMAGE.finditer(stream):
-        out.append(_BT.sub(b"BT 3 Tr", stream[last:m.start()]))
-        out.append(m.group(0))
-        last = m.end()
-    out.append(_BT.sub(b"BT 3 Tr", stream[last:]))
-    return b"".join(out)
+_hide_text = hide_text          # (extraction.pdf: the extractor renders a page without its text too)
 
 
 class Artist:
@@ -435,13 +455,16 @@ class Artist:
         emitted = {tuple(round(v, 1) for v in c["bbox"]) for p in pieces for c in p.chars}
         keep = []
         raw = self.printed[n - 1].get_text("rawdict", flags=pymupdf.TEXT_MEDIABOX_CLIP)
+        # (text nobody sees leaves nothing to copy back: its box holds other things' pixels)
+        gone = unseen_origins(self.printed[n - 1])
         for block in raw["blocks"]:
             for line in block.get("lines", []):
                 for span in line["spans"]:
                     if span["size"] < MIN_PT or span.get("alpha", 255) == 0:
                         continue
                     for c in span["chars"]:
-                        if c["c"].isspace() or tuple(round(v, 1) for v in c["bbox"]) in emitted:
+                        if c["c"].isspace() or tuple(round(v, 1) for v in c["bbox"]) in emitted \
+                                or origin_unseen(c.get("origin"), gone):
                             continue
                         keep.append(c["bbox"])
         pa = self.printed[n - 1].get_pixmap(matrix=m, alpha=False)

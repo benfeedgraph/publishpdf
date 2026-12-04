@@ -77,6 +77,11 @@ def bullet_runs(b: dict) -> list[dict] | None:
         # PDF drew rather than typed) is a list item all the same
         return runs if b.get("list") is not None else None
     head = t[1:].lstrip()
+    # a direction mark set alone before a number ("▲" then the figure "28%") says how the value
+    # moved: it is the value's, never a list's bullet (pdf.lead_list_mark reads "▲ 28%" so too)
+    nxt = runs[1] if len(runs) > 1 else {}
+    if not head and direction_mark(t[0]) and ("f" in nxt or nxt.get("t", "").lstrip()[:1].isdigit()):
+        return runs if b.get("list") is not None else None
     return ([{**runs[0], "t": head}] if head else []) + runs[1:]
 
 

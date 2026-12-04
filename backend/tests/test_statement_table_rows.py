@@ -199,7 +199,8 @@ def test_numbered_note_and_dash_separated_descriptions_are_a_text_table_not_figu
     assert cells(t)["Agri Business"] == ["Agri commodities such as wheat, rice, spices and potato."]
     assert cells(t)[": Others"] == ["Branded Packaged Foods Businesses (Staples & Meals; Snacks; Dairy & Beverages)."]
     text = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl)]
-    assert "The business groups comprise the following :" in text and not any(tx == "-" for tx in text)
+    # (the note's number reads with its text: one line, "(2) The business groups …")
+    assert "(2) The business groups comprise the following :" in text and not any(tx in ("-", "(2)") for tx in text)
     # fewer than three such lines are just text
     few = line("Agri Business", 63, 147) + line("-", 216, 147) + line("Agri commodities.", 276, 147)
     assert not tables(layout.analyse_page(page(few), set(), S))

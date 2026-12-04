@@ -463,6 +463,14 @@ def _charted(p: Element) -> bool:
     return p.meta.get("title") is not None or bool(p.meta.get("labels")) or bool(p.meta.get("caption"))
 
 
+def _apart(pics: list[Element]) -> bool:
+    """Pictures that are each their own figure, never one picture: two or more charts or titled
+    figures, or one picture with its own title among others — one picture made of them has no
+    title (_Builder.group), so the title set over its own picture ("High quality Talent Pool" over
+    the people beside the hands of "Robust Governance") would be lost from the page."""
+    return sum(1 for p in pics if _charted(p)) >= 2 or (len(pics) > 1 and any(p.meta.get("title") is not None for p in pics))
+
+
 class _Builder:
     def __init__(self, els: list[Element]):
         self.body = _body_size(els)
@@ -533,7 +541,7 @@ class _Builder:
                         and nxt[0].bbox[1] - bottom <= CAPTION_GAP):
                     cap = [x.id for x in nxt]
                     i += 1
-                if sum(1 for p in pics if _charted(p)) >= 2:          # charts: each its own figure
+                if _apart(pics):                                      # charts: each its own figure
                     out.extend({"type": "picture", "picture": p.id, "caption": []} for p in pics[:-1])
                     pics = pics[-1:]
                 out.append({"type": "picture", "picture": self.group(pics), "caption": cap})
@@ -590,7 +598,7 @@ class _Builder:
                     if min(a1, b1) - max(a0, b0) >= 0.5 * min(a1 - a0, b1 - b0):     # level (_level)
                         return [{"type": "media", "picture": one[0].id, "side": "left" if k == 0 else "right",
                                  "body": self.node(nodes[1 - k])}]
-            if sum(1 for p in allp if _charted(p)) >= 2:
+            if _apart(allp):
                 return [{"type": "gallery", "items": [{"picture": p.id, "caption": []} for p in allp]}]
             return [{"type": "picture", "picture": self.group(allp), "caption": []}]
         # bullet points set in two or three columns: one list (after any title over them)
@@ -621,7 +629,7 @@ class _Builder:
             if any(only_pic):
                 k = only_pic.index(True)
                 other = nodes[1 - k]
-                if sum(1 for p in pics[k] if _charted(p)) >= 2:
+                if _apart(pics[k]):
                     # a column of charts beside the text: each chart its own figure, then the text
                     side = [{"type": "picture", "picture": p.id, "caption": []}
                             for p in sorted(pics[k], key=_reading)]
@@ -678,7 +686,7 @@ class _Builder:
             together = None
             if len(ps) > 1:
                 box = (min(p.bbox[0] for p in ps), min(p.bbox[1] for p in ps), max(p.bbox[2] for p in ps), max(p.bbox[3] for p in ps))
-                if not any(e.kind == "text" and _overlaps(e.bbox, box) for e in c) and sum(1 for p in ps if _charted(p)) < 2:
+                if not any(e.kind == "text" and _overlaps(e.bbox, box) for e in c) and not _apart(ps):
                     together = self.group(ps)
                     c = [e for e in c if e.kind != "picture"] + [ps[0]]
             rs = self.runs(c)

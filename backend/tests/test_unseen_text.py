@@ -1,0 +1,78 @@
+"""Text that nobody sees on the page is never the page's text or one of its figures.
+
+  - a run set in the colour of the shape it is printed on (white "25%" on a white disc), or
+    painted over by a later shape, leaves the page unchanged where it is set: it is no word of
+    the page (extraction.pdf.text_layer_words) and is never laid over the artwork as text
+    (render.pages.page_pieces);
+  - text in another colour than what it is printed on (white on a blue bar, grey on white) stays,
+    and so do words a later picture or shape draws again over themselves in their own colour (a
+    picture of the caption set over its text, the words' outlines): the page shows them;
+  - when such runs hold most of the page's text (a search layer under a scan), the page is left
+    as it is.
+"""
+
+from __future__ import annotations
+
+import pymupdf
+
+from app.extraction.pdf import text_layer_words, unseen_origins
+from app.render import pages
+
+
+def _page(doc: pymupdf.Document) -> pymupdf.Page:
+    page = doc.new_page(width=600, height=400)
+    page.draw_rect(pymupdf.Rect(0, 0, 600, 400), color=None, fill=(0.95, 0.95, 0.95))
+    page.draw_rect(pymupdf.Rect(20, 20, 200, 60), color=None, fill=(0.1, 0.3, 0.8))     # a blue bar
+    page.insert_text((30, 48), "Renewable 12%", fontsize=16, color=(1, 1, 1))              # white on blue
+    page.draw_circle((300, 200), 60, color=None, fill=(1, 1, 1))                           # a white disc
+    page.insert_text((280, 205), "25%", fontsize=18, color=(1, 1, 1))                      # white on white
+    page.insert_text((250, 240), "Certification for Sites", fontsize=10, color=(0.35, 0.35, 0.35))
+    page.insert_text((30, 330), "Water 40% target", fontsize=12, color=(0.2, 0.2, 0.2))
+    page.insert_text((400, 330), "50% hidden", fontsize=12, color=(0.2, 0.2, 0.2))
+    page.draw_rect(pymupdf.Rect(395, 310, 520, 340), color=None, fill=(0.6, 0.1, 0.1))     # painted over it
+    page.insert_text((30, 380), "Footnote text that everybody can read", fontsize=9, color=(0, 0, 0))
+    return page
+
+
+def test_text_in_the_colour_it_is_printed_on_or_painted_over_is_no_word_of_the_page():
+    doc = pymupdf.open()
+    page = _page(doc)
+    words = {w.text for w in text_layer_words(page)[0]}
+    assert "25%" not in words and "50%" not in words and "hidden" not in words
+    assert {"Renewable", "12%", "Certification", "Water", "40%", "Footnote"} <= words
+
+
+def test_unseen_text_is_never_laid_over_the_artwork():
+    doc = pymupdf.open()
+    page = _page(doc)
+    text = " ".join(p.text for p in pages.page_pieces(page, {"figures": {}}, 1))
+    assert "hidden" not in text and "25%" not in text
+    assert "Certification for Sites" in text and "Renewable" in text
+
+
+def test_a_page_whose_text_is_mostly_under_its_artwork_is_left_as_it_is():
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    page.insert_text((30, 60), "A search layer of a scanned page", fontsize=12)
+    page.insert_text((30, 90), "with its words under the picture", fontsize=12)
+    page.draw_rect(pymupdf.Rect(0, 0, 600, 400), color=None, fill=(0.8, 0.8, 0.7))       # the "scan" over it
+    assert unseen_origins(page) == frozenset()
+    assert "search" in {w.text for w in text_layer_words(page)[0]}
+
+
+def test_words_a_picture_set_over_them_shows_again_stay_the_pages_text():
+    src = pymupdf.open()
+    sp = src.new_page(width=300, height=40)
+    sp.insert_text((10, 26), "Hand-crafted by master chocolatiers", fontsize=14, color=(0.13, 0.12, 0.12))
+    png = sp.get_pixmap(matrix=pymupdf.Matrix(3, 3), alpha=False).tobytes("png")
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    page.insert_text((60, 106), "Hand-crafted by master chocolatiers", fontsize=14, color=(0.13, 0.12, 0.12))
+    page.insert_image(pymupdf.Rect(50, 80, 350, 120), stream=png)              # the caption's picture over it
+    page.insert_text((60, 200), "A line of the page's own body text", fontsize=12)
+    page.insert_text((60, 230), "and a second line of body text", fontsize=12)
+    page.insert_text((60, 300), "77%", fontsize=18, color=(0, 0, 0))
+    page.draw_rect(pymupdf.Rect(55, 280, 120, 310), color=None, fill=(0.2, 0.5, 0.9))  # an icon over the number
+    words = {w.text for w in text_layer_words(page)[0]}
+    assert "chocolatiers" in words
+    assert "77%" not in words

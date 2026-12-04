@@ -440,7 +440,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if page_sized and len(page_sized) < len(boxes):
         on_top = [b for b in boxes if b not in page_sized]
         boxes = on_top + _shown_through(page, page_sized, on_top)
-    raw = pages_mod.read_as_drawn(page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP))
+    # (never a run nobody sees on the page: pages.without_unseen)
+    raw = pages_mod.without_unseen(page, pages_mod.read_as_drawn(
+        page, page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)))
     # weight from the font itself (span flags, then its descriptor), never from its name
     styles = declared_styles(page)
 
@@ -3237,7 +3239,8 @@ def _join_pc(html_: str) -> str:
 
 def _emphasis(p, html_: str, bold: bool, color: int | None, italic: bool, body: int | None = None) -> str:
     if p.text.strip() and all(direction_mark(ch) or ch.isspace() for ch in p.text) and p.color not in (0, 0xFFFFFF):
-        return f'<span class="dir" style="color:#{p.color:06x}">{html_}</span>'   # ▲ green, ▼ red: as printed
+        # ▲ green, ▼ red: as printed, in the theme's readable shade of that colour (site.emphasis_css)
+        return f'<span class="dir" data-pc="#{p.color:06x}">{html_}</span>'
     if not any(ch.isalnum() for ch in p.text):
         return html_                                   # a mark or a bracket carries no emphasis
     pc = body is not None and own_colour(p.color, body)
