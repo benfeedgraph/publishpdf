@@ -1002,7 +1002,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 or (abs(_text_x(last) - seg.x0) >= 18 and not hangs and not centred) \
                 or gap >= 1.2 * med_h \
                 or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs) or _hanging_mark(seg.words, last) \
-                or _small_mark(seg.words):
+                or _small_mark(seg.words) or _bold_label_opens(seg.words, last):
             return False
         # a line in a column doesn't carry on a line above that runs across the column's gutter
         # (a full-width note over the auditor's and the Board's blocks)
@@ -1207,6 +1207,22 @@ def _hanging_mark(line: list[Word], above: list[Word]) -> bool:
     first = line[0].text.strip()
     return bool(first) and all(_note_mark(ch) for ch in first) and line[1].text[:1].isalpha() \
         and line[0].bbox[0] < above[0].bbox[0] - 1 and abs(line[1].bbox[0] - above[0].bbox[0]) <= 2
+
+
+LABEL_WORDS = 8      # words, at most, of a bold label opening a definition ("Retained Earnings:")
+
+
+def _bold_label_opens(line: list[Word], above: list[Word]) -> bool:
+    """A line opened by a label set in bold and ending in a colon ("Debt Instruments through Other
+    Comprehensive Income:"), then words in the body's type, under a line ending a sentence in the
+    body's type: a definition of its own, never the wrapped line of the one above (a list of
+    reserves defined one after another, each in its own paragraph)."""
+    if len(line) < 2 or not above or not line[0].bold or above[-1].bold:
+        return False
+    k = next((i for i, w in enumerate(line[:LABEL_WORDS]) if not w.bold), None)
+    if not k or k >= len(line) or not line[k - 1].text.rstrip().endswith(":"):
+        return False
+    return above[-1].text.rstrip().endswith((".", "!", "?"))
 
 
 MARK_SMALLER = 0.5   # points: a mark set this much smaller than the words after it is a reference mark
