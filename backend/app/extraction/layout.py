@@ -29,8 +29,16 @@ def _sig(text: str) -> str:
 
 
 def _band_lines(p: PageData) -> list[tuple[str, list[Word]]]:
+    """The lines in the page's top and bottom bands, each line's pieces set a column gap apart
+    taken one by one (split_segments, at the page's own gap): a spread's running header on the
+    left and its chapter's name on the right ("ITC Sustainability Report 2026" | "Introduction")
+    are two pieces, each repeated on its own pages, never one line that changes with the chapter."""
     band = [w for w in p.words if w.bbox[3] < p.height * BAND or w.bbox[1] > p.height * (1 - BAND)]
-    return [(" ".join(w.text for w in ln), ln) for ln in group_lines(band)]
+    if not band:
+        return []
+    med_h = statistics.median(w.h for w in p.words)
+    gap = max(14.0, 2.2 * med_h)
+    return [(" ".join(w.text for w in sg.words), sg.words) for ln in group_lines(band) for sg in split_segments(ln, gap)]
 
 
 def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
@@ -209,6 +217,13 @@ def is_nil_cell(text: str) -> bool:
 
 def split_segments(line: list[Word], gap: float) -> list[Segment]:
     segs: list[list[Word]] = [[line[0]]]
+    # A line set justified spreads all its word spaces alike, wide or not ("… Officer in February
+    # 2017 and" set to the column's width): three or more spaces within a quarter of each other,
+    # on a line of words (two in three of them words, not numbers: a table's row of values is
+    # set evenly too), are word spaces — a number among them is a word of the sentence.
+    spaces = [b.bbox[0] - a.bbox[2] for a, b in zip(line, line[1:])]
+    even = len(spaces) >= 3 and min(spaces) > 0 and max(spaces) <= 1.25 * min(spaces) \
+        and 3 * sum(1 for w in line if any(ch.isalpha() for ch in w.text)) >= 2 * len(line)
     for w in line[1:]:
         prev = segs[-1][-1]
         g = w.bbox[0] - prev.bbox[2]
@@ -225,10 +240,13 @@ def split_segments(line: list[Word], gap: float) -> list[Segment]:
         # (a list mark opening its line keeps the word after it, a number too, when words follow:
         # "-  7 new kitchens opened"; a nil "-" in a table's row is no line's first word)
         k = line.index(w)
-        opens = len(segs) == 1 and len(segs[-1]) == 1 and prev.text.strip() and all(list_mark(ch) for ch in prev.text.strip()) \
+        # (and so does an item's number opening its line, "3." | "10,48,850 Ordinary Shares …": a
+        # note's numeral, not a table's value cell)
+        opens = len(segs) == 1 and len(segs[-1]) == 1 and prev.text.strip() \
+            and (all(list_mark(ch) for ch in prev.text.strip()) or bool(_ENUMERATOR.match(prev.text.strip()))) \
             and k + 1 < len(line) and any(ch.isalpha() for ch in line[k + 1].text)
-        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text) and not opens) \
-                or (alike and g > size and not opens
+        if g > gap or (g > 4 and is_numeric_cell(prev.text) and is_numeric_cell(w.text) and not opens and not even) \
+                or (alike and g > size and not opens and not even
                     and any(is_numeric_cell(x.text) and any(ch.isdigit() for ch in x.text) for x in (prev, w))):
             segs.append([w])
         else:
@@ -869,6 +887,41 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 r.segments[k:k + 2] = [Segment(a.words + b.words)]
             else:
                 k += 1
+    # A note's number (or its reference mark, "#") set alone at the head of its line, its text a
+    # tab away on the same line ("(2)" | "The business groups comprise …"), is that note's number:
+    # one line with its text
+    # (a tab of at most NUMBER_TAB type sizes; words follow it, set the same size)
+    for i, r in enumerate(rows):
+        if used[i] or len(r.segments) < 2:
+            continue
+        a, b = r.segments[0], r.segments[1]
+        sa, sb = a.words[0].size or a.words[0].h, b.words[0].size or b.words[0].h
+        mark = a.text.strip()
+        if len(a.words) == 1 and mark and (_ENUMERATOR.match(mark) or all(_note_mark(ch) for ch in mark)) \
+                and any(ch.isalpha() for ch in b.text) \
+                and abs(sa - sb) <= 0.5 and 0 < b.x0 - a.x1 <= NUMBER_TAB * max(sa, sb):
+            r.segments[0:2] = [Segment(a.words + b.words)]
+    # ...and so is such a mark set raised and smaller, read as a line of its own, right before the
+    # first word of its note's line ("#" | "The figures for the preceding 3 months …"): it joins
+    # that line (its middle within that line's height, its text within NUMBER_TAB type sizes)
+    for i, r in enumerate(rows):
+        if used[i] or len(r.segments) != 1 or len(r.segments[0].words) != 1:
+            continue
+        m = r.segments[0].words[0]
+        mark = m.text.strip()
+        if not mark or not (_ENUMERATOR.match(mark) or all(_note_mark(ch) for ch in mark)):
+            continue
+        for j in (i + 1, i - 1):
+            if not 0 <= j < len(rows) or used[j] or not rows[j].segments:
+                continue
+            sg = min(rows[j].segments, key=lambda s: s.x0)
+            first = sg.words[0]
+            if first.bbox[1] - 0.5 <= m.yc <= first.bbox[3] + 0.5 and any(ch.isalpha() for ch in sg.text) \
+                    and 0 <= first.bbox[0] - m.bbox[2] <= NUMBER_TAB * (first.size or first.h):
+                rows[j].segments[rows[j].segments.index(sg)] = Segment([m] + sg.words)
+                r.segments.clear()
+                used[i] = True
+                break
 
     # Text set in columns: a line piece that runs across a column gutter is cut at it, so each
     # column's lines make that column's paragraphs.
@@ -903,7 +956,12 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         # a point's second line set back under its mark, not under its text ("▪ Creating 160
         # million" over "person days of employment" starting where the "▪" starts)
         hangs = len(b.lines) == 1 and _mark_of(last) is not None and abs(last[0].bbox[0] - seg.x0) < 3
-        if _bullet(seg.text) or (abs(_text_x(last) - seg.x0) >= 18 and not hangs) or gap >= 1.2 * med_h \
+        # a numbered note's next line set under its text, the number hanging in the margin ("1." |
+        # "The unaudited … reviewed by the Audit" over "Committee, and approved …")
+        under = _numbered_text_x(last)
+        hangs = hangs or (len(b.lines) == 1 and under is not None and abs(under - seg.x0) < 3)
+        if (_bullet(seg.text) and not _dash_carries_on(b, seg, size)) or (abs(_text_x(last) - seg.x0) >= 18 and not hangs) \
+                or gap >= 1.2 * med_h \
                 or abs(size - b.size) >= 1.5 or opens_note(seg.words, refs):
             return False
         # a line in a column doesn't carry on a line above that runs across the column's gutter
@@ -1058,6 +1116,7 @@ def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
 
 
 _ENUMERATOR = re.compile(r"^\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]$")
+NUMBER_TAB = 5.0      # type sizes: the widest tab a note's number is set from its text with (a column gap is wider)
 
 
 def page_reference_marks(words: list[Word]) -> set[str]:
@@ -1160,6 +1219,39 @@ def _leading(rows: list[Row], used: list[bool]) -> float | None:
 
 LIST_INDENT = 0.9        # points with the same mark starting within this many type sizes of each other are at one level
 LIST_INDENT_OTHER = 0.4  # points with different marks (▪ and –) are at one level only this close
+
+
+def _dash_carries_on(b: "TextEl", seg: Segment, size: float) -> bool:
+    """A line opened by a dash that carries on the sentence above ("… audited by independent
+    External Auditors" / "– Messrs. S R B C & CO LLP. ITC has …"), not a list's point: the text
+    above is no dash-led point itself and has two lines or more, its last line runs to the
+    paragraph's full width and stops mid-phrase (no closing punctuation), and the dash starts
+    where that line starts."""
+    lead = seg.text.lstrip()[:1]
+    if not lead or unicodedata.category(lead) != "Pd" or len(b.lines) < 2 or _bullet(" ".join(w.text for w in b.lines[0])):
+        return False                             # (one line above: no width to tell a wrap by)
+    last = b.lines[-1]
+    text = " ".join(w.text for w in last).rstrip()
+    full = max(w.bbox[2] for ln in b.lines for w in ln)
+    return abs(seg.x0 - last[0].bbox[0]) < 3 and not text.endswith((".", "!", "?", ":", ";")) \
+        and max(w.bbox[2] for w in last) >= full - 2 * size
+
+
+def _numbered_text_x(line: list[Word]) -> float | None:
+    """Where the text of a line opened by an item's number ("1.", "(2)", "a)") or a note's mark
+    ("#") starts, when the number is set apart from it — wider than a word space (a tab to the
+    note's text) — else None."""
+    if len(line) < 2:
+        return None
+    k = 1
+    head = line[0].text.strip()
+    if len(line) > 2 and line[1].text.strip() in (".", ")") and line[1].bbox[0] - line[0].bbox[2] < 1.0:
+        head, k = head + line[1].text.strip(), 2          # "1" "." read as two words
+    if not (_ENUMERATOR.match(head) or head and all(_note_mark(ch) for ch in head)) \
+            or not any(ch.isalpha() for w in line[k:] for ch in w.text):
+        return None
+    size = line[k].size or line[k].h
+    return line[k].bbox[0] if line[k].bbox[0] - line[k - 1].bbox[2] > 0.6 * size else None
 
 
 def _mark_of(line: list[Word]) -> str | None:
