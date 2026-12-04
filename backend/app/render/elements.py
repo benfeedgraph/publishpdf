@@ -561,7 +561,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # are items of a gallery: never joined to each other
     # (a photo the size of the page is the slide's backdrop: words on it are on no photo of their own)
     spots = [ph for ph in photos if _area(ph) < PAGE_SIZED * W * H]
-    pictures = _slices(pictures)
+    pictures = _slices(pictures, [t["bbox"] for t in text_blocks])
     # (a border round text and pictures is a panel's; one round a picture alone is the picture's)
     frames = [f for f in drawn_frames(page)
               if any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
@@ -2450,11 +2450,16 @@ def _caption_set(pic, text_blocks: list[dict], pictures: list, fills: list[tuple
     return frozenset(i for top, lh, i in found if top <= first + 0.5 * lh)
 
 
-def _slices(boxes: list) -> list:
+def _slices(boxes: list, texts: list = ()) -> list:
     """One image cut into slices stacked edge to edge — the same left and right edges (within
     SEAM points), no gap between them, overlapping by at most a quarter of the shorter — is one
-    picture: its slices are never items of their own (a pack drawn as a top and a bottom half)."""
+    picture: its slices are never items of their own (a pack drawn as a top and a bottom half).
+    Two pieces that each have words of the page set on them (`texts`: a photo's name on each,
+    in a grid of named photos) are two pictures, each with its own words: never slices."""
     out = [list(b) for b in boxes]
+
+    def named(b) -> bool:
+        return any(b[0] <= (t[0] + t[2]) / 2 <= b[2] and b[1] <= (t[1] + t[3]) / 2 <= b[3] for t in texts)
     changed = True
     while changed:
         changed = False
@@ -2462,7 +2467,8 @@ def _slices(boxes: list) -> list:
             for j in range(len(out)):
                 a, b = out[i], out[j]
                 if i != j and abs(a[0] - b[0]) <= SEAM and abs(a[2] - b[2]) <= SEAM \
-                        and -0.25 * min(a[3] - a[1], b[3] - b[1]) <= b[1] - a[3] <= SEAM and a[1] < b[1]:
+                        and -0.25 * min(a[3] - a[1], b[3] - b[1]) <= b[1] - a[3] <= SEAM and a[1] < b[1] \
+                        and not (named(a) and named(b)):
                     out[i] = [min(a[0], b[0]), a[1], max(a[2], b[2]), max(a[3], b[3])]
                     out.pop(j)
                     changed = True
@@ -2522,10 +2528,13 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
     map and a chart side by side — and are never joined; nor are two pictures over different
     captions of their own (`captions`, _caption_set): each is an item of a gallery; nor are two
     pictures in different drawn frames (`frames`, drawn_frames): a strip never crosses a panel's
-    border. `bars`: pictures with words set on them (a heading bar drawn as an image)."""
+    border. `bars`: pictures with words set on them (a heading bar drawn as an image, a photo
+    with its name on it); two such pictures are two items, each with its own words (a grid of
+    named photos), never one strip: a strip of packs carries no words of the page on each pack."""
     rows = [list(b) for b in boxes]
     named = list(titled) if titled else [False] * len(rows)
     caps = list(captions) if captions else [frozenset()] * len(rows)
+    worded = [tuple(b) in (bars or ()) for b in rows]
     changed = True
     while changed:
         changed = False
@@ -2536,7 +2545,7 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                     continue
                 if (caps[i] or caps[j]) and caps[i] != caps[j]:
                     continue                    # (a captioned picture joins only one over the same caption)
-                if _framed_apart(a, b, frames):
+                if _framed_apart(a, b, frames) or (worded[i] and worded[j]):
                     continue
                 ha, hb = a[3] - a[1], b[3] - b[1]
                 lo, hi = min(ha, hb), max(ha, hb)
@@ -2571,6 +2580,8 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                     named[i] = named[i] or nj
                     cj = caps.pop(j)
                     caps[i] = caps[i] | cj
+                    wj = worded.pop(j)
+                    worded[i] = worded[i] or wj
                     changed = True
                     break
             if changed:
