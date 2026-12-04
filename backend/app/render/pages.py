@@ -124,6 +124,17 @@ def _figure_index(schema: dict, page_no: int) -> list[dict]:
     return out
 
 
+def _of_fig(text: str, f: dict) -> bool:
+    """A word set where figure `f` is printed is part of it unless it is a word of letters, no
+    digit, that is no part of the figure's printed text: "March," of "31st March, 2026", the "₹"
+    of "₹808.67" and the punctuation printed against it are; a small label tucked inside a big
+    number's line box ("districts" beside "275", "covered" beside a figure) is its own word."""
+    if not any(ch.isalpha() for ch in text) or any(ch.isdigit() for ch in text):
+        return True
+    t = text.strip().strip(",.;:()")
+    return t in f["raw"]
+
+
 def _fig_at(figs: list[dict], cx: float, cy: float) -> dict | None:
     for f in figs:
         x0, y0, x1, y1 = f["source"]["bbox"]
@@ -237,6 +248,8 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                     cx = [(c["bbox"][0] + c["bbox"][2]) / 2 for c in w]
                     cy = [(c["bbox"][1] + c["bbox"][3]) / 2 for c in w]
                     f = None if bad else next((g for g in (_fig_at(figs, x, y) for x, y in zip(cx, cy)) if g), None)
+                    if f is not None and not _of_fig(text, f):
+                        f = None
                     if f is not None:
                         close()
                         # every following word of the same figure joins it (e.g. "31st March, 2026")
@@ -247,12 +260,14 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                             t = "".join(c["c"] for c in nxt)
                             if t.isspace():
                                 if j + 1 < len(words) and _fig_at(figs, (words[j + 1][0]["bbox"][0] + words[j + 1][0]["bbox"][2]) / 2,
-                                                                  (words[j + 1][0]["bbox"][1] + words[j + 1][0]["bbox"][3]) / 2) is f:
+                                                                  (words[j + 1][0]["bbox"][1] + words[j + 1][0]["bbox"][3]) / 2) is f \
+                                        and _of_fig("".join(c["c"] for c in words[j + 1]), f):
                                     group += nxt
                                     j += 1
                                     continue
                                 break
-                            if _fig_at(figs, (nxt[0]["bbox"][0] + nxt[0]["bbox"][2]) / 2, (nxt[0]["bbox"][1] + nxt[0]["bbox"][3]) / 2) is f:
+                            if _fig_at(figs, (nxt[0]["bbox"][0] + nxt[0]["bbox"][2]) / 2, (nxt[0]["bbox"][1] + nxt[0]["bbox"][3]) / 2) is f \
+                                    and _of_fig(t, f):
                                 group += nxt
                                 j += 1
                                 continue
