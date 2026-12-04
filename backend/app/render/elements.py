@@ -569,7 +569,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
                            _shared_captions(pictures, [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures],
                                             text_blocks), frames,
-                           {tuple(b) for b in pictures if _lines_inside(b, text_blocks)})
+                           {tuple(b) for b in pictures if _lines_inside(b, text_blocks)}, _title_bars(fills, text_blocks, pictures, W))
     # a chart drawn with shapes is a figure of its own, never joined to a photo beside it; a
     # picture lying inside it (an icon on the chart) is part of it
     for g in sorted(drawn_boxes):
@@ -2206,6 +2206,15 @@ def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tu
         if sum(len(s.text.split()) for s in stack) > BESIDE_WORDS:
             continue
         line = lh(t)
+        # (a name stands alone beside its product: a line in a column of lines — an entry of a
+        # contents list beside a photo — has others right over or under it, within two lines)
+        if any(o.kind == "text" and all(o is not x for x in stack) and min(o.bbox[2], box[2]) - max(o.bbox[0], box[0]) > 0
+               and (0 <= box[1] - o.bbox[3] <= 2 * line or 0 <= o.bbox[1] - box[3] <= 2 * line) for o in texts):
+            continue
+        # (words set between two pictures — inside a wreath drawn as its two halves — are that
+        # drawing's words, no name beside a product)
+        if any(-0.5 * line <= p[0] - box[2] <= BESIDE_GAP * line and min(p[3], box[3]) - max(p[1], box[1]) > 0 for p in pictures):
+            continue
         best = None
         for k, p in enumerate(pictures):
             if k in skip or k in out:
@@ -2557,6 +2566,22 @@ def _caption_set(pic, text_blocks: list[dict], pictures: list, fills: list[tuple
     return frozenset(i for top, lh, i in found if top <= first + 0.5 * lh)
 
 
+def _title_bars(fills: list[tuple], text_blocks: list[dict], pictures: list, W: float) -> list[tuple]:
+    """Filled bars with words on them (a text block's middle inside), short of the page's width,
+    standing on a picture (its top within a few points of the bar's foot): the titles of the
+    pictures under them (_merge_rows `heads`)."""
+    out = []
+    for f, _c in fills:
+        if f[2] - f[0] >= BAND_MIN_WIDTH * W:
+            continue
+        if not any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
+                   for t in text_blocks):
+            continue
+        if any(-3 <= p[1] - f[3] <= 3 and min(p[2], f[2]) - max(p[0], f[0]) > 0 for p in pictures):
+            out.append(tuple(f))
+    return out
+
+
 def _shared_captions(pictures: list, caps: list[frozenset], text_blocks: list[dict]) -> list[frozenset]:
     """One product shot in two images set edge to edge (turmeric and chillies beside a heap of
     pepper) over one caption: a picture with no caption of its own, touching a captioned picture
@@ -2652,7 +2677,7 @@ def _framed_apart(a, b, frames: list | None) -> bool:
 
 def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 captions: list[frozenset] | None = None, frames: list | None = None,
-                bars: set | None = None) -> list[tuple]:
+                bars: set | None = None, heads: list | tuple = ()) -> list[tuple]:
     """Join pictures that sit in one horizontal row — similar height, same vertical band, a
     small gap between them — into a single strip, the way a row of product packs reads as one
     image in the PDF. Conservative: only near-equal-height neighbours that nearly touch. Two
@@ -2660,7 +2685,13 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
     map and a chart side by side — and are never joined; nor are two pictures over different
     captions of their own (`captions`, _caption_set): each is an item of a gallery; nor are two
     pictures in different drawn frames (`frames`, drawn_frames): a strip never crosses a panel's
-    border. `bars`: pictures with words set on them (a heading bar drawn as an image)."""
+    border. `bars`: pictures with words set on them (a heading bar drawn as an image). `heads`:
+    title bars (filled shapes with words on them) standing on the pictures under them: pictures
+    standing under different bars, or one under a bar and one not, are different groups ("ITC
+    Hotels" over its two photos beside "ITC Infotech" over its own)."""
+    def head_of(b) -> int | None:
+        cx = (b[0] + b[2]) / 2
+        return next((k for k, h in enumerate(heads) if h[0] - 2 <= cx <= h[2] + 2 and -3 <= b[1] - h[3] <= 3), None)
     rows = [list(b) for b in boxes]
     named = list(titled) if titled else [False] * len(rows)
     caps = list(captions) if captions else [frozenset()] * len(rows)
@@ -2675,6 +2706,8 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 if (caps[i] or caps[j]) and caps[i] != caps[j]:
                     continue                    # (a captioned picture joins only one over the same caption)
                 if _framed_apart(a, b, frames):
+                    continue
+                if heads and head_of(a) != head_of(b):
                     continue
                 ha, hb = a[3] - a[1], b[3] - b[1]
                 lo, hi = min(ha, hb), max(ha, hb)

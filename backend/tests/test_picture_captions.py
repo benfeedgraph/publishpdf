@@ -484,3 +484,26 @@ def test_a_card_keeps_two_labelled_photo_groups_side_by_side_under_one_banner():
     assert inner, card
     ids = [web_layout._section_ids({"type": "cards", "cards": [c]}) for c in inner[0]["cards"]]
     assert any("p1" in x and "p2" in x and "p3" not in x for x in ids) and any("p3" in x and "p4" in x for x in ids)
+
+
+def test_a_line_of_a_list_or_between_two_pictures_is_no_name_beside_a_product():
+    from app.render.elements import _captions_beside
+    photo = (0, 90, 118, 340)
+    entry = _t("t1", (125, 255, 205, 270), "68-135 Environmental Stewardship")
+    above = _t("t2", (125, 225, 205, 240), "62-67 Creating Sustained Economic Value")
+    assert list(_captions_beside([photo], [entry], fills=[], skip=set())) == [0]
+    assert _captions_beside([photo], [entry, above], fills=[], skip=set()) == {}
+    # words set between the two halves of a wreath belong to the wreath
+    left, right = (40, 80, 70, 160), (150, 80, 180, 160)
+    award = _t("t3", (72, 110, 148, 124), "Best Luxury Hotel Chain")
+    assert _captions_beside([left, right], [award], fills=[], skip=set()) == {}
+
+
+def test_pictures_under_different_title_bars_are_never_one_strip():
+    from app.render.elements import _merge_rows
+    infotech, hotel_a, hotel_b = (315, 405, 509, 519), (530, 406, 693, 518), (696, 406, 858, 517)
+    none = [frozenset()] * 3
+    hotels_bar = (530, 346, 857, 404)
+    out = _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none, None, None, [hotels_bar])
+    assert infotech in out and (530, 406, 858, 518) in out
+    assert _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none) == [(315, 405, 858, 519)]

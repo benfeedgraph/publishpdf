@@ -641,10 +641,15 @@ class _Builder:
         # (a column cut further into side-by-side parts that each hold pictures — two labelled
         # groups of photos under one banner — keeps those parts: the card holds them as its own
         # cut reads them, never one run that interleaves them)
+        # (the column is that split, or a line or two over it — its banner — and that split: a
+        # column cut into more pieces than that is read as one run, as before)
         def split_inside(nd: dict) -> bool:
             if "cols" in nd:
-                return sum(1 for k in nd["cols"] if any(e.kind == "picture" for e in _flat(k))) >= 2
-            return any(split_inside(k) for k in nd.get("rows", []))
+                return sum(1 for k in nd["cols"] if any(e.kind == "picture" for e in _flat(k))
+                           and any(e.kind == "text" for e in _flat(k))) >= 2
+            rows = nd.get("rows") or []
+            return len(rows) == 2 and "leaf" in rows[0] and all(e.kind == "text" for e in rows[0]["leaf"]) \
+                and "cols" in rows[1] and split_inside(rows[1])
         cards = []
         for ci, c in enumerate(cols):
             if split_inside(nodes[ci]):
