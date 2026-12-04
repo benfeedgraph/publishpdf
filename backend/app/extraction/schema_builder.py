@@ -1292,7 +1292,7 @@ FOOT = 0.15      # the foot of a page: its bottom 15% (twice the running header/
 NOTE_SIZE = 0.85  # a note's type is a clear step down from the body text (as a heading's is a step up)
 
 
-NOTE_PARA_LINES = 3   # a note of this many lines or more may be a paragraph that wraps (note_block)
+NOTE_PARA_LINES = 4   # a note of this many lines or more may be a paragraph that wraps (note_block)
 NOTE_EDGE = 1.5       # type sizes: a line ending this close to a note's right edge runs to it
 
 
@@ -1308,7 +1308,9 @@ def note_separators(lines: list[list[Word]], size: float) -> list[str]:
         above, ln = lines[k - 1], lines[k]
         text = " ".join(w.text for w in above).rstrip()
         rights = [max(w.bbox[2] for w in l) for l in lines[:k] if l]
-        wraps = len(lines) >= NOTE_PARA_LINES and bool(above) and bool(ln) and bool(text) \
+        # (a line opened by a label — "LY:" under "CY: …" — starts a note line of its own)
+        label = next((k for k, w in enumerate(ln[:3]) if w.text.rstrip().endswith(":")), None) is not None
+        wraps = len(lines) >= NOTE_PARA_LINES and bool(above) and bool(ln) and bool(text) and not label \
             and text[-1] not in ".:;!?" and rights[-1] >= reach - NOTE_EDGE * size \
             and not layout.ends_short(rights, list(ln), size, text, reach)
         out.append(" " if wraps else "\n")

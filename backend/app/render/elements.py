@@ -1861,9 +1861,18 @@ def _split_short(b: dict) -> list[dict]:
     if len(parts) == 1:
         return [b]
     # (each piece after the first starts after a break the PDF made: never joined back on, _wraps)
-    return [{**b, "lines": pl, **({"_after_break": True} if k else {}),
-             "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
-                      max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for k, pl in enumerate(parts)]
+    # (a piece starts no higher than the one above ends: lines opening with a figure set large
+    # have boxes that reach into the line above, and the pieces must still read one under another)
+    out, floor = [], None
+    for k, pl in enumerate(parts):
+        top = min(l["bbox"][1] for l in pl)
+        bottom = max(l["bbox"][3] for l in pl)
+        if floor is not None and top < floor < bottom:
+            top = floor
+        out.append({**b, "lines": pl, **({"_after_break": True} if k else {}),
+                    "bbox": (min(l["bbox"][0] for l in pl), top, max(l["bbox"][2] for l in pl), bottom)})
+        floor = bottom
+    return out
 
 
 FIGURE_LEAD = 1.0   # points: a line's opening figure set this much larger than its words leads the line

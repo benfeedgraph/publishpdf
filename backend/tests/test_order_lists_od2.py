@@ -107,13 +107,14 @@ def test_a_mark_set_smaller_than_its_words_opens_a_note():
 def test_a_note_set_as_a_paragraph_wraps_with_spaces():
     lines = [line("Impairment testing for goodwill has been carried out considering the value-in-use", 34, 700),
              line("based on management projections made for a period of five years or longer as", 34, 709),
-             line("applicable to the business.", 34, 718)]
-    # (justified lines: the first two run to the note's right edge)
+             line("applicable and consider various factors such as market scenario and growth", 34, 718),
+             line("rates specific to the business.", 34, 727)]
+    # (justified lines: the first three run to the note's right edge)
     right = max(w.bbox[2] for ln in lines for w in ln)
-    for ln in lines[:2]:
+    for ln in lines[:3]:
         last = ln[-1]
         ln[-1] = Word(last.text, (last.bbox[0], last.bbox[1], right, last.bbox[3]), 1.0, BODY, False)
-    assert schema_builder.note_separators(lines, BODY) == ["", " ", " "]
+    assert schema_builder.note_separators(lines, BODY) == ["", " ", " ", " "]
     stacked = [line("*Financial Year: Apr-Mar runs here", 34, 700), line("Source: IMF WEO", 34, 709)]
     assert schema_builder.note_separators(stacked, BODY) == ["", "\n"]
 
