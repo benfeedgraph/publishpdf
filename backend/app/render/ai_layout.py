@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import html as html_mod
 import json
+import math
 import re
 from typing import Any
 
@@ -548,6 +549,36 @@ def caption_rows(sections: list[dict], by_id: dict) -> list[dict]:
     return out
 
 
+# The smallest size (CSS px) a word laid over a picture may be drawn at. An overlay word is sized
+# as a share of the picture's width (--s, % of it: pages.piece_html), so a picture squeezed into a
+# narrow card shrinks its words with it; under about 9px a word stops being readable on screen.
+MIN_OVERLAY_PX = 9.0
+_WORD_SIZE = re.compile(r"(?<![\w-])--s:([0-9]*\.?[0-9]+)")
+_MIN_WIDTH = re.compile(r"--mw:(\d+)px")
+
+
+def overlay_min_width(words: str, natural: float) -> int:
+    """The narrowest width (CSS px) a picture with these words laid over it may be shown at: the
+    width at which its smallest word is MIN_OVERLAY_PX, but never more than its natural width
+    (--vw: it is never blown up past it, a word printed smaller than that stays as printed).
+    0 when no word is laid over it."""
+    sizes = [s for s in (float(m) for m in _WORD_SIZE.findall(words)) if s > 0]
+    if not sizes:
+        return 0
+    return min(round(natural), math.ceil(round(MIN_OVERLAY_PX * 100 / min(sizes), 6)))
+
+
+def min_width_of(html: str) -> int:
+    """The widest minimum width (--mw) any picture in this HTML needs: a row of cards or tiles
+    holding them takes it as its narrowest column (site.WEB_CSS), so it wraps rather than shrink
+    the picture's words."""
+    return max((int(m) for m in _MIN_WIDTH.findall(html)), default=0)
+
+
+def _mw_style(mw: int) -> str:
+    return f";--mw:{mw}px" if mw else ""
+
+
 def render(sections: list[dict], elements: list[Element], *, crop_url, W: float, H: float, overlay=None) -> str:
     """The page as web HTML. Text comes from the elements' safe HTML (figures as data-fig);
     pictures, and any text block holding an unverified number, are crops of the printed page.
@@ -605,7 +636,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 if ov is not None:
                     url, words, (bx0, by0, bx1, by1) = ov
                     bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
-                    return head + (f'<div class="{cls} rf-vis ai-callout-pic" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px">'
+                    mw = _mw_style(overlay_min_width(words, bw * 1.6))
+                    return head + (f'<div class="{cls} rf-vis ai-callout-pic" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px{mw}">'
                             f'<img src="{html_mod.escape(url)}" alt="" loading="lazy" decoding="async" '
                             f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
             if form[0] == "callout" or (form[0] == "stats" and fill >= 0.5 * h):
@@ -631,7 +663,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             # the picture without its text, its words laid over it where printed (site._web_pages)
             url, words, (bx0, by0, bx1, by1) = ov
             bw, bh = max(1.0, bx1 - bx0), max(1.0, by1 - by0)
-            img = head + (f'<div class="{cls} rf-vis" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px">'
+            # (never so narrow that its smallest word is unreadable: --mw, see overlay_min_width)
+            mw = _mw_style(overlay_min_width(words, bw * 1.6))
+            img = head + (f'<div class="{cls} rf-vis" style="aspect-ratio:{bw:.1f}/{bh:.1f};--vw:{round(bw * 1.6)}px{mw}">'
                           f'<img src="{html_mod.escape(url)}" alt="{html_mod.escape(alt)}" loading="lazy" decoding="async" '
                           f'style="width:100%;left:0;top:0"><div class="rf-vis-t">{words}</div></div>')
             # its words are on it now: only the values paired with their categories follow
@@ -866,7 +900,9 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     tag = (f'<div class="ai-card ai-tile-card" style="border-top:6px solid {html_mod.escape(accent)}">'
                            if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else '<div class="ai-card">')
                     cards.append(f'{tag}{title}{pic}{body}</div>' if above else f'{tag}{pic}{title}{body}</div>')
-                parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}">' + "".join(cards) + "</div>")
+                # (a row holding a picture with words laid over it wraps rather than shrink them)
+                mw = _mw_style(min_width_of("".join(cards)))
+                parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}{mw}">' + "".join(cards) + "</div>")
             elif t == "stats":
                 parts.append('<div class="ai-stats">' + "".join(f'<div class="ai-stat">{text(it)}</div>' for it in sec["items"]) + "</div>")
             elif t == "gallery":
@@ -882,7 +918,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                                  else f'<figure class="ai-tile">{pic}{cap}</figure>')
                 # (a grid of pairs keeps the PDF's column count: web_layout.pair_grid)
                 cols = sec.get("cols") or min(4, max(1, len(tiles)))
-                parts.append(f'<div class="ai-gallery{" ai-pairs" if sec.get("cols") else ""}" style="--cols:{cols}">'
+                mw = _mw_style(min_width_of("".join(tiles)))
+                parts.append(f'<div class="ai-gallery{" ai-pairs" if sec.get("cols") else ""}" style="--cols:{cols}{mw}">'
                              + "".join(tiles) + "</div>")
             elif t == "picture":
                 k = kpis(sec["caption"]) if sec["caption"] else None
@@ -898,8 +935,12 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     # template furniture): the picture alone, full width — never beside an empty column
                     parts.append(f'<figure class="ai-figure">{crop(by_id[sec["picture"]])}</figure>')
                     continue
-                parts.append(f'<div class="ai-media ai-media-{side}"><figure class="ai-media-pic">{crop(by_id[sec["picture"]])}</figure>'
-                             f'<div class="ai-media-body">{body}</div></div>')
+                pic = crop(by_id[sec["picture"]])
+                # (a picture beside text that would be too narrow for the words laid over it
+                # stacks over the text instead)
+                mw = _mw_style(min_width_of(pic)).lstrip(";")
+                parts.append(f'<div class="ai-media ai-media-{side}"' + (f' style="{mw}"' if mw else "") + '>'
+                             f'<figure class="ai-media-pic">{pic}</figure><div class="ai-media-body">{body}</div></div>')
         return parts
 
     parts = draw(sections)

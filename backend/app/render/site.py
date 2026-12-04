@@ -1535,6 +1535,21 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-cards>*,.ai-gallery>*,.ai-media>*{min-width:0}.ai-page img{max-width:100%}
 /* charts keep the PDF's columns (three small charts across stay three) and stay readable */
 .ai-cards:has(.ai-chart),.ai-gallery:has(.ai-chart){grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))}
+/* A picture with words laid over it (.rf-vis-t) is never shown so narrow that its smallest word
+   falls under 9px: its --mw (ai_layout.overlay_min_width; never more than its natural width, so it
+   is never blown up) is its narrowest width. A row of cards or tiles holding one carries the widest
+   --mw in it and takes that (plus a card's padding and border, 38px) as its narrowest column: the
+   row wraps to fewer columns, all the same width, rather than shrink the picture; only a column
+   narrower than that (a phone) caps it. A picture beside text that would be narrower than its --mw
+   stacks over the text instead. (Phones keep their one-column rows.) */
+@media (min-width:761px){
+.ai-cards[style*="--mw"]{grid-template-columns:repeat(auto-fit,minmax(min(var(--mw) + 38px,100%),1fr))}
+.ai-cards:has(.ai-chart)[style*="--mw"]{grid-template-columns:repeat(auto-fit,minmax(min(max(280px,var(--mw) + 38px),100%),1fr))}
+.ai-media:where([style*="--mw"]){grid-template-columns:repeat(auto-fit,minmax(min(var(--mw),100%),1fr))}
+}
+.ai-gallery:not(.ai-pairs)[style*="--mw"]{grid-template-columns:repeat(auto-fill,minmax(min(100%,max(9em,(100% - (var(--cols,3) - 1) * 18px) / var(--cols,3),var(--mw))),1fr))}
+.ai-gallery:not(.ai-pairs):has(.ai-chart)[style*="--mw"]{grid-template-columns:repeat(auto-fit,minmax(min(max(280px,var(--mw)),100%),1fr))}
+@media (min-width:601px){.ai-gallery.ai-pairs[style*="--mw"]{grid-template-columns:repeat(auto-fill,minmax(min(100%,max((100% - (var(--cols) - 1) * 18px) / var(--cols),var(--mw))),1fr))}}
 .ai-gallery.ai-pairs{grid-template-columns:repeat(var(--cols),minmax(0,1fr));align-items:center}
 @media (max-width:600px){.ai-gallery.ai-pairs{grid-template-columns:1fr}}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
