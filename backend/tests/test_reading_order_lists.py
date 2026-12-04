@@ -230,7 +230,9 @@ def test_a_label_and_a_value_in_two_framed_cards_are_no_tile():
         line("renewable sources", 412, 110) + line("12 ITC units met more than", 412, 148) + \
         line("90%", 412, 170, size=40) + line("of their electrical energy", 412, 225)
     els = layout.analyse_page(page(words, boxes=[(374, 11, 648, 148), (374, 134, 648, 292)]), set(), BODY)
-    assert not any(isinstance(e, layout.StatEl) for e in els)
+    # the value's tile is its own card's: the label over it in that card, number and all
+    stats = [e for e in els if isinstance(e, layout.StatEl)]
+    assert [" ".join(w.text for w in s.label) for s in stats] == ["12 ITC units met more than"]
     assert "of ITC's energy is from renewable sources" in texts(els)
 
 

@@ -763,10 +763,17 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         return 1 <= len(ws) <= 3 and any(any(ch.isdigit() for ch in w) for w in ws) and \
             all(any(ch.isdigit() for ch in w) or w in _UNITISH for w in ws)
 
-    def labelish(seg: Segment) -> bool:
+    def labelish(seg: Segment, carded: bool = False) -> bool:
+        """A short label of words. One with a number in it ("12 ITC units met more than") only
+        when it shares a drawn card with the value under it (`carded`): there it is that value's
+        label, as the card sets them."""
         t = seg.text
-        return 1 <= len(seg.words) <= 6 and not any(ch.isdigit() for ch in t) and sum(ch.isalpha() for ch in t) >= 3 \
+        return 1 <= len(seg.words) <= 6 and (carded or not any(ch.isdigit() for ch in t)) and sum(ch.isalpha() for ch in t) >= 3 \
             and not _URLISH.search(t)
+
+    def same_card(a: Segment, b: Segment) -> bool:
+        r = box_round(a.bbox, p.boxes)
+        return r is not None and r == box_round(b.bbox, p.boxes)
 
     for i, row in enumerate(rows):
         if used[i]:
@@ -779,8 +786,9 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                     continue
                 # (never across a drawn box's edge: a label in one framed card and a value in the
                 # card under it are two cards' words, not one tile — _apart_boxes)
-                cand = next((ls for ls in rows[j].segments if id(ls) not in consumed and labelish(ls)
-                             and abs(ls.x0 - vseg.x0) < 25 and 0 <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words)
+                cand = next((ls for ls in rows[j].segments if id(ls) not in consumed and labelish(ls, same_card(ls, vseg))
+                             and abs(ls.x0 - vseg.x0) < 25
+                             and -0.25 * (ls.y1 - ls.y0) <= vseg.y0 - ls.y1 < 2.2 * max(w.h for w in vseg.words)
                              and not _apart_boxes(ls.bbox, vseg.bbox, p.boxes)), None)
                 if cand is not None:
                     elements.append(StatEl(cand.words, vseg.words))
