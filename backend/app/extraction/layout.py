@@ -546,6 +546,7 @@ def _real_chart_regions(regions: list, words: list[Word], frames: tuple | None =
     # Tables that read as tables (names on the left, values lined up under column names): the
     # words of their rows.
     sound = [{id(w) for i in idxs for sg in rows[i].segments for w in sg.words} for t, idxs in found if not table_problems(t)]
+    sound_rows = [idxs for t, idxs in found if not table_problems(t)]
     keep = []
     for r in regions:
         shading = False
@@ -560,6 +561,17 @@ def _real_chart_regions(regions: list, words: list[Word], frames: tuple | None =
         over = [w for w in words if _inside(w, r)]
         if not shading and over and any(2 * sum(1 for w in over if id(w) in ws) > len(over) for ws in sound):
             shading = True
+        # One year's columns shaded (the second half of a lease table, its column names and values
+        # on a tinted band): the shape cuts across a sound table's rows, each row's name and first
+        # values outside it and its last values inside. A chart's region holds its own words whole.
+        if not shading:
+            for idxs in sound_rows:
+                level = [i for i in idxs if rows[i].y0 >= r[1] - 2 and rows[i].y1 <= r[3] + 2 and rows[i].numeric]
+                cut = [i for i in level if any(_inside(w, r) for sg in rows[i].numeric for w in sg.words)
+                       and any(not _inside(w, r) for sg in rows[i].segments for w in sg.words)]
+                if len(cut) >= 2 and 2 * len(cut) >= len([i for i in idxs if rows[i].numeric]):
+                    shading = True
+                    break
         if not shading:
             keep.append(r)
     return keep
@@ -2389,6 +2401,15 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
     out = []
     i = 0
     n = len(rows)
+    # Text set beside a drawn table, past the line that closes it on the right, is not the
+    # table's: its pieces are cut off every line that runs through the frame (header lines too)
+    # while tables are looked for, handed to the table they sit beside as side rows, and put
+    # back on any line no table takes.
+    edges = _frame_edges(rows, frames, rules)
+    beyond = {k: cut for k, r in enumerate(rows) if (cut := _beyond_frame(r, edges))}
+    whole = {k: rows[k] for k in beyond}
+    for k, (inner, _side) in beyond.items():
+        rows[k] = inner
     core = [_side_note(r) for r in rows]
     while i < n:
         if len(rows[i].numeric) == 0 or not _row_is_tabular(core[i][0]):
@@ -2414,6 +2435,30 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
             if run:
                 members.extend(run)
                 j = run[-1]
+                continue
+            # A note set beside the table, wholly right of its values, on a line of its own between
+            # two of its rows ("Strong performance by Group entities" level between "PAT" and
+            # "Exceptional Items"): it doesn't end the table when rows of values carry on right
+            # under it in the table's columns. It is the page's text, left out of the table.
+            # (Only a note standing alone: a line of a passage set in a column beside the table
+            # has the passage's other lines level with the rows above and below it.)
+            right = max(sg.x1 for k in members for sg in rows[k].numeric)
+            after = core[j + 2][0] if j + 2 < n else None
+            lo, hi = (min(sg.x0 for sg in nxt.segments), max(sg.x1 for sg in nxt.segments)) if nxt.segments else (0, 0)
+            if nxt.segments and not nxt.numeric and lo > right + med_h \
+                    and _letters(nxt.text) and after is not None and _row_is_tabular(after) and after.numeric \
+                    and after.y0 - nxt.y1 <= 2.8 * med_h and max(sg.x1 for sg in after.numeric) <= right + 4 \
+                    and not any(sg.x1 > lo and sg.x0 < hi for r in (rows[j], rows[j + 2]) for sg in r.segments):
+                j += 1
+                continue
+            # A row name wrapped round its values' line ("Gross Revenue from sale of products and"
+            # / values / "services"): its last line, all in the row-name column, starts within
+            # the height of the values' line. It is that row's, even as the table's last line.
+            if nxt.segments and not nxt.numeric and not any(sg.is_nil for sg in nxt.segments) \
+                    and nxt.y0 < rows[j].y1 and rows[j].numeric \
+                    and all(sg.x1 < _values_left(rows, members) for sg in nxt.segments):
+                members.append(j + 1)
+                j += 1
                 continue
             break
         # Rows of bare years/periods at the top ("2025  2024", "Year ending March  2009  2010 …")
@@ -2457,10 +2502,49 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
                     if more:
                         members[:0] = list(range(members[0] - more, members[0]))
                         tbl, extra = _build_table(rows, members, anchors, med_h, rules, frames)
+                taken = [k for k in members + extra if k in beyond]
+                side += [Row(beyond.pop(k)[1]) for k in sorted(taken)]
                 tbl.side_rows = side
                 out.append((tbl, members + extra))
         i = j + 1
+    for k in beyond:
+        rows[k] = whole[k]
     return out
+
+
+def _frame_edges(rows: list[Row], frames: tuple | None, rules: list | None) -> list[tuple[float, float, float]]:
+    """The right edges of drawn tables on the page, (x, top, bottom): a line drawn down that the
+    table's horizontal rules end at (a frame closed on the right), with no value right of it
+    along its length — a line between two years' columns, with values past it, is inside its
+    table, not its edge."""
+    if not frames or not rules:
+        return []
+    out = []
+    for d in frames[0] or []:
+        x = (d[0] + d[2]) / 2
+        if not any(abs(r[2] - x) <= 3 and d[1] - 3 <= r[1] <= d[3] + 3 for r in rules):
+            continue
+        if any(sg.x0 >= x - 1 and (sg.is_numeric or sg.is_nil) for r in rows if d[1] - 1 <= (r.y0 + r.y1) / 2 <= d[3] + 1
+               for sg in r.segments):
+            continue
+        out.append((x, d[1], d[3]))
+    return out
+
+
+def _beyond_frame(row: Row, edges: list[tuple[float, float, float]]) -> tuple[Row, list[Segment]] | None:
+    """A line running through a drawn table with text set past the table's right edge
+    (_frame_edges): (the line inside the frame, the pieces past it), else None. A piece wholly
+    right of the edge, on a line that also holds words inside the frame, is a note beside the
+    table (a slide's bullets set level with its rows)."""
+    if not edges or len(row.segments) < 2:
+        return None
+    yc = (row.y0 + row.y1) / 2
+    for x in sorted((x for x, top, bottom in edges if top - 1 <= yc <= bottom + 1), reverse=True):
+        inner = [sg for sg in row.segments if sg.x1 <= x + 1]
+        side = [sg for sg in row.segments if sg.x0 >= x - 1]
+        if inner and side and len(inner) + len(side) == len(row.segments):
+            return Row(inner), side
+    return None
 
 
 def _under_one_header(found: list[tuple[TableEl, list[int]]], rows: list[Row]) -> list[tuple[TableEl, list[int]]]:
@@ -2769,7 +2853,12 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         if gap > 2.2 * med_h:
             break
         apart = head_gap is not None and gap > head_gap + 0.5 * med_h
-        if apart and not _over_all_columns(row, span_lo, span_hi, colw):
+        # (a line of the periods the columns fall under, "As at 31st March, 2025 | 2025 | As at
+        # 31st March, 2026 | 2026", set apart in its own band over the column names, is the
+        # header's top row all the same)
+        periods = len(row.segments) >= 2 and all(s.x0 >= left_edge - 12 for s in row.segments) \
+            and (_period_row(row) or _names_with_years(row))
+        if apart and not periods and not _over_all_columns(row, span_lo, span_hi, colw):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
         # label column's left edge is not a header.
@@ -2843,6 +2932,11 @@ def _framed_columns(seg: Segment, line: list[Segment], frames: tuple | None, anc
               and b[3] - b[1] <= 4 * h]
     if around:
         lo, _, hi, _ = min(around, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        # (a band drawn behind the whole header, with the table's column lines drawn down through
+        # it, is cut into cells by them: the name's frame is its own cell of the band)
+        down = [(d[0] + d[2]) / 2 for d in dividers if d[1] - 1 <= cy <= d[3] + 1]
+        lo = max([lo] + [x for x in down if lo + 2 < x <= seg.x0 + 1])
+        hi = min([hi] + [x for x in down if seg.x1 - 1 <= x < hi - 2])
     else:
         down = [(d[0] + d[2]) / 2 for d in dividers if d[1] - h <= cy <= d[3]]
         left, right = [x for x in down if x <= seg.x0 + 1], [x for x in down if x >= seg.x1 - 1]
@@ -2890,7 +2984,11 @@ def _stack_header(header_rows: list[list["TableCell"]], spans: list[list[list[in
         values do, or centred on them. A name set between columns ("Previous GAAP" centred over
         a block of eight years) is a group's name, not this column's."""
         x0, x1 = cell.words[0].bbox[0], cell.words[-1].bbox[2]
-        return abs(x1 - anchors[c]) <= 3 or col_left[c] - 3 <= (x0 + x1) / 2 <= anchors[c] + 3
+        # (or set wholly within its column's slot, between the last column's values and the end of
+        # its own: a year centred in the drawn cell over its column, "2025" over "Depreciation
+        # Charge for the year", a little left of its values)
+        slot = c > 0 and anchors[c - 1] < x0 and x1 <= anchors[c] + 3
+        return abs(x1 - anchors[c]) <= 3 or col_left[c] - 3 <= (x0 + x1) / 2 <= anchors[c] + 3 or slot
 
     bands: list[list[int]] = [[]]          # runs of lines between unit lines; a unit line alone
     for i, row in enumerate(header_rows):
@@ -3031,7 +3129,13 @@ def _continues(text: str) -> bool:
     first word is a mark numbering it with letters ("a) FMCG - Cigarettes", "(b) Provisions",
     "iv) Bank balances", "c. Others"): that starts an item of its own."""
     t = text.lstrip()
-    return bool(t) and unicodedata.category(t[0]) == "Ll" and not _letter_mark(t.split()[0])
+    if not t or _letter_mark(t.split()[0]):
+        return False
+    # (a bracketed qualifier that goes on in lower case, "(original maturity more than 3 months)"
+    # under "Redemption / maturity of bank deposits", carries the name on just the same)
+    if unicodedata.category(t[0]) == "Ps" and len(t) > 1:
+        t = t[1:]
+    return unicodedata.category(t[0]) == "Ll"
 
 
 _ROMAN = frozenset("ivxlcdm")    # the letters roman numerals are written with (a numbering system, not words)

@@ -506,3 +506,71 @@ def test_a_schedule_whose_face_values_read_as_two_columns_keeps_its_column_names
     assert cells(t)["6.01% - Stock - 2030"][0] == "100" and cells(t)["5.70% - Series 22 D"][0] == "10,00,000"
     heads = [" ".join(w.text for w in c.words) for hr in t.header_rows for c in hr]
     assert any("As at 31st March, 2026" in h for h in heads) and any("As at 31st March, 2025" in h for h in heads)
+
+
+def lease_table_page(shaded=True):
+    """A lease table of two years, four columns each; the second year's column names and values
+    sit on a tinted band (a vector chart region over its half), and the years' names are set in a
+    band of their own over the column names, a little apart from them."""
+    right = [228, 272, 317, 361, 406, 450, 495, 539]
+    ws = line("As at 31st March, 2025", 200, 620) + line("2025", 345, 620) + \
+        line("As at 31st March, 2026", 380, 620) + line("2026", 523, 620)
+    for k, r in enumerate(right):
+        ws += line("Accum.", 0, 642, right=r) if k % 4 == 1 else []
+        ws += line(["Gross", "Depr.", "Net", "Charge"][k % 4], 0, 652, right=r)
+    ws += line("Particulars", 55, 652)
+    spec = [("Land", ["1.48", "–", "1.48", "–", "1.48", "–", "1.48", "–"]),
+            ("Buildings", ["1.82", "1.07", "0.75", "0.55", "48.58", "3.23", "45.35", "1.17"]),
+            ("Plant and Equipment", ["285.90", "196.72", "89.18", "12.95", "308.20", "205.13", "103.07", "12.81"]),
+            ("TOTAL", ["289.20", "197.79", "91.41", "13.50", "358.26", "208.36", "149.90", "13.98"])]
+    y = 670
+    for name, vals in spec:
+        ws += line(name, 55, y)
+        for v, r in zip(vals, right):
+            ws += line(v, 0, y, right=r)
+        y += 13
+    # the page's notes run on under the table, across the band's foot
+    for k, note in enumerate(["b) The amount of expenditure recognised in the carrying amount of property plant",
+                              "and equipment in the course of its construction is shown in the note on the",
+                              "2. Land includes certain lands with Gross Block which stood vested with the State",
+                              "under the Land Reforms Act for which no compensation has yet been determined as",
+                              "the matter is still pending before the courts and the amount is not yet known to",
+                              "the Company which has filed its claim with the authorities in the year under note"]):
+        ws += line(note, 240, 735 + 10 * k)
+    return PageData(1, W, H, "text_layer", ws, "test", chart_regions=[(356, 600, 554, 770)] if shaded else [])
+
+
+def test_one_years_columns_shaded_on_a_band_are_the_tables_not_a_chart():
+    """The band cuts across the table's rows (each row's name and first year outside it, the
+    second year inside): it is the table's shading. One table, all eight columns, every value."""
+    els = layout.analyse_page(lease_table_page(), set(), S)
+    assert not any(isinstance(e, layout.ChartEl) for e in els)
+    [t] = tables(els)
+    assert layout.table_problems(t) == [] and len(t.anchors) == 8
+    assert cells(t)["TOTAL"] == ["289.20", "197.79", "91.41", "13.50", "358.26", "208.36", "149.90", "13.98"]
+
+
+def test_the_years_band_set_apart_over_the_column_names_is_the_headers_top_row():
+    t = tables(layout.analyse_page(lease_table_page(shaded=False), set(), S))[0]
+    top = [" ".join(w.text for w in c.words) for c in t.header_rows[0]]
+    assert "As at 31st March, 2025" in top and "As at 31st March, 2026" in top
+    last = [" ".join(w.text for w in c.words) for c in t.header_rows[-1]]
+    assert last == ["Gross", "Accum. Depr.", "Net", "2025 Charge", "Gross", "Accum. Depr.", "Net", "2026 Charge"]
+
+
+def test_a_bracketed_qualifier_in_lower_case_carries_the_row_name_on():
+    """"Redemption / maturity of bank deposits" / "(original maturity more than 3 months)  2815.61":
+    the bracket goes on in lower case, so it is the name's second line, one row with its values.
+    A bracketed row number ("(b) Loans") still opens a row of its own."""
+    ws = line("2026", 0, 60, right=380) + line("2025", 0, 60, right=485)
+    rows = [("Interest received", "856.51", "987.14"), ("Redemption / maturity of bank deposits", None, None),
+            ("(original maturity more than 3 months)", "2815.61", "5920.74"), ("(b) Loans", None, None),
+            ("(i) Loans to employees", "1.20", "1.10"), ("Dividend received", "972.16", "1019.59")]
+    for k, (name, a, b) in enumerate(rows):
+        y = 72 + 12 * k
+        ws += line(name, 62, y)
+        if a:
+            ws += line(a, 0, y, right=380) + line(b, 0, y, right=485)
+    t = tables(layout.analyse_page(page(ws), set(), S))[0]
+    assert cells(t)["Redemption / maturity of bank deposits (original maturity more than 3 months)"] == ["2815.61", "5920.74"]
+    assert "(b) Loans" in names(t)
