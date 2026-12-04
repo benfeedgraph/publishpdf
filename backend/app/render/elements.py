@@ -838,7 +838,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # a drawing of pieces is kept whole: its pieces are what it draws (a wheel's round rim
         # under a callout's words beside it is no edge to pull back), its own words are on it
         out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) else
-                           _off_furniture(_trim(p, [e.bbox for e in texts] + cap_boxes), drawn_furniture.get(page.number, []), H),
+                           _off_furniture(_trim(p, [e.bbox for e in texts] + cap_boxes),
+                                          [] if labels else drawn_furniture.get(page.number, []), H),
                            meta=meta))
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
@@ -874,7 +875,8 @@ def _off_furniture(pic: tuple, furniture: list[tuple], H: float) -> tuple:
     """A picture running down into the page's footer bar (a photo set to the page's foot, the
     slide's running bar drawn over its corner) is cut at the bar's top: the bar is page furniture,
     never part of the picture. Only a bar in the bottom band that the picture's foot runs into,
-    and only when the cut keeps most of the picture (FURNITURE_KEEP)."""
+    and only when the cut keeps most of the picture (FURNITURE_KEEP). (A picture with words set
+    on it is left whole by the caller: cut, its words would fill it and it would read as a box of text.)"""
     x0, y0, x1, y1 = pic
     for f in furniture:
         if f[1] >= H * (1 - FURNITURE_BAND) and f[1] < y1 <= f[3] + 2 and f[1] > y0 and min(f[2], x1) - max(f[0], x0) > 0 \
