@@ -416,8 +416,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def is_bold(sp: dict) -> bool:
         return bool(sp["flags"] & 16) or styles.get(sp["font"], (False, False))[0]
     marks, fills = _drawn(page)
-    text_blocks = _mark_columns(_split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0],
-                                                                fills=fills, pictures=boxes)))
+    text_blocks = _mark_columns(_split_type_runs(_split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0],
+                                                                                 fills=fills, pictures=boxes)), is_bold))
     # the boxes of a drawing, each with one short label; shapes drawn into each other (a cycle's
     # arcs) are one drawing, its labels laid on it
     nodes = _node_boxes(fills, [(tuple(b["bbox"]), "\n".join(" ".join(sp["text"] for sp in ln["spans"]).strip()
@@ -1680,6 +1680,94 @@ def _line_text(ln: dict) -> str:
     return " ".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln["spans"]).strip()
 
 
+def _style(spans: list[dict], is_bold) -> tuple | None:
+    """The type a run of spans is set in — (size, bold, colour) — when they all share it (sizes
+    within half a point), else None."""
+    spans = [sp for sp in spans if sp["text"].strip()]
+    if not spans:
+        return None
+    first = spans[0]
+    if all(abs(sp["size"] - first["size"]) <= 0.5 and is_bold(sp) == is_bold(first) and sp["color"] == first["color"]
+           for sp in spans):
+        return (first["size"], is_bold(first), first["color"])
+    return None
+
+
+def _same_style(a: tuple, b: tuple) -> bool:
+    return abs(a[0] - b[0]) <= 0.5 and a[1] == b[1] and a[2] == b[2]
+
+
+def _wordy(text: str) -> bool:
+    """Words, not a figure ("8082 cr.", "▲35.9%"): most of its letters and digits are letters."""
+    chars = [c for c in text if c.isalnum()]
+    return bool(chars) and sum(c.isalpha() for c in chars) >= 0.7 * len(chars)
+
+
+def _phrase(text: str) -> bool:
+    """A heading's words: no figure first ("67 million+ kl", "#1 in Bridges", "80+ kitchens" are a
+    value's, and a value stays with its label), and a title by the extractor's rule
+    (layout.not_a_title: not unfinished, not the second half of a line, not a list item)."""
+    t = text.strip()
+    return _wordy(t) and not re.match(r"[\d#~+₹$€£¥]", t) and not layout.not_a_title(t)
+
+
+def _with_lines(b: dict, lines: list[dict]) -> dict:
+    return {**b, "lines": lines, "bbox": (min(ln["bbox"][0] for ln in lines), min(ln["bbox"][1] for ln in lines),
+                                          max(ln["bbox"][2] for ln in lines), max(ln["bbox"][3] for ln in lines))}
+
+
+TITLE_LINES = 3          # a heading is a line or a few (page_titles.MAX_LINES)
+
+
+def _split_type_runs(blocks: list[dict], is_bold) -> list[dict]:
+    """A heading and the phrase set with it in other type are two blocks, never one heading run
+    together. The heading: its first lines (up to TITLE_LINES), each set wholly in one type,
+    bold or larger than what follows. The phrase: the line under it set wholly in another
+    size, weight or colour ("Addressable Market Expansion Potential :" over a yellow "Amongst
+    the highest in Indian FMCG space"), or the run of words beside it on its one line, past a
+    gap no word space leaves (GUTTER_MIN_EM: "Global Growth moderating, …" then a yellow "India
+    Remains Resilient"). Both must be words, not a figure (a value over its label stays one
+    tile: _value_over_label), and the heading must end as a phrase does — a line that runs on
+    into the next ("Value Added Product" over "sustains …", lower case or unfinished) is one
+    sentence. As the extractor splits a title bar's phrases (page_titles.first_phrase, taglines)."""
+    out = []
+    for b in blocks:
+        lines = b.get("lines") or []
+        looks = [_style(ln["spans"], is_bold) for ln in lines]
+        k = 1
+        while k < len(lines) and looks[0] is not None and looks[k] is not None and _same_style(looks[k], looks[0]):
+            k += 1
+        head_text = " ".join(_line_text(ln) for ln in lines[:k]).strip()
+        if 0 < k < len(lines) and k <= TITLE_LINES and looks[0] is not None and looks[k] is not None:
+            nxt = _line_text(lines[k]).strip()
+            # both set in bold, in two colours (a title bar's two phrases, white over yellow); a
+            # name over its line in other type ("Fabelle" over "India's first Ruby", a brand over
+            # its product) is one label, as a bold lead-in is one paragraph
+            stronger = looks[0][1] and looks[k][1] and looks[0][2] != looks[k][2]
+            if stronger and _phrase(head_text) and _phrase(nxt):
+                out += [_with_lines(b, lines[:k]), _with_lines(b, lines[k:])]
+                continue
+        if len(lines) == 1:
+            spans = [sp for sp in lines[0]["spans"] if sp["text"].strip()]
+            j = next((i for i in range(1, len(spans)) if _style(spans[:i], is_bold) is not None
+                      and _style(spans[i:], is_bold) is not None
+                      and not _same_style(_style(spans[:i], is_bold), _style(spans[i:], is_bold))), None)
+            if j is not None:
+                left, right = spans[:j], spans[j:]
+                a, c = _style(left, is_bold), _style(right, is_bold)
+                gap = right[0]["bbox"][0] - max(sp["bbox"][2] - (len(sp["text"]) - len(sp["text"].rstrip())) * 0.25 * sp["size"]
+                                                for sp in left)
+                lt, rt = " ".join(sp["text"] for sp in left).strip(), " ".join(sp["text"] for sp in right).strip()
+                if gap >= GUTTER_MIN_EM * min(a[0], c[0]) and (a[1] or a[0] > c[0] + 0.5) and _phrase(lt) and _phrase(rt):
+                    ln = lines[0]
+                    mk = lambda sps: {**ln, "spans": sps, "bbox": (min(sp["bbox"][0] for sp in sps), ln["bbox"][1],   # noqa: E731
+                                                                  max(sp["bbox"][2] for sp in sps), ln["bbox"][3])}
+                    out += [_with_lines(b, [mk(left)]), _with_lines(b, [mk(right)])]
+                    continue
+        out.append(b)
+    return out
+
+
 def _split_kpi_lines(blocks: list[dict]) -> list[dict]:
     """A block of highlight lines, one under another, is one element per line: each is a figure
     of its own, never run together into one sentence."""
@@ -2409,6 +2497,12 @@ ICON_MAX_SHARE = 0.03
 # with more than INK_STRAY of its pixels off the line has a second colour (a photo, a logo in colour).
 INK_TOLERANCE = 0.1
 INK_STRAY = 0.05
+
+
+def one_ink(page: pymupdf.Page, b) -> bool:
+    """A picture drawn in one ink on its ground, as shown on the page (`_one_ink`; False when it
+    can't be told)."""
+    return bool(_one_ink(page, b))
 
 
 def _one_ink(page: pymupdf.Page, b) -> bool | None:
