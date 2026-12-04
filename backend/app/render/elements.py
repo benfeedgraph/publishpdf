@@ -522,8 +522,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def is_bold(sp: dict) -> bool:
         return bool(sp["flags"] & 16) or styles.get(sp["font"], (False, False))[0]
     marks, fills = _drawn(page)
-    text_blocks = _mark_columns(_split_type_runs(_split_kpi_lines(_split_columns([b for b in raw["blocks"] if b.get("type") == 0],
-                                                                                 fills=fills, pictures=boxes)), is_bold))
+    text_blocks = _drawn_mark_cuts(_mark_columns(_split_type_runs(_split_kpi_lines(_split_columns(
+        [b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes)), is_bold)), marks)
     # the boxes of a drawing, each with one short label; shapes drawn into each other (a cycle's
     # arcs) are one drawing, its labels laid on it
     nodes = _node_boxes(fills, [(tuple(b["bbox"]), "\n".join(" ".join(sp["text"] for sp in ln["spans"]).strip()
@@ -1778,6 +1778,35 @@ def _mark_columns(blocks: list[dict]) -> list[dict]:
                     piece["_bullet"] = starts[k][a]          # the mark's own colour
                 new.append(piece)
         out = new
+    return out
+
+
+def _drawn_mark_cuts(blocks: list[dict], marks: list[tuple]) -> list[dict]:
+    """Bullets the design drew as small shapes (dots, squares: _drawn) standing before lines of
+    one text block, its first line among them ("• FoodiesOnly" / "• Happy Tummy" / "• Once Upon
+    a Time" / "by Candyman" …): each marked line opens a point of its own (a "_bullet" piece in
+    its mark's colour), the unmarked lines are the wrap of the point above. A block with fewer
+    than two marked lines is left as it is (_mark_for still reads a mark before its first line)."""
+    out: list[dict] = []
+    for b in blocks:
+        lines = b.get("lines") or []
+        if len(lines) < 2:
+            out.append(b)
+            continue
+        starts = {}
+        for i, ln in enumerate(lines):
+            colour = _mark_for(tuple(ln["bbox"]), (ln["bbox"][1], ln["bbox"][3]), marks)
+            if colour:
+                starts[i] = colour
+        if 0 not in starts or len(starts) < 2:
+            out.append(b)
+            continue
+        cuts = sorted(starts)
+        for a, z in zip(cuts, cuts[1:] + [len(lines)]):
+            ls = lines[a:z]
+            out.append({**b, "lines": ls, "_bullet": starts[a],
+                        "bbox": (min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
+                                 max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))})
     return out
 
 

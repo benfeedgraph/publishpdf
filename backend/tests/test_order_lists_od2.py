@@ -186,3 +186,17 @@ def test_a_logo_across_two_columns_of_points_keeps_them_columns():
     # a banner across both columns is no such picture
     banner = Element("p2", "picture", (64.0, 240.0, 500.0, 300.0))
     assert web_layout._cols_past_pictures(left + right + [banner]) is None
+
+
+def test_drawn_bullet_dots_cut_a_block_into_points():
+    def ln(text, y):
+        return {"bbox": (455.0, y, 455.0 + 6 * len(text), y + 11), "spans": [{"text": text, "size": 8.0}]}
+    block = {"lines": [ln("FoodiesOnly", 428), ln("Happy Tummy", 439), ln("Once Upon a Time", 450), ln("by Candyman", 458),
+                       ln("Sunfeast -", 491), ln("Family-like Friends", 499)], "bbox": (455.0, 428.0, 569.0, 510.0)}
+    dots = [((448.3, y, 451.9, y + 3.6), "#a3cdcd") for y in (431.8, 443.2, 454.1, 494.9)]
+    pts = E._drawn_mark_cuts([block], dots)
+    assert [[E._line_text(l) for l in p["lines"]] for p in pts] == \
+        [["FoodiesOnly"], ["Happy Tummy"], ["Once Upon a Time", "by Candyman"], ["Sunfeast -", "Family-like Friends"]]
+    assert all(p["_bullet"] == "#a3cdcd" for p in pts)
+    # one dot before a block's first line only: left whole (a single point)
+    assert E._drawn_mark_cuts([block], dots[:1]) == [block]
