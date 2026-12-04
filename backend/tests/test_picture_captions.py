@@ -290,6 +290,21 @@ def test_a_passage_or_a_far_or_off_centre_text_beside_a_picture_is_no_caption():
     assert _captions_beside([pic], [near], fills=[], skip={0}) == {}
 
 
+def test_a_cards_text_set_over_its_picture_is_read_before_it():
+    head = _t("t1", (40, 100, 200, 120), "Healthier & Safer India")
+    pic = Element("p1", "picture", (40, 130, 200, 260))
+    note = _t("t2", (40, 270, 200, 284), "A line under the picture")
+    card = {"title": [], "body": ["t1", "t2"], "picture": "p1",
+            "flow": [{"type": "paragraph", "ids": ["t1"]}, {"type": "paragraph", "ids": ["t2"]}]}
+    html = ai_layout.render([{"type": "cards", "cards": [card]}], [pic, head, note],
+                            crop_url=lambda e: "x.webp", W=960, H=540)
+    assert html.index("Healthier") < html.index("x.webp") < html.index("A line under")
+    # a card whose text all lies under its picture keeps the picture first
+    card2 = {"title": [], "body": ["t2"], "picture": "p1", "flow": [{"type": "paragraph", "ids": ["t2"]}]}
+    html2 = ai_layout.render([{"type": "cards", "cards": [card2]}], [pic, note], crop_url=lambda e: "x.webp", W=960, H=540)
+    assert html2.index("x.webp") < html2.index("A line under")
+
+
 def test_words_painted_under_an_opaque_picture_are_no_text_of_the_page():
     import pymupdf
 

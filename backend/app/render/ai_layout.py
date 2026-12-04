@@ -892,14 +892,26 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 for c in one_chart_per_card(sec["cards"]):
                     pic = crop(by_id[c["picture"]]) if c["picture"] else ""
                     title = f'<h4{attrs("ai-card-t", c["title"], True)}>{text(c["title"])}</h4>' if c["title"] else ""
-                    body = "".join(draw(c["flow"])) if "flow" in c else items(c["body"])
+                    # the card's text the PDF sets wholly over its picture (a panel's heading
+                    # over its photos) is read before the picture, as printed; the rest after it
+                    flow = c.get("flow")
+                    seq = [_section_ids(f) for f in flow] if flow is not None else [[i] for i in c["body"]]
+                    top = by_id[c["picture"]].bbox[1] if c["picture"] and c["picture"] in by_id else None
+                    lead_n = 0
+                    while top is not None and lead_n < len(seq) and seq[lead_n] and all(
+                            i in by_id and by_id[i].bbox[3] <= top + 2 for i in seq[lead_n]):
+                        lead_n += 1
+                    if flow is not None:
+                        lead, body = "".join(draw(flow[:lead_n])), "".join(draw(flow[lead_n:]))
+                    else:
+                        lead, body = (items(c["body"][:lead_n]) if lead_n else ""), items(c["body"][lead_n:])
                     # the label above or below the photo, as printed
                     above = c["title"] and c["picture"] and by_id[c["title"][0]].bbox[1] < by_id[c["picture"]].bbox[1]
                     # a tile's own colour from the PDF, as the card's accent
                     accent = c.get("accent")
                     tag = (f'<div class="ai-card ai-tile-card" style="border-top:6px solid {html_mod.escape(accent)}">'
                            if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else '<div class="ai-card">')
-                    cards.append(f'{tag}{title}{pic}{body}</div>' if above else f'{tag}{pic}{title}{body}</div>')
+                    cards.append(f'{tag}{title}{lead}{pic}{body}</div>' if above else f'{tag}{lead}{pic}{title}{body}</div>')
                 # (a row holding a picture with words laid over it wraps rather than shrink them)
                 mw = _mw_style(min_width_of("".join(cards)))
                 parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}{mw}">' + "".join(cards) + "</div>")
