@@ -40,8 +40,12 @@
 <details class="chart-data"><summary>Chart values</summary><div class="table-wrap" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0"><table id="{{ b.id }}" class="chart-data"><caption id="{{ b.id }}-cap"><span class="cap-note">Values read from the charts' data labels in the PDF.</span></caption><thead><tr><th scope="col"></th>{% for c in st.columns %}<th scope="col">{{ runs(c, figures) }}</th>{% endfor %}</tr></thead><tbody>{% for r in st.rows %}<tr><th scope="row">{{ runs(r.label, figures) }}</th>{% for c in r.cells %}<td>{{ runs(c, figures) }}</td>{% endfor %}</tr>{% endfor %}</tbody></table></div></details>
 {%- endmacro -%}
 
+{#- --mw: the narrowest width its laid-over words stay readable at (ai_layout.overlay_min_width); one
+    wider than the body's widest measure (1040px, site.WEB_CSS) scrolls inside its frame, so it can
+    take the keyboard focus -#}
 {%- macro vis_crop(c) -%}
-<figure class="web-vis" style="--vw:{{ (c.w * 1.6)|round|int }}px">
+{%- set mw = overlay_min_width(c.html or "", c.w * 1.6) -%}
+<figure class="web-vis" style="--vw:{{ (c.w * 1.6)|round|int }}px{% if mw %};--mw:{{ mw }}px{% endif %}"{% if mw > 1040 %} tabindex="0"{% endif %}>
   <div class="rf-vis" style="aspect-ratio:{{ c.w }}/{{ c.h }}"><img src="{{ base_path }}{{ c.bg }}" alt="" loading="lazy" decoding="async" style="width:{{ c.img_w }}%;left:-{{ c.left }}%;top:-{{ c.top }}%"><div class="rf-vis-t">{{ c.html|safe }}</div></div>
 </figure>
 {%- endmacro -%}
