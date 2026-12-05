@@ -500,6 +500,10 @@ def _photo_under_panels(page: pymupdf.Page, page_sized: list, on_top: list) -> l
             and sum(_area(t) for t in on_top) < 0.5 * _area(b)]
 
 
+HIDDEN_UNDER = 0.05   # a clipped image's hidden part covering this share of a neighbour's shown part runs under it
+MERGE_SHARE = 0.3     # two picture boxes overlapping by this share of the smaller are one picture (_merge)
+
+
 def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
     """Each image's box as the page shows it, where that matters: an image placed in a frame that
     clips it (a photo cropped to its slot in a grid of photos) whose hidden part runs under words
@@ -514,18 +518,37 @@ def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
         words = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words")]
     except Exception:  # noqa: BLE001 - an unreadable page keeps its images' placements
         blocks, words = [], []
-    out, j = [], 0
+    clips, j = [], 0
     for info in infos:
         b = tuple(info["bbox"])
         k = next((k for k in range(j, len(blocks)) if _inside(blocks[k], b, pad=1.0)
                   and blocks[k][2] > blocks[k][0] and blocks[k][3] > blocks[k][1]), None)
-        if k is None:
+        if k is not None:
+            j = k + 1
+        clips.append((b, None if k is None else blocks[k]))
+    out = []
+    for i, (b, c) in enumerate(clips):
+        if c is None:
             out.append(b)
             continue
-        j = k + 1
-        c = blocks[k]
         hides = any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and not (c[0] <= x <= c[2] and c[1] <= y <= c[3])
                     for x, y in words)
+        # ...or a neighbour's picture: the hidden part runs under another image's shown part by
+        # HIDDEN_UNDER of that image or more, the two shown parts standing apart across an empty
+        # gutter (more than SEAM, no other image's shown part in it: photos in the slots of a grid).
+        # Pieces whose shown parts meet (packs cut to their outlines, set edge to edge in a strip)
+        # keep their placements, as before.
+        def gutter(a, o) -> float:
+            return max(o[0] - a[2], a[0] - o[2], o[1] - a[3], a[1] - o[3])
+        # (and only when it runs under too little of the neighbour to be one picture with it —
+        # under MERGE_SHARE of the smaller, as _merge joins them — yet enough to cut one of them:
+        # photos packed into one collage still overlap and join as before)
+        shown = [c3 for _b3, c3 in clips if c3 is not None]
+        hides = hides or any(i2 != i and c2 is not None and gutter(c, c2) > SEAM
+                             and _overlap(c2, b) - _overlap(c2, c) >= HIDDEN_UNDER * _area(c2)
+                             and _overlap(c2, b) < MERGE_SHARE * min(_area(c2), _area(b))
+                             and _clear_between(c, c2, [c3 for c3 in shown if c3 is not c and c3 is not c2])
+                             for i2, (_b2, c2) in enumerate(clips))
         out.append(c if hides else b)
     return out
 
@@ -538,7 +561,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     boxes = []
     furniture, drawn_furniture = _furniture(page.parent)
     infos = page.get_image_info(hashes=True)
-    for info, shown in zip(infos, visible_boxes(page, infos)):
+    shown_all = visible_boxes(page, infos)
+    for info, shown in zip(infos, shown_all):
         if info.get("digest") and info["digest"].hex() in furniture:
             continue
         x0, y0, x1, y1 = shown
@@ -605,9 +629,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # A chart read from a picture (with the name, values and axis gathered round it) and a table
     # shown as it looks in the PDF are each one picture, labels and all: their numbers are in the
     # "Chart values" table and checked one by one, not scattered over the page as loose lines.
+    # (but a "chart" read from a clipped photo that holds no value, whose only words are lines of
+    # the page's own text set outside the photo as the page shows it — its caption, under the hidden
+    # part of the photo's placement — is that photo, never a chart: page_words_only)
+    placed = [(tuple(info["bbox"]), tuple(sh)) for info, sh in zip(infos, shown_all)]
     whole = {tuple(b["source"]["bbox"]) for sec in schema.get("sections") or [] for b in sec["blocks"]
              if b["type"] == "chart" and (b.get("source") or {}).get("page") == n and b["source"].get("bbox")
-             and (b.get("from_table") or (b.get("extracted") and b.get("from_image")))}
+             and (b.get("from_table") or (b.get("extracted") and b.get("from_image")))
+             and not _page_words_only(b, placed, text_blocks)}
     pics = [tuple(b) for b in boxes]
     drawn_boxes: set[tuple] = set()
     shapes = None
@@ -1138,6 +1167,31 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 e.meta["in_box"] = min(held, key=_area)
     assert len([e for e in out if e.kind == "text"]) == n_text
     return out
+
+
+def _words_key(text: str) -> str:
+    return " ".join("".join(ch for ch in text.lower() if ch.isalnum() or ch.isspace()).split())
+
+
+def _page_words_only(b: dict, placed: list[tuple], text_blocks: list[dict]) -> bool:
+    """A chart block read from an image (no values: no points, no stats) whose region is a clipped
+    image's whole placement, and whose every word is a block of the page's own text centred outside
+    the part of the image the page shows (the caption under a photo whose hidden part runs under
+    it): the photo and its caption, not a chart read from the photo."""
+    if b.get("points") or b.get("stats") or b.get("from_table") or not b.get("texts"):
+        return False
+    bb = b["source"]["bbox"]
+    shown = next((sh for pl, sh in placed if all(abs(pl[i] - bb[i]) <= 2 for i in range(4)) and sh != pl), None)
+    if shown is None:
+        return False
+    blocks = [(t["bbox"], _words_key(blk_text(t))) for t in text_blocks]
+    for runs in b["texts"]:
+        want = _words_key(" ".join(r.get("t", "") for r in runs if isinstance(r, dict)))
+        if not want or not any(want in k and not (shown[0] <= (tb[0] + tb[2]) / 2 <= shown[2]
+                                                  and shown[1] <= (tb[1] + tb[3]) / 2 <= shown[3])
+                               for tb, k in blocks):
+            return False
+    return True
 
 
 def _off_furniture(pic: tuple, furniture: list[tuple], H: float) -> tuple:
@@ -2209,7 +2263,7 @@ def _abutting(boxes: list, words: list = ()) -> list[tuple[float, float, float, 
 
 
 def _merge(boxes: list[list[float]]) -> list[tuple[float, float, float, float]]:
-    """Overlapping picture boxes become one picture."""
+    """Overlapping picture boxes (by MERGE_SHARE of the smaller or more) become one picture."""
     boxes = [list(b) for b in boxes]
     changed = True
     while changed:
@@ -2218,7 +2272,7 @@ def _merge(boxes: list[list[float]]) -> list[tuple[float, float, float, float]]:
             for j in range(i + 1, len(boxes)):
                 a, b = boxes[i], boxes[j]
                 small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
-                if small and _overlap(a, b) >= 0.3 * small:
+                if small and _overlap(a, b) >= MERGE_SHARE * small:
                     boxes[i] = [min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])]
                     boxes.pop(j)
                     changed = True
@@ -2465,6 +2519,9 @@ def _heads_text(bar: tuple, under: list) -> bool:
     return any(-0.25 * h <= b[1] - bar[3] <= 0.5 * h and min(b[2], bar[2]) - max(b[0], bar[0]) > 0 for b in under)
 
 
+CAPTION_MAX_LINES = 3   # a caption under a picture is a name and a line or two
+
+
 def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tuple],
                     skip: set[int], largest: float = 0.0, all_texts: list[Element] | None = None) -> dict[int, list[Element]]:
     """{picture index: its caption, as the texts that make it}: a text of at most three lines set
@@ -2499,11 +2556,19 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         # row — one sharing half the shorter one's height — : a passage running on under the
         # next picture is no caption of this one)
         return (abs(cx - (p[0] + p[2]) / 2) <= 0.25 * pw or across >= 0.5 * pw) \
-            and not any(j != k and o[3] <= top(t) + 1 and o[0] < t.bbox[2] and t.bbox[0] < o[2]
+            and not any(j != k and o[1] < top(t) and o[3] < t.bbox[3] and o[0] < t.bbox[2] and t.bbox[0] < o[2]
                         and min(o[3], p[3]) - max(o[1], p[1]) >= 0.5 * min(o[3] - o[1], p[3] - p[1])
                         for j, o in enumerate(pictures)) \
             and -0.5 * lh(t) <= top(t, p) - ref <= 2 * lh(t) \
             and not _apart(p, t.bbox, fills, pictures)
+
+    # (a caption is a few lines: CAPTION_MAX_LINES, or one more when it is set within the picture's
+    # width and in one type size on the page itself, under a picture taller than it — a name over a
+    # three-line note under a photo of a grid; never a figure over its label on a tile of its own)
+    def short(t: Element, p: tuple) -> bool:
+        return t.lines <= CAPTION_MAX_LINES or (
+            t.lines == CAPTION_MAX_LINES + 1 and t.bbox[2] - t.bbox[0] <= p[2] - p[0] + 1
+            and t.bbox[3] - t.bbox[1] < p[3] - p[1] and not t.meta.get("bg") and not t.meta.get("sized"))
 
     # (a label bar standing on a picture under it — its foot on the picture's top — is that
     # picture's heading: never the caption of the picture above it)
@@ -2513,7 +2578,7 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
 
     nearest: dict[int, tuple[float, int]] = {}
     for ti, t in enumerate(texts):
-        if t.kind != "text" or t.lines > 3 or t.meta.get("bullet") or not any(ch.isalpha() for ch in t.text) \
+        if t.kind != "text" or t.lines > CAPTION_MAX_LINES + 1 or t.meta.get("bullet") or not any(ch.isalpha() for ch in t.text) \
                 or lead_list_mark(t.text) or (largest and t.size >= largest - 0.5) or stands_on(t):
             continue
         # (nor a title on a bar with text set right under the bar: a box's title tab — the box's
@@ -2521,7 +2586,7 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         if t.meta.get("bg_box") and _heads_text(t.meta["bg_box"], [b for b in boxes if b != t.bbox]):
             continue
         for k, p in enumerate(pictures):
-            if k in skip or not fits(t, k, p[3]):
+            if k in skip or not fits(t, k, p[3]) or not short(t, p):
                 continue
             if any(j != k and o[0] < min(p[2], t.bbox[2]) and max(p[0], t.bbox[0]) < o[2]
                    and p[3] - 1 <= o[1] and o[3] <= top(t) + 1 for j, o in enumerate(pictures)):
@@ -2567,7 +2632,7 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
             continue
         level = [cs[0] for j, cs in out.items() if same_row(pictures[j], p)]
         for ti, t in enumerate(texts):
-            if id(t) in taken_ids or t.kind != "text" or t.lines > 3 or t.meta.get("bullet") \
+            if id(t) in taken_ids or t.kind != "text" or not short(t, p) or t.meta.get("bullet") \
                     or not any(ch.isalpha() for ch in t.text) or lead_list_mark(t.text) \
                     or (largest and t.size >= largest - 0.5) or top(t) < p[3] - 0.5 * lh(t):
                 continue
@@ -3747,8 +3812,14 @@ def _collages(pictures: list[tuple], texts: list[tuple], keep_apart: set, frames
             return under and any(o != t and abs((o[3] - o[1]) - th) <= 0.2 * th and -0.5 * th <= u[1] - o[3] <= 1.5 * th
                                  and u[0] <= (o[0] + o[2]) / 2 <= u[2] for o in texts)
 
+        # (a line set under two photos of the region or more, reaching across half of each — the
+        # packs of a strip over the one line naming them all — is the whole region's caption)
+        def spans(t) -> bool:
+            return sum(1 for k in members if -1 <= t[1] - boxes[k][3] <= 2 * (t[3] - t[1])
+                       and min(t[2], boxes[k][2]) - max(t[0], boxes[k][0]) >= 0.5 * (boxes[k][2] - boxes[k][0])) >= 2
+
         def captioned(reach: float) -> set[int]:
-            return {k for t in texts if not any(_on_picture(t, p) for p in boxes) and not heads_next(t)
+            return {k for t in texts if not any(_on_picture(t, p) for p in boxes) and not heads_next(t) and not spans(t)
                     for k in members if -1 <= t[1] - boxes[k][3] <= reach * (t[3] - t[1])
                     and boxes[k][0] <= (t[0] + t[2]) / 2 <= boxes[k][2]}
         if captioned(1) or len(captioned(2)) >= 2:
