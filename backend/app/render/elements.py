@@ -877,7 +877,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
         mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
         mine += mark_of.get(bi, [])
-        split = _value_over_label(mine)
+        split = _value_over_label(mine, figures)
         if split:
             # a value set over its label ("69,446 cr." over "FY24 Gross Revenue"): the two stay
             # one block, the value set larger above the label, as the PDF stacks them
@@ -3862,13 +3862,20 @@ def _icon_grid(page: pymupdf.Page, boxes: list, text_blocks: list[dict]) -> set[
 SIZE_STEP = 1.15
 
 
-def _value_over_label(pieces: list) -> tuple[list, list, float] | None:
+def _value_over_label(pieces: list, figures: dict | None = None) -> tuple[list, list, float] | None:
     """(the larger top lines' pieces, the label's pieces under them, their size ratio) for a short
     block whose first one or two lines are set a size step (SIZE_STEP) larger than every line under
-    them, and whose lines under them are at most three; else None."""
+    them, and whose lines under them are at most three; else None. A mark set raised or lowered
+    into a line (a figure marked "sup" or "sub" in `figures`: "tCO" + "2" + "e") is read on that
+    line, as _join reads it, never as a smaller line of its own."""
+    def marked(p) -> bool:
+        f = (figures or {}).get(p.fid) if p.fid else None
+        return bool(f and (f.get("sup") or f.get("sub")))
+
     rows: list[list] = []
     for p in sorted(pieces, key=lambda p: (round(p.baseline), p.x0)):
-        if rows and abs(rows[-1][0].baseline - p.baseline) < p.size * 0.5:
+        q = rows[-1][0] if rows else None
+        if q is not None and abs(q.baseline - p.baseline) < (max(p.size, q.size) if marked(p) or marked(q) else p.size) * 0.5:
             rows[-1].append(p)
         else:
             rows.append([p])
@@ -3892,7 +3899,7 @@ def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None 
     number set raised over a line ("ARR" + "2") is read on that line: the raised piece sits within
     half the line's own type size of its baseline, so the larger size of the two decides."""
     def raised(p) -> bool:
-        return bool(p.fid and (figures.get(p.fid) or {}).get("sup"))
+        return bool(p.fid and ((figures.get(p.fid) or {}).get("sup") or (figures.get(p.fid) or {}).get("sub")))
 
     rows: list[list] = []
     for p in sorted(pieces, key=lambda p: (round(p.baseline), p.x0)):

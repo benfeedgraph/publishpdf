@@ -129,7 +129,8 @@
         "status": { "enum": ["active", "not_a_figure"] },
         "review": { "type": ["object", "null"] },
         "edited": { "type": ["object", "null"] },
-        "sup": { "const": true, "description": "A note's reference number the PDF sets raised (\"ARR\" + \"2\"): shown as a superscript, its digits as printed." }
+        "sup": { "const": true, "description": "A note's reference number the PDF sets raised (\"ARR\" + \"2\"): shown as a superscript, its digits as printed." },
+        "sub": { "const": true, "description": "Digits the PDF sets lowered into the word before them (\"tCO\" + \"2\" + \"e\"): shown as a subscript, as printed." }
       }
     },
     "block": {
