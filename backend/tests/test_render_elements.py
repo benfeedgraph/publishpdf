@@ -234,3 +234,34 @@ def test_a_line_at_a_pictures_edge_is_still_trimmed_away():
     assert _trim(chart, [(60, 380, 440, 396)]) == (50, 100, 450, 379)
     # ...and so is a line caught at its top edge
     assert _trim(chart, [(60, 102, 300, 116)]) == (50, 117, 450, 400)
+
+
+
+def test_a_documents_running_colour_and_furniture_are_its_own_even_at_a_reused_address():
+    """Documents read one after another by one server process (same page count; a freed
+    document's id() is handed straight to the next one) each get their own body colour and page
+    furniture, never an earlier document's."""
+    import pymupdf
+
+    from app.render import elements
+
+    def deck(colour: tuple[float, float, float], logo: bool) -> bytes:
+        d = pymupdf.open()
+        for _ in range(4):
+            pg = d.new_page(width=600, height=400)
+            pg.insert_text((50, 200), "running text of this page " * 3, fontsize=11, color=colour)
+            if logo:
+                pg.draw_rect(pymupdf.Rect(20, 10, 80, 30), color=(0, 0, 0), fill=(0.2, 0.4, 0.8))
+        return d.tobytes()
+
+    def read(pdf: bytes) -> tuple[int, bool]:
+        doc = pymupdf.open(stream=pdf, filetype="pdf")
+        try:
+            return elements.body_colour(doc), bool(elements._furniture(doc)[1])
+        finally:
+            doc.close()
+
+    red_with_logo, blue_plain = deck((1, 0, 0), logo=True), deck((0, 0, 1), logo=False)
+    for _ in range(4):
+        assert read(red_with_logo) == (0xFF0000, True)
+        assert read(blue_plain) == (0x0000FF, False)

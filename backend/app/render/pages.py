@@ -459,6 +459,48 @@ def face_class(fam: str, weight: int, italic: bool) -> str:
 _NO_SPACE_BEFORE = tuple(",.;:!?%)]}\u2019\u201d")
 
 
+AXIS_MIN = 3        # a chart's category row names at least this many columns
+
+
+def overlay_order(ps: list[Piece]) -> list[Piece]:
+    """The words laid over a cut-out picture in the order they are read: row by row, except a
+    plain bar chart — one value over each name of a row of category names, set at heights of
+    their own ("14728" high over "FY21", "3642" low over "FY10"), and no other word: each column
+    read down, its value then its name, columns left to right ("3642 FY10 4482 FY11 …"), never the
+    values from the tallest bar down and the names after them. The category row: the lowest row of
+    AXIS_MIN names or more set side by side; a value belongs to the name whose column (halfway to
+    each neighbour) holds its middle. Any other word over the picture (a title, a callout, a
+    second value in a column), or values all on one row: row by row, as before."""
+    rows: list[list[Piece]] = []
+    for q in sorted(ps, key=lambda q: (q.baseline, q.x0)):
+        if rows and abs(rows[-1][0].baseline - q.baseline) < 0.5 * min(q.size, rows[-1][0].size):
+            rows[-1].append(q)
+        else:
+            rows.append([q])
+    plain = sorted(ps, key=lambda q: (round(q.baseline / 4), q.x0))
+    axis = next((r for r in reversed(rows) if len(r) >= AXIS_MIN), None)
+    if axis is None:
+        return plain
+    axis = sorted(axis, key=lambda q: q.x0)
+    if any(b.x0 < a.x1 for a, b in zip(axis, axis[1:])):
+        return plain
+    mids = [(q.x0 + q.x1) / 2 for q in axis]
+    edges = [-1e9] + [(a + b) / 2 for a, b in zip(mids, mids[1:])] + [1e9]
+    top = min(q.baseline - q.size for q in axis)
+    # (a value is no wider than a column: a line across several, a title, is not one)
+    colw = min(b - a for a, b in zip(mids, mids[1:]))
+    above = [q for q in ps if q.baseline < top + 0.5 * q.size and q not in axis and q.x1 - q.x0 <= colw
+             and (q.fid or any(ch.isdigit() for ch in q.text)) and axis[0].x0 - 0.5 * q.size <= (q.x0 + q.x1) / 2 <= axis[-1].x1 + 0.5 * q.size]
+    cols: list[list[Piece]] = [[] for _ in axis]
+    for q in above:
+        c = next(k for k in range(len(axis)) if edges[k] <= (q.x0 + q.x1) / 2 < edges[k + 1])
+        cols[c].append(q)
+    if any(len(c) != 1 for c in cols) or len(above) + len(axis) != len(ps) \
+            or len({round(q.baseline) for q in above}) < 2:
+        return plain
+    return [q for k in range(len(axis)) for q in (cols[k][0], axis[k])]
+
+
 def pieces_html(ps: list[Piece], one) -> str:
     """The pieces' HTML with real word breaks between them. Each piece is positioned on its
     own, so on screen nothing changes (whitespace between absolute boxes takes no room),
@@ -716,7 +758,9 @@ def _inline(p: "Piece", figures: dict) -> str:
         f = figures[p.fid]
         if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>'
-        return f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
+        out = f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
+        # (a note's reference number the PDF sets raised, "ARR" + "2": a superscript, as printed)
+        return f'<sup class="fn-ref">{out}</sup>' if f.get("sup") else out
     return html.escape(p.text)
 
 
@@ -789,7 +833,7 @@ def _build_page(n: int) -> dict:
         rw, rh = x1 - x0, y1 - y0
         # (in reading order, row by row: a cut-out of a diagram reads as it is laid out, not in
         # the order its words were written into the file)
-        ov = pieces_html(sorted(own, key=lambda p: (round(p.baseline / 4), p.x0)),
+        ov = pieces_html(overlay_order(own),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
                     "top": _n((y0 - c0) / rh * 100), "html": ov}

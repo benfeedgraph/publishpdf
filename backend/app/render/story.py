@@ -121,10 +121,13 @@ def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset(
         base = run[0].get("list_base")
         lift = base is not None and base < levels[0]
         depths = list_depths([base] + levels)[1:] if lift else list_depths(levels)
+        # (notes numbered one after another, their numbers printed with them, are an ordered list)
+        tag = "ol" if all(b.get("numbered") for b in run) else "ul"
         for k, (b, d) in enumerate(zip(run, depths)):
             b["list_close"] = ""
             if k == 0:
-                b["list_open"] = '<ul class="doc-list">' + ('<li class="doc-list-on">' + "<ul>" * d if lift else "")
+                b["list_open"] = (f'<{tag} class="doc-list doc-num">' if tag == "ol" else '<ul class="doc-list">') \
+                    + ('<li class="doc-list-on">' + "<ul>" * d if lift else "")
                 cur = d if lift else 0
             elif d > cur:
                 b["list_open"] = "<ul>"
@@ -132,7 +135,7 @@ def nest_lists(blocks: list[dict], apart: set[str] | frozenset[str] = frozenset(
                 b["list_open"] = ""
                 run[k - 1]["list_close"] += "</li>" + "</ul></li>" * (cur - d)
             cur = d
-        run[-1]["list_close"] += "</li>" + "</ul></li>" * cur + "</ul>"
+        run[-1]["list_close"] += "</li>" + "</ul></li>" * cur + f"</{tag}>"
         i = j
     return out
 

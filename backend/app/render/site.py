@@ -279,6 +279,7 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .doc-body p{margin:0 0 .95em}
 .doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
 .doc-body ul.doc-list li{margin-bottom:.5em}.doc-body ul.doc-list li::marker{color:var(--c-link)}
+.doc-body ol.doc-num{list-style:none;margin:0 0 .9em;padding-left:0}.doc-body ol.doc-num>li{margin-bottom:.5em;padding-left:1.2em;text-indent:-1.2em}
 .doc-body ul.doc-list li.doc-list-on{list-style:none}
 .doc-body p.li{position:relative;padding-left:1.5em;margin-bottom:.65em}
 .doc-body p.li::before{content:"";position:absolute;left:.3em;top:.74em;width:.42em;height:.42em;border-radius:1px;background:var(--c-primary);transform:rotate(45deg)}
@@ -935,7 +936,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     if read_by_blocks(own, labels, blocks, inside, _charts):
                         inside = web_layout.words_in_order(inside, blocks)
                     else:
-                        inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))       # row by row
+                        inside = pages_mod.overlay_order(inside)      # row by row; a chart's columns down
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
                     if overlays is not None:
@@ -1125,14 +1126,19 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
             "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
 
 
-def company_heads_page(sections: list[dict], cover: dict | None, m: dict) -> bool:
-    """The first page's own heading is the company's name, as entered for the report (compared as
-    titles are, `page_titles.key`): a statement page headed "ITC Limited" over its table."""
+def company_heads_page(sections: list[dict], cover: dict | None, m: dict, printed: str | None = None) -> bool:
+    """The first page shows the company's name itself, as entered for the report (compared as
+    titles are, `page_titles.key`): as its own heading, or among the words it prints (`printed`,
+    `printed_text`): a statement page with "ITC Limited" set over its table."""
     from app.extraction.page_titles import key
     name = key(m.get("company") or "")
     first = cover["n"] if cover else 1
-    return bool(name) and any(key(x.get("heading_text") or "") == name for x in sections
-                              if x.get("heading") and (x.get("source") or {}).get("page") == first)
+    if not name:
+        return False
+    if printed and f" {name} " in f" {printed} ":
+        return True
+    return any(key(x.get("heading_text") or "") == name for x in sections
+               if x.get("heading") and (x.get("source") or {}).get("page") == first)
 
 
 def label_printed(m: dict, printed: str | None) -> bool:
@@ -1783,6 +1789,7 @@ WEB_CSS = """
 @media (min-width:641px){.web-vis[style*="--mw"]{overflow-x:auto}.web-vis[style*="--mw"]>.rf-vis{min-width:var(--mw)}}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
+.rf-vis.cell-pic{display:block;width:min(100%,var(--vw));box-shadow:none;border-radius:0}
 .rf-vis-t{position:absolute;inset:0}
 .rf-vis-t h4,.rf-vis-t ul,.rf-vis-t li{all:unset}
 .rf-vis .w,.part .w{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);font-size:calc(var(--s)*1cqw);line-height:1;white-space:pre;
@@ -2816,6 +2823,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     else:
                         a[3] = max(a[1] + 20, nxt[1] - 2)
             vis_boxes[pg] = [(bid, tuple(bb)) for bid, bb in boxes]
+            # (a table row named by a picture, a brand's logo in a ruled grid: its name cell, cut out)
+            vis_boxes[pg] += [(f"{b['id']}-r{k}", tuple(r["picture"])) for b in bl if b["type"] == "table"
+                              for k, r in enumerate(b["rows"]) if r.get("picture")]
         # Only pages the web page shows as pictures need artwork: a picture-led cover, pages
         # with charts or graphics to cut out, and picture pages. Text pages are web text.
         total_pages = page_count or max([p for x in sections for p in [(x.get("source") or {}).get("page") or 0]] + [1])
@@ -3044,7 +3054,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             label_shown=label_printed(m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
             # (a first page whose own heading is the company's name shows that name itself: the
             # hero's name is then for screen readers only, never the same title twice on the page)
-            company_heads_page=company_heads_page(sections, cover, m),
+            company_heads_page=company_heads_page(sections, cover, m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
             ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
             inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
@@ -3248,6 +3258,8 @@ def _runs_html(runs: list[dict], figures: dict) -> str:
         f = figures[r["f"]]
         if has_value(f):
             out.append(f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>')
+        elif f.get("sup"):                  # a note's reference number set raised: as printed, raised
+            out.append(f'<sup class="fn-ref"><span data-fig="{f["id"]}">{html.escape(f["raw"])}</span></sup>')
         else:
             out.append(f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>')
     return "".join(out).strip()
@@ -3300,7 +3312,10 @@ def _jsonld(schema: dict, base: str) -> str:
 
 
 def _md_runs(runs: list[dict], figures: dict) -> str:
-    return "".join(figures[r["f"]]["raw"] if "f" in r else r["t"] for r in runs).replace("|", "\\|")
+    # (a note's reference number set raised stays raised: Markdown passes <sup> through)
+    def fig(f: dict) -> str:
+        return f"<sup>{f['raw']}</sup>" if f.get("sup") else f["raw"]
+    return "".join(fig(figures[r["f"]]) if "f" in r else r["t"] for r in runs).replace("|", "\\|")
 
 
 def render_markdown(schema: dict, base: str) -> str:

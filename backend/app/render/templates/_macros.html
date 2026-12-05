@@ -1,6 +1,8 @@
 {#- Figures render as their exact PDF string. value/datetime attributes carry the
     normalised form for machines. Nothing here may format or compute a number. -#}
 {%- macro fig(f) -%}
+{#- a note's reference number the PDF sets raised ("ARR" + "2") is a superscript, its digit as printed -#}
+{%- if f.sup %}<sup class="fn-ref">{% endif -%}
 {#- a dash or blank set for "nil" has no value: it is text, never an empty <data> -#}
 {%- if f.kind in ('number', 'percent', 'bps', 'multiple') and f.value is not none and f.value != '' -%}
 <data value="{{ f.value or '' }}" data-fig="{{ f.id }}"{% if f.status != 'active' %} class="nf"{% elif f.negative %} class="neg"{% endif %}>{{ f.raw }}</data>
@@ -9,6 +11,7 @@
 {%- else -%}
 <span data-fig="{{ f.id }}" class="k-{{ f.kind }}">{{ f.raw }}</span>
 {%- endif -%}
+{%- if f.sup %}</sup>{% endif -%}
 {%- endmacro -%}
 
 {%- macro plain_runs(rs, figures) -%}
@@ -59,8 +62,13 @@
 {%- for row in b.rows %}
 {#- a row with a name and no values is a group's name ("Expenses"); a row set apart from the one
     above it (a wider gap, a rule) starts a new group of rows -#}
-{%- set cls = (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
-<tr{% if row.page_start %} id="p{{ row.page_start }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
+{%- set grp = row.label and not (row.cells|selectattr("runs")|list) %}
+{%- set cls = (["grp"] if grp else []) + (["sep"] if row.group_start else []) %}
+{#- a row named by a numbered note's title ("3A. Property, Plant and Equipment") is that note's
+    heading inside the table: a heading to assistive technology and search (role="heading"), with
+    an anchor, and the table stays whole — its rows below it are the note's (a row group when the
+    title row holds no values) -#}
+<tr{% if row.page_start %} id="p{{ row.page_start }}"{% elif row.title %} id="{{ b.id }}-n{{ loop.index0 }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="{{ 'rowgroup' if row.title and grp else 'row' }}">{% set pc = crops.get(b.id ~ '-r' ~ loop.index0) if row.picture and crops is defined and crops else none %}{% if pc %}<span class="rf-vis cell-pic" style="aspect-ratio:{{ pc.w }}/{{ pc.h }};--vw:{{ (pc.w * 1.6)|round|int }}px"><img src="{{ base_path }}{{ pc.bg }}" alt="" loading="lazy" decoding="async" style="width:{{ pc.img_w }}%;left:-{{ pc.left }}%;top:-{{ pc.top }}%"></span>{% endif %}{% if row.title %}<span role="heading" aria-level="3">{{ runs(row.label, figures) }}</span>{% else %}{{ runs(row.label, figures) }}{% endif %}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>

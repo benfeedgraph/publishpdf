@@ -264,6 +264,45 @@ def _spans(els: list[Element], axis: int, gap: float, slack: float = 0.0) -> lis
     return _panels_whole(groups)
 
 
+FLUSH_MIN = 3            # texts starting at one left edge (within FLUSH_PAD), at least, to be a column of their own
+FLUSH_PAD = 1.5          # pt
+
+
+def _flush_columns(els: list[Element]) -> list[list[Element]] | None:
+    """A card's pieces set as two columns a gutter narrower than COL_GAP apart: a column of texts
+    all starting at one left edge (FLUSH_MIN or more) and, beside it on the left, short pieces that
+    all end before that edge (a status pill, a bar's year, "Baseline Year: 2018-19" under it).
+    Returned as [what is set over both, the left column, the flush column, what is set under
+    both], each part non-empty, so the card reads column by column — never the left pieces dealt
+    in between the column's labels and values. Two left pieces or more, at least one of them
+    text; not when every left piece sits level with a piece of the column (a label and its value
+    on each row, read across), nor in a box of figures (most of its texts figures only: a
+    table's columns, read row by row). None otherwise."""
+    texts = [e for e in els if e.kind == "text"]
+    if 2 * sum(1 for e in texts if _figure_text(e.text)) > len(texts):
+        return None
+    for x in sorted({round(e.bbox[0], 1) for e in texts}):
+        flush = [e for e in texts if abs(e.bbox[0] - x) <= FLUSH_PAD]
+        if len(flush) < FLUSH_MIN:
+            continue
+        top, bottom = min(e.bbox[1] for e in flush), max(e.bbox[3] for e in flush)
+        head = [e for e in els if e.bbox[3] <= top + 1]
+        foot = [e for e in els if e.bbox[1] >= bottom - 1 and e not in head]
+        mid = [e for e in els if e not in head and e not in foot]
+        left = [e for e in mid if e.bbox[0] < x - FLUSH_PAD]
+        right = [e for e in mid if e.bbox[0] >= x - FLUSH_PAD]
+        if len(left) < 2 or not any(e.kind == "text" for e in left) or any(e.bbox[2] > x - 1 for e in left):
+            continue
+
+        def level(a: Element) -> bool:
+            cy = (a.bbox[1] + a.bbox[3]) / 2
+            return any(abs(cy - (b.bbox[1] + b.bbox[3]) / 2) <= 0.25 * (a.bbox[3] - a.bbox[1]) for b in right)
+        if all(level(a) for a in left):
+            return None
+        return [p for p in (head, left, right, foot) if p]
+    return None
+
+
 def _holds_cards(texts: list[Element]) -> bool:
     """Two or more coloured boxes among these texts each hold two of them or more: cards."""
     count: dict[tuple, int] = {}
@@ -352,10 +391,30 @@ def _grid_rows(rows: list[list[Element]]) -> list[list[Element]]:
     return out
 
 
+def _panel_across_rows(rows: list[list[Element]]) -> bool:
+    """Texts of two rows or more in one coloured box that holds none of the rows' pictures: a panel
+    set beside the pictures, running down past one row (a slide's side panel beside its photo
+    wall) — one unit, never dealt out row by row."""
+    pics = [e for r in rows for e in r if e.kind == "picture"]
+    seen: dict[tuple, set[int]] = {}
+    for k, r in enumerate(rows):
+        for e in r:
+            if e.kind == "text" and e.meta.get("panel_box"):
+                seen.setdefault(tuple(e.meta["panel_box"]), set()).add(k)
+    return any(len(ks) >= 2 and not any(b[0] <= (p.bbox[0] + p.bbox[2]) / 2 <= b[2] and b[1] <= (p.bbox[1] + p.bbox[3]) / 2 <= b[3]
+                                        for p in pics) for b, ks in seen.items())
+
+
 def _grid_cols(els: list[Element], rows: list[list[Element]] | None = None) -> list[list[Element]] | None:
-    """A grid's columns: elements split down the gutters the rows share."""
+    """A grid's columns: elements split down the gutters the rows share. Not rows that each hold
+    one picture with text beside it (a photo and its description, an icon and its label): those
+    are read row by row, each picture with its own text — never every picture first (unless the
+    texts are one panel running down past one row: _panel_across_rows)."""
     rows = rows or _spans(els, 1, ROW_GAP)
     if len(rows) < 2:
+        return None
+    if all(sum(1 for e in r if e.kind == "picture") == 1 and any(e.kind != "picture" for e in r) for r in rows) \
+            and not _panel_across_rows(rows):
         return None
     bands = _bands(rows[0])
     if not all(_aligned(bands, _bands(r)) for r in rows[1:]):
@@ -380,20 +439,36 @@ def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
     over an "Outcomes" band): the page is cut into rows at their borders first, so each band's
     pieces are read together and a cut down the columns never runs through a panel's border
     (the Outcomes figures never land under the Activities heading). Only when two or more panels
-    hold text, none overlaps another top to bottom, and nothing on the page straddles a border."""
+    hold text, none overlaps another top to bottom, and nothing on the page straddles a border —
+    a band's own label set on its border (its tab, elements._panel_at) goes with its band."""
     boxes = sorted({tuple(e.meta["panel_box"]) for e in els if e.kind == "text" and e.meta.get("panel_box")},
                    key=lambda b: b[1])
     if len(boxes) < 2 or any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
         return None
     cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
-    if any(e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
+
+    def band(e: Element) -> int | None:
+        box = tuple(e.meta["panel_box"]) if e.kind == "text" and e.meta.get("panel_box") else None
+        return boxes.index(box) if box in boxes else None
+    if any(band(e) is None and e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
         return None
     groups: list[list[Element]] = [[] for _ in range(len(cuts) + 1)]
     for e in els:
         cy = (e.bbox[1] + e.bbox[3]) / 2
-        groups[sum(1 for y in cuts if cy > y)].append(e)
-    groups = [g for g in groups if g]
-    return groups if len(groups) > 1 else None
+        k = band(e)
+        groups[sum(1 for y in cuts if cy > y) if k is None else k].append(e)
+    # (a band with a tab — a piece set across its top border — has what it holds over that border,
+    # the tab and the page's title over the first band, read as a row of its own before it: the tab
+    # heads the whole band, never one column of it)
+    out: list[list[Element]] = []
+    for box, g in zip(boxes, groups):
+        head = [e for e in g if (e.bbox[1] + e.bbox[3]) / 2 <= box[1] + 2]
+        body = [e for e in g if (e.bbox[1] + e.bbox[3]) / 2 > box[1] + 2]
+        if head and body and any(e.bbox[1] < box[1] - 1 and e.bbox[3] > box[1] + 1 for e in head):
+            out += [head, body]
+        elif g:
+            out.append(g)
+    return out if len(out) > 1 else None
 
 
 FRAME_COL_MATCH = 0.6    # panels of one row of columns: each at least this share of the tallest's height, level with it
@@ -944,8 +1019,11 @@ class _Builder:
                 if k < len(cols) and not multi[k]:
                     run.append(k)
                     continue
+                # (a column alone between them is read as its cut reads it — unless it holds one
+                # picture, which makes it a card: a column of two pictures or more, a spread's page,
+                # is never one card with one picture pulled to its end)
                 if run:
-                    out += (self.node(nodes[run[0]]) if len(run) == 1 and not any(e.kind == "picture" for e in cols[run[0]])
+                    out += (self.node(nodes[run[0]]) if len(run) == 1 and sum(1 for e in cols[run[0]] if e.kind == "picture") != 1
                             else self.columns([cols[i] for i in run], [nodes[i] for i in run]))
                     run = []
                 if k < len(cols):
@@ -978,7 +1056,8 @@ class _Builder:
                 title = flow.pop(0)["ids"] if flow and flow[0]["type"] == "heading" else []
                 cards.append({"title": title, "body": [], "picture": None, "flow": flow})
                 continue
-            c = reading_order(c)
+            # (a card of two columns a narrow gutter apart, one of them flush: column by column)
+            c = [e for part in (_flush_columns(c) or [c]) for e in reading_order(part)]
             # the card's pictures as one, when they sit together (a grid of food photos)
             ps = [e for e in c if e.kind == "picture"]
             together = None
@@ -1317,10 +1396,12 @@ def _row_cards(out: list[dict], row: list[tuple], lone: list[Element], by_box: d
         # (every picture in the box stays in its card, where it stands: a second logo with
         # its caption under the first, never moved out of the row of boxes)
         rest = [e for e in ms if e.id not in title] + pics[1:]
-        # (each column top to bottom, pieces set level with each other read left to right: a figure
+        # (a column set a narrow gutter from a flush column beside it is still a column: _flush_columns;
+        # each column top to bottom, pieces set level with each other read left to right: a figure
         # beside its label reads first, however a point higher the label's box starts — "3X" |
         # "ITC's Net Water Consumption")
-        body = [e.id for col in _spans(rest, 0, COL_GAP) for e in _level_rows(col)]
+        body = [e.id for col in _spans(rest, 0, COL_GAP) for part in (_flush_columns(col) or [col])
+                for e in _level_rows(part)]
         cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
     ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
     new: list[dict] = []
