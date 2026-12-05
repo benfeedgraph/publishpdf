@@ -626,3 +626,9 @@ def test_a_name_centred_over_a_narrower_icon_heads_it_and_a_grid_of_titled_pictu
     assert out[2] is digital                          # under a titled photo, over its own picture
     # alone (no grid of titled pictures), a line between two pictures is the upper one's caption
     assert 1 not in _titles_over([photo, wheel], [big, digital])
+    # a label pill drawn as an image carries its own name: the slide's tagline centred over it
+    # (Q1 p14 'Reinforcing market standing' over 'Portfolio Fortification') is no title of it
+    pill = (597, 71, 839, 107)
+    tagline = tx("t4", "Reinforcing market standing", (560, 30, 880, 52))
+    assert 0 in _titles_over([pill], [big, tagline])
+    assert 0 not in _titles_over([pill], [big, tagline], worded={0})

@@ -930,7 +930,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 texts.remove(t)
                 break
     # (the frames drawn round pictures: a panel's title belongs to the picture in it)
-    titles = _titles_over(pictures, texts, [tuple(b) for b in pdf_mod._boxes(page)])
+    titles = _titles_over(pictures, texts, [tuple(b) for b in pdf_mod._boxes(page)],
+                          {k for k, ws in on_picture.items() if ws})
     # a line in another full-width strip than the picture (the caption under the strip's last
     # item, just over the next strip's picture) is no title of it
     strips = _band_boxes(fills, W, H, pictures)
@@ -2606,7 +2607,8 @@ def _captions_beside(pictures: list[tuple], texts: list[Element], fills: list[tu
     return out
 
 
-def _titles_over(pictures: list[tuple], texts: list[Element], frames: list[tuple] = ()) -> dict[int, Element]:
+def _titles_over(pictures: list[tuple], texts: list[Element], frames: list[tuple] = (),
+                 worded: set | frozenset = frozenset()) -> dict[int, Element]:
     """{picture index: its title}: a text of one or two short lines (twelve words at most), set
     directly over the picture — its bottom within a line and a half of the picture's top — and
     within its width, not a label bar, not in the page's largest type (the page's own title),
@@ -2615,18 +2617,20 @@ def _titles_over(pictures: list[tuple], texts: list[Element], frames: list[tuple
     the frame's width — a chart's name at its panel's top-left, left of the chart itself."""
     if not texts:
         return {}
-    first = _titles_over_pass(pictures, texts, frames, {})
+    first = _titles_over_pass(pictures, texts, frames, {}, worded)
     # In a grid of pictures each titled from above (two or more found so), a line set between two
     # pictures heads the one under it, when the one above already has its title over it — it is no
     # caption of that one ("Digital capabilities" under the first row's photo, over its own).
     if len(first) >= 2:
-        return _titles_over_pass(pictures, texts, frames, first)
+        return _titles_over_pass(pictures, texts, frames, first, worded)
     return first
 
 
-def _titles_over_pass(pictures: list[tuple], texts: list[Element], frames: list, titled: dict) -> dict[int, Element]:
+def _titles_over_pass(pictures: list[tuple], texts: list[Element], frames: list, titled: dict,
+                      worded: set | frozenset = frozenset()) -> dict[int, Element]:
     """One pass of _titles_over; `titled`: the titles a first pass found (their pictures take no
-    caption under them)."""
+    caption under them); `worded`: the pictures with words of their own set on them (a label pill
+    drawn as an image carries its name, and takes no line centred over it as a title)."""
     largest = max(e.size for e in texts)
     out: dict[int, Element] = dict(titled)
     for k, p in enumerate(pictures):
@@ -2646,7 +2650,7 @@ def _titles_over_pass(pictures: list[tuple], texts: list[Element], frames: list,
             # (or centred over it: its middle in the picture's middle third — a column's name set
             # wider than the icon under it)
             w3 = (p[2] - p[0]) / 3
-            centred = p[0] + w3 <= (tb[0] + tb[2]) / 2 <= p[2] - w3
+            centred = k not in worded and p[0] + w3 <= (tb[0] + tb[2]) / 2 <= p[2] - w3
             framed = fr is not None and _inside(tb, fr, pad=1.0)
             if not (p[1] - 1.5 * lh <= tb[3] <= p[1] + 0.5 * lh and (within or centred or framed)):
                 continue
