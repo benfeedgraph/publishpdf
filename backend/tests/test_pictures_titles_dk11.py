@@ -71,3 +71,29 @@ def test_a_graded_box_drawn_as_an_image_on_the_template_photo_is_no_backdrop():
     assert not _plain_image_at((400, 100, 600, 250), page)           # no image placed there: as before
 
 
+def _clipped_image_page() -> pymupdf.Page:
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_image(pymupdf.Rect(304, 372, 377, 410), stream=_png(40, 20, noisy=True), keep_proportion=False)
+    page.insert_image(pymupdf.Rect(243, 370, 322, 408), stream=_png(40, 20, noisy=True), keep_proportion=False)
+    names = [im[7] for im in page.get_images(full=True)]
+    # redraw the page: the first image as placed, the second clipped by a box that misses it
+    cs = (f"q 73 0 0 38 304 {540 - 410} cm /{names[0]} Do Q\n"
+          f"q 610 {540 - 520} 600 100 re W n 79 0 0 38 243 {540 - 408} cm /{names[1]} Do Q\n").encode()
+    xref = page.get_contents()[0]
+    doc.update_stream(xref, cs)
+    for x in page.get_contents()[1:]:
+        doc.update_stream(x, b"")
+    return page
+
+
+def test_an_image_its_clip_hides_entirely_is_not_on_the_page():
+    from app.render.elements import visible_boxes
+    page = _clipped_image_page()
+    infos = page.get_image_info(hashes=True)
+    assert len(infos) == 2
+    shown = visible_boxes(page, infos)
+    assert shown[1] is None
+    assert shown[0] is not None and abs(shown[0][0] - 304) < 1
+
+

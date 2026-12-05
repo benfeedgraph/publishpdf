@@ -506,16 +506,30 @@ def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
     placement would swallow those words and run under its neighbours, and the photos would be
     read as one. The text layer's image blocks are the clipped boxes, in the order the images are
     drawn; each image takes the next block inside its placement. An image whose clip hides no
-    word keeps its placement (a pack cut to its outline, a bleed)."""
+    word keeps its placement (a pack cut to its outline, a bleed).
+
+    An image its clip hides entirely (its block is empty: a copy of a strip of logos placed under
+    the slide's side panel and clipped away there) is not on the page at all: None. That is read
+    only when the blocks pair one to one with the images (as many, each shown part inside its
+    image's placement), so no block is ever matched to the wrong image."""
     try:
-        blocks = [tuple(b[:4]) for b in page.get_text("blocks", flags=pymupdf.TEXT_PRESERVE_IMAGES
-                                                       | pymupdf.TEXT_MEDIABOX_CLIP) if b[6] == 1]
+        every = [tuple(b[:4]) for b in page.get_text("blocks", flags=pymupdf.TEXT_PRESERVE_IMAGES
+                                                      | pymupdf.TEXT_MEDIABOX_CLIP) if b[6] == 1]
         words = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words")]
     except Exception:  # noqa: BLE001 - an unreadable page keeps its images' placements
-        blocks, words = [], []
+        every, words = [], []
+
+    def empty(c) -> bool:
+        return c[2] <= c[0] or c[3] <= c[1]
+    paired = len(every) == len(infos) and all(empty(c) or _inside(c, tuple(i["bbox"]), pad=1.0)
+                                              for c, i in zip(every, infos))
+    blocks = every
     out, j = [], 0
-    for info in infos:
+    for at, info in enumerate(infos):
         b = tuple(info["bbox"])
+        if paired and empty(every[at]):
+            out.append(None)
+            continue
         k = next((k for k in range(j, len(blocks)) if _inside(blocks[k], b, pad=1.0)
                   and blocks[k][2] > blocks[k][0] and blocks[k][3] > blocks[k][1]), None)
         if k is None:
@@ -538,7 +552,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     furniture, drawn_furniture = _furniture(page.parent)
     infos = page.get_image_info(hashes=True)
     for info, shown in zip(infos, visible_boxes(page, infos)):
-        if info.get("digest") and info["digest"].hex() in furniture:
+        if shown is None or (info.get("digest") and info["digest"].hex() in furniture):
             continue
         x0, y0, x1, y1 = shown
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
