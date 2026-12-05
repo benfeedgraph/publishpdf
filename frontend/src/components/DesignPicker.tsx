@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { post } from "../api";
+import { themeKey } from "../themeKey";
 import { IconClose, IconDesign, IconDocument, IconGlobe } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 
@@ -49,7 +50,7 @@ export default function DesignPicker({ tenantId, reportId, versionId, keepOwnDes
   // An unsaved design survives leaving the step (or the page) and coming back: it's kept for
   // this browser tab until it's applied — or until the saved design it started from changes.
   const draftKey = `ppdf-design-draft:${tenantId}:${reportId ?? "workspace"}`;
-  const baseline = JSON.stringify(current);
+  const baseline = themeKey(current);
   // The choices on offer: this report's PDF only in a report (with its version).
   const offered = SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId));
   // A draft is resumed only under a choice still offered (one kept before a choice was removed starts afresh).
@@ -82,7 +83,7 @@ export default function DesignPicker({ tenantId, reportId, versionId, keepOwnDes
   const prevBaseline = useRef(baseline);
   useEffect(() => {
     if (prevBaseline.current === baseline) return;
-    const untouched = JSON.stringify(theme) === prevBaseline.current;
+    const untouched = themeKey(theme) === prevBaseline.current;
     prevBaseline.current = baseline;
     if (untouched) setTheme(current);
   }, [baseline]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -107,7 +108,7 @@ export default function DesignPicker({ tenantId, reportId, versionId, keepOwnDes
     propose();
   }, [source, versionId]); // eslint-disable-line react-hooks/exhaustive-deps
   const mode = source === "website" ? "match_website" : source === "palette" ? "custom" : "reference";
-  const themeChanged = JSON.stringify(theme) !== baseline;
+  const themeChanged = themeKey(theme) !== baseline;
   // Ticking "save for future reports" is itself a change to save, even with the same look.
   const dirty = themeChanged || (!!reportId && makeDefault);
   useEffect(() => {
@@ -132,7 +133,7 @@ export default function DesignPicker({ tenantId, reportId, versionId, keepOwnDes
       // A proposal brings colours and fonts; the logo, header and footer choices (e.g.
       // "Powered by PublishPDF") stay as they were set here.
       const next = (t: ThemeT): ThemeT => ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer });
-      setProposal({ ...p, same: JSON.stringify(next(theme)) === JSON.stringify(theme), from });
+      setProposal({ ...p, same: themeKey(next(theme)) === themeKey(theme), from });
       if (from === "palette") setPaletteChanged(false);
       setTheme(next);
     } catch (e) {
@@ -257,7 +258,7 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
   // The footer (the "Powered by" credit) is at the very bottom of the preview: when a footer
   // setting changes, the updated preview opens at the footer, so the change is in view.
   const frame = useRef<HTMLIFrameElement>(null);
-  const footerKey = JSON.stringify(theme.footer ?? {});
+  const footerKey = themeKey(theme.footer ?? {});
   const lastFooter = useRef(footerKey);
   const showFooter = useRef(false);
   if (footerKey !== lastFooter.current) { lastFooter.current = footerKey; showFooter.current = true; }
