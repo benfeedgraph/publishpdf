@@ -580,3 +580,21 @@ def test_a_heading_set_on_its_icon_tile_keeps_the_smaller_line_under_it_as_its_s
     read = {**sec, "blocks": [{"type": "chart", "extracted": True, "points": [{}], "source": {"page": 11, "bbox": [284, 193, 377, 301]}}]}
     text = {**sec, "blocks": sec["blocks"] + [{"type": "paragraph", "runs": [{"t": "x"}], "source": {"page": 11, "bbox": [237, 310, 330, 320]}}]}
     assert not any(_heading_art_only(s) for s in (away, read, text))
+
+
+def test_running_text_under_one_column_of_a_graphic_beside_a_taller_drawing_stays_text():
+    # a spread: a framework (left) over three columns of running text, a taller drawing (right)
+    # reaching down beside that text; the text lies in the graphic's box, on none of its pictures
+    words = " ".join(["word"] * 30)
+    left = _block("L", "chart", (0, 100, 579, 494))
+    right = _block("R", "chart", (633, 309, 1162, 717))
+    labels = [_block(f"f{i}", "paragraph", (700 + 90 * i, 295, 760 + 90 * i, 306), "Future Tech") for i in range(4)]
+    inside = _block("p1", "paragraph", (40, 496, 195, 590), words)            # wholly in the box
+    below = _block("p2", "paragraph", (387, 532, 540, 794), words)            # reaching past it
+    members = [left, right] + labels + [inside]
+    box = [0, 100, 1162, 717]
+    bl = [left, inside, below] + labels + [right]
+    parts = site.graphic_parts(members, box, bl, [])
+    shown = {i for _b, ids in parts for i in ids}
+    assert len(parts) == 2 and "p1" not in shown and "p2" not in shown
+    assert all(b[3] <= 494 + 1 for b, ids in parts if "L" in ids)            # the framework alone

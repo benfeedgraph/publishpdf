@@ -409,7 +409,25 @@ def graphic_parts(members: list[dict], box: list, bl: list[dict], heads: list[di
         def heads_one(sb) -> bool:
             over = [(x0, x1, top) for x0, x1, top in spans if sb[0] < x1 and sb[2] > x0]
             return len(over) == 1 and sb[3] <= top_all + 1
-        if any(t and heads_one(sb) for sb, _p, t in seps):
+
+        # (or running text set under or over one column, in the graphic's box but on none of its
+        # pictures — the page's text columns under a framework, beside the taller drawing of the
+        # next column: one cut-out over the whole box would take that text into the picture. Such
+        # a paragraph is the page's text even when it lies wholly in the box: it leaves the graphic)
+        art = [o for o in members if o["type"] != "paragraph"]
+
+        def beside_one(sb) -> bool:
+            cx, cy = (sb[0] + sb[2]) / 2, (sb[1] + sb[3]) / 2
+            over = [1 for x0, x1, _top in spans if sb[0] < x1 and sb[2] > x0]
+            return len(over) == 1 and box[0] <= cx <= box[2] and box[1] <= cy <= box[3] and \
+                not any(bb(o)[0] <= cx <= bb(o)[2] and bb(o)[1] <= cy <= bb(o)[3] for o in art)
+        apart = [o for o in members if o["type"] == "paragraph" and _words(o) > GRAPHIC_FRAGMENT_WORDS
+                 and beside_one(bb(o))] if art else []
+        if apart or any(t and (heads_one(sb) or beside_one(sb)) for sb, _p, t in seps):
+            keep = [o for o in members if o not in apart]
+            if apart:
+                return graphic_parts(keep, [min(bb(o)[0] for o in keep), min(bb(o)[1] for o in keep),
+                                            max(bb(o)[2] for o in keep), max(bb(o)[3] for o in keep)], bl, heads)
             out: list[tuple[tuple, list[str]]] = []
             for c, (x0, x1, _top) in zip(cols, spans):
                 cb = [x0, min(bb(o)[1] for o in c), x1, max(bb(o)[3] for o in c)]
