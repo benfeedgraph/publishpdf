@@ -306,3 +306,46 @@ def test_a_key_right_under_a_map_is_no_corner_mark():
     assert corner_mark(key, W, H, [key])                         # alone in the corner: the template's mark
     assert not corner_mark(key, W, H, [the_map, key])            # under the map, in its span: its key
     assert corner_mark(key, W, H, [(400, 121, 700, 466), key])   # a picture beside it, not over it: still a mark
+
+
+# ---------------------------------------------------------------------------------------------
+# an icon font's bullet glyphs (private-use codes) opening the points of lists are their marks
+
+class _Traced:
+    """A page as glyph_marks reads it: its text trace only."""
+    rotation = 0
+
+    def __init__(self, trace: list):
+        self._trace = trace
+
+    def get_texttrace(self) -> list:
+        return self._trace
+
+
+def _glyph(code: int, x: float, top: float, size: float = 20.0, font: str = "Wingdings") -> dict:
+    return {"size": size, "font": font, "chars": [(code, 1, (x, top + size), (x, top, x + 0.6 * size, top + size))]}
+
+
+def test_an_icon_glyph_alone_at_a_line_head_is_a_word_for_font_marks_to_judge():
+    from app.extraction.pdf import glyph_marks
+    words = _phrase("Focus on the chosen portfolio", 58, 98, 20) + _phrase("Mail us", 600, 400, 20)
+    got = glyph_marks(_Traced([_glyph(0xF0A7, 31, 95), _glyph(0xF02A, 575, 397, font="Webdings")]), words)
+    assert [(g.text, round(g.bbox[0]), g.font) for g in got] == [("", 31, "Wingdings"), ("", 575, "Webdings")]
+
+
+def test_a_font_set_only_in_icon_glyphs_opening_lines_marks_points_and_a_lone_icon_goes():
+    from app.extraction.pdf import LIST_BULLET, PageData, font_marks
+
+    def mark(code: int, x: float, top: float, font: str) -> Word:
+        return Word(chr(code), (x, top, x + 10, top + 20), 1.0, 20.0, False, font=font)
+    one = PageData(1, 960.0, 540.0, "text_layer",
+                   [mark(0xF0A7, 31, 98, "Wingdings")] + _phrase("Focus on the chosen portfolio", 58, 98, 20)
+                   + [mark(0xF0A7, 31, 215, "Wingdings")] + _phrase("Blend diverse competencies", 58, 215, 20)
+                   + [mark(0xF02A, 575, 400, "Webdings")] + _phrase("Mail us", 600, 400, 20), "")
+    two = PageData(2, 960.0, 540.0, "text_layer",
+                   [mark(0xF0D8, 31, 98, "Wingdings")] + _phrase("Leading FMCG marketer", 58, 98, 20), "")
+    font_marks([one, two])
+    # the symbol face's square and arrow bullets mark their points; the lone envelope is left out
+    assert [w.text for w in one.words if w.bbox[0] < 40] == [LIST_BULLET, LIST_BULLET]
+    assert [w.text for w in two.words if w.bbox[0] < 40] == [LIST_BULLET]
+    assert not any(w.font == "Webdings" for w in one.words)
