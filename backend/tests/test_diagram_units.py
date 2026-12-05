@@ -329,3 +329,30 @@ def test_a_box_scattered_by_the_layout_is_gathered_its_pictures_never_dropped():
                     meta={"in_box": box}) for k in (1, 2, 3)]
     secs = [{"type": "paragraph", "ids": ["n1", "p1"]}, {"type": "paragraph", "ids": ["n2", "n3"]}]
     assert web_layout.box_units(secs, nums + logos) == secs
+
+
+def test_a_wheel_segment_whose_words_hold_a_figure_still_closes_the_wheel():
+    # (kotak p24: 'Strong Farm Linkage in 22 States' is no node — it holds a figure — but it is
+    # drawn as large as the other four segments; without it the wheel is open and never joined)
+    strong, multi = (11, 150, 145, 273), (153, 150, 287, 273)
+    geo, crop, attr = (-1, 260, 101, 419), (197, 260, 299, 419), (69, 368, 231, 453)
+    nodes = [geo, attr, multi, crop]
+    assert elements._interlocked(nodes) == []
+    fills = [(f, "#3e8e99") for f in [strong, *nodes]] + [((236, 171, 508, 471), "#d9d9d9")]
+    texts = [((48, 189, 117, 221), ""), ((178, 189, 253, 238), ""), ((10, 308, 79, 323), ""),
+             ((214, 298, 284, 330), ""), ((90, 395, 210, 427), "")]
+    like = elements._like_nodes(fills, nodes, texts)
+    assert like == [strong]
+    segs: list = []
+    assert elements._interlocked(nodes, like, segs) == [(-1, 150, 299, 453)]
+    assert sorted(segs) == sorted([strong, *nodes])
+    # a shape as large as a node but holding no words is no segment
+    assert elements._like_nodes(fills, nodes, texts[1:]) == []
+
+
+def test_a_wheel_segment_label_written_as_several_lines_is_one_label_so_the_wheel_reads_round():
+    seg = (153, 150, 287, 273)
+    a = txt("l1", "Multi", (202, 189, 229, 204))
+    b = txt("l2", "Modal Transportation", (178, 206, 253, 238))
+    out = elements._join_node_labels([a, b], [seg])
+    assert [e.text for e in out] == ["Multi Modal Transportation"]

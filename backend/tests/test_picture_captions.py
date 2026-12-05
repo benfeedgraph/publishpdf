@@ -550,3 +550,21 @@ def test_a_word_beside_a_photo_tile_is_no_name_of_it():
     pack = (558, 252, 604, 361)
     label = _t("t2", (607, 289, 683, 303), "Savlon", bg="#2b5f9e")
     assert _captions_beside([pack], [label], fills=[], skip=set()) == {}     # a word on a badge: a status
+
+
+def test_a_logo_carrying_on_a_column_of_logos_into_the_margin_band_is_content_a_template_mark_is_not():
+    # (AR narrative p6: one brand logo before each row of packs, the last one in the page's foot band)
+    from app.render.elements import corner_mark, corner_marks, in_a_run
+    W, H = 595.0, 842.0
+    yippee, bingo, sunrise = (47, 511, 104, 550), (39, 610, 111, 652), (46, 720, 105, 754)
+    packs = [(128, 721, 503, 763), (118, 601, 543, 647)]
+    assert in_a_run(sunrise, [yippee, bingo, *packs])
+    assert not corner_mark(sunrise, W, H, [yippee, bingo, sunrise, *packs])
+    assert sunrise not in corner_marks([yippee, bingo, sunrise, *packs], W, H)
+    # a template's mark stands alone: off the line of the logos under it (its middle far from
+    # theirs), or set at another step than theirs, it is still the corner mark
+    itc, msci, dow = (882, 0, 960, 85), (818, 172, 933, 213), (818, 299, 933, 341)
+    assert corner_mark(itc, 960, 540, [itc, msci, dow])
+    assert corner_mark(sunrise, W, H, [(46, 400, 105, 434), (46, 520, 105, 554), sunrise])   # gaps 86 / 166
+    # a lone small picture in the corner, no run at all, is the mark as before
+    assert corner_mark(sunrise, W, H, [sunrise, (128, 721, 503, 763)])

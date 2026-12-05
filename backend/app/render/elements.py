@@ -224,13 +224,55 @@ def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool
     (`others`, the page's other pictures) set out of the corner is one of a set — a grid of brand
     logos that reaches from the page's content into the margin band — and is content. (Pictures
     that all sit in the corner, a few packs drawn there, are judged as before.)"""
+    out = [o for o in others if not _in_corner(o, W, H)]
     return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H) \
-        and not in_a_set(b, [o for o in others if not _in_corner(o, W, H)])
+        and not in_a_set(b, out) and not in_a_run(b, out)
+
+
+RUN_STEP_MATCH = 0.25   # the next item of a run is set at the run's own step, within a quarter of it
+
+
+def in_a_run(b, others) -> bool:
+    """The next item of a run of like-sized pictures (within SET_SIZE_RATIO of its area) in one
+    column or one row: lined up on one line with the nearest one and that one with the one after
+    it (their left edges, middles or right edges — top, middle or bottom in a row — within
+    RUN_STEP_MATCH of the run's step), and as far from the nearest one as those two are from each
+    other (within RUN_STEP_MATCH of their gap) — a column of brand logos, one before each row of
+    packs, carried on into the page's margin band. A template's mark stands alone, off the line of
+    any pictures under it."""
+    a = _area(b)
+    if not a:
+        return False
+    alike = [tuple(o) for o in others if tuple(o) != tuple(b) and _area(o)
+             and max(a, _area(o)) <= SET_SIZE_RATIO * min(a, _area(o))]
+    for lo, hi in ((0, 2), (1, 3)):              # a column (gaps down it), then a row (gaps across)
+        clo, chi = (1, 3) if lo == 0 else (0, 2)   # the edges along the run
+
+        def gap(p, q) -> float:
+            return max(q[clo] - p[chi], p[clo] - q[chi])
+
+        def lined(p, q, tol: float) -> bool:
+            return min(abs(p[lo] - q[lo]), abs((p[lo] + p[hi]) - (q[lo] + q[hi])) / 2, abs(p[hi] - q[hi])) <= tol
+        line = sorted((o for o in alike if min(b[hi], o[hi]) - max(b[lo], o[lo]) > 0),
+                      key=lambda o: abs((o[clo] + o[chi]) - (b[clo] + b[chi])))
+        if len(line) < 2:
+            continue
+        o1 = line[0]
+        side = 1 if (o1[clo] + o1[chi]) > (b[clo] + b[chi]) else -1
+        beyond = [o for o in line[1:] if side * ((o[clo] + o[chi]) - (o1[clo] + o1[chi])) > 0]
+        if not beyond:
+            continue
+        o2 = min(beyond, key=lambda o: abs((o[clo] + o[chi]) - (o1[clo] + o1[chi])))
+        step, g = gap(o1, o2), gap(b, o1)
+        tol = RUN_STEP_MATCH * step
+        if step > 0 and g > 0 and abs(g - step) <= tol and lined(b, o1, tol) and lined(o1, o2, tol):
+            return True
+    return False
 
 
 def corner_marks(boxes: list, W: float, H: float) -> set[tuple]:
-    """The page-corner brand marks among these small pictures (corner_mark), a set reaching out of
-    the corner judged link by link: a picture in a corner set beside one kept as content (a row of
+    """The page-corner brand marks among these small pictures (corner_mark), a set (or a run,
+    in_a_run) reaching out of the corner judged link by link: a picture in a corner set beside one kept as content (a row of
     seals running into the corner from the page's content) is content too. Used by the extractor,
     which judges the page's small pictures (logos, seals) one region at a time."""
     cand = [tuple(b) for b in boxes if (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H)]
@@ -239,7 +281,7 @@ def corner_marks(boxes: list, W: float, H: float) -> set[tuple]:
     while grew:
         grew = False
         for c in list(cand):
-            if in_a_set(c, content):
+            if in_a_set(c, content) or in_a_run(c, content):
                 cand.remove(c)
                 content.append(c)
                 grew = True
@@ -529,7 +571,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     nodes = _node_boxes(fills, [(tuple(b["bbox"]), "\n".join(" ".join(sp["text"] for sp in ln["spans"]).strip()
                                                               for ln in b.get("lines", ())))
                                 for b in text_blocks], W, boxes, H=H)
-    cycles = _interlocked(nodes)
+    segments: list[tuple] = []          # a wheel's segments, each holding one label (_rings)
+    cycles = _interlocked(nodes, _like_nodes(fills, nodes, [(tuple(b["bbox"]), "") for b in text_blocks]), segments)
     nodes = [f for f in nodes if not any(_inside(f, c, pad=1.0) for c in cycles)]
     # a grid of icons (one-ink line art, each beside its own text) says nothing the text doesn't:
     # the web page shows the text alone
@@ -968,7 +1011,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     cap_boxes = [c.bbox for cs in captions.values() for c in cs]
     for k, p in enumerate(pictures, start=1):
         # a caption set on two lines is one label; each caption is read whole, lines in order
-        labels = reading_order(_join_captions(on_picture.get(k - 1, [])))
+        # (a wheel's segment holds one label: its lines, stacked in it, are joined first, as a
+        # node's are — 'Multi' / 'Modal Transportation' — so the wheel is read round, segment by
+        # segment)
+        segs = [g for g in segments if _inside(g, tuple(p), pad=2.0)]
+        labels = reading_order(_join_captions(_join_node_labels(on_picture.get(k - 1, []), segs) if segs
+                                              else on_picture.get(k - 1, [])))
         # a word set inside a chart the extractor read (its name, axis, values) is the chart's:
         # shown once, in the chart's picture and its "Chart values" table, never also listed
         # under the picture as loose text
@@ -3704,10 +3752,13 @@ def _node_boxes(fills: list[tuple], texts: list[tuple[tuple, str]], W: float, pi
     return out
 
 
-def _interlocked(nodes: list[tuple]) -> list[tuple]:
+def _interlocked(nodes: list[tuple], like: list[tuple] = (), segments: list | None = None) -> list[tuple]:
     """Labelled shapes drawn into each other — each overlapping the next by INTERLOCK_SHARE of the
     smaller or more, neither holding the other — chained INTERLOCK_MIN or more: one drawing (a
-    cycle of arcs, a Venn), as the union of their boxes. Its labels are its words, laid on it."""
+    cycle of arcs, a Venn), as the union of their boxes. Its labels are its words, laid on it.
+    `like`: shapes holding words drawn as large as a node (_like_nodes) but no node themselves (a
+    wheel's segment whose words hold a figure, 'in 22 States') — a wheel's segments all the same
+    (_rings). A wheel's segments are added to `segments` when given."""
     def locked(a, b) -> bool:
         if _inside(a, b, pad=1.0) or _inside(b, a, pad=1.0):
             return False
@@ -3733,14 +3784,26 @@ def _interlocked(nodes: list[tuple]) -> list[tuple]:
         mids = [(c[1] + c[3]) / 2 for c in chain]
         if len(chain) >= INTERLOCK_MIN and alike and max(mids) - min(mids) > 0.5 * h0:
             out.append((min(c[0] for c in chain), min(c[1] for c in chain), max(c[2] for c in chain), max(c[3] for c in chain)))
-    return out + _rings([n for n in nodes if not any(_inside(n, o, pad=1.0) for o in out)])
+    return out + _rings([n for n in [*nodes, *like] if not any(_inside(n, o, pad=1.0) for o in out)], segments)
+
+
+def _like_nodes(fills: list[tuple], nodes: list[tuple], texts: list[tuple[tuple, str]]) -> list[tuple]:
+    """Filled shapes that show (as a node's do: NODE_MAX_LUM) drawn as large as one of the nodes
+    (as wide and as tall, within TILE_SIZE_MATCH), holding words (a text with its middle on it), no
+    node themselves: a segment of the same drawing whose words were too many or held a figure."""
+    def alike(f, n) -> bool:
+        return abs((f[2] - f[0]) - (n[2] - n[0])) <= TILE_SIZE_MATCH * (n[2] - n[0]) \
+            and abs((f[3] - f[1]) - (n[3] - n[1])) <= TILE_SIZE_MATCH * (n[3] - n[1])
+    shown = {tuple(round(v, 1) for v in f) for f, colour in fills if _lum(colour) <= NODE_MAX_LUM}
+    return sorted(f for f in shown if f not in nodes and any(alike(f, n) for n in nodes)
+                  and any(f[0] <= (b[0] + b[2]) / 2 <= f[2] and f[1] <= (b[1] + b[3]) / 2 <= f[3] for b, _t in texts))
 
 
 RING_MIN = 4          # a wheel of segments: four or more
 RING_SPREAD = 0.35    # each segment's middle about as far from the wheel's middle as the others'
 
 
-def _rings(nodes: list[tuple]) -> list[tuple]:
+def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
     """Labelled segments of a wheel (a pentagon of five wedges round a hub): shapes whose boxes
     overlap one another (wedges cut from one disc), chained round, RING_MIN or more, each one's
     middle about as far from the middle of them all as the others' (within RING_SPREAD), that
@@ -3779,6 +3842,8 @@ def _rings(nodes: list[tuple]) -> list[tuple]:
         gaps = [b - a for a, b in zip(angles, angles[1:])] + [angles[0] + 2 * math.pi - angles[-1]]
         if max(gaps) <= 1.5 * 2 * math.pi / len(chain):
             out.append(u)
+            if segments is not None:
+                segments.extend(chain)
     return out
 
 
