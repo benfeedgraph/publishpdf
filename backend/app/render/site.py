@@ -1762,6 +1762,7 @@ WEB_CSS = """
 @media (min-width:641px){.web-vis[style*="--mw"]{overflow-x:auto}.web-vis[style*="--mw"]>.rf-vis{min-width:var(--mw)}}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
+.rf-vis.cell-pic{display:block;width:min(100%,var(--vw));box-shadow:none;border-radius:0}
 .rf-vis-t{position:absolute;inset:0}
 .rf-vis-t h4,.rf-vis-t ul,.rf-vis-t li{all:unset}
 .rf-vis .w,.part .w{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);font-size:calc(var(--s)*1cqw);line-height:1;white-space:pre;
@@ -2785,6 +2786,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     else:
                         a[3] = max(a[1] + 20, nxt[1] - 2)
             vis_boxes[pg] = [(bid, tuple(bb)) for bid, bb in boxes]
+            # (a table row named by a picture, a brand's logo in a ruled grid: its name cell, cut out)
+            vis_boxes[pg] += [(f"{b['id']}-r{k}", tuple(r["picture"])) for b in bl if b["type"] == "table"
+                              for k, r in enumerate(b["rows"]) if r.get("picture")]
         # Only pages the web page shows as pictures need artwork: a picture-led cover, pages
         # with charts or graphics to cut out, and picture pages. Text pages are web text.
         total_pages = page_count or max([p for x in sections for p in [(x.get("source") or {}).get("page") or 0]] + [1])

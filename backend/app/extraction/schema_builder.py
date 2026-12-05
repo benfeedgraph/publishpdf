@@ -315,7 +315,9 @@ class Builder:
                 out_cells.append({"runs": runs})
             rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells,
                          **({"group_start": True} if i in el.group_starts else {}),
-                         **({"title": True} if _numbered_title_words(label_words) else {})})
+                         **({"title": True} if _numbered_title_words(label_words) else {}),
+                         # (a row named by a picture, a brand's logo in a ruled grid: its cell's box)
+                         **({"picture": _bbox(el.row_pictures[i])} if i < len(el.row_pictures) else {})})
         # (a table whose rows are mostly numbered titles is a numbered list of items, not one whose
         # notes are titled inside it)
         if 2 * sum(1 for r in rows if r.get("title")) > len(rows):

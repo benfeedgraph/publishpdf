@@ -163,6 +163,30 @@ def test_a_footnote_goes_with_the_section_that_refers_to_it():
     assert [[x["id"] for x in s["blocks"]] for s in sections] == before
 
 
+def test_a_grid_of_rules_drawn_cell_by_cell_is_a_table_its_logo_column_the_row_names():
+    """"Brand | Offerings | Market Standing" over rows of a logo, a wrapped phrase and a centred
+    standing, ruled cell by cell: a table read cell by cell (the wrapped phrase stays whole), its
+    first column's logos the rows' names as pictures."""
+    xs = [(73.0, 161.0), (161.0, 373.0), (374.0, 522.0)]
+    ys = [467.0, 484.0, 533.0, 564.0, 590.0]
+    rules = [(a, y, b) for y in ys for a, b in xs]
+    ws = (_bold("Brand", 102, 471, 12) + _bold("Offerings", 244, 471, 12) + _bold("Market Standing", 407, 471, 12)
+          + _bold("- Staples (Atta, Spices), Fresh Dairy,", 166, 496, 12, bold=False) + _bold("Ghee & RTE", 174, 511, 12, bold=False)
+          + _bold("#1 in Branded Atta", 402, 504, 12, bold=False)
+          + _bold("- Biscuits & Cakes", 166, 544, 12, bold=False) + _bold("#1 in Cream Biscuits", 399, 544, 12, bold=False)
+          + _bold("- Noodles & Pasta", 166, 572, 12, bold=False) + _bold("#2 in Noodles", 415, 572, 12, bold=False))
+    logos = [(86.0, 488.0, 147.0, 530.0), (96.0, 536.0, 135.0, 561.0), (100.0, 567.0, 135.0, 588.0)]
+    ((tbl, ids),) = layout.ruled_grid_tables(ws, rules, logos)
+    assert [" ".join(w.text for w in c.words) for c in tbl.header_rows[0]] == ["Offerings", "Market Standing"]
+    assert " ".join(w.text for w in tbl.corner_words) == "Brand"
+    assert [" ".join(w.text for w in cells[0]) for _lab, cells in tbl.rows][0] == "- Staples (Atta, Spices), Fresh Dairy, Ghee & RTE"
+    assert all(not lab for lab, _c in tbl.rows) and len(tbl.row_pictures) == 3 and tbl.row_pictures[0] == (73.0, 484.0, 161.0, 533.0)
+    assert ids == {id(w) for w in ws}
+    # no bold column names over it, or a picture missing from a row of an empty name column: no table
+    assert not layout.ruled_grid_tables([w for w in ws if not w.bold] + _bold("Brand Offerings", 102, 471, 12, bold=False), rules, logos)
+    assert not layout.ruled_grid_tables(ws, rules, logos[:2])
+
+
 def test_group_names_ruled_off_over_the_column_names_head_their_columns():
     """"Reserves and Surplus" | "Items of Other Comprehensive Income" set over eight and four value
     columns, a rule drawn under them cell by cell: each name heads the columns it is centred on."""
