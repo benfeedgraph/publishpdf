@@ -2424,6 +2424,17 @@ class _Apart(_Drawn):
     a table's rows read across."""
 
 
+def _tiles_level(left: list, right: list) -> bool:
+    """Some panel on one side starts level with one on the other — tops apart by no more than
+    TILE_LEVEL of the shorter one's height: tiles of a grid set in rows."""
+    return any(abs(a.bbox[1] - b.bbox[1]) <= TILE_LEVEL * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
+               for a in left for b in right)
+
+
+# Tiles of one row of a grid start level: their tops within this share of the shorter tile's height
+TILE_LEVEL = 0.25
+
+
 class _Channel(_Drawn):
     """A drawn panel's edge carried down the page (_panels_first): a gutter only between a column
     of panels and a column with none."""
@@ -2695,10 +2706,14 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
         if not (left and right):
             return None
         # (a panel's edge carried down the page parts a column of panels from a column with none,
-        # and nothing else: not two columns of panels (a grid of tiles reads by rows), nor lines
-        # with no panel on either side)
-        if isinstance(g, _Channel) and any(isinstance(e, _Panel) for e in left) == any(isinstance(e, _Panel) for e in right):
-            return None
+        # and nothing else: not two columns of panels set in rows (a grid of tiles reads by rows),
+        # nor lines with no panel on either side. A side of nothing but panels beside a column of
+        # text with a box of its own, no panel of one side level with one of the other
+        # (_tiles_level), is no grid either: the text column, then the column of panels.)
+        if isinstance(g, _Channel):
+            lp, rp = [e for e in left if isinstance(e, _Panel)], [e for e in right if isinstance(e, _Panel)]
+            if not lp and not rp or lp and rp and (_tiles_level(lp, rp) or len(lp) < len(left) and len(rp) < len(right)):
+                return None
         # Rows of a list or a table (an item and its value, a name and its role) set as one line
         # each, side by side at the same height, are read across, row by row: not columns.
         # (Two points of a list side by side, each opened by its mark, are no such row: they are
