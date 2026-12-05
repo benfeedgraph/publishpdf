@@ -93,6 +93,8 @@ class Builder:
             "confidence": round(tok.conf, 3),
             "status": "active",
             "review": None,
+            # a note's reference number set raised in the PDF ("ARR" + "2"): the page sets it raised
+            **({"sup": True} if tok.raised else {}),
         }
         p = tok.parsed
         if isinstance(p, ParsedNumber):
@@ -312,7 +314,15 @@ class Builder:
                         self.figures[r["f"]]["change"] = change
                 out_cells.append({"runs": runs})
             rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells,
-                         **({"group_start": True} if i in el.group_starts else {})})
+                         **({"group_start": True} if i in el.group_starts else {}),
+                         **({"title": True} if _numbered_title_words(label_words) else {}),
+                         # (a row named by a picture, a brand's logo in a ruled grid: its cell's box)
+                         **({"picture": _bbox(el.row_pictures[i])} if i < len(el.row_pictures) else {})})
+        # (a table whose rows are mostly numbered titles is a numbered list of items, not one whose
+        # notes are titled inside it)
+        if 2 * sum(1 for r in rows if r.get("title")) > len(rows):
+            for r in rows:
+                r.pop("title", None)
         # rows named together by a box set beside them (a table drawn as boxes): the group's name,
         # on its first row, spans its rows; the rows under it are marked as covered
         for start, span, gw in el.row_groups:
@@ -931,6 +941,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         merged.append(s)
     sections = merged
     _continued_headings(sections)
+    _notes_with_their_references(sections, b.figures)
 
     for s in sections:
         s["sample_text"] = _sample(s)
@@ -1642,6 +1653,73 @@ def _numbered_title(el: layout.TextEl) -> bool:
         return False
     first, nxt = el.words[0].text, el.words[1].text
     return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3})*\.?", first)) and nxt[:1].isupper()
+
+
+def _raised_refs(runs: list[dict], figures: dict) -> tuple[list[str], list[str]]:
+    """(the raised note numbers a passage opens its lines with — a footnote's own numbers — and the
+    raised note numbers it refers to inside its text), as printed ("2", "3")."""
+    lead, inner = [], []
+    at_start = True
+    for r in runs:
+        if "f" in r:
+            f = figures.get(r["f"]) or {}
+            if f.get("sup"):
+                (lead if at_start else inner).append(f["raw"])
+            at_start = False
+        elif r.get("t", "").strip():
+            # (a note set over lines starts each with its number: "2 Annual Revenue…" / "3 Set up…")
+            at_start = r["t"].endswith("\n")
+    return lead, inner
+
+
+def _notes_with_their_references(sections: list[dict], figures: dict) -> None:
+    """A footnote opened by a raised note number ("3 Annual Revenue Runrate") goes with the section
+    whose text refers to it on its page ("… with ARR3 clocking …"), right after that section's last
+    block on the page, when another section on the page took it in reading order (a question that
+    starts under the reference, a page of answers cut into one web page each). The note's figures
+    move with it. A note whose numbers are referred to from more than one section, or from none,
+    stays where it is."""
+    for k, s in enumerate(sections):
+        for blk in list(s["blocks"]):
+            if not blk.get("footnote"):
+                continue
+            nums, _ = _raised_refs(blk.get("runs") or [], figures)
+            if not nums:
+                continue
+            page = blk["source"]["page"]
+            homes = set()
+            for j, other in enumerate(sections[:k + 1]):
+                for x in other["blocks"]:
+                    if x is blk or x.get("footnote") or x["source"].get("page") != page:
+                        continue
+                    _, refs = _raised_refs(x.get("runs") or [], figures)
+                    if set(refs) & set(nums):
+                        homes.add(j)
+            if len(homes) != 1 or k in homes:
+                continue
+            home = sections[homes.pop()]
+            s["blocks"].remove(blk)
+            at = max(i for i, x in enumerate(home["blocks"]) if x["source"].get("page") == page)
+            home["blocks"].insert(at + 1, blk)
+            for r in blk.get("runs") or []:
+                if "f" in r and r["f"] in figures:
+                    figures[r["f"]]["section_id"] = home["id"]
+
+
+TITLE_ROW_WORDS = 16   # a note's title in a table's name column is a name, not a passage
+
+
+def _numbered_title_words(words: list[Word]) -> bool:
+    """A table row named by a numbered note's title, set in bold ("3A. Property, Plant and
+    Equipment", "3B. Capital work-in-progress", "5. Loans", "1. Segment Revenue"): a note number —
+    digits, perhaps a capital letter after them ("3A"), a point — then a capitalised name of a few
+    words. Notes of a statement share one table on a page (their values in the same columns): the
+    row is the note's heading inside the table, whether its values are on it or under it
+    (table_block marks it "title"; the page shows it as a heading without cutting the table)."""
+    ws = [w for w in words if not w.sup]           # (a raised note reference is no part of the name)
+    if not 2 <= len(ws) <= TITLE_ROW_WORDS or not all(w.bold for w in ws if any(ch.isalnum() for ch in w.text)):
+        return False
+    return bool(re.fullmatch(r"\d{1,3}[A-Z]?(\.\d{1,3})*\.", ws[0].text)) and ws[1].text[:1].isupper()
 
 
 def _ocr_garbage_text(el: layout.TextEl) -> bool:

@@ -716,7 +716,9 @@ def _inline(p: "Piece", figures: dict) -> str:
         f = figures[p.fid]
         if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>'
-        return f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
+        out = f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
+        # (a note's reference number the PDF sets raised, "ARR" + "2": a superscript, as printed)
+        return f'<sup class="fn-ref">{out}</sup>' if f.get("sup") else out
     return html.escape(p.text)
 
 

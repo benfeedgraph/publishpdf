@@ -128,7 +128,8 @@
         "confidence": { "type": "number", "minimum": 0, "maximum": 1 },
         "status": { "enum": ["active", "not_a_figure"] },
         "review": { "type": ["object", "null"] },
-        "edited": { "type": ["object", "null"] }
+        "edited": { "type": ["object", "null"] },
+        "sup": { "const": true, "description": "A note's reference number the PDF sets raised (\"ARR\" + \"2\"): shown as a superscript, its digits as printed." }
       }
     },
     "block": {
@@ -154,7 +155,9 @@
             "required": ["label", "cells"],
             "properties": {
               "label": { "$ref": "#/$defs/runs" },
-              "cells": { "type": "array", "items": { "type": "object", "required": ["runs"], "properties": { "runs": { "$ref": "#/$defs/runs" } } } }
+              "cells": { "type": "array", "items": { "type": "object", "required": ["runs"], "properties": { "runs": { "$ref": "#/$defs/runs" } } } },
+              "title": { "const": true, "description": "The row is named by a numbered note's title (\"3A. Property, Plant and Equipment\"): the note's heading inside the table." },
+              "picture": { "type": "array", "items": { "type": "number" }, "minItems": 4, "maxItems": 4, "description": "The row is named by a picture (a brand's logo in a ruled grid): its name cell's box on the page, shown cut from the page." }
             }
           }
         },

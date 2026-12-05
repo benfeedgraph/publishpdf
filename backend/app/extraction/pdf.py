@@ -32,6 +32,9 @@ class Word:
     # where it is painted in the page's drawing order (text layer: the order the page's content
     # draws its text in; 0 when unknown): of two words printed over each other, the later is on top
     seq: int = 0
+    # characters set raised as a note's reference number (raised_digits): (start, end, their box)
+    # of the text ("ARR2": (3, 4, box of the "2")); () when none
+    sup: tuple = ()
 
     @property
     def source_bbox(self) -> tuple[float, float, float, float]:
@@ -461,6 +464,53 @@ def declared_styles(page: pymupdf.Page) -> dict[str, tuple[bool, bool]]:
     return out
 
 
+SUP_SMALLER = 0.85   # a raised mark is set at most this share of the type it is attached to...
+SUP_RISE = (0.2, 0.75)  # ...its baseline raised by this share of that type's size (more is another line)
+SUP_TOUCH = 0.35     # ...and set against it: no wider apart than about a word space, in its type sizes
+SUP_DIGITS = 3       # a note's number is short ("1", "12", "1,2"); a value set small is no reference
+
+
+def raised_digits(spans: list[dict]) -> dict[int, float]:
+    """The spans of a line that are a note's reference number set raised: the "2" of "ARR2", of
+    "PERFORMANCE HIGHLIGHTS1", "LTL1 17.3%", and the "1" opening the footnote itself. A span of
+    digits only (a comma may part two: "1,2"; SUP_DIGITS at most), set smaller than the type it is
+    set against (SUP_SMALLER) with its baseline raised above that type's (SUP_RISE), touching it
+    (SUP_TOUCH: the word before it ends where it starts, or it opens the line and the word after it
+    starts where it ends). Flattened to the line it would read as another word or another number
+    ("ARR2" a name, "17.3%1" a wrong value), so the word records it (Word.sup) and the web page sets
+    it raised (<sup>), its digit kept as printed. Ordinals ("30th") and marks ("*", "#") are left
+    as they are: they read the same on the line. {span index: the type size of the word it is set
+    against}: a word of the raised number alone (a footnote's own "1" before "Standalone
+    financials") is read in that type, as part of its line."""
+    def ink(s: dict) -> list[dict]:
+        return [c for c in s["chars"] if not c["c"].isspace()]
+
+    out: dict[int, float] = {}
+    shown = [k for k, s in enumerate(spans) if ink(s)]
+    for i, k in enumerate(shown):
+        s = spans[k]
+        t = "".join(c["c"] for c in ink(s))
+        digits = t.replace(",", "")
+        if not (digits.isascii() and digits.isdigit()) or len(digits) > SUP_DIGITS or t[0] == "," or t[-1] == ",":
+            continue
+        # set against the word before it, or (opening the line: a footnote's own number) the word after
+        if i:
+            ref = spans[shown[i - 1]]
+            gap = ink(s)[0]["bbox"][0] - ink(ref)[-1]["bbox"][2]
+        elif i + 1 < len(shown):
+            ref = spans[shown[i + 1]]
+            gap = ink(ref)[0]["bbox"][0] - ink(s)[-1]["bbox"][2]
+        else:
+            continue
+        size = ref["size"]
+        # (baselines of the inked characters: a span may open with a space set on the line before)
+        rise = ink(ref)[0]["origin"][1] - ink(s)[0]["origin"][1]
+        if size and s["size"] <= SUP_SMALLER * size and SUP_RISE[0] * size <= rise <= SUP_RISE[1] * size \
+                and -0.1 * size <= gap <= SUP_TOUCH * size:
+            out[k] = size
+    return out
+
+
 def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple[list[Word], int, int]:
     """Words from the text layer, built from characters so every word has an exact bbox.
     Microscopic text (under MIN_VISIBLE_PT, e.g. chart labels hidden behind a chart
@@ -516,6 +566,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             cur_styles: list[tuple[bool, bool, bool, int]] = []
             cur_unseen = True
             cur_gone = True
+            raised_at: list[int] = []            # where in `cur` a raised note number's characters are
 
             def flush() -> None:
                 nonlocal cur, cur_unseen, cur_gone
@@ -530,8 +581,17 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     style = (2 * sum(st[0] for st in styles) > len(styles), 2 * sum(st[1] for st in styles) > len(styles),
                              max(set(st[2] for st in styles), key=lambda c: sum(1 for st in styles if st[2] == c)))
                     painted[0] += 1
+                    sup: tuple = ()
+                    if raised_at:
+                        # (one run of raised characters: the first, if a word holds two)
+                        k0 = raised_at[0]
+                        k1 = next((k for k in range(k0, len(cur)) if k not in raised_at), len(cur))
+                        lead = len("".join(c for c, _ in cur)) - len("".join(c for c, _ in cur).lstrip())
+                        sb = [b for _c, b in cur[k0:k1]]
+                        sup = (k0 - lead, k1 - lead, (min(b[0] for b in sb), min(b[1] for b in sb),
+                                                     max(b[2] for b in sb), max(b[3] for b in sb)))
                     w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
-                             style=style, turned=turned, seq=painted[0])
+                             style=style, turned=turned, seq=painted[0], sup=sup)
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)
@@ -541,8 +601,12 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                 cur_unseen = True
                 cur_gone = True
                 cur_styles.clear()
+                raised_at.clear()
 
-            for span in line["spans"]:
+            # a note's number set raised against a word ("ARR" + raised "2") is recorded on its word (raised_digits)
+            up_marks = raised_digits(line["spans"]) if not turned and abs(line["dir"][1]) <= 0.1 else {}
+            for si, span in enumerate(line["spans"]):
+                raised = si in up_marks
                 # weight and slant from the font itself (span flags, then its descriptor), never its name
                 declared = styles.get(span["font"], (False, False))
                 bold = bool(span["flags"] & 16) or declared[0]
@@ -569,9 +633,12 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                     if private_use(c) or unicodedata.category(c) == "Cc":
                         flush()
                         continue
-                    cur_size, cur_bold, cur_font = span["size"], bold, span["font"]
-                    cur_styles.append((c.isalnum(), bold, italic,
-                                       int(span.get("color") or 0)))
+                    if not (raised and cur):         # (a raised mark keeps its word's type: "HIGHLIGHTS1")
+                        cur_size, cur_bold, cur_font = up_marks.get(si, span["size"]), bold, span["font"]
+                        cur_styles.append((c.isalnum(), bold, italic,
+                                           int(span.get("color") or 0)))
+                    if raised:
+                        raised_at.append(len(cur))
                     cur_unseen = cur_unseen and unseen
                     cur_gone = cur_gone and bool(gone) and origin_unseen(ch.get("origin"), gone)
                     # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,

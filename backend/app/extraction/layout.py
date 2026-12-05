@@ -41,8 +41,44 @@ def _band_lines(p: PageData) -> list[tuple[str, list[Word]]]:
     return [(" ".join(w.text for w in sg.words), sg.words) for ln in group_lines(band) for sg in split_segments(ln, gap)]
 
 
+FOLIO_EDGE = 1.0   # points: a box running this close to the page's bottom edge, or past it, bleeds off it
+FOLIO_TOUCH = 3.0  # points: boxes this close side by side are one strip
+
+
+def folio_words(p: PageData) -> set[int]:
+    """{id(word)} of a page's folio strip: its page number set alone in a box of its own that
+    bleeds off the foot of the page (a folio tab), and the words in the boxes drawn on against it
+    that bleed off the foot too — the running title set beside it ("130" | "ITC Limited REPORT AND
+    ACCOUNTS 2026"). Page furniture told by how it is drawn, not by repetition: a one-page PDF has
+    no other page to repeat it on. A note or a source line set at the foot beside the strip, on
+    the page itself, stays."""
+    def bleeds(b) -> bool:
+        return b[3] >= p.height - FOLIO_EDGE and b[1] > p.height * (1 - BAND) - FOLIO_EDGE
+
+    def holds(b, w) -> bool:
+        return b[0] - 1 <= w.xc <= b[2] + 1 and b[1] - 1 <= w.yc <= b[3] + 1
+
+    foot = [b for b in p.boxes if bleeds(b)]
+    out: set[int] = set()
+    for tab in foot:
+        inside = [w for w in p.words if holds(tab, w)]
+        if len(inside) != 1 or not _PAGE_NO.match(inside[0].text.strip()):
+            continue
+        strip = [tab]
+        grew = True
+        while grew:
+            grew = False
+            for b in foot:
+                if b not in strip and any(b[0] - FOLIO_TOUCH <= s[2] and s[0] - FOLIO_TOUCH <= b[2] for s in strip):
+                    strip.append(b)
+                    grew = True
+        out.update(id(w) for w in p.words if any(holds(b, w) for b in strip))
+    return out
+
+
 def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
-    """{page_no: {id(word)...}} of repeated headers/footers and page numbers to exclude."""
+    """{page_no: {id(word)...}} of repeated headers/footers and page numbers to exclude, and of a
+    page's folio strip (folio_words)."""
     counts: Counter[str] = Counter()
     per_page = {}
     for p in pages:
@@ -67,7 +103,7 @@ def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
         for text, ln in per_page[p.number]:
             if (len(pages) >= 2 and repeated(_sig(text))) or _PAGE_NO.match(text.strip()):
                 ex.update(id(w) for w in ln)
-        out[p.number] = ex
+        out[p.number] = ex | folio_words(p)
     return out
 
 
@@ -357,6 +393,9 @@ class TableEl:
     # a list of names each with its description, set in columns with a mark between ("Agri
     # Business  -  Agri commodities such as …"): its one value column holds words (_mark_tables)
     text_cells: bool = False
+    # a ruled grid whose name column holds pictures, not words (a brand's logo on each row,
+    # ruled_grid_tables): per body row, the cell's box when it holds a picture and no word
+    row_pictures: list = field(default_factory=list)
 
 
 @dataclass
@@ -654,6 +693,22 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     for tbl, ids in titled_lists([w for w in words if id(w) not in boxed], p.boxes):
         elements.append(tbl)
         boxed |= ids
+    # A grid of rules drawn cell by cell, its column names in bold over centred or left-set cells,
+    # its first column perhaps pictures ("Brand" over logos): its pictures are its rows' names.
+    held: list = []
+    for tbl, ids in ruled_grid_tables([w for w in words if id(w) not in boxed], p.rules,
+                                      list(p.logo_regions) + list(p.image_regions) + list(p.chart_regions)):
+        elements.append(tbl)
+        boxed |= ids
+        held += tbl.row_pictures
+    if held:
+        # (the pictures in its name column are shown in its cells, never as pictures of their own)
+        def in_cells(r) -> bool:
+            return sum(_overlap((r[0], r[2]), (c[0], c[2])) * _overlap((r[1], r[3]), (c[1], c[3])) for c in held) \
+                >= GRID_PICTURE * (r[2] - r[0]) * (r[3] - r[1])
+        p = _replace(p, chart_regions=[r for r in p.chart_regions if not in_cells(r)],
+                     image_regions=[r for r in p.image_regions if not in_cells(r)],
+                     logo_regions=[r for r in p.logo_regions if not in_cells(r)])
     if boxed:
         def mostly_table(r) -> bool:
             over = [w for w in words if _inside(w, r)]
@@ -3520,7 +3575,11 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         periods = len(row.segments) >= 2 and all(s.x0 >= left_edge - 12 for s in row.segments) \
             and (_period_row(row) or _names_with_years(row)
                  or len({re.sub(r"\d", "#", s.text) for s in row.segments}) == 1 and _letters(row.segments[0].text))
-        if apart and not periods and not _over_all_columns(row, span_lo, span_hi, colw):
+        # (and so is a line of group names over the value columns, ruled off from the column names
+        # under it, "Reserves and Surplus" | "Items of Other Comprehensive Income": the names the
+        # columns under them fall into)
+        groups = _group_names(row, rows[k + 1].y0, rules or [], left_edge) if apart and not periods else None
+        if apart and not periods and not groups and not _over_all_columns(row, span_lo, span_hi, colw):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
         # label column's left edge is not a header.
@@ -3553,10 +3612,16 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             if all(abs((sg.x0 + sg.x1) / 2 - (edges[b[0]] + edges[b[-1] + 1]) / 2) <= 0.25 * colw
                    for sg, b in zip(segs, blocks)):
                 line_cols = blocks
+        # (group names over the columns their rule reaches, each centred on its own group, the
+        # groups side by side: each group ends where the name's centre puts it — as far right of
+        # the centre as the group starts left of it — at the nearest column's middle)
+        parts = _group_parts(segs, groups, anchors, col_left) if groups and len(segs) == len(row.segments) else None
         for si, s in enumerate(segs):
             span_cols = line_cols[si]
+            if parts:
+                span_cols = parts[si]
             # (a drawn frame round the name says which columns it holds: no centring then)
-            if len(span_cols) >= 2 and not _framed_columns(s, segs, frames, anchors, col_left):
+            elif len(span_cols) >= 2 and not _framed_columns(s, segs, frames, anchors, col_left):
                 span_cols = _centred_span(s, span_cols, [c for o, cs in enumerate(line_cols) if o != si for c in cs],
                                           anchors, col_left, colw)
             if not span_cols:
@@ -3595,6 +3660,43 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
                    stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
+
+
+def _group_names(row: "Row", below: float, rules: list, left_edge: float) -> tuple[float, float] | None:
+    """A line of two or more names set over a table's value columns (none over its row names), in
+    words, no figure, with a rule drawn under them — whole or cell by cell — reaching across all of
+    them before the column names below (`below`, their top): the names of the groups the columns
+    under them fall into ("Reserves and Surplus" | "Items of Other Comprehensive Income"). The
+    rule's reach across the page, or None."""
+    segs = row.segments
+    if len(segs) < 2 or row.numeric or any(s.x0 < left_edge - 12 or not _letters(s.text) for s in segs):
+        return None
+    spans = sorted((r[0], r[2]) for r in rules if row.y1 - 1 <= r[1] <= below + 1)
+    reach: list[list[float]] = []
+    for a, b in spans:
+        if reach and a <= reach[-1][1] + 2:
+            reach[-1][1] = max(reach[-1][1], b)
+        else:
+            reach.append([a, b])
+    return next(((lo, hi) for lo, hi in reach if lo - 2 <= segs[0].x0 and segs[-1].x1 <= hi + 2), None)
+
+
+def _group_parts(segs: list[Segment], reach: tuple[float, float], anchors: list[float],
+                 col_left: list[float]) -> list[list[int]] | None:
+    """The value columns under each group name of a line (_group_names), the groups side by side
+    across the rule's reach: the first starts where the rule does, and each ends as far right of
+    its name's centre as it starts left of it; a column falls in the group its middle is in. None
+    when a name would get no column."""
+    mids = [(col_left[c] + anchors[c]) / 2 for c in range(len(anchors))]
+    start, out = reach[0], []
+    for k, sg in enumerate(segs):
+        end = reach[1] if k == len(segs) - 1 else 2 * (sg.x0 + sg.x1) / 2 - start
+        cols = [c for c, m in enumerate(mids) if start <= m < end]
+        if not cols:
+            return None
+        out.append(cols)
+        start = end
+    return out
 
 
 def _centred_span(seg: Segment, cols: list[int], taken: list[int], anchors: list[float], col_left: list[float],
@@ -4549,6 +4651,79 @@ def _title_heads(words: list[Word]) -> list[tuple[float, float, float, float]]:
                 out.append((min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
             break
     return [b for b in out if b[2] - b[0] >= 60]
+
+
+GRID_EDGE = 2.0          # points: rules drawn cell by cell whose ends meet within this share one column edge
+GRID_MIN_ROWS = 3        # a ruled grid has at least this many rows under its row of column names
+GRID_CELL_WORDS = 25     # a grid's cell holds a name or a short phrase or two, not a passage
+GRID_PICTURE = 0.5       # a picture lies in a cell when at least this share of it does
+
+
+def ruled_grid_tables(words: list[Word], rules: list, pictures: list) -> list[tuple[TableEl, set[int]]]:
+    """Tables drawn as a grid of rules, each rule drawn cell by cell ("Brand | Offerings | Market
+    Standing" over rows of a logo, its products and its market standing): rules at four or more
+    heights whose pieces meet at the same column edges are the grid's row lines, the pieces its
+    columns. The top row, every cell holding words set in bold, names the columns; under it,
+    GRID_MIN_ROWS rows or more, each with words in a column after the first, no cell holding a
+    passage. A cell's words are read in its own lines, so a name wrapped in its cell stays whole,
+    never read across the row with the next cell's words; a column's names may be centred (the
+    rows of text_tables start at their columns' left edges). A first column holding no words but a
+    picture on every row (a brand's logo) is the rows' names as pictures (TableEl.row_pictures).
+    [(table, its words' ids)]."""
+    lines: dict[float, list[tuple[float, float]]] = {}
+    for x0, y, x1 in rules or []:
+        key = next((k for k in lines if abs(k - y) <= 1.5), y)
+        lines.setdefault(key, []).append((x0, x1))
+
+    def edges(segs: list) -> list[float] | None:
+        segs = sorted(segs)
+        if len(segs) < 2 or any(b[0] - a[1] > GRID_EDGE for a, b in zip(segs, segs[1:])):
+            return None                                   # (one rule, or pieces with a gap: no grid line)
+        return [segs[0][0]] + [(a[1] + b[0]) / 2 for a, b in zip(segs, segs[1:])] + [segs[-1][1]]
+
+    rows_y = sorted((y, e) for y, segs in lines.items() if (e := edges(segs)))
+    out: list[tuple[TableEl, set[int]]] = []
+    i = 0
+    while i < len(rows_y):
+        j = i + 1
+        while j < len(rows_y) and len(rows_y[j][1]) == len(rows_y[i][1]) \
+                and all(abs(a - b) <= GRID_EDGE for a, b in zip(rows_y[j][1], rows_y[i][1])):
+            j += 1
+        ys = [y for y, _ in rows_y[i:j]]
+        xs = rows_y[i][1]
+        if len(ys) < GRID_MIN_ROWS + 2:
+            i = j
+            continue
+        ncol = len(xs) - 1
+        cells = [[[w for w in words if xs[c] <= w.xc <= xs[c + 1] and ys[r] <= w.yc <= ys[r + 1]] for c in range(ncol)]
+                 for r in range(len(ys) - 1)]
+        head, body = cells[0], cells[1:]
+        pics = [[g for g in pictures if _overlap((g[0], g[2]), (xs[0], xs[1])) * _overlap((g[1], g[3]), (ys[r], ys[r + 1]))
+                 >= GRID_PICTURE * (g[2] - g[0]) * (g[3] - g[1])] for r in range(1, len(ys) - 1)]
+        picture_names = not any(row[0] for row in body) and all(pics)
+        # (column names are words — no value among them — and its cells mostly words too: a grid of
+        # figures, or a ruled stretch of one, is the table finder's, read by its value columns)
+        texts = [" ".join(w.text for w in c) for row in body for c in row[1:] if c]
+        ok = all(head) and all(w.bold for c in head for w in c) \
+            and all(_letters(" ".join(w.text for w in c)) and not is_numeric_cell(" ".join(w.text for w in c)) for c in head) \
+            and 2 * sum(1 for t in texts if is_numeric_cell(t)) < len(texts) \
+            and all(any(row[1:]) for row in body) and (picture_names or all(row[0] for row in body)) \
+            and max(len(c) for row in body for c in row) <= GRID_CELL_WORDS
+        if not ok:
+            i = j
+            continue
+
+        def read(ws: list[Word]) -> list[Word]:
+            return [w for ln in group_lines(ws) for w in ln]
+        anchors = [xs[c + 1] - 2 for c in range(1, ncol)]
+        header = [[TableCell(read(c)) for c in head[1:]]]
+        tbl = TableEl((xs[0], ys[0], xs[-1], ys[-1]), anchors, header, [read(c) for c in head[1:]],
+                      [(read(row[0]), [read(c) or None for c in row[1:]]) for row in body],
+                      corner_words=read(head[0]), text_cells=True,
+                      row_pictures=[(xs[0], ys[r], xs[1], ys[r + 1]) for r in range(1, len(ys) - 1)] if picture_names else [])
+        out.append((tbl, {id(w) for row in cells for c in row for w in c}))
+        i = j
+    return out
 
 
 TITLE_STEP = 1.5   # a title over a list is set at least this many times the list's type size
