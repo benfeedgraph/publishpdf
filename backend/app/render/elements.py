@@ -1129,10 +1129,35 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
     # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
     # a column's: taller than it is wide; a wide frame round a whole diagram is no column)
+    # (...or one of framed columns: a frame with another frame standing beside it, level with it —
+    # the left panel of a slide whose right half is two framed panels one over the other — is that
+    # column's panel however wide it is)
     from app.extraction.pdf import BOX_MAX_SHARE, PANEL_MAX_SHARE, _boxes
-    whole_boxes = [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
-                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]]
+    every_box = [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)]
+    framed = drawn_frames(page)
+
+    def beside_frame(b) -> bool:
+        if not any(all(abs(f[k] - b[k]) <= 1.0 for k in range(4)) for f in framed):
+            return False
+        # (a column of text: two texts or more inside it, more than its pictures — a frame round
+        # a chart and its title tab is that figure's, and stays out of it as before)
+        texts = sum(1 for e in out if e.kind == "text" and _inside(e.bbox, b, pad=1.0))
+        pics = sum(1 for e in out if e.kind == "picture" and _inside(e.bbox, b, pad=2.0))
+        return texts >= 2 and texts > pics and any(
+            (f[0] >= b[2] - 1.0 or f[2] <= b[0] + 1.0)
+            and min(f[3], b[3]) - max(f[1], b[1]) >= 0.5 * min(f[3] - f[1], b[3] - b[1]) for f in framed)
+    whole_boxes = [b for b in every_box
+                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0] or beside_frame(b)]
     out = panel_order(out, whole_boxes)
+    # a drawn frame that holds all that lies in it (no element of the page outside it reaches into
+    # its box) is read whole by the web page (web_layout._panels_whole): a chevron's box reaching
+    # over the next chevron's pictures holds what its outline doesn't, so its members keep no
+    # such promise
+    for f in {e.meta.get("panel_frame") for e in out} - {None}:
+        if not any(e.meta.get("panel_frame") != f and _overlap(e.bbox, f) > 1.0 for e in out):
+            for e in out:
+                if e.meta.get("panel_frame") == f:
+                    e.meta["frame_whole"] = True
     # (a box no bigger than BOX_MAX_SHARE of the page, holding some of the page's text: each text
     # wholly in it is tagged with it, so the web page keeps its contents together —
     # web_layout.box_units; a row of text running across a shaded column is not in the column)

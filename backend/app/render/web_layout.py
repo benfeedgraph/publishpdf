@@ -292,6 +292,15 @@ def _panels_whole(groups: list[list[Element]]) -> list[list[Element]]:
     texts = [e for g in groups for e in g if e.kind == "text"]
     if len(boxes) == 1 and all(_box_of(e) for e in texts):
         return groups                                  # (inside the box: its own pieces)
+    # ...and so for a drawn frame a column's contents are read in (elements.panel_order): a cut
+    # across the page never runs through it (a left panel's points and the dark box at its foot,
+    # with two framed panels stacked beside it, stay one column) — unless all is in that frame
+    # (only a frame that holds all that lies in it on the page, elements.page_elements "frame_whole":
+    # a chevron's box reaching over its neighbour's pictures, which its own outline doesn't hold,
+    # keeps nothing together)
+    whole = [e for g in groups for e in g]
+    frames = {e.meta.get("panel_frame") for e in whole if e.meta.get("frame_whole")} - {None}
+    inside = len(frames) == 1 and all(e.meta.get("panel_frame") for e in whole)
     out = [list(g) for g in groups]
     changed = True
     while changed:
@@ -301,6 +310,8 @@ def _panels_whole(groups: list[list[Element]]) -> list[list[Element]]:
             for e in g:
                 if _box_of(e):
                     where.setdefault(_box_of(e), []).append(k)
+                if e.meta.get("panel_frame") in frames and not inside:
+                    where.setdefault(("frame",) + tuple(e.meta["panel_frame"]), []).append(k)
         for ks in where.values():
             lo, hi = min(ks), max(ks)
             if hi > lo:

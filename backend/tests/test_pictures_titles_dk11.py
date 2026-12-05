@@ -211,3 +211,25 @@ def test_a_title_bar_picture_above_names_the_page_over_a_slightly_larger_column_
     assert page_titles.picture_title_above([bar, big] + body, 15.0, 540, big) is None
 
 
+# ---------------------------------------------------------------------------------------------
+# a framed column is read whole
+
+def _e(eid: str, box: tuple, frame: tuple | None, whole: bool = True) -> "object":
+    from app.render.elements import Element
+    meta = {"panel_frame": frame, "frame_whole": True} if frame and whole else {"panel_frame": frame} if frame else {}
+    return Element(eid, "text", box, text=eid, meta=meta)
+
+
+def test_a_cut_across_the_page_never_runs_through_a_framed_column():
+    from app.render.web_layout import _panels_whole
+    left = (9, 85, 453, 502)
+    top_r, bottom_r = (471, 85, 948, 308), (471, 365, 948, 502)
+    a, b = _e("a", (19, 90, 435, 264), left), _e("b", (19, 349, 445, 489), left)
+    c, d = _e("c", (480, 90, 940, 300), top_r), _e("d", (480, 370, 940, 490), bottom_r)
+    merged = _panels_whole([[a, c], [b, d]])
+    assert len(merged) == 1                                   # the row cut at y≈320 would cross the left frame
+    # a frame whose box reaches over what it doesn't hold on the page (a chevron's box) keeps nothing together
+    a2, b2 = _e("a", (19, 90, 435, 264), left, whole=False), _e("b", (19, 349, 445, 489), left, whole=False)
+    assert len(_panels_whole([[a2, c], [b2, d]])) == 2
+
+
