@@ -2879,7 +2879,7 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                         return xy(first) + xy(second)
             return loose(es)
         merged: list[list] = [bands[0]]
-        for band in bands[1:]:
+        for k, band in enumerate(bands[1:], start=1):
             # (a panel's edge carried down the page joins two bands into one set of columns only
             # when it parts each of them on its own: a text column running on beside a second
             # panel, not a lone address box over the lines under it)
@@ -2888,10 +2888,15 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             # way, the picture is placed by loose())
             def words_only(es):
                 return [e for e in es if not isinstance(e, ChartEl)]
-            if any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
+            # (nor a band of headings only, under the columns' ends, over what runs across the
+            # gutter below it — "Board Committees" at the foot of the left column, over the
+            # committees' tables set across the page: it heads them, read after both columns)
+            heads_next = k + 1 < len(bands) and all(isinstance(e, TextEl) and e.kind == "heading" for e in band) \
+                and not any(cut(merged[-1] + band + bands[k + 1], g) for g in gutters)
+            if not heads_next and (any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
                    for g in gutters) or (len(words_only(merged[-1] + band)) < len(merged[-1] + band) and words_only(band)
                                          and words_only(merged[-1]) and any(
-                    not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters)):
+                    not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters))):
                 merged[-1] = merged[-1] + band
             else:
                 merged.append(band)
