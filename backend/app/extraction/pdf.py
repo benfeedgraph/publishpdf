@@ -1112,6 +1112,12 @@ def _word_lines(page: pymupdf.Page) -> list[tuple[pymupdf.Rect, bool]]:
     return out
 
 
+CARD_LINES = 2     # a shape holding this many lines of words is a card of text (its heading and a point at least)
+ICON_SHARE = 0.1   # a mark under this share of the card it lies in is the card's icon
+CHART_MARKS = 3    # a vector chart has this many filled marks at least (_chart_regions' groups)
+SERIES_LEVEL = 1.5  # pt: marks whose feet (or left ends) lie this close stand on one line
+
+
 def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart.
 
@@ -1133,6 +1139,33 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
             bands.append(r)
             continue
         shapes.append(r)
+    # A small mark drawn inside a shape that holds lines of words (a card: a heading and its
+    # points) is that card's icon, drawn in a piece or two (a crown and its base): no mark of a
+    # chart, so a card with a two-piece icon is never read as a chart of three marks. Small: under
+    # a tenth of the card. A card is a box, no bigger than BOX_MAX_SHARE of the page: a fill
+    # behind the whole slide holds every line on it and is the page's ground, not a card. But
+    # marks that stand as a series are a chart's, never an icon's pieces: bars standing side by
+    # side on one baseline (their feet level) or set one under another against one axis (their
+    # left ends level), as many as a chart has marks (CHART_MARKS) — a bar chart drawn on a light
+    # panel that holds its labels. An icon is one drawn shape or two, its pieces stacked into one
+    # figure (a crown on its base), not stood in a row.
+    page_area = page.rect.width * page.rect.height
+
+    def card(r: pymupdf.Rect) -> bool:
+        return r.width * r.height <= BOX_MAX_SHARE * page_area and \
+            sum(1 for box, worded in lines if worded and r.contains(box)) >= CARD_LINES
+
+    def in_series(r: pymupdf.Rect, marks: list) -> bool:
+        feet = [m for m in marks if abs(m.y1 - r.y1) <= SERIES_LEVEL and (m is r or m.x0 >= r.x1 or m.x1 <= r.x0)]
+        ends = [m for m in marks if abs(m.x0 - r.x0) <= SERIES_LEVEL and (m is r or m.y0 >= r.y1 or m.y1 <= r.y0)]
+        return len(feet) >= CHART_MARKS or len(ends) >= CHART_MARKS
+
+    icons: set[int] = set()
+    for c in shapes:
+        if card(c):
+            marks = [r for r in shapes if r is not c and c.contains(r) and r.width * r.height < ICON_SHARE * c.width * c.height]
+            icons |= {id(r) for r in marks if not in_series(r, marks)}
+    shapes = [r for r in shapes if id(r) not in icons]
     # Transitive clustering: shapes within GAP of each other belong to one chart.
     GAP = 60.0
     groups: list[pymupdf.Rect] = []
@@ -1155,7 +1188,7 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
                 break
     out = []
     for g, n in zip(groups, counts):
-        if n >= 3:
+        if n >= CHART_MARKS:
             e = (g + (-10, -30, 10, 30)) & page.rect
             # The margin taken round the marks (for their values, axis and name) stops at a band
             # of words beside them (a caption bar, a heading bar): the band is the page's, and a

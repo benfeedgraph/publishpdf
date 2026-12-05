@@ -221,7 +221,16 @@ def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool
     that all sit in the corner, a few packs drawn there, are judged as before.)"""
     out = [o for o in others if not _in_corner(o, W, H)]
     return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H) \
-        and not in_a_set(b, out) and not in_a_run(b, out)
+        and not in_a_set(b, out) and not in_a_run(b, out) and not _key_under_picture(b, out)
+
+
+def _key_under_picture(b: tuple, others: list | tuple) -> bool:
+    """The box is set right under (or over) a larger picture that stands out of the corner, no
+    further from it than its own height, its span within that picture's: it is that picture's key
+    (the colour key under a map of rainfall), not the template's corner mark, which stands alone."""
+    h = b[3] - b[1]
+    return any(_area(o) > _area(b) and o[0] - 1 <= b[0] and b[2] <= o[2] + 1
+               and -1 <= max(b[1] - o[3], o[1] - b[3]) <= h for o in others)
 
 
 RUN_STEP_MATCH = 0.25   # the next item of a run is set at the run's own step, within a quarter of it
@@ -505,16 +514,31 @@ def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
     placement would swallow those words and run under its neighbours, and the photos would be
     read as one. The text layer's image blocks are the clipped boxes, in the order the images are
     drawn; each image takes the next block inside its placement. An image whose clip hides no
-    word keeps its placement (a pack cut to its outline, a bleed)."""
+    word keeps its placement (a pack cut to its outline, a bleed).
+
+    An image its clip hides entirely (its block is empty: a copy of a strip of logos placed under
+    the slide's side panel and clipped away there) is not on the page at all: None. That is read
+    only when the blocks pair one to one with the images (as many, each shown part inside its
+    image's placement), so no block is ever matched to the wrong image."""
     try:
-        blocks = [tuple(b[:4]) for b in page.get_text("blocks", flags=pymupdf.TEXT_PRESERVE_IMAGES
-                                                       | pymupdf.TEXT_MEDIABOX_CLIP) if b[6] == 1]
+        every = [tuple(b[:4]) for b in page.get_text("blocks", flags=pymupdf.TEXT_PRESERVE_IMAGES
+                                                      | pymupdf.TEXT_MEDIABOX_CLIP) if b[6] == 1]
         words = [((w[0] + w[2]) / 2, (w[1] + w[3]) / 2) for w in page.get_text("words")]
     except Exception:  # noqa: BLE001 - an unreadable page keeps its images' placements
-        blocks, words = [], []
+        every, words = [], []
+
+    def empty(c) -> bool:
+        return c[2] <= c[0] or c[3] <= c[1]
+    paired = len(every) == len(infos) and all(empty(c) or _inside(c, tuple(i["bbox"]), pad=1.0)
+                                              for c, i in zip(every, infos))
+    gone = {at for at in range(len(infos)) if paired and empty(every[at])}
+    blocks = every
     clips, j = [], 0
-    for info in infos:
+    for at, info in enumerate(infos):
         b = tuple(info["bbox"])
+        if at in gone:
+            clips.append((b, None))
+            continue
         k = next((k for k in range(j, len(blocks)) if _inside(blocks[k], b, pad=1.0)
                   and blocks[k][2] > blocks[k][0] and blocks[k][3] > blocks[k][1]), None)
         if k is not None:
@@ -522,6 +546,9 @@ def visible_boxes(page: pymupdf.Page, infos: list[dict]) -> list[tuple]:
         clips.append((b, None if k is None else blocks[k]))
     out = []
     for i, (b, c) in enumerate(clips):
+        if i in gone:
+            out.append(None)
+            continue
         if c is None:
             out.append(b)
             continue
@@ -557,7 +584,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     infos = page.get_image_info(hashes=True)
     shown_all = visible_boxes(page, infos)
     for info, shown in zip(infos, shown_all):
-        if info.get("digest") and info["digest"].hex() in furniture:
+        if shown is None or (info.get("digest") and info["digest"].hex() in furniture):
             continue
         x0, y0, x1, y1 = shown
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(W, x1), min(H, y1)
@@ -635,7 +662,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # (but a "chart" read from a clipped photo that holds no value, whose only words are lines of
     # the page's own text set outside the photo as the page shows it — its caption, under the hidden
     # part of the photo's placement — is that photo, never a chart: page_words_only)
-    placed = [(tuple(info["bbox"]), tuple(sh)) for info, sh in zip(infos, shown_all)]
+    placed = [(tuple(info["bbox"]), tuple(sh)) for info, sh in zip(infos, shown_all) if sh is not None]
     whole = {tuple(b["source"]["bbox"]) for sec in schema.get("sections") or [] for b in sec["blocks"]
              if b["type"] == "chart" and (b.get("source") or {}).get("page") == n and b["source"].get("bbox")
              and (b.get("from_table") or (b.get("extracted") and b.get("from_image")))
@@ -646,6 +673,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # names, badges and photos are read period by period (_mark_timeline)
     timeline = _timeline_bar(page)
     shapes = None
+    pies = None
     logos: list = []
     for bb in chart_boxes or []:
         # a region read round a pair's label (a pill read as a one-value chart) is the pair's
@@ -666,6 +694,20 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 shapes = _filled_paths(page)
             found = _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H, logos) \
                 or _drawn_lines(tuple(bb), page, text_blocks)
+            # a pie drawn with shapes is a chart too: its slices hold their labels, so they read
+            # as cards of words to the bar finder, and the pie was lost with only its labels left
+            # (a pie that is part of a chart found already — one of a diagram's round gauges — is
+            # that chart's: it joins it, never cut out of it as a picture of its own)
+            if pies is None:
+                pies = _pies(page)
+            found = list(found)
+            for g in _pie_charts(tuple(bb), pies, text_blocks):
+                hit = [k for k, f in enumerate(found) if _overlap(g, f) > 0]
+                for k in hit:
+                    f = found[k]
+                    found[k] = (min(f[0], g[0]), min(f[1], g[1]), max(f[2], g[2]), max(f[3], g[3]))
+                if not hit:
+                    found.append(g)
             for g in found:
                 drawn_boxes.add(g)
             continue
@@ -1209,10 +1251,35 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
     # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
     # a column's: taller than it is wide; a wide frame round a whole diagram is no column)
+    # (...or one of framed columns: a frame with another frame standing beside it, level with it —
+    # the left panel of a slide whose right half is two framed panels one over the other — is that
+    # column's panel however wide it is)
     from app.extraction.pdf import BOX_MAX_SHARE, PANEL_MAX_SHARE, _boxes
-    whole_boxes = [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
-                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]]
+    every_box = [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)]
+    framed = drawn_frames(page)
+
+    def beside_frame(b) -> bool:
+        if not any(all(abs(f[k] - b[k]) <= 1.0 for k in range(4)) for f in framed):
+            return False
+        # (a column of text: two texts or more inside it, more than its pictures — a frame round
+        # a chart and its title tab is that figure's, and stays out of it as before)
+        texts = sum(1 for e in out if e.kind == "text" and _inside(e.bbox, b, pad=1.0))
+        pics = sum(1 for e in out if e.kind == "picture" and _inside(e.bbox, b, pad=2.0))
+        return texts >= 2 and texts > pics and any(
+            (f[0] >= b[2] - 1.0 or f[2] <= b[0] + 1.0)
+            and min(f[3], b[3]) - max(f[1], b[1]) >= 0.5 * min(f[3] - f[1], b[3] - b[1]) for f in framed)
+    whole_boxes = [b for b in every_box
+                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0] or beside_frame(b)]
     out = panel_order(out, whole_boxes)
+    # a drawn frame that holds all that lies in it (no element of the page outside it reaches into
+    # its box) is read whole by the web page (web_layout._panels_whole): a chevron's box reaching
+    # over the next chevron's pictures holds what its outline doesn't, so its members keep no
+    # such promise
+    for f in {e.meta.get("panel_frame") for e in out} - {None}:
+        if not any(e.meta.get("panel_frame") != f and _overlap(e.bbox, f) > 1.0 for e in out):
+            for e in out:
+                if e.meta.get("panel_frame") == f:
+                    e.meta["frame_whole"] = True
     # (a box no bigger than BOX_MAX_SHARE of the page, holding some of the page's text: each text
     # wholly in it is tagged with it, so the web page keeps its contents together —
     # web_layout.box_units; a row of text running across a shaded column is not in the column)
@@ -1348,8 +1415,11 @@ def reading_order(els: list[Element]) -> list[Element]:
         j = below[i][0]
         if len(above[j]) != 1:
             continue
-        if alike(i, j) and any((c := beside(i, side)) is not None and (d := beside(j, side)) is not None
-                               and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
+        # (but bullet points stacked in columns — a box's brands three across, two deep — are a
+        # list set in columns: each column read down, as a list is, never across its rows)
+        if alike(i, j) and not (is_bullet(els[i]) and is_bullet(els[j])) and any(
+                (c := beside(i, side)) is not None and (d := beside(j, side)) is not None
+                and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
             continue                                   # a grid's rows: read across
         # a line alone on its row over one picture of a row of pictures ("FMCG" over Foods,
         # Personal Care, Education) heads the row: read before the row, not as that one picture's
@@ -1751,6 +1821,7 @@ def _wraps(a: Element, b: Element) -> bool:
 
 
 BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
+WIDEST_LEADING = 1.5  # type sizes: the widest top-to-top step between a paragraph's own lines
 
 
 def _box_of_text(e: Element):
@@ -1771,6 +1842,11 @@ def _next_paragraph(a: Element, b: Element) -> bool:
         return False
     size = max(a.size, b.size) or 10.0
     pitch = a.meta.get("pitch") or b.meta.get("pitch")
+    if not pitch and a.lines == 1:
+        # (two lines of one each, no spacing of their own to go by: a wrapped line is set at most
+        # WIDEST_LEADING of the type size under the one above, top to top — "Well-established
+        # player in the Industry" with "Installed Capacity: 4.8 lakh MT p.a." two lines down)
+        pitch = WIDEST_LEADING * size
     return bool(pitch) and b.bbox[1] - (a.bbox[3] - size) > pitch + BLANK_STEP * size
 
 
@@ -3177,6 +3253,73 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
                     joined = True
         out.append(tuple(box))
     return out or strip()
+
+
+PIE_POINT = 1.5       # pt: the slices of one pie meet at one point, to a point and a half
+PIE_ROUND = 0.1       # ...and every end of their arcs lies at one distance from it (the radius), within a tenth
+
+
+def _pies(page: pymupdf.Page) -> list[tuple]:
+    """The pies drawn with shapes on the page, each the box round its slices. A slice is a filled
+    path of two straight sides from one point (the pie's middle) and its arc between their other
+    ends (one curve or more); a pie is two slices or more in two fills or more that meet at the
+    same middle, the ends of all their arcs at one distance from it (its radius). Read from the
+    paths one at a time (a callback), never page.get_drawings."""
+    wedges: list[tuple] = []                        # (middle, radius, box, fill)
+
+    def take(d):
+        fill = d.get("fill")
+        items = d.get("items") or []
+        if not fill or not any(it[0] == "c" for it in items):
+            return
+        sides = [it for it in items if it[0] == "l"]
+        if len(sides) != 2 or any(it[0] not in ("l", "c") for it in items):
+            return
+        ends = [(float(p[0]), float(p[1])) for it in sides for p in (it[1], it[2])]
+        mid = next((q for q in ends if sum(1 for o in ends if abs(o[0] - q[0]) <= PIE_POINT and abs(o[1] - q[1]) <= PIE_POINT) >= 2), None)
+        if mid is None:
+            return
+        rim = [(float(p[0]), float(p[1])) for it in items for p in (it[1], it[-1])
+               if abs(p[0] - mid[0]) > PIE_POINT or abs(p[1] - mid[1]) > PIE_POINT]
+        dist = [((x - mid[0]) ** 2 + (y - mid[1]) ** 2) ** 0.5 for x, y in rim]
+        if not dist or max(dist) > (1 + PIE_ROUND) * min(dist):
+            return
+        r = d["rect"]
+        wedges.append((mid, sum(dist) / len(dist), (r[0], r[1], r[2], r[3]), tuple(fill)))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - nothing found is a safe answer
+        return []
+    out, used = [], set()
+    for i, (m, rad, _b, _f) in enumerate(wedges):
+        if i in used:
+            continue
+        group = [k for k, (m2, r2, _b2, _f2) in enumerate(wedges) if k not in used
+                 and abs(m2[0] - m[0]) <= PIE_POINT and abs(m2[1] - m[1]) <= PIE_POINT and abs(r2 - rad) <= PIE_ROUND * rad]
+        if len(group) >= 2 and len({wedges[k][3] for k in group}) >= 2:
+            used.update(group)
+            bs = [wedges[k][2] for k in group]
+            out.append((min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)))
+    return out
+
+
+def _pie_charts(region: tuple, pies: list[tuple], text_blocks: list[dict]) -> list[tuple]:
+    """The pies (_pies) whose middle lies in an extractor's chart region, each with the labels set
+    on or across its slices (a text block overlapping its box: "Employees, 5%" set half outside
+    its thin slice): one picture, its labels laid over it. A name set above it, clear of it, stays
+    the page's text."""
+    out = []
+    for p in pies:
+        cx, cy = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+        if not (region[0] <= cx <= region[2] and region[1] <= cy <= region[3]):
+            continue
+        box = list(p)
+        for t in text_blocks:
+            tb = t["bbox"]
+            if _overlap(tb, p) > 0:
+                box = [min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3])]
+        out.append(tuple(box))
+    return out
 
 
 MARK_ROW_MIN = 3      # a strip of logos: three marks or more in a row

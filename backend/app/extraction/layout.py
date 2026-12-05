@@ -2433,7 +2433,42 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     captions = {i: c for i, c in captions.items() if i not in heads}
     titles = {i: c for i, c in titles.items() if i not in heads}
     order = _panels_first(elements, boxes or [], lambda es, extra=(): _read_order(es, dividers, keys, key, extra), keys, key)
-    return _tiles_in_turn(_titles_before(_captions_after(order, captions), titles))
+    return _lists_whole(_tiles_in_turn(_titles_before(_captions_after(order, captions), titles)))
+
+
+BESIDE_SLACK = 0.1   # a picture beside a list: no item's text runs over more than this share of its width
+
+
+def _lists_whole(order: list) -> list:
+    """A list is read whole: a picture set in its own column beside a list (photos down the right of
+    the points, level with two items or more, no item's text running over it but for a hair) is
+    read after the list's last item, not between two of its points because its top happens to sit
+    a little below the first one. (An icon level with one item stays with that item.)"""
+    def item(e) -> bool:
+        return isinstance(e, TextEl) and e.list_level is not None
+
+    def beside(c, run: list) -> bool:
+        w = c.bbox[2] - c.bbox[0]
+        level = [t for t in run if min(t.bbox[3], c.bbox[3]) - max(t.bbox[1], c.bbox[1]) > 0]
+        return w > 0 and len(level) >= 2 and all(
+            min(t.bbox[2], c.bbox[2]) - max(t.bbox[0], c.bbox[0]) <= BESIDE_SLACK * w for t in level)
+    out = list(order)
+    i = 0
+    while i < len(out):
+        c = out[i]
+        if isinstance(c, ChartEl) and 0 < i < len(out) - 1 and item(out[i - 1]) and item(out[i + 1]):
+            a = i - 1
+            while a > 0 and item(out[a - 1]):
+                a -= 1
+            b = i + 1
+            while b < len(out) - 1 and item(out[b + 1]):
+                b += 1
+            run = out[a:i] + out[i + 1:b + 1]
+            if beside(c, run):
+                out = out[:i] + out[i + 1:b + 1] + [c] + out[b + 1:]
+                continue
+        i += 1
+    return out
 
 
 class _Panel:

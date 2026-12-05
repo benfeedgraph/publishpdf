@@ -703,12 +703,21 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
     # a title bar drawn as a picture with the title printed on it, the page's text title set beside
     # it in smaller type: the picture's line names the page, the text is the bar's tagline
     bar_tags: dict[int, layout.TextEl] = {}
+    under_bar: set[int] = set()        # pages whose text title gave way to the title bar's picture line above it
     running_titles = page_titles.running_lines(per_page)
     for n, t in list(titles.items()):
         ws = page_titles.picture_title_beside(*per_page[n], t, running=running_titles)
         if ws:
             on_pictures[n], bar_tags[n] = ws, t
             del titles[n]
+            continue
+        # ...or set in a row above it, the text line no clearly larger: the bar's line names the
+        # page, the text line stays the heading it is (a panel's name under the title bar)
+        ws = page_titles.picture_title_above(*per_page[n], t, running=running_titles)
+        if ws:
+            on_pictures[n] = ws
+            del titles[n]
+            under_bar.add(n)
 
     # a running header set as a heading ("Notes to the Standalone Financial Statements" at the top
     # of every page of the notes): the report's running title (page_titles.running_lines), page
@@ -766,7 +775,10 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             more = page_titles.title_continuation(els, t)
             bar_tags[p.number] = layout.TextEl(t.kind, t.lines + [ln for m in more for ln in m.lines], t.size)
             els = [e for e in els if e is not t and not any(e is m for m in more)]
-        bar = titles.get(p.number) or page_titles.bar_title(els, title_body[p.number], p.height)
+        # (under a title bar drawn as a picture, whose line names the page, no text line lower down
+        # is the bar: it stays where it is read, a panel's name)
+        bar = titles.get(p.number) or (None if p.number in under_bar else
+                                       page_titles.bar_title(els, title_body[p.number], p.height))
         tags = page_titles.taglines(els, bar) if bar is not None and p.method == "text_layer" else []
         names_company = bar is not None and p.method == "text_layer" and \
             page_titles.is_the_company(" ".join(w.text for w in bar.words), metadata.get("company_name"))
@@ -1222,7 +1234,8 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
         area = (r[2] - r[0]) * (r[3] - r[1])
         if not area or any(cover(r, c) >= 0.8 * area for c in charts) or any(cover(r, o.bbox) >= 0.8 * area for o in out):
             continue
-        if any(cover(r, ph) >= 0.8 * area for ph in photos) and not _hugs_its_words(r, p.words):
+        if any(cover(r, ph) >= 0.8 * area for ph in photos) and not _hugs_its_words(r, p.words) \
+                and not _plain_image_at(r, page):
             out.append(_BackdropEl(tuple(r), extracted=False, labels=[], axis=[], from_image=True))
     # A band across the page's full width lying on a photo that fills the page (a strip of the
     # slide's template laid over its foot) is part of that photo's backdrop, never a second one
@@ -1235,6 +1248,29 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
 
 
 BAND_ACROSS = 0.95     # a band runs (nearly) the page's full width
+
+
+def _plain_image_at(r, page: pymupdf.Page) -> bool:
+    """The region is an image of its own placed right there (its box within a point of the
+    region's, as pdf._image_regions finds them), and none of those images is a photo: each is a
+    plain or graded fill (its detail under the document's photo split, render.elements.photo_boxes;
+    an inline image, which has no reference to measure, the same). Such a box is drawn to hold the
+    words set on it (a gradient box under a slide's closing lines), even where it lies on a photo
+    that fills the page (the slide's template background): no photo behind a passage."""
+    from app.render.elements import _photo_split, picture_detail
+    try:
+        infos = page.get_image_info(xrefs=True)
+    except Exception:  # noqa: BLE001 - unknown images: as before
+        return False
+    own = [i for i in infos if all(abs(i["bbox"][k] - r[k]) <= 1.0 for k in range(4))]
+    if not own:
+        return False
+    split = _photo_split(page.parent)
+    for i in own:
+        d = picture_detail(page.parent, i["xref"]) if i.get("xref") else None
+        if d is not None and split is not None and d >= split:
+            return False
+    return True
 
 
 def _printed_lines(words: list) -> list[list]:
