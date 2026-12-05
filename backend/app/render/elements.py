@@ -833,7 +833,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     cards = {b for b in text_boxes if any(_alike(b, c) for c in labelled)
              and any(sum(1 for o in boxes_ if o == b or (_alike(b, o) and abs(o[k] - b[k]) <= ALIKE * (b[k + 2] - b[k])))
                      >= SET_MIN for k in (0, 1))}
-    pictures = [b for b in pictures if tuple(b) not in text_boxes or tuple(b) in cards]
+    # ...and an image holding more than its words, card of no set — a photo under its caption
+    # line, a row of logos under its heading — is no text box either, where the document's photos
+    # can't be told from its plain boxes (_more_than_its_text): a picture, shown as a photo with a
+    # passage set on it is (above), its words the page's text
+    more = {b for b in text_boxes if b not in cards and _more_than_its_text(page, b, text_blocks)}
+    backdrops |= {b for b in more if not drawing(b) and not any(_overlap(b, d) > 0 for d in drawings)
+                  and not _boxed_words(b, text_blocks, _word_box_shapes(page, fills))}
+    pictures = [b for b in pictures if tuple(b) not in text_boxes or tuple(b) in cards or tuple(b) in more]
     # A plain bar drawn as an image round a short label (the caption bar under an award photo) is
     # the label's background, not a picture: its words stay the page's text (and become the
     # caption of the picture they sit against, _captions_under).
@@ -1622,6 +1629,23 @@ def panel_order(els: list[Element], boxes: list[tuple], outlines: dict | None = 
     return out
 
 
+TEXT_BOX_FILL = 0.5   # a text box drawn as an image is mostly its words: no stretch of it this share of its height or more is free of them and shows something
+
+
+def _more_than_its_text(page: pymupdf.Page, box, text_blocks: list[dict]) -> bool:
+    """An image holding more than the words set on it: the stretch of it above or below its lines,
+    TEXT_BOX_FILL of its height or more, shows something (_shows: not a flat patch of one colour)
+    — a photo under a caption set on its foot, a row of logos under a heading set on its top. A
+    text box drawn as an image (its words on a plain shape) shows nothing beyond its words."""
+    lines = [ln["bbox"] for t in text_blocks if _inside(t["bbox"], box) for ln in t["lines"]]
+    if not lines:
+        return False
+    y0, y1 = min(lb[1] for lb in lines), max(lb[3] for lb in lines)
+    h = box[3] - box[1]
+    return any(r[3] - r[1] >= TEXT_BOX_FILL * h and _shows(page, r)
+               for r in ((box[0], box[1], box[2], y0), (box[0], y1, box[2], box[3])))
+
+
 def _lines_inside(box, text_blocks: list[dict]) -> list[list[str]]:
     """The words of each text line wholly inside `box`."""
     return ["".join(c["c"] for s in ln["spans"] for c in s.get("chars", [])).split() or
@@ -1835,7 +1859,17 @@ def _wraps(a: Element, b: Element) -> bool:
     if is_bullet(a) and not (b.bbox[0] > a.bbox[0] + 0.3 * size and b.bbox[1] - a.bbox[3] <= 0.6 * size):
         return False
     gap = b.bbox[1] - a.bbox[3]                         # b starts below a's bottom
-    if not (-0.6 * size <= gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
+    # (or above it, where the type's line box is taller than its line spacing — a face with tall
+    # ascenders and descenders set tight, each line's box overlapping the next — when b starts
+    # inside the box of a's last line, LINE_STEP_MIN of the type size or more under its top, and
+    # ends under a: the line after a's last. Each line's box, a's last and b's, is one line's:
+    # at most LINE_BOX_MAX of the type size tall — never a column of a table's rows read as one)
+    last_top = _last_line_top(a)
+    tight = last_top is not None and b.bbox[3] > a.bbox[3] \
+        and 0 < a.bbox[3] - last_top <= LINE_BOX_MAX * size \
+        and (b.bbox[3] - b.bbox[1]) / max(1, b.lines) <= LINE_BOX_MAX * size \
+        and LINE_STEP_MIN * size <= b.bbox[1] - last_top <= a.bbox[3] - last_top
+    if not ((-0.6 * size <= gap or tight) and gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
         return False
     if _box_of_text(a) is not None and _box_of_text(a) == _box_of_text(b) and _next_paragraph(a, b):
         return False
@@ -1845,6 +1879,8 @@ def _wraps(a: Element, b: Element) -> bool:
 
 BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
 WIDEST_LEADING = 1.5  # type sizes: the widest top-to-top step between a paragraph's own lines
+LINE_STEP_MIN = 0.5   # type sizes: the next line of a paragraph starts at least this far under the top of the line before
+LINE_BOX_MAX = 2.0    # type sizes: one line's box is at most this tall (a face's ascenders and descenders with it)
 
 
 def _box_of_text(e: Element):
@@ -1891,6 +1927,18 @@ def _dash_goes_on(a: Element, b: Element) -> bool:
         and not above.endswith((".", "!", "?", ":", ";", ",")) and abs(b.bbox[0] - a.bbox[0]) <= 0.5 * size
 
 
+def _last_line_top(e: Element) -> float | None:
+    """The top of a text's last line: its own top for one line, its first line's top and the
+    block's line spacing for more, or where the joined line's own last line starts (_combine_text
+    keeps it); None when not known."""
+    if e.meta.get("last_top") is not None:
+        return e.meta["last_top"]
+    if e.lines <= 1:
+        return e.bbox[1]
+    pitch = e.meta.get("pitch")
+    return e.bbox[1] + (e.lines - 1) * pitch if pitch else None
+
+
 def _combine_text(a: Element, b: Element) -> Element:
     return Element(a.id, "text",
                    (min(a.bbox[0], b.bbox[0]), min(a.bbox[1], b.bbox[1]),
@@ -1903,7 +1951,9 @@ def _combine_text(a: Element, b: Element) -> Element:
                          # (the joined paragraph's line spacing: the one either shows, or the step between them)
                          "pitch": a.meta.get("pitch") or b.meta.get("pitch") or b.bbox[1] - (a.bbox[3] - (a.size or 10.0)),
                          **({"unseen": True} if a.meta.get("unseen") and b.meta.get("unseen") else {}),
-                         **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {})})
+                         **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {}),
+                         # (where the joined text's last line starts: b's last line, _last_line_top)
+                         "last_top": _last_line_top(b)})
 
 
 def _trim(pic: tuple, texts: list[tuple]) -> tuple:
