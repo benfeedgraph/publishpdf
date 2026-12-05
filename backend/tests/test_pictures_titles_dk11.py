@@ -250,3 +250,15 @@ def test_bullet_points_in_columns_read_down_each_column_and_a_grid_of_figures_ac
     assert [e.id for e in reading_order(cells)] == ["a", "b", "c", "d", "e", "f"]
 
 
+# ---------------------------------------------------------------------------------------------
+# a box's one-line items set a line apart are separate paragraphs
+
+def test_one_line_items_in_a_box_two_lines_apart_are_two_paragraphs():
+    from app.render.elements import Element, _wraps
+    box = {"set_in": (470, 135, 760, 260)}
+    a = Element("a", "text", (487, 151, 775, 169), text="Well-established player in the Industry", size=18.0, meta=dict(box))
+    b = Element("b", "text", (487, 194, 742, 212), text="Installed Capacity: 4.8 lakh MT p.a.", size=18.0, meta=dict(box))
+    assert not _wraps(a, b)
+    # the next line of a wrapped phrase (set 1.2 sizes down, top to top) still runs on
+    c = Element("c", "text", (487, 172.6, 700, 190.6), text="with a strong base", size=18.0, meta=dict(box))
+    assert _wraps(a, c)

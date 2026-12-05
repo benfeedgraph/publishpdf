@@ -1658,6 +1658,7 @@ def _wraps(a: Element, b: Element) -> bool:
 
 
 BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
+WIDEST_LEADING = 1.5  # type sizes: the widest top-to-top step between a paragraph's own lines
 
 
 def _box_of_text(e: Element):
@@ -1678,6 +1679,11 @@ def _next_paragraph(a: Element, b: Element) -> bool:
         return False
     size = max(a.size, b.size) or 10.0
     pitch = a.meta.get("pitch") or b.meta.get("pitch")
+    if not pitch and a.lines == 1:
+        # (two lines of one each, no spacing of their own to go by: a wrapped line is set at most
+        # WIDEST_LEADING of the type size under the one above, top to top — "Well-established
+        # player in the Industry" with "Installed Capacity: 4.8 lakh MT p.a." two lines down)
+        pitch = WIDEST_LEADING * size
     return bool(pitch) and b.bbox[1] - (a.bbox[3] - size) > pitch + BLANK_STEP * size
 
 
