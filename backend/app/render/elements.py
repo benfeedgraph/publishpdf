@@ -3894,11 +3894,30 @@ def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None 
         line = ""
         for k, p in enumerate(row):
             gap = p.x0 - row[k - 1].x1 if k else 0
-            line += (" " if k and gap > p.size * 0.08 else "") + _emphasis(p, pages_mod._inline(p, figures), bold, color,
-                                                                             italic, body)
+            piece = _emphasis(p, pages_mod._inline(p, figures), bold, color, italic, body)
+            if k and _footnote_mark(p, row[k - 1]):
+                # a note's mark set small and raised against the word it follows ("Perimeter¹")
+                line += f"<sup>{piece}</sup>"
+                continue
+            line += (" " if k and gap > p.size * 0.08 else "") + piece
         parts.append(line)
     out = " ".join(parts).replace("</strong> <strong>", " ").replace("</em> <em>", " ")
     return _join_pc(out)
+
+
+FOOTNOTE_SIZE = 0.8     # a note's mark is set at most this share of the word before it
+FOOTNOTE_RISE = 0.15    # ...and raised by this share of that word's size or more
+
+
+def _footnote_mark(p, before) -> bool:
+    """Piece p is a note's mark: one or two digits or a dagger/asterisk sign (Unicode: no letter),
+    set smaller than the piece right before it (FOOTNOTE_SIZE), raised above its baseline
+    (FOOTNOTE_RISE) and touching it — a superscript, never a number of the sentence."""
+    t = p.text.strip()
+    if not t or len(t) > 2 or any(ch.isalpha() for ch in t) or not (t.isdigit() or all(not ch.isalnum() for ch in t)):
+        return False
+    return p.size <= FOOTNOTE_SIZE * before.size and before.baseline - p.baseline >= FOOTNOTE_RISE * before.size \
+        and p.x0 - before.x1 <= 0.25 * before.size and before.text.strip()[-1:].isalpha()
 
 
 def _join_pc(html_: str) -> str:
