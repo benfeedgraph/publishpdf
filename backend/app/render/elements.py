@@ -910,12 +910,20 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     color=_hex(color), safe=safe, lines=len(blk["lines"]),
                     meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed), ("sized", sized),
                                             ("after_break", blk.get("_after_break")),
+                                            ("pitch", _pitch(blk["lines"])),
                                             ("unseen", all(unseen_span(s) for s in spans)),
                                             ("bg_box", tuple(panel[0]) if panel else None),
                                             ("face", pages_mod.face_class(fam, fw, fit))) if v}))
     # Many design-tool PDFs store each wrapped line of a paragraph as its own text object, so a
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
     # into one paragraph element, so the web page reads as prose, not one line per row.
+    # (each text's coloured card, if any, known before the joins: a card's paragraphs set a line
+    # apart stay apart, _next_paragraph)
+    early = _panels(fills, text_blocks, W, H)
+    for e in out:
+        pc = _panel_at(e.bbox, early) if e.kind == "text" and early else None
+        if pc:
+            e.meta["set_in"] = next(tuple(f) for pid, f, _c in early if pid == pc[0])
     texts = _join_wrapped(_join_node_labels(_badge_marks(_rows_across([e for e in out if e.kind == "text"])), nodes))
     _mark_furniture(texts, schema, n, H)
     for i, e in enumerate(texts, start=1):
@@ -1569,8 +1577,8 @@ def _wraps(a: Element, b: Element) -> bool:
     """b is the next wrapped line directly under a, in the same paragraph. Weight and face may
     differ (a paragraph can carry bold or differently-set phrases); size and colour must match,
     so a heading or a coloured label never merges into body text."""
-    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg") or a.meta.get("row") or b.meta.get("row") \
-            or b.meta.get("after_break"):
+    if not (a.safe and b.safe) or (is_bullet(b) and not _dash_goes_on(a, b)) or a.meta.get("bg") or b.meta.get("bg") \
+            or a.meta.get("row") or b.meta.get("row") or b.meta.get("after_break"):
         return False
     if a.meta.get("node") != b.meta.get("node"):       # two boxes of a drawing, or a box and text outside it
         return False
@@ -1586,8 +1594,52 @@ def _wraps(a: Element, b: Element) -> bool:
     gap = b.bbox[1] - a.bbox[3]                         # b starts below a's bottom
     if not (-0.6 * size <= gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
         return False
+    if _box_of_text(a) is not None and _box_of_text(a) == _box_of_text(b) and _next_paragraph(a, b):
+        return False
     overlap = min(a.bbox[2], b.bbox[2]) - max(a.bbox[0], b.bbox[0])
     return overlap >= 0.5 * min(a.bbox[2] - a.bbox[0], b.bbox[2] - b.bbox[0])
+
+
+BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
+
+
+def _box_of_text(e: Element):
+    """The drawn box a text is set in: a diagram's node or a panel (meta), None for free text."""
+    box = e.meta.get("node") or e.meta.get("set_in")
+    return tuple(box) if box is not None else None
+
+
+def _next_paragraph(a: Element, b: Element) -> bool:
+    """`b`, under `a` in the same drawn box, is set further under a's last line than their
+    paragraph's own line spacing (where one of them shows it — two lines or more) by BLANK_STEP of
+    the type size: a line's space down, the box's next paragraph ("… manufacturing capability",
+    then "Robust fibre sourcing linkages"), not a's next line. (Only in a box: running text in
+    columns stays one block a column, so the columns are still read one after the other; and so
+    does a box's running text, whose sentences end in a full stop: only phrases, set as a box's
+    items, are told apart this way.)"""
+    if a.text.rstrip().endswith((".", "!", "?")):
+        return False
+    size = max(a.size, b.size) or 10.0
+    pitch = a.meta.get("pitch") or b.meta.get("pitch")
+    return bool(pitch) and b.bbox[1] - (a.bbox[3] - size) > pitch + BLANK_STEP * size
+
+
+def _pitch(lines: list[dict]) -> float | None:
+    """A block's line spacing, top to top (the median step between its lines); None for one line."""
+    tops = sorted(ln["bbox"][1] for ln in lines)
+    steps = sorted(b - a for a, b in zip(tops, tops[1:]))
+    return steps[len(steps) // 2] if steps else None
+
+
+def _dash_goes_on(a: Element, b: Element) -> bool:
+    """`b`, opened by a dash and going on in lower case ("– large market"), carries on the line
+    above it, set at the same left edge and closing nothing ("Strong presence in North"): that
+    line's phrase, not a list's point (as layout._dash_carries_on reads the PDF's lines)."""
+    t = b.text.lstrip()
+    above = a.text.rstrip()
+    size = max(a.size, b.size) or 10.0
+    return bool(t) and t[0] in "-‐‑‒–—―" and t[1:].lstrip()[:1].islower() and not is_bullet(a) and bool(above) \
+        and not above.endswith((".", "!", "?", ":", ";", ",")) and abs(b.bbox[0] - a.bbox[0]) <= 0.5 * size
 
 
 def _combine_text(a: Element, b: Element) -> Element:
@@ -1599,6 +1651,8 @@ def _combine_text(a: Element, b: Element) -> Element:
                    lines=a.lines + b.lines,
                    # a bold line joined with a plain one is a sentence with emphasis, not a heading
                    meta={**{k: v for k, v in a.meta.items() if k != "unseen"}, "last_w": b.meta.get("last_w", b.bbox[2] - b.bbox[0]),
+                         # (the joined paragraph's line spacing: the one either shows, or the step between them)
+                         "pitch": a.meta.get("pitch") or b.meta.get("pitch") or b.bbox[1] - (a.bbox[3] - (a.size or 10.0)),
                          **({"unseen": True} if a.meta.get("unseen") and b.meta.get("unseen") else {}),
                          **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {})})
 
@@ -4107,7 +4161,8 @@ def _join_node_labels(texts: list[Element], nodes: list[tuple]) -> list[Element]
         # more of the label above it)
         runs = [[on[0]]]
         for a, b in zip(on, on[1:]):
-            if abs(a.size - b.size) <= 1.0 and a.color == b.color and not (b.meta.get("bullet") or is_bullet(b)):
+            if abs(a.size - b.size) <= 1.0 and a.color == b.color and not (b.meta.get("bullet") or is_bullet(b)) \
+                    and not _next_paragraph(runs[-1][-1] if len(runs[-1]) == 1 else _combine_text(runs[-1][0], runs[-1][-1]), b):
                 runs[-1].append(b)
             else:
                 runs.append([b])

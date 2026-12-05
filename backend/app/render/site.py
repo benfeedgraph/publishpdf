@@ -758,6 +758,11 @@ def captions_laid_over(els: list, overlaid) -> None:
             o.meta["caption"] = [c for c in caps if not any(c is i for i in inside)]
 
 
+# A hub diagram's centre is set at least this many times the size of every block round it: a step
+# up the type scale (sizes a heading steps up by are a fifth or more apart), not a rounding apart.
+HUB_STEP = 1.2
+
+
 def hub_html(pieces: list, labels: list, words) -> str:
     """The words laid over a picture (`words(pieces)` is their positioned HTML). When the
     picture is a hub-and-spoke diagram — one block of its words set larger than every other,
@@ -772,7 +777,9 @@ def hub_html(pieces: list, labels: list, words) -> str:
     mid = lambda b: ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)                      # noqa: E731
     hx, hy = mid(hub.bbox)
     cs = [mid(lb.bbox) for lb in rest]
-    if not (all((hub.size or 0) > (lb.size or 0) for lb in rest)
+    # (set a type size up from every other block, HUB_STEP: a bar chart's values set alike, "25311"
+    # in 15.3 pt beside "75309" in 15.2 pt, have no hub — a point's tenth is no heading)
+    if not (all((hub.size or 0) >= HUB_STEP * (lb.size or 0) for lb in rest)
             and min(c[0] for c in cs) < hx < max(c[0] for c in cs) and min(c[1] for c in cs) < hy < max(c[1] for c in cs)):
         return words(pieces)
 

@@ -366,6 +366,7 @@ class TextEl:
     size: float
     list_level: int | None = None            # a list item: 0 for the outer list, 1 for one nested in it, …
     tile: int | None = None                  # a scanned slide's tile: its place, row by row (ocr_tiles)
+    follows: "TextEl | None" = None          # a figure read right after this heading (_figures_under_headings)
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -656,7 +657,17 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     if boxed:
         def mostly_table(r) -> bool:
             over = [w for w in words if _inside(w, r)]
-            return bool(over) and 2 * sum(1 for w in over if id(w) in boxed) > len(over)
+            tab = sum(1 for w in over if id(w) in boxed)
+            if not over or not tab:
+                return False
+            # (a cluster of coloured shapes holding such a table and, round it, lines of running
+            # text — the table's panel among the page's text boxes, a spread's half — is no chart
+            # either: most of its words are the table's and running text's lines, GUTTER_LONG
+            # words or more, where a chart's are short labels)
+            gap = max(14.0, 2.2 * statistics.median(w.h for w in over))
+            running = sum(len(sg.words) for ln in group_lines([w for w in over if id(w) not in boxed])
+                          for sg in split_segments(ln, gap) if len(sg.words) >= GUTTER_LONG)
+            return 2 * tab > len(over) or 2 * (tab + running) > len(over)
         p = _replace(p, chart_regions=[r for r in p.chart_regions if not mostly_table(r)],
                      image_regions=[r for r in p.image_regions if not mostly_table(r)])
         words = [w for w in words if id(w) not in boxed]
@@ -803,7 +814,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         elements += tile_els
         words = [w for w in words if id(w) not in tiled]
     if not words:
-        return _order(elements, p.dividers, seen_boxes(p))
+        return _order(elements, grid_dividers(p), seen_boxes(p))
 
     # A list whose bullets are small pictures (a red dot, a chevron) reads as a list: each such
     # picture is the mark of the line it opens (picture_marks)
@@ -897,6 +908,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         for vseg in row.segments:
             if id(vseg) in consumed or not valueish(vseg):
                 continue
+            # (a note's number heading its line, "(1)" a tab before "The Group's corporate
+            # strategy …", is that note's number, never a value under the "Notes:" set over it)
+            if vseg is row.segments[0] and len(row.segments) > 1 and _note_number_head(vseg, row.segments[1]):
+                continue
             for j in range(i - 1, max(-1, i - 3), -1):
                 if used[j]:
                     continue
@@ -954,13 +969,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     for i, r in enumerate(rows):
         if used[i] or len(r.segments) < 2:
             continue
-        a, b = r.segments[0], r.segments[1]
-        sa, sb = a.words[0].size or a.words[0].h, b.words[0].size or b.words[0].h
-        mark = a.text.strip()
-        if len(a.words) == 1 and mark and (_ENUMERATOR.match(mark) or all(_note_mark(ch) for ch in mark)) \
-                and any(ch.isalpha() for ch in b.text) \
-                and abs(sa - sb) <= 0.5 and 0 < b.x0 - a.x1 <= NUMBER_TAB * max(sa, sb):
-            r.segments[0:2] = [Segment(a.words + b.words)]
+        if _note_number_head(r.segments[0], r.segments[1]):
+            r.segments[0:2] = [Segment(r.segments[0].words + r.segments[1].words)]
     # ...and so is such a mark set raised and smaller, read as a line of its own, right before the
     # first word of its note's line ("#" | "The figures for the preceding 3 months …"): it joins
     # that line (its middle within that line's height, its text within NUMBER_TAB type sizes)
@@ -1011,6 +1021,17 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     leading = _leading(rows, used) if p.method == "text_layer" else None
     refs = page_reference_marks(words)
     measures = _measures(rows, used)
+    # each line's gap to the line set right under it, alike (same left edge, same size)
+    under_gap: dict[int, float] = {}
+    for i in range(len(rows) - 1):
+        if used[i] or used[i + 1]:
+            continue
+        for a in rows[i].segments:
+            sa = statistics.median(w.size or w.h for w in a.words)
+            nxt = next((c for c in rows[i + 1].segments if abs(_text_x(a.words) - _text_x(c.words)) < 3
+                        and abs(statistics.median(w.size or w.h for w in c.words) - sa) <= 0.5), None)
+            if nxt is not None:
+                under_gap[id(a)] = nxt.y0 - a.y1
 
     def wraps_on(b: TextEl, seg: Segment, size: float) -> bool:
         """`seg` is the next line of paragraph `b` as the PDF spaces lines: under its text, set
@@ -1042,6 +1063,12 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             return False
         if ends_short([max(w.bbox[2] for w in ln) for ln in b.lines], seg.words, size, " ".join(w.text for w in last),
                       measures.get(id(seg), 0.0)):
+            return False
+        # a sentence ended at the line above, and this line set further under it than the line
+        # under this one is set under it (by LEADING_STEP of the type size: "… integral part of
+        # the Standalone Financial Statements." then, a step further down, "In terms of our report
+        # attached" over its block's closer lines): a new paragraph starts here
+        if _text(b).rstrip()[-1:] in ".!?" and id(seg) in under_gap and gap - under_gap[id(seg)] > LEADING_STEP * size:
             return False
         return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
 
@@ -1086,8 +1113,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 open_blocks = [x for x in open_blocks if abs(x.lines[-1][0].bbox[0] - seg.x0) >= 18] + [b]
     _mark_lists(blocks)
     _demote_labels(blocks, elements, p.boxes)
+    _steps_alike(blocks)
+    _figures_under_headings(blocks)
     elements.extend(blocks)
-    return _order(elements, p.dividers, seen_boxes(p))
+    return _order(elements, grid_dividers(p), seen_boxes(p))
 
 
 # A tile's lines sit closer than this many text heights; the rows of tiles are set further apart.
@@ -1153,6 +1182,7 @@ def _tiles_in_turn(order: list) -> list:
 
 
 WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
+LEADING_STEP = 0.2  # type sizes: lines spaced wider than the lines under them by more than this are set apart
 SHORT_ROOM = 0.5   # room for a word space and a little more, in type sizes, before a line counts as ended short
 
 
@@ -1188,6 +1218,17 @@ def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
 
 _ENUMERATOR = re.compile(r"^\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]$")
 NUMBER_TAB = 5.0      # type sizes: the widest tab a note's number is set from its text with (a column gap is wider)
+
+
+def _note_number_head(a: Segment, b: Segment) -> bool:
+    """`a` is a note's number (or its reference mark, "#") set alone at the head of its line, its
+    text `b` a tab away on the same line ("(2)" | "The business groups comprise …"): a tab of at
+    most NUMBER_TAB type sizes, and words that follow it set the same size."""
+    sa, sb = a.words[0].size or a.words[0].h, b.words[0].size or b.words[0].h
+    mark = a.text.strip()
+    return len(a.words) == 1 and bool(mark) and bool(_ENUMERATOR.match(mark) or all(_note_mark(ch) for ch in mark)) \
+        and any(ch.isalpha() for ch in b.text) \
+        and abs(sa - sb) <= 0.5 and 0 < b.x0 - a.x1 <= NUMBER_TAB * max(sa, sb)
 
 
 def page_reference_marks(words: list[Word]) -> set[str]:
@@ -2116,12 +2157,101 @@ BADGE_CHARS = 3   # a mark this short (a step's number) is read with the line it
 BADGE_GAP = 3.0   # line heights: ... when it stands no further than this left of the line
 
 
+# A line drawn across a line drawn down the page crosses it (the "+" where a grid's lines meet)
+# when it reaches at least this many points past it on each side and meets it at least this far
+# from either end: a line that only meets it (the "T" or "L" at a panel's edge or corner) doesn't.
+GRID_CROSS = 3.0
+
+
+def grid_dividers(p: PageData) -> list:
+    """The lines drawn down the page (pdf.PageData.dividers) for reading order, each cut where a
+    line drawn across the page crosses it (pdf.PageData.rules). Lines crossing make a grid of
+    cells ("Gross Revenue | Net Revenue" over "EBITDA | PAT", one line down between the columns,
+    one across between the rows): its cells are read row by row, each row's cells left to right,
+    as the line across parts the rows; a line down that ran on through it would read each column
+    down both rows first. (Not where they cross on a picture or a chart: lines drawn over it are
+    its own.)"""
+    out = []
+    pics = list(p.image_regions or []) + list(p.chart_regions or [])
+    for d in p.dividers or []:
+        x0, y0, x1, y1 = d[:4]
+        cuts = sorted(r[1] for r in p.rules or []
+                      if r[0] <= x0 - GRID_CROSS and r[2] >= x1 + GRID_CROSS and y0 + GRID_CROSS <= r[1] <= y1 - GRID_CROSS
+                      and not any(g[0] <= x0 and x1 <= g[2] and g[1] <= r[1] <= g[3] for g in pics))
+        tops = [y0] + cuts
+        bottoms = cuts + [y1]
+        out.extend((x0, a, x1, b) for a, b in zip(tops, bottoms) if b > a)
+    return out
+
+
 def seen_boxes(p: PageData) -> list:
     """The page's drawn boxes a reader sees: not those filled in the paper's white on bare paper
     (pdf.PageData.blank_boxes — a spreadsheet's white cell fills), which frame nothing, so no
     panel is read from them."""
     blank = {tuple(round(v, 1) for v in b) for b in getattr(p, "blank_boxes", None) or []}
     return [b for b in p.boxes or [] if tuple(round(v, 1) for v in b) not in blank]
+
+
+def _badge_text(e: "TextEl", texts: list, headings: bool = True) -> "TextEl | None":
+    """When `e` is a step's number (one to three digits or a letter, alone on its line, in its
+    badge), the text it numbers: the nearest block right of it whose first line it is set level
+    with, no further than BADGE_GAP of that line's height ("1" | "Hotels Business has matured …");
+    with `headings` False, of the blocks that aren't headings. None otherwise."""
+    mark = _text(e).strip().rstrip(".)")
+    if len(e.lines) != 1 or not mark or len(mark) > BADGE_CHARS or not (mark.isdigit() or (len(mark) == 1 and mark.isalpha())):
+        return None
+    mid = (e.bbox[1] + e.bbox[3]) / 2
+    beside = [f for f in texts if f is not e and f.lines and (headings or f.kind != "heading") and f.bbox[0] >= e.bbox[2]
+              and len(_text(f).strip()) > BADGE_CHARS
+              and min(w.bbox[1] for w in f.lines[0]) <= mid <= max(w.bbox[3] for w in f.lines[0])]
+    f = min(beside, key=lambda f: f.bbox[0], default=None)
+    if f is None or f.bbox[0] - e.bbox[2] > BADGE_GAP * (max(w.bbox[3] for w in f.lines[0]) - min(w.bbox[1] for w in f.lines[0])):
+        return None
+    return f
+
+
+def _type_of(ln: list[Word]) -> tuple:
+    """How a line is set: its type size (to a half point), weight and colour."""
+    return (round(2 * statistics.median(w.size or w.h for w in ln)), all(w.bold for w in ln),
+            Counter(w.style[2] for w in ln).most_common(1)[0][0])
+
+
+def _steps_alike(blocks: list["TextEl"]) -> None:
+    """Numbered steps are peers: when two or more steps' numbers (_badge_text) each number a
+    paragraph, a step whose text was taken for a heading — a short line set in the same type
+    (_type_of) as those paragraphs' first lines ("4" | "Unlock Value for ITC shareholders" after
+    three steps each opening with a sentence in that type) — is a paragraph like them: no
+    heading opening a section of its own, its number cut off at the end of the section above."""
+    opened = [(e, f) for e in blocks for f in [_badge_text(e, blocks)] if f is not None]
+    kinds = Counter(_type_of(f.lines[0]) for _e, f in opened if f.kind != "heading")
+    for _e, f in opened:
+        if f.kind == "heading" and kinds[_type_of(f.lines[0])] >= 2:
+            f.kind = "paragraph"
+
+
+def _figures_under_headings(blocks: list["TextEl"]) -> None:
+    """A figure standing alone on its line right over a heading — a tile's value over its label
+    ("70+" over "Internal stakeholders"), at the heading's left edge (within 3 points), its foot
+    no more than half the heading's line height above it — is read right after that heading
+    (TextEl.follows; _order): the section the heading opens holds its figure, never leaving it to
+    end the section above, and the heading stays words only (a number is never part of a title).
+    A figure is one to three words with a digit and hardly any letters (a unit at most, "60 lakh")."""
+    heads = [b for b in blocks if b.kind == "heading"]
+    taken: set[int] = set()
+    for f in blocks:
+        t = _text(f)
+        if f.kind != "paragraph" or len(f.lines) != 1 or len(f.words) > 3 or not any(ch.isdigit() for ch in t) \
+                or sum(ch.isalpha() for ch in t) > FIGURE_LETTERS:
+            continue
+        for h in heads:
+            lh = h.lines[0][0].bbox[3] - h.lines[0][0].bbox[1]
+            if id(h) not in taken and abs(h.bbox[0] - f.bbox[0]) < 3 and -lh <= h.bbox[1] - f.bbox[3] <= 0.5 * lh:
+                f.follows = h
+                taken.add(id(h))
+                break
+
+
+FIGURE_LETTERS = 5   # a figure's unit ("cr", "lakh", "mn") has at most this many letters
 
 
 def _order(elements: list[Element], dividers: list | None = None, boxes: list | None = None) -> list[Element]:
@@ -2143,19 +2273,15 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     # read on that line's row, so before it: the row grid of a few points must not put it after.
     texts = [e for e in elements if isinstance(e, TextEl)]
     for e in texts:
-        mark = _text(e).strip().rstrip(".)")
-        if len(e.lines) != 1 or not mark or len(mark) > BADGE_CHARS or not (mark.isdigit() or (len(mark) == 1 and mark.isalpha())):
-            continue
-        mid = (e.bbox[1] + e.bbox[3]) / 2
         # (not before a heading: a heading opens a section of its own, and the number read
         # before it would end the section above, cut off from its heading)
-        beside = [f for f in texts if f is not e and f.lines and f.kind != "heading" and f.bbox[0] >= e.bbox[2]
-                  and len(_text(f).strip()) > BADGE_CHARS
-                  and min(w.bbox[1] for w in f.lines[0]) <= mid <= max(w.bbox[3] for w in f.lines[0])]
-        f = min(beside, key=lambda f: f.bbox[0], default=None)
-        if f is not None and keys[id(e)][0] > keys[id(f)][0] and \
-                f.bbox[0] - e.bbox[2] <= BADGE_GAP * (max(w.bbox[3] for w in f.lines[0]) - min(w.bbox[1] for w in f.lines[0])):
+        f = _badge_text(e, texts, headings=False)
+        if f is not None and keys[id(e)][0] > keys[id(f)][0]:
             keys[id(e)] = (keys[id(f)][0], e.bbox[0], 0)
+    # (a figure over a heading is read right after it: _figures_under_headings)
+    for e in texts:
+        if e.follows is not None and id(e.follows) in keys:
+            keys[id(e)] = (*keys[id(e.follows)][:2], 1)
     charts = [e for e in elements if isinstance(e, ChartEl)]
     captions: dict[int, ChartEl] = {}
     titles: dict[int, ChartEl] = {}
@@ -2406,6 +2532,17 @@ GUTTER_APART_LINES = 3
 class _Apart(_Drawn):
     """A gutter between two blocks whose lines don't share rows (column_gutters): columns, never
     a table's rows read across."""
+
+
+def _tiles_level(left: list, right: list) -> bool:
+    """Some panel on one side starts level with one on the other — tops apart by no more than
+    TILE_LEVEL of the shorter one's height: tiles of a grid set in rows."""
+    return any(abs(a.bbox[1] - b.bbox[1]) <= TILE_LEVEL * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
+               for a in left for b in right)
+
+
+# Tiles of one row of a grid start level: their tops within this share of the shorter tile's height
+TILE_LEVEL = 0.25
 
 
 class _Channel(_Drawn):
@@ -2679,10 +2816,14 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
         if not (left and right):
             return None
         # (a panel's edge carried down the page parts a column of panels from a column with none,
-        # and nothing else: not two columns of panels (a grid of tiles reads by rows), nor lines
-        # with no panel on either side)
-        if isinstance(g, _Channel) and any(isinstance(e, _Panel) for e in left) == any(isinstance(e, _Panel) for e in right):
-            return None
+        # and nothing else: not two columns of panels set in rows (a grid of tiles reads by rows),
+        # nor lines with no panel on either side. A side of nothing but panels beside a column of
+        # text with a box of its own, no panel of one side level with one of the other
+        # (_tiles_level), is no grid either: the text column, then the column of panels.)
+        if isinstance(g, _Channel):
+            lp, rp = [e for e in left if isinstance(e, _Panel)], [e for e in right if isinstance(e, _Panel)]
+            if not lp and not rp or lp and rp and (_tiles_level(lp, rp) or len(lp) < len(left) and len(rp) < len(right)):
+                return None
         # Rows of a list or a table (an item and its value, a name and its role) set as one line
         # each, side by side at the same height, are read across, row by row: not columns.
         # (Two points of a list side by side, each opened by its mark, are no such row: they are
@@ -2772,7 +2913,7 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
                         return xy(first) + xy(second)
             return loose(es)
         merged: list[list] = [bands[0]]
-        for band in bands[1:]:
+        for k, band in enumerate(bands[1:], start=1):
             # (a panel's edge carried down the page joins two bands into one set of columns only
             # when it parts each of them on its own: a text column running on beside a second
             # panel, not a lone address box over the lines under it)
@@ -2781,10 +2922,15 @@ def _column_order(elements: list, gutters: list, key, rtl: bool = False) -> list
             # way, the picture is placed by loose())
             def words_only(es):
                 return [e for e in es if not isinstance(e, ChartEl)]
-            if any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
+            # (nor a band of headings only, under the columns' ends, over what runs across the
+            # gutter below it — "Board Committees" at the foot of the left column, over the
+            # committees' tables set across the page: it heads them, read after both columns)
+            heads_next = k + 1 < len(bands) and all(isinstance(e, TextEl) and e.kind == "heading" for e in band) \
+                and not any(cut(merged[-1] + band + bands[k + 1], g) for g in gutters)
+            if not heads_next and (any(cut(merged[-1] + band, g) and (not isinstance(g, _Channel) or (cut(merged[-1], g) and cut(band, g)))
                    for g in gutters) or (len(words_only(merged[-1] + band)) < len(merged[-1] + band) and words_only(band)
                                          and words_only(merged[-1]) and any(
-                    not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters)):
+                    not isinstance(g, _Channel) and cut(words_only(merged[-1] + band), g) for g in gutters))):
                 merged[-1] = merged[-1] + band
             else:
                 merged.append(band)
@@ -4170,6 +4316,14 @@ def text_tables(words: list[Word], dividers: list | None, rules: list | None = N
             starts = [p[0].bbox[0] for p in head]
             left = starts[0] - 3
             right = min((pc[0].bbox[0] for pc in pcs if pc[0].bbox[0] > head[-1][-1].bbox[2]), default=1e9) - 1
+            # (nor past the frame drawn round the table — the smallest box holding its column
+            # names and more under them: a facing page's lines beside the frame are not its rows)
+            cols = (head[0][0].bbox[0], min(w.bbox[1] for p in head for w in p), head[-1][-1].bbox[2],
+                    max(w.bbox[3] for p in head for w in p))
+            frame = min((b for b in boxes or [] if b[0] <= cols[0] and b[2] >= cols[2] and b[1] <= cols[1]
+                         and b[3] > cols[3] + size), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
+            if frame is not None:
+                right = min(right, frame[2])
             body: list[list[tuple[int, list[Word]]]] = []
             bottom = max(w.bbox[3] for w in lines[i])
             k = i + 1
@@ -4181,7 +4335,7 @@ def text_tables(words: list[Word], dividers: list | None, rules: list | None = N
                 if min(w.bbox[1] for w in ln) - bottom > 2.5 * size or all(w.bold for w in ln):
                     break
                 placed = []
-                for p in _line_pieces(ln):
+                for p in _at_column_starts(_line_pieces(ln), starts):
                     col = next((c for c, s in enumerate(starts) if abs(p[0].bbox[0] - s) <= 3), None)
                     if col is None or (col + 1 < len(starts) and p[-1].bbox[2] > starts[col + 1] - 2) \
                             or any(c == col for c, _p in placed):
@@ -4275,15 +4429,47 @@ def text_tables(words: list[Word], dividers: list | None, rules: list | None = N
                               [(r[1], [c or None for c in r[2:]]) for r in rows], corner_words=list(head[1]),
                               text_cells=True, row_groups=groups[0], group_corner_words=list(head[0]))
                 out.append((tbl, {id(w) for w in ws}))
-                i = k
+                band, lines, i = _past_table(band, ws, hb)
                 continue
             anchors = [(starts[c + 1] - 2) if c + 1 < len(starts) else bbox[2] for c in range(1, len(starts))]
             header = [[TableCell(list(p)) for p in head[1:]]]
             tbl = TableEl(bbox, anchors, header, [list(p) for p in head[1:]],
                           [(r[0], [c or None for c in r[1:]]) for r in rows], corner_words=list(head[0]), text_cells=True)
             out.append((tbl, {id(w) for w in ws}))
-            i = k
+            band, lines, i = _past_table(band, ws, hb)
     return out
+
+
+def _at_column_starts(pieces: list[list[Word]], starts: list[float]) -> list[list[Word]]:
+    """Pieces of a table's line (_line_pieces), each cut before a word starting where a column
+    starts (within 3 points, as text_tables places cells) when the space before that word is the
+    widest in the piece: a long name ("Ms. Pushpa Subrahmanyam") set up close to the next cell
+    ("Independent Director") is still two cells."""
+    out = []
+    for pc in pieces:
+        cur = [pc[0]]
+        gaps = [b.bbox[0] - a.bbox[2] for a, b in zip(pc, pc[1:])]
+        for k, (a, b) in enumerate(zip(pc, pc[1:])):
+            if any(abs(b.bbox[0] - s) <= 3 for s in starts) and all(gaps[k] > g for j, g in enumerate(gaps) if j != k):
+                out.append(cur)
+                cur = [b]
+            else:
+                cur.append(b)
+        out.append(cur)
+    return out
+
+
+def _past_table(band: list[Word], taken: list[Word], head_box: tuple) -> tuple[list[Word], list[list[Word]], int]:
+    """text_tables goes on past a table it found: the band's words without the table's, their
+    lines, and the first line under the table's column names. Lines beside the table (a spread's
+    other page, a second table set beside it: "Name | Designation" under "Strategic Supervision"
+    left of a facing page's table) are still read for column names of their own; skipping every
+    line down to the table's last row would lose them."""
+    ids = {id(w) for w in taken}
+    rest = [w for w in band if id(w) not in ids]
+    lines = group_lines(rest)
+    i = next((k for k, ln in enumerate(lines) if min(w.bbox[1] for w in ln) > head_box[1]), len(lines))
+    return rest, lines, i
 
 
 def _spanned_names(rows: list[list[list[Word]]], starts: list[float], rules: list | None, bbox) -> tuple | None:
@@ -4336,6 +4522,38 @@ def _spanned_names(rows: list[list[list[Word]]], starts: list[float], rules: lis
     return groups, lone
 
 
+def _title_heads(words: list[Word]) -> list[tuple[float, float, float, float]]:
+    """Titles set over a list with no bar drawn behind them ("Corporate Management" /
+    "Committee" in 16 pt over "S Puri  Chairman" in 9 pt), as boxes titled_lists reads like a
+    title bar's: one to three pieces of lines (_line_pieces) set one under another at one left
+    edge (within 3 points), in one type size at least TITLE_STEP times the size of the piece right
+    under them, at that same edge."""
+    pieces = sorted((p for ln in group_lines(words) for p in _line_pieces(ln)), key=lambda p: min(w.bbox[1] for w in p))
+    size = lambda p: statistics.median(w.size or w.h for w in p)            # noqa: E731
+    out = []
+    used: set[int] = set()
+    for k, p in enumerate(pieces):
+        if k in used:
+            continue
+        run, x0 = [p], p[0].bbox[0]
+        for j in range(k + 1, len(pieces)):
+            q = pieces[j]
+            if abs(q[0].bbox[0] - x0) > 3:
+                continue
+            if abs(size(q) - size(p)) <= 0.5 and len(run) < 3 and min(w.bbox[1] for w in q) - max(w.bbox[3] for w in run[-1]) <= 0.5 * size(p):
+                run.append(q)
+                used.add(j)
+                continue
+            if size(p) >= TITLE_STEP * size(q):
+                ws = [w for r in run for w in r]
+                out.append((min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
+            break
+    return [b for b in out if b[2] - b[0] >= 60]
+
+
+TITLE_STEP = 1.5   # a title over a list is set at least this many times the list's type size
+
+
 TITLED_LIST_MIN_ROWS = 3    # a titled list of names with their roles on this many rows or more is a table
 
 
@@ -4353,6 +4571,7 @@ def titled_lists(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]
     out: list[tuple[TableEl, set[int]]] = []
     taken: set[int] = set()
     bars = [b for b in boxes or [] if b[2] - b[0] >= 60]
+    bars += [h for h in _title_heads(words) if not any(_inside_box(h, b) for b in bars)]
     for b in sorted(bars, key=lambda b: (b[1], b[0])):
         title = [w for w in words if _inside(w, b) and id(w) not in taken]
         if not title or len(group_lines(title)) > 3:
@@ -4403,8 +4622,10 @@ def titled_lists(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]
         if roles.most_common(1)[0][1] < max(2, len(rows) / 3) or any(is_numeric_cell(k) for k in roles):
             continue
         ws = [w for ln in lines for w in ln]
-        bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws))
         title_words = [w for ln in group_lines(title) for w in ln]
+        # (the table stands where its title does: read from there, before what is set beside it)
+        bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws + title_words), max(w.bbox[2] for w in ws),
+                max(w.bbox[3] for w in ws))
         out.append((TableEl(bbox, [bbox[2]], [], [[]], [(n, [r]) for n, r in rows], caption_words=title_words,
                             text_cells=True), {id(w) for w in ws + title_words}))
         taken |= {id(w) for w in ws + title_words}

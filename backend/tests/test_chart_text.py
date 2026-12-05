@@ -423,6 +423,10 @@ def test_a_hub_diagrams_words_are_its_heading_and_a_list_each_word_once():
     # no hub (all the same size): the words as they are, no structure invented
     flat = [_label(lb.id, lb.bbox, lb.text, 13) for lb in labels]
     assert "<h4>" not in hub_html(pieces, flat, lambda ps: " ".join(q.text for q in ps))
+    # nor when the middle block is set larger by a rounding only (a bar chart's values, 15.3 pt
+    # beside 15.2 pt): the same type, no heading made of one value and a list of the others
+    near = [_label(lb.id, lb.bbox, lb.text, 15.3 if lb is hub else 15.2) for lb in labels]
+    assert "<h4>" not in hub_html(pieces, near, lambda ps: " ".join(q.text for q in ps))
 
 
 def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():

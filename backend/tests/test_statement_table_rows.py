@@ -682,3 +682,31 @@ def test_two_cards_side_by_side_in_one_box_are_no_table():
     p = useful_lives_page()
     one = PageData(1, W, H, "text_layer", p.words, "test", boxes=[(51, 201, 292, 330)])
     assert not tables(layout.analyse_page(one, set(), S))
+
+
+def test_first_note_number_under_notes_label_is_no_stat_tile():
+    """"Notes:" set over "(1)", whose note's text is a tab away on the same line: the bracketed
+    number is that note's number, read with its text ("(1) The Group's corporate …"), never a KPI
+    value under the "Notes:" label (a tile would read "(1)" as the figure -1)."""
+    ws = line("Notes:", 30, 29, bold=True) + line("(1)", 30, 45) \
+        + line("The Group's corporate strategy aims at creating multiple drivers of growth.", 63, 45) \
+        + line("The Group is currently focused on three business processes.", 63, 55) \
+        + line("(2)", 30, 128) + line("The business groups comprise the following :", 63, 128)
+    els = layout.analyse_page(page(ws), set(), S)
+    assert not any(isinstance(e, layout.StatEl) for e in els)
+    texts = [" / ".join(" ".join(w.text for w in ln) for ln in e.lines) for e in els if hasattr(e, "lines")]
+    assert any(t.startswith("(1) The Group's corporate") for t in texts), texts
+    assert any(t.startswith("Notes:") for t in texts), texts
+
+
+def test_a_note_number_in_brackets_is_its_number_never_a_negative_amount():
+    """"(1)" opening a note is the note's number 1, its brackets text; the same "(1)" anywhere else
+    keeps the accounting reading (a negative amount)."""
+    from app.extraction.tokens import tokenize
+    ws = line("(1)", 30, 45) + line("The Group's corporate strategy", 63, 45)
+    t = tokenize(ws, note_number=True)
+    toks = [r.token for r in t.runs if r.token is not None]
+    assert [(k.raw, k.parsed.value_str, k.parsed.negative) for k in toks] == [("1", "1", False)]
+    assert "".join(r.text or "" for r in t.runs).startswith("()")
+    [plain] = [r.token for r in tokenize(ws).runs if r.token is not None]
+    assert plain.parsed.negative

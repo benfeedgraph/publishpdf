@@ -121,11 +121,24 @@ def looks_numeric_unparsed(raw: str) -> bool:
     return bool(re.match(r"^[(\-−–]?\d[\d,.\-–]*\)?%?$", raw)) and try_parse_number(raw) is None
 
 
-def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = False) -> Tokenized:
-    """Tokenise words (already in reading order) into runs."""
+# A note's number in brackets ("(1)", "(12)"), one or two digits
+NOTE_NUMBER = re.compile(r"^\((\d{1,2})\)$")
+
+
+def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = False,
+             note_number: bool = False) -> Tokenized:
+    """Tokenise words (already in reading order) into runs. With `note_number`, a first word that
+    is a number in brackets ("(1)") is a note's number: the figure is the number, its brackets
+    text — never a negative amount (the caller has told it opens a note)."""
     out = Tokenized()
     i = 0
     n = len(words)
+    if note_number and words and (m := NOTE_NUMBER.match(words[0].text)):
+        out.add_text("(")
+        tok = Token("number", m.group(1), [words[0]], try_parse_number(m.group(1)))  # type: ignore[arg-type]
+        out.runs.append(Run(token=tok))
+        out.add_text(")")
+        i = 1
     while i < n:
         w = words[i]
         sep = " " if i > 0 else ""

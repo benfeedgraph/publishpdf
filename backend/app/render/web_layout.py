@@ -19,7 +19,7 @@ import math
 import re
 from statistics import median
 
-from app.extraction.layout import _period_word, not_a_title
+from app.extraction.layout import TILE_MAX_WORDS, _period_word, not_a_title
 from app.extraction.numbers import has_digit
 from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, reading_order, stray
 
@@ -911,6 +911,13 @@ class _Builder:
             rows = nd.get("rows") or []
             return len(rows) == 2 and "leaf" in rows[0] and all(e.kind == "text" for e in rows[0]["leaf"]) \
                 and "cols" in rows[1] and split_inside(rows[1])
+        # (a grid of tiles — each column cut into the same number of tiles, the k-th tile of each
+        # column level with the others', every tile holding text and no column headed by a title
+        # over the tiles under it — is read row by row, as the grid is: one card a tile, the
+        # first row's tiles, then the next row's (the cards still sit three to a row))
+        tiles = _tile_rows(nodes, self.body)
+        if tiles:
+            cols, nodes = [_flat(t) for t in tiles], tiles
         cards = []
         for ci, c in enumerate(cols):
             if split_inside(nodes[ci]):
@@ -941,6 +948,39 @@ class _Builder:
                     rest.extend(run)
             cards.append({"title": title, "body": [e.id for e in rest], "picture": pic, "flow": self.flow(rest)})
         return [{"type": "cards", "cards": cards}]
+
+
+def _tile_rows(nodes: list[dict], body: float) -> list[dict] | None:
+    """The tiles of a grid's columns (xy_cut nodes, one a column) in row order, when the columns
+    are a grid of tiles: each column cut into rows (its tiles), the same number in each, two or
+    more; the k-th tile of every column level with the others' (their heights overlapping by half
+    the shorter one's); each tile holding text; and no column's first tile a heading over tiles
+    that aren't (a column's title over its points makes the column one card). None otherwise."""
+    if len(nodes) < 2 or any("rows" not in nd for nd in nodes):
+        return None
+    stacks = [nd["rows"] for nd in nodes]
+    n = len(stacks[0])
+    if n < 2 or any(len(st) != n for st in stacks):
+        return None
+    for st in stacks:
+        els = [_flat(t) for t in st]
+        if any(not any(e.kind == "text" for e in t) for t in els):
+            return None
+        # (a tile is short — a figure and its label, TILE_MAX_WORDS words at most — and never a
+        # sentence carried on from the tile before it: paragraphs of two columns of running text
+        # that happen to start level are no tiles, each column reads down)
+        texts = [[e for e in t if e.kind == "text"] for t in els]
+        if any(sum(_words(e) for e in t) > TILE_MAX_WORDS for t in texts) or \
+                any(e.text.lstrip()[:1].islower() for t in texts for e in t):
+            return None
+        heads = [heading_level(next(e for e in reading_order(t) if e.kind == "text"), body) is not None for t in els]
+        if heads[0] and not all(heads):
+            return None
+    for k in range(n):
+        spans = [(min(e.bbox[1] for e in _flat(st[k])), max(e.bbox[3] for e in _flat(st[k]))) for st in stacks]
+        if min(b for _a, b in spans) - max(a for a, _b in spans) < 0.5 * min(b - a for a, b in spans):
+            return None
+    return [st[k] for k in range(n) for st in stacks]
 
 
 def _section_ids(sec: dict) -> list[str]:
