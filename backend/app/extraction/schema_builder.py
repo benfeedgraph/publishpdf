@@ -21,6 +21,7 @@ from app.extraction.dates import ParsedDate, Period, parse_period
 from app.extraction.numbers import ParsedNumber, has_digit
 from app.extraction.pdf import PAGE_SIZED, PageData, Word, direction_mark
 from app.extraction.tokens import (
+    NOTE_NUMBER,
     Token,
     Tokenized,
     all_units_mentioned,
@@ -215,11 +216,16 @@ class Builder:
                 groups[-1][1].append(w)
             else:
                 groups.append((m, [w]))
+        # (a passage opened by a note's number in brackets, set a tab before its first word — wider
+        # than a word space, half the type size or more: "(1)" | "The Group's corporate strategy …" —
+        # numbers its note: the number is no negative amount)
+        note = len(words) > 1 and bool(NOTE_NUMBER.match(words[0].text)) and words[1].text[:1].isalpha() \
+            and words[1].bbox[0] - words[0].bbox[2] >= 0.5 * (words[0].size or words[0].h)
         if len(groups) == 1 and not groups[0][0]:
-            return self.runs(tokenize(words, **tok), page, **kw)
+            return self.runs(tokenize(words, note_number=note, **tok), page, **kw)
         out: list[dict] = []
         for k, (m, ws) in enumerate(groups):
-            rs = self.runs(tokenize(ws, **tok), page, **kw)
+            rs = self.runs(tokenize(ws, note_number=note and k == 0, **tok), page, **kw)
             if k and rs:
                 out.append({"t": " "})                 # the space between two groups carries no emphasis
             out.extend({**r, **m} for r in rs)

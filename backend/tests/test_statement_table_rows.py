@@ -697,3 +697,16 @@ def test_first_note_number_under_notes_label_is_no_stat_tile():
     texts = [" / ".join(" ".join(w.text for w in ln) for ln in e.lines) for e in els if hasattr(e, "lines")]
     assert any(t.startswith("(1) The Group's corporate") for t in texts), texts
     assert any(t.startswith("Notes:") for t in texts), texts
+
+
+def test_a_note_number_in_brackets_is_its_number_never_a_negative_amount():
+    """"(1)" opening a note is the note's number 1, its brackets text; the same "(1)" anywhere else
+    keeps the accounting reading (a negative amount)."""
+    from app.extraction.tokens import tokenize
+    ws = line("(1)", 30, 45) + line("The Group's corporate strategy", 63, 45)
+    t = tokenize(ws, note_number=True)
+    toks = [r.token for r in t.runs if r.token is not None]
+    assert [(k.raw, k.parsed.value_str, k.parsed.negative) for k in toks] == [("1", "1", False)]
+    assert "".join(r.text or "" for r in t.runs).startswith("()")
+    [plain] = [r.token for r in tokenize(ws).runs if r.token is not None]
+    assert plain.parsed.negative
