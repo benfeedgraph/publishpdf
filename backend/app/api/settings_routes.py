@@ -9,8 +9,9 @@ import threading
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -35,6 +36,20 @@ from app.reports import (
 from app.tenancy import Context
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["settings"])
+# Called by Razorpay, not a signed-in browser: checked by its signature instead.
+webhook_router = APIRouter(prefix="/api/payments", tags=["payments"])
+WEBHOOK_PATH = "/api/payments/razorpay/webhook"
+
+
+@webhook_router.post("/razorpay/webhook", include_in_schema=False)
+async def razorpay_webhook(request: Request) -> dict:
+    """Razorpay's payment.captured / payment.failed, signed with RAZORPAY_WEBHOOK_SECRET."""
+    from app import payments
+    raw = await request.body()
+    try:
+        return await run_in_threadpool(payments.handle_webhook, raw, request.headers.get("x-razorpay-signature"))
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
 
 
 # ------------------------------------------------------------------ general settings
@@ -131,6 +146,69 @@ def get_ai_history_csv(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|
 @router.get("/plan")
 def get_plan(ctx: Context = Depends(require("report.view"))) -> dict:
     return plans.state(ctx)
+
+
+# ------------------------------------------------------------------ paying for a plan (Razorpay)
+
+
+def _payment_failed(e) -> HTTPException:
+    return HTTPException(e.status, e.message)
+
+
+@router.get("/payments")
+def get_payments(ctx: Context = Depends(require("report.view"))) -> dict:
+    """The workspace's paid and failed plan payments, newest first."""
+    from app import payments
+    return {"payments": payments.listing(ctx)}
+
+
+class CheckoutIn(BaseModel):
+    # Only plans the plan table prices can be bought (not Free, not Enterprise).
+    plan: str = Field(pattern="^(" + "|".join(p["key"] for p in plans.PLANS if plans.payable(p["key"])) + ")$")
+
+
+@router.post("/plan/checkout")
+def start_checkout(body: CheckoutIn, request: Request, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Open a Razorpay order for one month of a plan. The price comes from the plan table."""
+    from app import payments
+    auth = getattr(request.state, "auth", None)
+    try:
+        return payments.create_order(ctx, body.plan, email=auth.user.email if auth else None)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
+
+
+class CheckoutDoneIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    razorpay_signature: str = Field(max_length=200)
+
+
+@router.post("/plan/checkout/verify")
+def verify_checkout(body: CheckoutDoneIn, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Checkout's success result: the signature is checked, then the plan starts (once)."""
+    from app import payments
+    try:
+        out = payments.verify(ctx, body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
+    return {**out, "plan_state": plans.state(ctx)}
+
+
+class CheckoutFailedIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str | None = Field(default=None, pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    description: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/plan/checkout/failed")
+def checkout_failed(body: CheckoutFailedIn, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Checkout's payment.failed: kept with Razorpay's reason; the plan doesn't change."""
+    from app import payments
+    try:
+        return payments.record_failure(ctx, body.razorpay_order_id, body.razorpay_payment_id, body.description)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
 
 
 class PlanRequestIn(BaseModel):
