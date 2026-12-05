@@ -38,3 +38,11 @@ def test_a_first_page_headed_by_the_company_name_shows_it_once():
     assert company_heads_page(sections, None, {"company": "ITC Limited"})
     assert not company_heads_page(sections, None, {"company": "Acme Ltd"})
     assert not company_heads_page([dict(sections[0], source={"page": 2})], None, {"company": "ITC Limited"})
+
+
+def test_a_first_page_printing_the_company_name_shows_it_once():
+    # "ITC Limited" printed as a line over the statement (not a heading of its own)
+    from app.render.site import company_heads_page
+    assert company_heads_page([], None, {"company": "ITC Limited"}, "itc limited standalone balance sheet as at")
+    assert not company_heads_page([], None, {"company": "ITC Limited"}, "standalone balance sheet as at")
+    assert not company_heads_page([], None, {"company": "ITC"}, "itcportal com")      # whole words only
