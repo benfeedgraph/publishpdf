@@ -13,12 +13,13 @@ import html
 import re
 from dataclasses import dataclass, field
 
+import numpy as np
 import pymupdf
 
 from app.extraction import layout
 from app.extraction import pdf as pdf_mod
 from app.extraction.pdf import (MIN_VISIBLE_PT, PAGE_SIZED, declared_styles, direction_mark, lead_list_mark,
-                               list_mark, unseen_span, vector_paths)
+                               list_mark, unseen_span)
 from app.render import pages as pages_mod
 
 # Pictures smaller than this share of the page are decoration (bullets, dots, rules). A brand
@@ -162,7 +163,7 @@ def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]
             elif info.get("digest"):
                 # anywhere else, the same image at the same place (a divider slide's logo panel)
                 placed.setdefault((info["digest"].hex(),) + tuple(round(v / 4) for v in b), set()).add(page.number)
-        for r, fill in vector_paths(page):
+        for r, fill, *_ in page_paths(page):
             if in_band(r.y0, r.y1):
                 # same shape at the same x, top or bottom band; the y may shift a few points
                 sig = (round(r.x0), round(r.x1), round(r.height), r.y0 < H / 2, str(fill))
@@ -433,7 +434,7 @@ def _shown_through(page: pymupdf.Page, page_sized: list, on_top: list, words: li
     try:
         masked = {img[0]: bool(img[1]) for img in page.get_images(full=True)}
         infos = page.get_image_info(xrefs=True, hashes=True)
-        fills = [r for r, f in vector_paths(page) if f is not None and r.width * r.height < PAGE_SIZED * W * H]
+        fills = [r for r, f, *_ in page_paths(page) if f is not None and r.width * r.height < PAGE_SIZED * W * H]
     except Exception:  # noqa: BLE001 - unreadable: nothing is taken for a panel
         return []
 
@@ -488,7 +489,7 @@ def _photo_under_panels(page: pymupdf.Page, page_sized: list, on_top: list) -> l
     does a plain fill."""
     photos = photo_boxes(page)
     W, H = page.rect.width, page.rect.height
-    grounds = list(on_top) + [(r.x0, r.y0, r.x1, r.y1) for r, f in vector_paths(page)
+    grounds = list(on_top) + [(r.x0, r.y0, r.x1, r.y1) for r, f, *_ in page_paths(page)
                               if f is not None and r.width * r.height < PAGE_SIZED * W * H]
     words = [w for w in page.get_text("words") if w[4].strip()]
     if any(not any(t[0] <= (w[0] + w[2]) / 2 <= t[2] and t[1] <= (w[1] + w[3]) / 2 <= t[3] for t in grounds)
@@ -657,6 +658,28 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 min(m[3], b[3]) - max(m[1], b[1]) >= 0.5 * (m[3] - m[1]) and max(b[0] - m[2], m[0] - b[2]) <= m[2] - m[0]
                 for b in pics):
             boxes.append(list(m))
+    # ...and so is a logo drawn in vectors anywhere else on the page (vector_logos: beside the
+    # picture it brands, or one of a row of like logos), never only inside a region read as a chart
+    # (a logo set beside a picture on its row, or over its corner, is one picture with it: the brand
+    # with its products, as the PDF sets them — never a piece apart that a caption under the
+    # products could be taken from, nor cut where the other picture's box starts)
+    # (a logo is kept however small — SPECK_SHARE at least, as its mark is — never dropped as a speck)
+    brand_marks = vector_logos(page, text_blocks, [tuple(b) for b in boxes], [*drawn_boxes, *nodes, *icons],
+                               drawn_furniture.get(page.number, []))
+    mark_words = [tuple(sp["bbox"]) for b in text_blocks for ln in b.get("lines", ()) for sp in ln.get("spans", ())
+                  if blk_text({"lines": [{"spans": [sp]}]}).strip()]
+    # (only a picture standing taller than the mark — MARK_HOST_TALL of its height — is what it
+    # brands, a product shot; one about as tall is another logo of its row: the mark stays a picture
+    # of its own)
+    for m in brand_marks:
+        hb = _beside_picture(m, [tuple(b) for b in boxes if tuple(b) not in drawn_boxes
+                                 and b[3] - b[1] >= MARK_HOST_TALL * (m[3] - m[1])], mark_words, row_only=True, page_w=W)
+        host = next((k for k, b in enumerate(boxes) if tuple(b) == hb), None) if hb is not None else None
+        if host is None:
+            boxes.append(list(m))
+        else:
+            b = boxes[host]
+            boxes[host] = [min(b[0], m[0]), min(b[1], m[1]), max(b[2], m[2]), max(b[3], m[3])]
     # A text box drawn as an image (a banner holding a passage: layout.reads_as_prose, no photo) is
     # the ground of the page's text, never a picture (below). A smaller picture with no words on it
     # that overlaps it (a round photo set on the banner's end) is a picture of its own: joined to
@@ -687,7 +710,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def clear(b) -> bool:
         return not any(o is not b and o[0] <= b[2] and b[0] <= o[2] and o[1] <= b[3] and b[1] <= o[3] for o in joined)
     pictures = [b for b in joined if (b[2] - b[0]) * (b[3] - b[1]) >= MIN_PICTURE_SHARE * W * H
-                or (_area(b) >= SPECK_SHARE * W * H and clear(b) and in_a_set(b, [o for o in joined if o is not b]))]
+                or (_area(b) >= SPECK_SHARE * W * H and clear(b) and in_a_set(b, [o for o in joined if o is not b]))
+                or any(_inside(m, b, pad=1.0) for m in brand_marks)]
     # A text box drawn as an image (running text on a plain shape) is not a picture: its text is
     # the page's text, as the extractor reads it (layout.reads_as_prose). Page-sized images
     # (a background, a full-page photo) are left as they are.
@@ -1698,7 +1722,7 @@ def _drawn(page: pymupdf.Page) -> tuple[list[tuple], list[tuple]]:
     marks, fills = [], []
     W, H = page.rect.width, page.rect.height
     try:
-        for r, fill in vector_paths(page):
+        for r, fill, *_ in page_paths(page):
             if fill is None:
                 continue
             if 1.5 <= r.width <= 7 and 1.5 <= r.height <= 7 and abs(r.width - r.height) <= 1.5:
@@ -3003,6 +3027,288 @@ def _mark_row(boxes: list) -> tuple | None:
     if len(best) < MARK_ROW_MIN:
         return None
     return (min(b[0] for b in best), min(b[1] for b in best), max(b[2] for b in best), max(b[3] for b in best))
+
+
+# A brand mark drawn in vectors (a logo's letterforms and emblem as filled paths, not an image):
+# found page-wide, not only inside a region the extractor read as a chart.
+MARK_JOIN_MAX = 4.0     # points: the paths of one mark stand at most this far apart (the letters of a
+                        # word, a tagline under its name); marks in a row of logos stand further apart
+MARK_JOIN_SHARE = 0.5   # ...and at most half the smaller path's size apart (a speck joins only what it touches)
+WORD_SPACE = 0.5        # pieces of one wordmark on a line (its words) stand under half their height apart
+LETTER_MATCH = 0.1      # ...or a letter's height apart, when set in one ink, one height, one baseline (to a tenth)
+LETTERING_WORDS = 3     # a name drawn as lettering: three words or more set as one line of shapes
+MARK_BESIDE = 1.5       # a brand mark stands within one and a half of its own size of the picture it brands
+MARK_HOST_TALL = 1.5    # ...a picture standing half again as tall as the mark (its products); logos of a row are alike
+SPECK_PT = 1.0          # points: a path under a point across is a speck of a drawing's detail, in no mark's outline
+MARK_MIN_SEGMENTS = 20  # a mark has many segments (curved letterforms, an emblem); a bar, a box or a rule a handful
+
+
+def _vector_marks(page: pymupdf.Page, skip: set | frozenset = frozenset()) -> list[list]:
+    """The small vector paths of the page joined into marks: [box, inks, segments, curves, words] for each
+    group of paths set about a stroke apart (MARK_JOIN_MAX, MARK_JOIN_SHARE), and the groups of one
+    line set a word space apart (WORD_SPACE) joined again — so "ITC HOTELS LIMITED" drawn letter by
+    letter is one mark. Paths bigger than ICON_MAX_SHARE of the page (a panel, the page's ground),
+    bare strokes of a segment or two (a rule, a connector) and the page's running furniture (`skip`,
+    rounded boxes) are no part of any mark. Paths are streamed (get_cdrawings with a callback); a
+    page's marks are read once per open document (page_elements runs more than once a build)."""
+    # (kept with the document itself, _answers: never read for a later one with the same id())
+    known = _answers(page.parent).setdefault("marks", {})
+    key = (page.number, tuple(sorted(skip)))
+    if key not in known:
+        known[key] = _read_marks(page, skip)
+    return [[list(g[0]), set(g[1]), *g[2:]] for g in known[key]]
+
+
+PATH_PAGES_KEPT = 4    # pages whose paths stay read (page_paths): the page being laid out, and a few before it
+
+
+def page_paths(page: pymupdf.Page) -> list[tuple]:
+    """(rect, fill, stroke colour, segments, curves, opacity) of every vector path on the page, the rect in
+    upright page space (as pdf.vector_paths), read once per page of an open document (kept with
+    the document: _answers, the last PATH_PAGES_KEPT pages) by streaming the paths (get_cdrawings
+    with a callback) — never all at once. A page of vector art is read once, however many rules
+    look at its paths."""
+    known = _answers(page.parent).setdefault("paths", {})
+    if page.number not in known:
+        out: list[tuple] = []
+        m = pdf_mod.upright(page)
+
+        cap = ICON_MAX_SHARE * page.rect.width * page.rect.height
+
+        def take(d):
+            items = d.get("items") or ()
+            r = pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m
+            # (curves are counted only where a mark can be: never in a speck or a panel)
+            mark = max(r.width, r.height) >= SPECK_PT and r.width * r.height <= cap
+            out.append((r, d.get("fill"), d.get("color"), len(items),
+                        sum(1 for it in items if it[0] == "c") if mark else 0,
+                        d.get("fill_opacity") if d.get("fill") is not None else d.get("stroke_opacity")))
+        try:
+            page.get_cdrawings(callback=take)
+        except Exception:  # noqa: BLE001 - nothing read: no paths
+            out = []
+        # (the last few pages read are kept, never a whole document's art at once)
+        while len(known) >= PATH_PAGES_KEPT:
+            del known[next(iter(known))]
+        known[page.number] = out
+    return known[page.number]
+
+
+def _read_marks(page: pymupdf.Page, skip: set | frozenset) -> list[list]:
+    W, H = page.rect.width, page.rect.height
+    paths: list[tuple] = []
+    for r, fill, stroke, n_items, n_curves, alpha in page_paths(page):
+        ink = fill if fill is not None else stroke
+        # (a see-through path — a sheen or a watermark, under half opaque — is no part of a mark)
+        if ink is None or not n_items or (fill is None and n_items <= 2) or (alpha is not None and alpha < 0.5):
+            continue
+        if r.width * r.height > ICON_MAX_SHARE * W * H or max(r.width, r.height) < SPECK_PT:
+            continue
+        box = (r.x0, r.y0, r.x1, r.y1)
+        if tuple(round(v) for v in box) in skip:
+            continue
+        paths.append((box, _rgb_hex(ink), n_items, n_curves))
+    if not paths:
+        return []
+    # Paths about a stroke apart are one mark: each path's box is painted on a grid of half points,
+    # grown by half the gap it may close (MARK_JOIN_MAX, or MARK_JOIN_SHARE of its size: a speck
+    # closes only what it touches), and the painted areas that touch are one mark — read row by
+    # row as runs, so a page of vector art takes one pass, not a comparison of every pair.
+    S = 2.0
+    x_lo = min(b[0] for b, *_ in paths) - MARK_JOIN_MAX
+    y_lo = min(b[1] for b, *_ in paths) - MARK_JOIN_MAX
+    x_hi = max(b[2] for b, *_ in paths) + MARK_JOIN_MAX
+    y_hi = max(b[3] for b, *_ in paths) + MARK_JOIN_MAX
+    grid = np.zeros((int((y_hi - y_lo) * S) + 2, int((x_hi - x_lo) * S) + 2), dtype=bool)
+    cells = []
+    for b, *_ in paths:
+        g = max(0.5, min(MARK_JOIN_MAX, MARK_JOIN_SHARE * max(b[2] - b[0], b[3] - b[1])) / 2)
+        c = (int((b[0] - g - x_lo) * S), int((b[1] - g - y_lo) * S), int((b[2] + g - x_lo) * S), int((b[3] + g - y_lo) * S))
+        grid[c[1]:c[3] + 1, c[0]:c[2] + 1] = True
+        cells.append(c)
+    label = np.zeros(grid.shape, dtype=np.int32)
+    up: list[int] = [0]
+
+    def root(i: int) -> int:
+        while up[i] != i:
+            up[i] = up[up[i]]
+            i = up[i]
+        return i
+    prev: list[tuple] = []
+    for y in np.flatnonzero(grid.any(axis=1)):
+        row = grid[y].astype(np.int8)
+        edges = np.flatnonzero(np.diff(np.concatenate(([0], row, [0]))))
+        runs = []
+        k = 0
+        for x0, x1 in zip(edges[::2], edges[1::2]):
+            up.append(len(up))
+            r_ = len(up) - 1
+            while k < len(prev) and prev[k][1] <= x0:
+                k += 1
+            q = k
+            while q < len(prev) and prev[q][0] < x1:
+                if prev[q][3] == y - 1:
+                    up[root(prev[q][2])] = root(r_)
+                q += 1
+            runs.append((x0, x1, r_, y))
+            label[y, x0:x1] = r_
+        prev = runs
+    groups: dict[int, list] = {}
+    for (b, c, n_, k_), cell in zip(paths, cells):
+        g = groups.setdefault(root(int(label[cell[1], cell[0]])), [list(b), set(), 0, 0, 1])
+        g[0] = [min(g[0][0], b[0]), min(g[0][1], b[1]), max(g[0][2], b[2]), max(g[0][3], b[3])]
+        g[1].add(c)
+        g[2] += n_
+        g[3] += k_
+    pieces = list(groups.values())
+    # the words of one wordmark: pieces of like height on one line, a word space apart (one pass,
+    # pieces in order across the page; a piece's next word starts within its own height of it)
+    pieces.sort(key=lambda g: g[0][0])
+    up2 = list(range(len(pieces)))
+
+    def root2(i: int) -> int:
+        while up2[i] != i:
+            up2[i] = up2[up2[i]]
+            i = up2[i]
+        return i
+    for i, a in enumerate(pieces):
+        ha = a[0][3] - a[0][1]
+        for j in range(i + 1, len(pieces)):
+            b = pieces[j]
+            if b[0][0] - a[0][2] > ha:
+                break
+            hb = b[0][3] - b[0][1]
+            lo = min(ha, hb)
+            # (words of one lettering — one ink, one letter height, one baseline — stand up to a
+            # letter's height apart: a name set in spaced capitals, "ITC  HOTELS  LIMITED")
+            lettering = len(a[1]) == 1 and a[1] == b[1] and max(ha, hb) <= (1 + LETTER_MATCH) * lo \
+                and abs(a[0][3] - b[0][3]) <= LETTER_MATCH * lo and abs(a[0][1] - b[0][1]) <= LETTER_MATCH * lo
+            if lo < 2.0 or max(ha, hb) > 1.5 * lo or min(a[0][3], b[0][3]) - max(a[0][1], b[0][1]) < 0.5 * lo \
+                    or b[0][0] - a[0][2] > (1.0 if lettering else WORD_SPACE) * lo:
+                continue
+            up2[root2(j)] = root2(i)
+    joined: dict[int, list] = {}
+    for i, g in enumerate(pieces):
+        m_ = joined.get(root2(i))
+        if m_ is None:
+            joined[root2(i)] = [list(g[0]), set(g[1]), g[2], g[3], 1]
+            continue
+        m_[0] = [min(m_[0][0], g[0][0]), min(m_[0][1], g[0][1]), max(m_[0][2], g[0][2]), max(m_[0][3], g[0][3])]
+        m_[1] |= g[1]
+        m_[2] += g[2]
+        m_[3] += g[3]
+        m_[4] += 1
+    marks = list(joined.values())
+    return [g for g in marks if g[2] >= MARK_MIN_SEGMENTS and g[3] > 0
+            and SPECK_SHARE * W * H <= _area(g[0]) <= ICON_MAX_SHARE * W * H]
+
+
+def _shows(page: pymupdf.Page, b) -> bool:
+    """Something shows in the box as the page is drawn: not a flat patch of one colour (a mark
+    drawn in white on the white page, or hidden under a panel, shows nothing)."""
+    try:
+        r = pymupdf.Rect(b)
+        z = 48 / max(1.0, r.width, r.height)
+        pix = page.get_pixmap(clip=r, matrix=pymupdf.Matrix(z, z), alpha=False)
+        n, s = pix.n, pix.samples
+    except Exception:  # noqa: BLE001 - a box we can't draw shows nothing we could keep
+        return False
+    px = [(s[i], s[i + 1], s[i + 2]) for i in range(0, len(s) - n + 1, n)]
+    if not px:
+        return False
+    lo = [min(c[j] for c in px) for j in range(3)]
+    hi = [max(c[j] for c in px) for j in range(3)]
+    return max(hi[j] - lo[j] for j in range(3)) > 255 * INK_TOLERANCE
+
+
+def _clear_between(a, b, blockers: list) -> bool:
+    """Nothing (no word, no other picture: `blockers`) lies in the gap between boxes a and b."""
+    if min(a[3], b[3]) - max(a[1], b[1]) > 0:          # side by side: the gap across their shared rows
+        gap = (min(a[2], b[2]), max(a[1], b[1]), max(a[0], b[0]), min(a[3], b[3]))
+    else:                                              # one over the other: the gap down their shared columns
+        gap = (max(a[0], b[0]), min(a[3], b[3]), min(a[2], b[2]), max(a[1], b[1]))
+    if gap[2] <= gap[0] or gap[3] <= gap[1]:
+        return True                                    # touching or overlapping: no gap
+    return not any(o[0] < gap[2] and gap[0] < o[2] and o[1] < gap[3] and gap[1] < o[3] for o in blockers)
+
+
+def _beside_picture(m, pictures: list, words: list, row_only: bool = False, page_w: float = 0.0) -> tuple | None:
+    """A mark set beside a picture as its brand: on the picture's row (half the mark's height level
+    with it) no farther from it than MARK_BESIDE of the mark's own size (its width or height), or over
+    or under it (half the mark's width across it) within the mark's own height, or over its corner
+    — with no word and no other picture between them. The nearest such picture (one the mark
+    meets first: a logo set on the corner of its products' shot belongs to that shot)."""
+    mh, mw = m[3] - m[1], m[2] - m[0]
+    best, gap = None, None
+    for p in pictures:
+        if page_w and p[2] - p[0] >= BAND_MIN_WIDTH * page_w:
+            continue            # a band across the page (a header strip, a backdrop) is no product shot
+        others = [q for q in pictures if q is not p]
+        g = max(0.0, p[0] - m[2], m[0] - p[2], p[1] - m[3], m[1] - p[3])
+        row = min(m[3], p[3]) - max(m[1], p[1]) >= 0.5 * mh and max(p[0] - m[2], m[0] - p[2]) <= MARK_BESIDE * max(mw, mh)
+        col = min(m[2], p[2]) - max(m[0], p[0]) >= 0.5 * mw and max(p[1] - m[3], m[1] - p[3]) <= mh
+        # (or set over the picture's corner: the two boxes meet)
+        meet = m[0] < p[2] and p[0] < m[2] and m[1] < p[3] and p[1] < m[3]
+        if (row or meet or (col and not row_only)) and (gap is None or g < gap) and _clear_between(m, p, words + others):
+            best, gap = tuple(p), g
+    return best
+
+
+def _in_mark_row(m, marks: list, words: list) -> bool:
+    """A mark in a row of like marks (MARK_ROW_MIN or more, each within SET_SIZE_RATIO of its area,
+    their heights half level, each no farther from the next than the wider of the two is wide, no
+    word between): a strip of brand logos."""
+    alike = [o for o in marks if o is not m and _area(o) and max(_area(m), _area(o)) <= SET_SIZE_RATIO * min(_area(m), _area(o))]
+    count = 1
+    for side in (1, -1):
+        cur = m
+        while True:
+            nxt = [o for o in alike if side * (o[0] - cur[0]) > 0
+                   and min(o[3], cur[3]) - max(o[1], cur[1]) >= 0.5 * min(o[3] - o[1], cur[3] - cur[1])
+                   and 0 <= max(o[0] - cur[2], cur[0] - o[2]) <= max(o[2] - o[0], cur[2] - cur[0])
+                   and _clear_between(cur, o, words)]
+            if not nxt:
+                break
+            cur = min(nxt, key=lambda o: abs(o[0] - cur[0]))
+            alike.remove(cur)
+            count += 1
+    return count >= MARK_ROW_MIN
+
+
+def vector_logos(page: pymupdf.Page, text_blocks: list[dict], pictures: list, avoid: list = (),
+                 furniture: list = ()) -> list[tuple]:
+    """Brand logos drawn in vectors anywhere on the page, each to be kept as a picture (cut from the
+    page as drawn): a mark (_vector_marks) with no words of the text layer on it, not already shown
+    in a picture or part of a chart or drawing (`avoid`), not the page's running furniture nor the
+    template's corner mark (corner_marks) — set beside the picture it brands (a product shot:
+    _beside_picture), one of a row of like marks (_in_mark_row), or a name drawn as lettering of
+    LETTERING_WORDS words or more (words that exist only as drawn shapes: shown as drawn)."""
+    W, H = page.rect.width, page.rect.height
+    skip = {tuple(round(v) for v in f) for f in furniture}
+    words = [tuple(sp["bbox"]) for b in text_blocks for ln in b.get("lines", ()) for sp in ln.get("spans", ())
+             if (sp.get("text") or "".join(c["c"] for c in sp.get("chars", ()))).strip()]
+    held = [tuple(p) for p in pictures] + [tuple(a) for a in avoid]
+    cands, lettered = [], set()
+    for g in _vector_marks(page, skip):
+        b = tuple(g[0])
+        if any(w[0] < b[2] and b[0] < w[2] and w[1] < b[3] and b[1] < w[3] for w in words):
+            continue
+        if any(_overlap(b, h) >= 0.5 * _area(b) for h in held) or not _shows(page, b):
+            continue
+        cands.append(b)
+        if g[4] >= LETTERING_WORDS:
+            lettered.add(b)
+    pics = [tuple(p) for p in pictures]
+    small = [p for p in pics if _area(p) <= ICON_MAX_SHARE * W * H]
+    # (a set of marks reaching into the corner from the page's content is content, link by link)
+    corners = corner_marks(pics + cands, W, H)
+    out = []
+    for b in cands:
+        if b in corners:
+            continue
+        if b in lettered or _beside_picture(b, pics, words, page_w=W) is not None or _in_mark_row(b, small + cands, words):
+            out.append(b)
+    return out
 
 
 def _line_text(ln: dict) -> str:
