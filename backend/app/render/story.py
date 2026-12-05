@@ -582,6 +582,11 @@ def heading_like(schema: dict) -> set[str]:
                 bold = False
             if nxt["type"] not in ("table", "chart") and not bold:
                 continue
+            # (a short line before a table or chart titles it only when set over it — sharing some of
+            # its width, the table or chart running on below the line: one set beside a picture, a
+            # box's last line next to a photo on a slide, is that box's text)
+            if not bold and bb and nb and not (nb[0] < bb[2] and bb[0] < nb[2] and nb[3] > bb[3]):
+                continue
             text = text_all.strip()
             # (a line of several letters whose box is taller than it is wide is set running up or
             # down the page: a side tab printed in the margin, "ITC Limited" beside a statement,

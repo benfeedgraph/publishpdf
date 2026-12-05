@@ -709,16 +709,22 @@ def piece_html(p: Piece, W: float, H: float, figures: dict, y0: float = 0.0, x0:
 
 
 def links_html(page: pymupdf.Page, W: float, H: float, page_count: int, y0: float = 0.0, y1: float | None = None,
-               kept: set[int] | None = None) -> str:
+               kept: set[int] | None = None, box: tuple | None = None) -> str:
+    """The page's own links (to its other pages, to websites) laid over it where they are printed.
+    With a box (x0, y0, x1, y1): the links of a part of the page cut out on its own (a contents
+    list cut out with its words laid over it), each whose middle is in it, placed on the cut-out."""
     out = []
     y1 = page.rect.height if y1 is None else y1
+    x0 = box[0] if box else 0.0
     for ln in page.get_links():
         r = ln.get("from")
         if not r or r.y1 <= y0 or r.y0 >= y1:
             continue
+        if box and not (box[0] <= (r.x0 + r.x1) / 2 <= box[2] and box[1] <= (r.y0 + r.y1) / 2 <= box[3]):
+            continue
         if ln.get("kind") == pymupdf.LINK_GOTO and kept is not None and ln.get("page", -1) + 1 not in kept:
             continue                       # points at a page the web edition leaves out
-        style = (f"--x:{_n(r.x0 / W * 100)};--y:{_n((r.y0 - y0) / H * 100)};"
+        style = (f"--x:{_n((r.x0 - x0) / W * 100)};--y:{_n((r.y0 - y0) / H * 100)};"
                  f"--lw:{_n((r.x1 - r.x0) / W * 100)};--lh:{_n((r.y1 - r.y0) / H * 100)}")
         if ln.get("kind") == pymupdf.LINK_GOTO and 0 <= ln.get("page", -1) < page_count:
             out.append(f'<a class="pl" style="{style}" href="#p{ln["page"] + 1}" aria-label="Go to the linked page"></a>')
@@ -972,7 +978,7 @@ def _build_page(n: int) -> dict:
         ov = pieces_html(overlay_order(own),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
-                    "top": _n((y0 - c0) / rh * 100), "html": ov}
+                    "top": _n((y0 - c0) / rh * 100), "html": ov, "box": (x0, y0, x1, y1)}
     return {"n": n, "kind": "part", "W": W, "c0": c0, "c1": c1, "webp": webp(crop), "pdf_page": printed, "bg_w": crop.width,
             "bg_h": crop.height, "body": pieces_html(inside, lambda p: piece_html(p, W, H, figures, c0)), "ocr": ocr,
             "vis": vis}
@@ -1064,6 +1070,11 @@ def render_pages(schema: dict, pdf_bytes: bytes, *, page_methods: dict[int, str]
             name = f"pages/p{n:04d}.webp"
             files[name] = r["webp"]
             links = links_html(doc[n - 1], W, c1 - c0, doc.page_count, c0, c1, kept)
+            # (a part of the page cut out with its words laid over it keeps the page's links on it:
+            # a contents list cut out from its page still goes to the pages it lists)
+            for v in r["vis"].values():
+                bx = v.pop("box")
+                v["html"] += links_html(doc[n - 1], v["w"], v["h"], doc.page_count, bx[1], bx[3], kept, bx)
             parts.append({"n": n, "w": W, "h": c1 - c0, "c0": c0, "bg": name, "bg_w": r["bg_w"], "bg_h": r["bg_h"],
                           "html": r["body"] + links, "ocr": r["ocr"], "vis": r["vis"]})
         # Menu entries point at the part that holds their page (or the next one kept).
