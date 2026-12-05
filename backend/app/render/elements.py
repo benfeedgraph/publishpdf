@@ -39,7 +39,6 @@ EDGE_SPAN = 0.02
 # picture inside it into one page-sized picture (_merge).
 FRAME_SPAN = 0.8
 FRAME_THIN = 0.05
-_FURNITURE: dict[tuple[int, int], tuple[set[str], dict[int, list[tuple]]]] = {}
 COLUMN_GAP_EM = 3.0            # a gap this wide (in font sizes) between spans = separate columns
 _DIGIT = re.compile(r"\d")
 
@@ -101,14 +100,13 @@ def _mark_furniture(texts: list["Element"], schema: dict, n: int, H: float | Non
 
 
 
-_BODY_COLOUR: dict[tuple[int, int], int] = {}
 
 
 def body_colour(doc: pymupdf.Document) -> int:
     """The colour of the document's running text: the colour most of its letters are set in
     (computed once per open document)."""
-    key = (id(doc), doc.page_count)
-    if key not in _BODY_COLOUR:
+    seen = _answers(doc)
+    if "body_colour" not in seen:
         tally: dict[int, int] = {}
         for page in doc:
             for b in page.get_text("dict", flags=pymupdf.TEXT_MEDIABOX_CLIP)["blocks"]:
@@ -116,10 +114,8 @@ def body_colour(doc: pymupdf.Document) -> int:
                     for sp in ln["spans"]:
                         n = sum(1 for ch in sp["text"] if ch.isalnum())
                         tally[sp["color"]] = tally.get(sp["color"], 0) + n
-        if len(_BODY_COLOUR) > 32:
-            _BODY_COLOUR.clear()
-        _BODY_COLOUR[key] = max(tally.items(), key=lambda kv: kv[1])[0] if tally else 0
-    return _BODY_COLOUR[key]
+        seen["body_colour"] = max(tally.items(), key=lambda kv: kv[1])[0] if tally else 0
+    return seen["body_colour"]
 
 
 def own_colour(color: int, body: int) -> bool:
@@ -138,9 +134,9 @@ def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]
     boxes of vector drawings, that sit in the top or bottom margin band — or, for an image,
     along the page's edge (a slide frame), or at exactly the same place (a divider slide's
     logo panel) — on at least FURNITURE_MIN_PAGES pages."""
-    key = (id(doc), doc.page_count)
-    if key in _FURNITURE:
-        return _FURNITURE[key]
+    seen = _answers(doc)
+    if "furniture" in seen:
+        return seen["furniture"]
     images: dict[str, set[int]] = {}
     placed: dict[tuple, set[int]] = {}
     drawings: dict[tuple, set[int]] = {}
@@ -173,11 +169,9 @@ def _furniture(doc: pymupdf.Document) -> tuple[set[str], dict[int, list[tuple]]]
         if len(pgs) >= FURNITURE_MIN_PAGES:
             for n in pgs:
                 per_page.setdefault(n, []).append(rects[(sig, n)])
-    if len(_FURNITURE) > 32:
-        _FURNITURE.clear()
-    _FURNITURE[key] = ({d for d, pgs in images.items() if len(pgs) >= FURNITURE_MIN_PAGES}
-                       | {k[0] for k, pgs in placed.items() if len(pgs) >= FURNITURE_MIN_PAGES}, per_page)
-    return _FURNITURE[key]
+    seen["furniture"] = ({d for d, pgs in images.items() if len(pgs) >= FURNITURE_MIN_PAGES}
+                         | {k[0] for k, pgs in placed.items() if len(pgs) >= FURNITURE_MIN_PAGES}, per_page)
+    return seen["furniture"]
 
 
 def _without_furniture(bb: tuple, furniture: list[tuple], text_blocks: list[dict]) -> tuple | None:
