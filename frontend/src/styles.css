@@ -690,10 +690,15 @@ button.link.danger-link { color: var(--danger, #b42318); }
 .shell.collapsed .sidebar-foot { flex-direction: column; margin: auto 8px 0; padding: 10px 0 2px; }
 @media (max-width: 860px) { .sidebar-toggle { display: none; } .shell.collapsed { grid-template-columns: 1fr; } .shell.collapsed .nav-text { display: inline; } }
 
-/* Confirming several notes at once: a box before each row, and the bar that acts on them. */
-.issue-list li.pickable { display: flex; gap: 10px; align-items: flex-start; }
-.issue-list li.pickable > .issue { flex: 1; min-width: 0; }
-.pick-box { margin-top: 14px; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
-.bulk-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 14px; }
-.bulk-bar label.row { display: inline-flex; gap: 8px; align-items: center; }
+/* Confirming several notes at once: a box at the start of each row, and the bar that acts on them.
+   The box sits inside its row (over the row's left padding), so the row's hover colour and the
+   selected bar take it in. Box and text start at the same insets in the bar, the rows and the
+   step's footer bar (16px in from the edge, then the 16px box and a 10px gap). */
+.issue-list li.pickable { position: relative; }
+.issue-list li.pickable > .pick-box { position: absolute; left: 16px; top: 14px; }
+.issue-list li.pickable > .issue { padding-left: 42px; }
+.issue-list li.pickable > .pick-box:hover + .issue:not(.sel) { background: var(--surface-2); }
+.pick-box { margin: 0; flex: none; width: 16px; height: 16px; accent-color: var(--accent); }
+.bulk-bar { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; padding: 10px 14px 10px 16px; }
+.bulk-bar label.row { display: inline-flex; gap: 10px; align-items: center; }
 .bulk-bar input[type="text"] { flex: 1 1 220px; }

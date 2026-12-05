@@ -520,16 +520,30 @@ def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: 
         tables = {f.get("table_id") for f in fs}
         if len(tables) < 2:
             continue
+        # An amount is compared as an amount: shown in brackets as a deduction in one table (a cash
+        # flow's "Share of (profit) / loss of associates" (182.87)) and plain in another (the
+        # results' 182.87), it is the same amount.
+        amount = {f["id"]: abs(Decimal(f["value"])) for f in fs if f.get("value") is not None}
+        # A row name in three tables or more whose amounts all differ, no two tables agreeing, is
+        # a name that recurs rather than one line item stated in several places (a running total
+        # carried from page to page of a listing, a fund house heading each scheme it lists):
+        # there is no one value to hold them to.
+        in_tables = defaultdict(set)
+        for f in fs:
+            if f["id"] in amount:
+                in_tables[amount[f["id"]]].add(f.get("table_id"))
+        if len(tables) >= 3 and in_tables and max(len(t) for t in in_tables.values()) < 2:
+            continue
         if checked is not None:
             checked.update(f["id"] for f in fs)
-        values = {Decimal(f["value"]) for f in fs if f.get("value") is not None}
+        values = set(amount.values())
         if len(values) == 1:
             if verified is not None:
                 verified.update(f["id"] for f in fs)
             continue
         first = fs[0]
         for other in fs[1:]:
-            if other.get("value") != first.get("value"):
+            if amount.get(other["id"]) != amount.get(first["id"]):
                 issues.append(_fig_issue(
                     "cross_table", "warning", other,
                     f"“{other['row_label']}” for {other['period'].get('raw')} is {other['raw']} here but "
@@ -695,6 +709,31 @@ def _check_changes(schema: dict, blk: dict, matrix, checked: set[str] | None = N
 # ------------------------------------------------------------------ 4. period & unit consistency
 
 
+def _numbers_rows(schema: dict, blk: dict, c: int) -> bool:
+    """Column `c` numbers the table's rows rather than holding values for a period: a results
+    statement's "(i)", "(ii)", "1", "2" … "15" set between the row names and the amounts. Each of
+    its filled cells is one mark on a named row — a whole number, or a number written in letters
+    ("(i)", "a)", layout._letter_mark) — at least two of them, and its whole numbers count up by
+    one from top to bottom."""
+    from app.extraction.layout import _letter_mark
+    marks = []
+    for r in blk["rows"]:
+        runs = r["cells"][c]["runs"] if c < len(r["cells"]) else []
+        text = "".join(x["t"] if "t" in x else schema["figures"][x["f"]]["raw"] for x in runs).strip()
+        if not text:
+            continue
+        if " " in text or not (r.get("label_text") or "").strip():
+            return False
+        if m := re.fullmatch(r"\(?(\d{1,3})\)?\.?", text):
+            marks.append(int(m.group(1)))
+        elif _letter_mark(text):
+            marks.append(None)
+        else:
+            return False
+    whole = [n for n in marks if n is not None]
+    return len(marks) >= 2 and all(b == a + 1 for a, b in zip(whole, whole[1:]))
+
+
 def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure in the tables it checks (their unit label, and each value's
     period against its column). Figures outside tables have no table unit or column to check."""
@@ -736,7 +775,7 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                                     None, src["page"], sec["id"], src["bbox"],
                                     expected=meta["reporting_unit"], actual=blk["unit"]))
             for c, col in enumerate(blk["columns"]):
-                if col.get("period") or col.get("change"):
+                if col.get("period") or col.get("change") or _numbers_rows(schema, blk, c):
                     continue
                 if any(c < len(r["cells"]) and r["cells"][c]["runs"] for r in blk["rows"]):
                     issues.append(Issue("period_unit", "warning",

@@ -126,6 +126,9 @@ function IssueRows({ groups, label, selectedKey, showResolution, onPick, picked,
   // The item on the right is in a combined row: open that row, so the item is seen in the list.
   const holder = rows.find((r) => r.groups.length > 1 && r.groups.some((g) => g.key === selectedKey))?.key;
   useEffect(() => { if (holder) setOpen((o) => (o.has(holder) ? o : new Set([...o, holder]))); }, [holder, selectedKey]);
+  // Rows keep room for a box only when the list has one: then a row without its own box (an
+  // item that can't be decided in bulk) still starts its text where the others do.
+  const boxes = !!(picked && onPickBox && rows.some((r) => r.groups.some((g) => canPick?.(g))));
   const box = (gs: IssueGroup[], name: string) => {
     const ok = gs.filter((g) => canPick?.(g));
     if (!picked || !onPickBox || ok.length === 0) return null;
@@ -134,7 +137,7 @@ function IssueRows({ groups, label, selectedKey, showResolution, onPick, picked,
       onChange={() => onPickBox(ok.map((g) => g.key), !on)} />;
   };
   const row = ({ key, lead: i, all: dup }: IssueGroup) => (
-    <li key={key} className={picked ? "pickable" : undefined}>
+    <li key={key} className={boxes ? "pickable" : undefined}>
       {box([{ key, lead: i, all: dup }], i.message)}
       <button className={`issue ${selectedKey === key ? "sel" : ""} ${i.status}`} onClick={() => onPick(i.id)}>
         <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
@@ -152,7 +155,7 @@ function IssueRows({ groups, label, selectedKey, showResolution, onPick, picked,
         const shown = open.has(r.key);
         const toggle = () => setOpen((o) => { const n = new Set(o); if (n.has(r.key)) n.delete(r.key); else n.add(r.key); return n; });
         return (
-          <li key={r.key} className={`issue-alike${picked ? " pickable" : ""}`}>
+          <li key={r.key} className={`issue-alike${boxes ? " pickable" : ""}`}>
             {box(r.groups, `all ${r.groups.length} like this`)}
             <button className={`issue ${!shown && holder === r.key ? "sel" : ""} ${i.status}`} aria-expanded={shown} onClick={toggle}>
               <span className={`badge ${i.severity === "blocking" ? "bad" : "warn"}`}>{i.severity}</span>{" "}
@@ -288,7 +291,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
     const ids = chosen.flatMap((g) => g.all.filter((i) => i.status === "open" && !["rendered_page", "schema", "reviewer_flag"].includes(i.check)).map((i) => i.id));
     return (
       <div className="card bulk-bar" role="group" aria-label="Confirm several items">
-        <label className="row"><input type="checkbox" className="pick-box" style={{ marginTop: 0 }} checked={all}
+        <label className="row"><input type="checkbox" className="pick-box" checked={all}
           onChange={() => pickBox(able.map((g) => g.key), !all)} /> <span>Select all ({able.length})</span></label>
         <span className="muted small">{chosen.length} selected</span>
         <input type="text" aria-label="Note for the selected items (optional, saved in the audit trail)" placeholder="Note (optional)"

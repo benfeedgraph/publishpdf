@@ -6,7 +6,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from app.extraction.dates import is_change_header, parse_date, parse_period
+from app.extraction.dates import header_notes, is_change_header, parse_column_period, parse_date, parse_period
 from app.extraction.numbers import digits_signature, parse_number, try_parse_number
 
 
@@ -126,6 +126,78 @@ def test_invalid_dates(raw):
 def test_periods(raw, key):
     p = parse_period(raw)
     assert p is not None and p.key == key
+
+
+@pytest.mark.parametrize("header,key", [
+    # a results statement's column names: words before the "… ended <date>" phrase telling the
+    # columns apart, the audit status in brackets after it, the unit line in brackets before it
+    ("3 Months ended 30.09.2026 (Unaudited)", "quarter@2026-09-30"),
+    ("Corresponding 3 Months ended 30.09.2025 (Unaudited)", "quarter@2025-09-30"),
+    ("Preceding 3 Months ended 30.06.2026 (Unaudited)", "quarter@2026-06-30"),
+    ("6 Months ended 30.09.2026 (Unaudited)", "half@2026-09-30"),
+    ("6 Months ended 30.09.2025 (Unaudited)", "half@2025-09-30"),
+    ("(₹ in Crores) Twelve Months ended 31.03.2026 (Audited)", "year@2026-03-31"),
+    ("Quarter ended 30.09.2026 (Unaudited) (Refer Note 3)", "quarter@2026-09-30"),
+    ("Nine Months ended 31st December, 2025", "nine_months@2025-12-31"),
+    # a balance sheet's: "As at <date>", with its notes
+    ("As at 31.03.2026 (Audited)", "as_at@2026-03-31"),
+    ("(₹ in Crores) As at 30.09.2026 (Unaudited)", "as_at@2026-09-30"),
+    ("As at 30th September, 2026", "as_at@2026-09-30"),
+    # a header that is a period token on its own reads as before
+    ("Q2 FY27", "quarter2:FY2027"),
+    ("FY2025-26", "year:FY2026"),
+    ("30.09.2025", "as_at@2025-09-30"),
+    ("Year ended 31 March 2025", "year@2025-03-31"),
+])
+def test_column_header_periods(header, key):
+    p = parse_column_period(header)
+    assert p is not None and p.key == key and p.raw == header
+
+
+@pytest.mark.parametrize("header", ["", "Particulars", "(Unaudited)", "(₹ in Crores)", "Segment Revenue", "% change",
+                                    "3 Months ended (Unaudited)", "Year ended March"])
+def test_column_headers_without_a_period(header):
+    assert parse_column_period(header) is None
+
+
+def test_column_header_notes_before_and_after_its_words():
+    assert header_notes("(₹ in Crores) Twelve Months ended 31.03.2026 (Audited)") == (
+        ["(₹ in Crores)"], "Twelve Months ended 31.03.2026", ["(Audited)"])
+    assert header_notes("  Quarter ended\n30.09.2026 (Unaudited) (Refer Note 3) ") == (
+        [], "Quarter ended 30.09.2026", ["(Unaudited)", "(Refer Note 3)"])
+    assert header_notes("(Unaudited)") == ([], "(Unaudited)", [])        # all one bracket: its words
+
+
+@pytest.mark.parametrize("text", [
+    "Corresponding 3 Months ended 30.09.2025",
+    "3 Months ended 30.09.2026 (Unaudited)",
+    "Revenue for the year ended 31.03.2026",
+    "in the quarter ended 30.09.2026 revenue grew",
+])
+def test_a_period_token_stays_a_whole_token(text):
+    """Only a column header is read for the phrase inside it: a period token is the whole text."""
+    assert parse_period(text) is None
+
+
+@pytest.mark.parametrize("sentence,outside", [
+    ("Revenue for the quarter ended 30.09.2026 grew 12% over the corresponding quarter", ["Revenue", "the", "grew"]),
+    ("In the Twelve Months ended 31.03.2026 (Audited) the Company spent ₹ 1,710 crore", ["In", "the", "(Audited)"]),
+    ("Corresponding 3 Months ended 30.09.2025 (Unaudited)", ["Corresponding", "(Unaudited)"]),
+    ("Sales for the six months ended on the same date rose", ["Sales", "the", "rose"]),
+])
+def test_running_text_with_ended_in_it_is_no_period_figure(sentence, outside):
+    """Running text is not read the way a column header is: no period figure takes in the words
+    before a "… ended <date>" phrase or a note after it, and the sentence is no period figure."""
+    from app.extraction.pdf import Word
+    from app.extraction.tokens import tokenize
+    words, x = [], 0.0
+    for t in sentence.split():
+        words.append(Word(t, (x, 0, x + 6 * len(t), 10), 1.0, 10))
+        x += 6 * len(t) + 3
+    periods = [r.token.raw for r in tokenize(words).runs if r.token and r.token.kind == "period"]
+    assert sentence not in periods
+    assert all(parse_period(raw) is not None for raw in periods)        # each a whole period token
+    assert not any(w in raw.split() for raw in periods for w in outside), periods
 
 
 def test_change_headers():
