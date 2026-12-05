@@ -543,6 +543,15 @@ def _without_picture(secs: list[dict], eid: str) -> list[dict]:
     return out
 
 
+def drop_pictures(secs: list[dict], ids: list[str]) -> list[dict]:
+    """The layout sections without the pictures `ids`, the pictures themselves and not only their
+    ids among the texts (_drop_id keeps a picture section's picture): a picture section becomes
+    its caption's text (_without_picture), so a blank bar dropped from the page leaves its words."""
+    for eid in ids:
+        secs = _without_picture([x for x in (_drop_id(sec, eid) for sec in secs) if x], eid)
+    return secs
+
+
 def _holds(sec: dict, eid: str) -> bool:
     """Element `eid` is somewhere in this layout section (an exact id, nested ones included)."""
     return json.dumps(eid) in json.dumps(sec)
@@ -960,8 +969,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     x0, y0, x1, y1 = got[2]
                     k = _art.width / _W
                     return elements.flat_image(_art.crop((int(x0 * k), int((y0 - _c0) * k), int(x1 * k), int((y1 - _c0) * k))))
-                for eid in bare_bars(drawn, lambda o, _ov=overlay: _ov(o), plain):
-                    secs = [x for x in (_drop_id(sec, eid) for sec in secs) if x]
+                secs = drop_pictures(secs, bare_bars(drawn, lambda o, _ov=overlay: _ov(o), plain))
             # a bar shown as printed, its words in its pixels, whose words the page sets as text
             # already (a title bar in the running band, under the page's own title): never twice
             def printed_plain(o, _sheet=sheet, _sx=sx, _sy=sy, _drawn=drawn, _page=page):
