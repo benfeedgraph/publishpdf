@@ -1064,6 +1064,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 open_blocks = [x for x in open_blocks if abs(x.lines[-1][0].bbox[0] - seg.x0) >= 18] + [b]
     _mark_lists(blocks)
     _demote_labels(blocks, elements, p.boxes)
+    _steps_alike(blocks)
+    blocks = _figures_in_headings(blocks)
     elements.extend(blocks)
     return _order(elements, grid_dividers(p), seen_boxes(p))
 
@@ -2140,6 +2142,70 @@ def seen_boxes(p: PageData) -> list:
     return [b for b in p.boxes or [] if tuple(round(v, 1) for v in b) not in blank]
 
 
+def _badge_text(e: "TextEl", texts: list, headings: bool = True) -> "TextEl | None":
+    """When `e` is a step's number (one to three digits or a letter, alone on its line, in its
+    badge), the text it numbers: the nearest block right of it whose first line it is set level
+    with, no further than BADGE_GAP of that line's height ("1" | "Hotels Business has matured …");
+    with `headings` False, of the blocks that aren't headings. None otherwise."""
+    mark = _text(e).strip().rstrip(".)")
+    if len(e.lines) != 1 or not mark or len(mark) > BADGE_CHARS or not (mark.isdigit() or (len(mark) == 1 and mark.isalpha())):
+        return None
+    mid = (e.bbox[1] + e.bbox[3]) / 2
+    beside = [f for f in texts if f is not e and f.lines and (headings or f.kind != "heading") and f.bbox[0] >= e.bbox[2]
+              and len(_text(f).strip()) > BADGE_CHARS
+              and min(w.bbox[1] for w in f.lines[0]) <= mid <= max(w.bbox[3] for w in f.lines[0])]
+    f = min(beside, key=lambda f: f.bbox[0], default=None)
+    if f is None or f.bbox[0] - e.bbox[2] > BADGE_GAP * (max(w.bbox[3] for w in f.lines[0]) - min(w.bbox[1] for w in f.lines[0])):
+        return None
+    return f
+
+
+def _type_of(ln: list[Word]) -> tuple:
+    """How a line is set: its type size (to a half point), weight and colour."""
+    return (round(2 * statistics.median(w.size or w.h for w in ln)), all(w.bold for w in ln),
+            Counter(w.style[2] for w in ln).most_common(1)[0][0])
+
+
+def _steps_alike(blocks: list["TextEl"]) -> None:
+    """Numbered steps are peers: when two or more steps' numbers (_badge_text) each number a
+    paragraph, a step whose text was taken for a heading — a short line set in the same type
+    (_type_of) as those paragraphs' first lines ("4" | "Unlock Value for ITC shareholders" after
+    three steps each opening with a sentence in that type) — is a paragraph like them: no
+    heading opening a section of its own, its number cut off at the end of the section above."""
+    opened = [(e, f) for e in blocks for f in [_badge_text(e, blocks)] if f is not None]
+    kinds = Counter(_type_of(f.lines[0]) for _e, f in opened if f.kind != "heading")
+    for _e, f in opened:
+        if f.kind == "heading" and kinds[_type_of(f.lines[0])] >= 2:
+            f.kind = "paragraph"
+
+
+def _figures_in_headings(blocks: list["TextEl"]) -> list["TextEl"]:
+    """A figure standing alone on its line right over a heading — a tile's value over its label
+    ("70+" over "Internal stakeholders"), at the heading's left edge (within 3 points), its foot
+    no more than half the heading's line height above it — is read in that heading ("70+ /
+    Internal stakeholders"): the section the heading opens starts with its figure, never leaving
+    it to end the section above. A figure is one to three words with a digit and hardly any
+    letters (a unit at most, "60 lakh")."""
+    heads = [b for b in blocks if b.kind == "heading"]
+    taken: set[int] = set()
+    for f in blocks:
+        t = _text(f)
+        if f.kind != "paragraph" or len(f.lines) != 1 or len(f.words) > 3 or not any(ch.isdigit() for ch in t) \
+                or sum(ch.isalpha() for ch in t) > FIGURE_LETTERS:
+            continue
+        for h in heads:
+            lh = h.lines[0][0].bbox[3] - h.lines[0][0].bbox[1]
+            if id(h) not in taken and abs(h.bbox[0] - f.bbox[0]) < 3 and -lh <= h.bbox[1] - f.bbox[3] <= 0.5 * lh:
+                h.lines[:0] = f.lines
+                taken.add(id(h))
+                taken.add(id(f))
+                break
+    return [b for b in blocks if not (id(b) in taken and b.kind == "paragraph")]
+
+
+FIGURE_LETTERS = 5   # a figure's unit ("cr", "lakh", "mn") has at most this many letters
+
+
 def _order(elements: list[Element], dividers: list | None = None, boxes: list | None = None) -> list[Element]:
     """Reading order: top to bottom; blocks starting at the same height read left to right.
     Text set in columns (column_gutters) is read column by column: each column top to bottom
@@ -2159,18 +2225,10 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     # read on that line's row, so before it: the row grid of a few points must not put it after.
     texts = [e for e in elements if isinstance(e, TextEl)]
     for e in texts:
-        mark = _text(e).strip().rstrip(".)")
-        if len(e.lines) != 1 or not mark or len(mark) > BADGE_CHARS or not (mark.isdigit() or (len(mark) == 1 and mark.isalpha())):
-            continue
-        mid = (e.bbox[1] + e.bbox[3]) / 2
         # (not before a heading: a heading opens a section of its own, and the number read
         # before it would end the section above, cut off from its heading)
-        beside = [f for f in texts if f is not e and f.lines and f.kind != "heading" and f.bbox[0] >= e.bbox[2]
-                  and len(_text(f).strip()) > BADGE_CHARS
-                  and min(w.bbox[1] for w in f.lines[0]) <= mid <= max(w.bbox[3] for w in f.lines[0])]
-        f = min(beside, key=lambda f: f.bbox[0], default=None)
-        if f is not None and keys[id(e)][0] > keys[id(f)][0] and \
-                f.bbox[0] - e.bbox[2] <= BADGE_GAP * (max(w.bbox[3] for w in f.lines[0]) - min(w.bbox[1] for w in f.lines[0])):
+        f = _badge_text(e, texts, headings=False)
+        if f is not None and keys[id(e)][0] > keys[id(f)][0]:
             keys[id(e)] = (keys[id(f)][0], e.bbox[0], 0)
     charts = [e for e in elements if isinstance(e, ChartEl)]
     captions: dict[int, ChartEl] = {}
