@@ -335,6 +335,7 @@ class TextEl:
     size: float
     list_level: int | None = None            # a list item: 0 for the outer list, 1 for one nested in it, …
     tile: int | None = None                  # a scanned slide's tile: its place, row by row (ocr_tiles)
+    follows: "TextEl | None" = None          # a figure read right after this heading (_figures_under_headings)
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -1082,7 +1083,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _mark_lists(blocks)
     _demote_labels(blocks, elements, p.boxes)
     _steps_alike(blocks)
-    blocks = _figures_in_headings(blocks)
+    _figures_under_headings(blocks)
     elements.extend(blocks)
     return _order(elements, grid_dividers(p), seen_boxes(p))
 
@@ -2197,13 +2198,13 @@ def _steps_alike(blocks: list["TextEl"]) -> None:
             f.kind = "paragraph"
 
 
-def _figures_in_headings(blocks: list["TextEl"]) -> list["TextEl"]:
+def _figures_under_headings(blocks: list["TextEl"]) -> None:
     """A figure standing alone on its line right over a heading — a tile's value over its label
     ("70+" over "Internal stakeholders"), at the heading's left edge (within 3 points), its foot
-    no more than half the heading's line height above it — is read in that heading ("70+ /
-    Internal stakeholders"): the section the heading opens starts with its figure, never leaving
-    it to end the section above. A figure is one to three words with a digit and hardly any
-    letters (a unit at most, "60 lakh")."""
+    no more than half the heading's line height above it — is read right after that heading
+    (TextEl.follows; _order): the section the heading opens holds its figure, never leaving it to
+    end the section above, and the heading stays words only (a number is never part of a title).
+    A figure is one to three words with a digit and hardly any letters (a unit at most, "60 lakh")."""
     heads = [b for b in blocks if b.kind == "heading"]
     taken: set[int] = set()
     for f in blocks:
@@ -2214,11 +2215,9 @@ def _figures_in_headings(blocks: list["TextEl"]) -> list["TextEl"]:
         for h in heads:
             lh = h.lines[0][0].bbox[3] - h.lines[0][0].bbox[1]
             if id(h) not in taken and abs(h.bbox[0] - f.bbox[0]) < 3 and -lh <= h.bbox[1] - f.bbox[3] <= 0.5 * lh:
-                h.lines[:0] = f.lines
+                f.follows = h
                 taken.add(id(h))
-                taken.add(id(f))
                 break
-    return [b for b in blocks if not (id(b) in taken and b.kind == "paragraph")]
 
 
 FIGURE_LETTERS = 5   # a figure's unit ("cr", "lakh", "mn") has at most this many letters
@@ -2248,6 +2247,10 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
         f = _badge_text(e, texts, headings=False)
         if f is not None and keys[id(e)][0] > keys[id(f)][0]:
             keys[id(e)] = (keys[id(f)][0], e.bbox[0], 0)
+    # (a figure over a heading is read right after it: _figures_under_headings)
+    for e in texts:
+        if e.follows is not None and id(e.follows) in keys:
+            keys[id(e)] = (*keys[id(e.follows)][:2], 1)
     charts = [e for e in elements if isinstance(e, ChartEl)]
     captions: dict[int, ChartEl] = {}
     titles: dict[int, ChartEl] = {}

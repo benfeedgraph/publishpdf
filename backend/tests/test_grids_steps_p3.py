@@ -6,8 +6,8 @@
     with one across, is read column by column (layout._column_order cut, _tiles_level);
   - numbered steps are peers: a step's short line set in the same type as the other steps'
     paragraphs is a paragraph, not a heading cutting its number off (layout._steps_alike);
-  - a figure right over a heading ("70+" over "Internal stakeholders") is read in that heading
-    (layout._figures_in_headings);
+  - a figure right over a heading ("70+" over "Internal stakeholders") is read right after that
+    heading, in its section (layout._figures_under_headings);
   - a sentence ended at a line, then a line set a step further down than the lines under it,
     starts a new paragraph (layout LEADING_STEP);
   - a heading under the ends of two columns, over what runs across them below, is read after
@@ -99,7 +99,7 @@ def test_a_steps_short_line_set_like_the_other_steps_is_no_heading():
     assert order.index("4") == order.index("Unlock Value for ITC shareholders") - 1
 
 
-def test_a_figure_over_a_heading_is_read_in_it():
+def test_a_figure_over_a_heading_is_read_right_after_it():
     ws = line("ITC undertook a comprehensive stakeholder consultation process in FY 2023-24 as part", 40, 337)
     ws += line("70+", 49, 383, size=20, colour=0x7a2c5c) + line("Internal stakeholders", 48, 400, size=14, bold=True)
     ws += line("covering sustainability practitioners and senior management", 48, 422)
@@ -107,8 +107,10 @@ def test_a_figure_over_a_heading_is_read_in_it():
     ws += line("representing sustainability experts and civil society", 306, 424)
     els = layout.analyse_page(PageData(1, 1190, 842, "text_layer", ws, "test"), set(), S)
     heads = [layout._text(e) for e in els if isinstance(e, layout.TextEl) and e.kind == "heading"]
-    assert "70+ Internal stakeholders" in heads and "~45 External stakeholders" in heads
-    assert "70+" not in texts(els)
+    assert heads == ["Internal stakeholders", "External stakeholders"]      # (a number is never part of a title)
+    order = texts(els)
+    assert order.index("70+") == order.index("Internal stakeholders") + 1
+    assert order.index("~45") == order.index("External stakeholders") + 1
 
 
 def test_a_line_set_a_step_further_down_after_a_full_stop_opens_a_paragraph():
