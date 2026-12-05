@@ -172,6 +172,38 @@ def test_slices_meeting_at_one_middle_are_one_pie():
 
 
 # ---------------------------------------------------------------------------------------------
+# a card's icon is no chart mark
+
+def test_a_card_with_a_two_piece_icon_is_no_chart_but_bars_are():
+    from app.extraction.pdf import _chart_regions
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.draw_rect(pymupdf.Rect(65, 126, 300, 443), color=None, fill=(0.85, 0.89, 0.95))     # the card
+    page.draw_rect(pymupdf.Rect(171, 167, 195, 190), color=None, fill=(0, 0, 0))             # its icon...
+    page.draw_rect(pymupdf.Rect(173, 191, 192, 195), color=None, fill=(0, 0, 0))             # ...in two pieces
+    page.insert_text((76, 260), "Continue to premiumise the", fontsize=14)
+    page.insert_text((76, 280), "portfolio and scale up", fontsize=14)
+    assert _chart_regions(page) == []
+    for k in range(3):                                                                         # a bar chart
+        page.draw_rect(pymupdf.Rect(500 + 40 * k, 400 - 60 * k, 525 + 40 * k, 450), color=None, fill=(0.2, 0.4, 0.8))
+    assert len(_chart_regions(page)) == 1
+
+
+def test_bars_on_a_light_panel_with_their_labels_stay_a_chart():
+    # a bar chart drawn on a light panel that holds its labels (the panel a "card" by its lines of
+    # words): its bars are three marks or more, never the panel's icon
+    from app.extraction.pdf import _chart_regions
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.draw_rect(pymupdf.Rect(92, 119, 555, 276), color=None, fill=(0.85, 0.92, 0.97))     # the panel
+    page.insert_text((105, 140), "Gross Sales Value", fontsize=9)
+    page.insert_text((105, 260), "FY14", fontsize=9)
+    for k in range(4):                                                                         # its bars
+        page.draw_rect(pymupdf.Rect(105 + 110 * k, 160 + 5 * k, 135 + 110 * k, 241), color=None, fill=(0.1, 0.5, 0.6))
+    assert len(_chart_regions(page)) == 1
+
+
+# ---------------------------------------------------------------------------------------------
 # a list is read whole
 
 def _item(text: str, x: float, top: float, x1: float, level: int = 0) -> TextEl:
