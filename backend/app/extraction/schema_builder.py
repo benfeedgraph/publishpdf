@@ -1536,8 +1536,12 @@ def _continued_headings(sections: list[dict]) -> None:
     """A heading that repeats the heading before it with only a bracketed note after it ("1.
     Material Accounting Policies (Contd.)") carries that section on over the page break: no new
     heading of its own (its page still opens a section, untitled, so its content stays under
-    the page's anchor). Decided by the text and the brackets alone, never by the note's words."""
+    the page's anchor). Decided by the text and the brackets alone, never by the note's words.
+    The line itself is the PDF's text and stays where it is printed: the first paragraph of that
+    section, set as the PDF sets it (its words and its number are on the page, only no heading)."""
     last = ""
+    taken = [int(b["id"][1:]) for x in sections for b in x.get("blocks", []) if re.fullmatch(r"b\d+", str(b.get("id")))]
+    next_no = max(taken, default=0) + 1
     for s in sections:
         text = (s.get("heading_text") or "").strip()
         if not text:
@@ -1545,6 +1549,10 @@ def _continued_headings(sections: list[dict]) -> None:
         m = re.fullmatch(r"(.+?)\s*\([^()]*\)", text)
         # (only the heading the text before it runs under: the section it carries on)
         if m and last and page_titles.key(m.group(1)) == last and not s.get("page_title") and not s.get("subheading"):
+            line = {"id": f"b{next_no}", "type": "paragraph", "runs": s["heading"],
+                    "source": {k: v for k, v in (s.get("source") or {}).items() if k in ("page", "bbox")}}
+            next_no += 1
+            s["blocks"] = [line] + s.get("blocks", [])
             s["heading"], s["heading_text"] = [], ""
             continue
         last = page_titles.key(text)

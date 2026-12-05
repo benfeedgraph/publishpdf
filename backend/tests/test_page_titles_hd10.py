@@ -364,8 +364,14 @@ def test_a_heading_carried_on_with_a_bracketed_note_opens_no_new_heading():
             {"id": "s2", "heading": [{"t": "1. Material Accounting Policies (Contd.)"}],
              "heading_text": "1. Material Accounting Policies (Contd.)"},
             {"id": "s3", "heading": [{"t": "Revenue (Note 21)"}], "heading_text": "Revenue (Note 21)"}]
+    secs[1]["source"] = {"page": 2, "bbox": [50, 150, 215, 160]}
+    secs[1]["blocks"] = [{"id": "b7", "type": "paragraph", "runs": [{"t": "Text."}], "source": {"page": 2}}]
     _continued_headings(secs)
     assert [s["heading_text"] for s in secs] == ["1. Material Accounting Policies", "", "Revenue (Note 21)"]
+    # the line is the PDF's text all the same: it stays, where it is printed, as a paragraph
+    first = secs[1]["blocks"][0]
+    assert first["type"] == "paragraph" and first["runs"] == [{"t": "1. Material Accounting Policies (Contd.)"}]
+    assert first["source"] == {"page": 2, "bbox": [50, 150, 215, 160]} and first["id"] == "b8"
 
 
 def test_a_running_header_set_as_a_heading_heads_only_its_first_page():
