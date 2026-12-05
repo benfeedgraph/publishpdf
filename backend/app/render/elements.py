@@ -763,7 +763,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     frames = [f for f in drawn_frames(page)
               if any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
                      for t in text_blocks)]
-    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures, lines=TITLE_LINES) for b in pictures],
+    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures, lines=PICTURE_TITLE_LINES) for b in pictures],
                            _shared_captions(pictures, [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures],
                                             text_blocks), frames,
                            {tuple(b) for b in pictures if _lines_inside(b, text_blocks)}, items=named,
@@ -3276,7 +3276,7 @@ def _framed_apart(a, b, frames: list | None) -> bool:
     return any((holds(f, a) and out(f, b)) or (holds(f, b) and out(f, a)) for f in frames or ())
 
 
-TITLE_LINES = 2          # a picture's own title may be set over two lines (a narrow column's name)
+PICTURE_TITLE_LINES = 2  # a picture's own title may be set over two lines (a narrow column's name)
 PRESSED_GAP = 6.0        # points: a small mark this close to a picture is pressed up against it
 
 
