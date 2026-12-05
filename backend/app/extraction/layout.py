@@ -504,6 +504,46 @@ def _same_type(segs: list) -> list:
     return out
 
 
+# A passage: at least PASSAGE_LINES lines of PASSAGE_WORDS words or more, one under another at one
+# left edge, a line apart (a paragraph, not a tile's or a chart's labels of a few words a line)
+PASSAGE_LINES = 3
+PASSAGE_WORDS = 4
+
+
+def _holds_passage(words: list[Word]) -> bool:
+    if not words:
+        return False
+    gap = max(14.0, 2.2 * statistics.median(w.h for w in words))
+    runs = sorted((sg.words for ln in group_lines(words) for sg in split_segments(ln, gap) if len(sg.words) >= PASSAGE_WORDS),
+                  key=lambda r: min(w.bbox[1] for w in r))
+    for k, run in enumerate(runs):
+        chain = [run]
+        for nxt in runs[k + 1:]:
+            last, h = chain[-1], max(w.h for w in chain[-1])
+            if abs(nxt[0].bbox[0] - run[0].bbox[0]) <= h and 0 <= min(w.bbox[1] for w in nxt) - max(w.bbox[3] for w in last) <= h:
+                chain.append(nxt)
+        if len(chain) >= PASSAGE_LINES:
+            return True
+    return False
+
+
+def _cut_at_fold(region: tuple, fold: tuple, words: list[Word], boxes=()) -> tuple:
+    """A drawn chart's region on a spread (spread_fold) that runs across the fold, its part on the
+    other page holding a passage of that page's own running text, set free of any drawn box
+    (_holds_passage: a drawing's shapes reaching under the next page's columns, cut out of sight
+    by its frame): a chart is drawn on one page — the region is cut at the fold, to the page
+    holding more of it, and the other page's text stays that page's. (Tiles of one design set
+    across both pages, a few words a line, or a diagram across the spread whose passages sit in
+    its own boxes, leave it whole.)"""
+    mid = (fold[0] + fold[2]) / 2
+    if not (region[0] < fold[0] and region[2] > fold[2]):
+        return region
+    left, right = (region[0], region[1], mid, region[3]), (mid, region[1], region[2], region[3])
+    keep, other = (left, right) if mid - region[0] >= region[2] - mid else (right, left)
+    free = [w for w in words if _inside(w, other) and not any(b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3] for b in boxes)]
+    return keep if _holds_passage(free) else region
+
+
 def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) -> tuple[tuple, list[Word]]:
     """(region, its words): a run of words on one line (a caption, a label) is a region's whole or
     not at all. A run that only partly falls in the region — some of its words' centres inside,
@@ -766,6 +806,9 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # Charts first: words inside chart/image regions belong to the chart. A picture that holds
     # running text is a text box drawn as an image: its text is the page's text, not a label.
     vector = _real_chart_regions(p.chart_regions, words, (p.dividers or [], p.boxes or []), p.rules)
+    fold = spread_fold(p, exclude)
+    if fold:
+        vector = [_cut_at_fold(r, fold, words, seen_boxes(p)) for r in vector]
     # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
     # own shadow or frame): one region, judged and shown once — the rule the web page builder
     # uses for pictures (render/elements._merge), so no part of the page is shown twice.
