@@ -989,6 +989,17 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     leading = _leading(rows, used) if p.method == "text_layer" else None
     refs = page_reference_marks(words)
     measures = _measures(rows, used)
+    # each line's gap to the line set right under it, alike (same left edge, same size)
+    under_gap: dict[int, float] = {}
+    for i in range(len(rows) - 1):
+        if used[i] or used[i + 1]:
+            continue
+        for a in rows[i].segments:
+            sa = statistics.median(w.size or w.h for w in a.words)
+            nxt = next((c for c in rows[i + 1].segments if abs(_text_x(a.words) - _text_x(c.words)) < 3
+                        and abs(statistics.median(w.size or w.h for w in c.words) - sa) <= 0.5), None)
+            if nxt is not None:
+                under_gap[id(a)] = nxt.y0 - a.y1
 
     def wraps_on(b: TextEl, seg: Segment, size: float) -> bool:
         """`seg` is the next line of paragraph `b` as the PDF spaces lines: under its text, set
@@ -1020,6 +1031,12 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
             return False
         if ends_short([max(w.bbox[2] for w in ln) for ln in b.lines], seg.words, size, " ".join(w.text for w in last),
                       measures.get(id(seg), 0.0)):
+            return False
+        # a sentence ended at the line above, and this line set further under it than the line
+        # under this one is set under it (by LEADING_STEP of the type size: "… integral part of
+        # the Standalone Financial Statements." then, a step further down, "In terms of our report
+        # attached" over its block's closer lines): a new paragraph starts here
+        if _text(b).rstrip()[-1:] in ".!?" and id(seg) in under_gap and gap - under_gap[id(seg)] > LEADING_STEP * size:
             return False
         return leading is None or gap <= (leading + WRAP_SLACK) * max(size, b.size)
 
@@ -1133,6 +1150,7 @@ def _tiles_in_turn(order: list) -> list:
 
 
 WRAP_SLACK = 0.5   # a line further below the one above than the page's line spacing plus half a line starts a new paragraph
+LEADING_STEP = 0.2  # type sizes: lines spaced wider than the lines under them by more than this are set apart
 SHORT_ROOM = 0.5   # room for a word space and a little more, in type sizes, before a line counts as ended short
 
 
