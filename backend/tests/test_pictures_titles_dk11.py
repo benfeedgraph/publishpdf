@@ -37,3 +37,37 @@ def test_dropping_a_bar_drops_its_picture_and_keeps_its_caption_as_text():
     assert drop_pictures(secs, []) == secs
 
 
+# ---------------------------------------------------------------------------------------------
+# pictures drawn as images
+
+def _png(w: int, h: int, noisy: bool) -> bytes:
+    import random
+    rnd = random.Random(7)
+    img = Image.new("RGB", (w, h), (200, 220, 245))
+    if noisy:
+        px = img.load()
+        for x in range(w):
+            for y in range(h):
+                px[x, y] = (rnd.randrange(256), rnd.randrange(256), rnd.randrange(256))
+    else:
+        px = img.load()
+        for y in range(h):                                   # a soft vertical shading
+            for x in range(w):
+                px[x, y] = (200 - y // 4, 220 - y // 4, 245)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_a_graded_box_drawn_as_an_image_on_the_template_photo_is_no_backdrop():
+    from app.extraction.schema_builder import _plain_image_at
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_image(pymupdf.Rect(0, 0, 960, 540), stream=_png(96, 54, noisy=True), keep_proportion=False)      # the slide's template photo
+    page.insert_image(pymupdf.Rect(134, 424, 843, 511), stream=_png(120, 40, noisy=False), keep_proportion=False)  # the box under the closing lines
+    page.insert_image(pymupdf.Rect(100, 100, 300, 250), stream=_png(60, 45, noisy=True), keep_proportion=False)    # a real photo
+    assert _plain_image_at((134, 424, 843, 511), page)
+    assert not _plain_image_at((100, 100, 300, 250), page)           # a photo stays a photo
+    assert not _plain_image_at((400, 100, 600, 250), page)           # no image placed there: as before
+
+

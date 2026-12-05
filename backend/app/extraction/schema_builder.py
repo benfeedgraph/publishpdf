@@ -1207,7 +1207,8 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
         area = (r[2] - r[0]) * (r[3] - r[1])
         if not area or any(cover(r, c) >= 0.8 * area for c in charts) or any(cover(r, o.bbox) >= 0.8 * area for o in out):
             continue
-        if any(cover(r, ph) >= 0.8 * area for ph in photos) and not _hugs_its_words(r, p.words):
+        if any(cover(r, ph) >= 0.8 * area for ph in photos) and not _hugs_its_words(r, p.words) \
+                and not _plain_image_at(r, page):
             out.append(_BackdropEl(tuple(r), extracted=False, labels=[], axis=[], from_image=True))
     # A band across the page's full width lying on a photo that fills the page (a strip of the
     # slide's template laid over its foot) is part of that photo's backdrop, never a second one
@@ -1220,6 +1221,29 @@ def _backdrop_pictures(p: PageData, els: list, page: pymupdf.Page) -> list[layou
 
 
 BAND_ACROSS = 0.95     # a band runs (nearly) the page's full width
+
+
+def _plain_image_at(r, page: pymupdf.Page) -> bool:
+    """The region is an image of its own placed right there (its box within a point of the
+    region's, as pdf._image_regions finds them), and none of those images is a photo: each is a
+    plain or graded fill (its detail under the document's photo split, render.elements.photo_boxes;
+    an inline image, which has no reference to measure, the same). Such a box is drawn to hold the
+    words set on it (a gradient box under a slide's closing lines), even where it lies on a photo
+    that fills the page (the slide's template background): no photo behind a passage."""
+    from app.render.elements import _photo_split, picture_detail
+    try:
+        infos = page.get_image_info(xrefs=True)
+    except Exception:  # noqa: BLE001 - unknown images: as before
+        return False
+    own = [i for i in infos if all(abs(i["bbox"][k] - r[k]) <= 1.0 for k in range(4))]
+    if not own:
+        return False
+    split = _photo_split(page.parent)
+    for i in own:
+        d = picture_detail(page.parent, i["xref"]) if i.get("xref") else None
+        if d is not None and split is not None and d >= split:
+            return False
+    return True
 
 
 def _printed_lines(words: list) -> list[list]:
