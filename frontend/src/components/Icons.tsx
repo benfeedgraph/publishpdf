@@ -60,3 +60,7 @@ export const IconSparkle = ({ size = 18 }: { size?: number }) => svg(<>
 export const IconLogout = ({ size = 18 }: { size?: number }) => svg(<>
   <Tint d="M5 3h4v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></>, size);
+export const IconCalendar = ({ size = 16 }: { size?: number }) => svg(<>
+  <Tint d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 9h18M8 3v4M16 3v4" /></>, size);
+export const IconDownload = ({ size = 16 }: { size?: number }) => svg(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />, size);
