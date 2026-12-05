@@ -866,6 +866,10 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         for vseg in row.segments:
             if id(vseg) in consumed or not valueish(vseg):
                 continue
+            # (a note's number heading its line, "(1)" a tab before "The Group's corporate
+            # strategy …", is that note's number, never a value under the "Notes:" set over it)
+            if vseg is row.segments[0] and len(row.segments) > 1 and _note_number_head(vseg, row.segments[1]):
+                continue
             for j in range(i - 1, max(-1, i - 3), -1):
                 if used[j]:
                     continue
@@ -923,13 +927,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     for i, r in enumerate(rows):
         if used[i] or len(r.segments) < 2:
             continue
-        a, b = r.segments[0], r.segments[1]
-        sa, sb = a.words[0].size or a.words[0].h, b.words[0].size or b.words[0].h
-        mark = a.text.strip()
-        if len(a.words) == 1 and mark and (_ENUMERATOR.match(mark) or all(_note_mark(ch) for ch in mark)) \
-                and any(ch.isalpha() for ch in b.text) \
-                and abs(sa - sb) <= 0.5 and 0 < b.x0 - a.x1 <= NUMBER_TAB * max(sa, sb):
-            r.segments[0:2] = [Segment(a.words + b.words)]
+        if _note_number_head(r.segments[0], r.segments[1]):
+            r.segments[0:2] = [Segment(r.segments[0].words + r.segments[1].words)]
     # ...and so is such a mark set raised and smaller, read as a line of its own, right before the
     # first word of its note's line ("#" | "The figures for the preceding 3 months …"): it joins
     # that line (its middle within that line's height, its text within NUMBER_TAB type sizes)
@@ -1157,6 +1156,17 @@ def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
 
 _ENUMERATOR = re.compile(r"^\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]$")
 NUMBER_TAB = 5.0      # type sizes: the widest tab a note's number is set from its text with (a column gap is wider)
+
+
+def _note_number_head(a: Segment, b: Segment) -> bool:
+    """`a` is a note's number (or its reference mark, "#") set alone at the head of its line, its
+    text `b` a tab away on the same line ("(2)" | "The business groups comprise …"): a tab of at
+    most NUMBER_TAB type sizes, and words that follow it set the same size."""
+    sa, sb = a.words[0].size or a.words[0].h, b.words[0].size or b.words[0].h
+    mark = a.text.strip()
+    return len(a.words) == 1 and bool(mark) and bool(_ENUMERATOR.match(mark) or all(_note_mark(ch) for ch in mark)) \
+        and any(ch.isalpha() for ch in b.text) \
+        and abs(sa - sb) <= 0.5 and 0 < b.x0 - a.x1 <= NUMBER_TAB * max(sa, sb)
 
 
 def page_reference_marks(words: list[Word]) -> set[str]:
