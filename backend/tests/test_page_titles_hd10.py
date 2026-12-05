@@ -243,6 +243,34 @@ def test_the_web_page_lays_over_only_the_text_on_top():
     assert "DIY and Influencer led" in texts and "&" not in texts
 
 
+def _repainted_chart_page():
+    """A chart pasted over an older one: its title and years hidden under an opaque box, the new
+    title set in the same type, colour and place, the years again a few points across."""
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_text((30, 125), "Segment EBIT", fontsize=13.5)
+    page.insert_text((66, 299), "2009", fontsize=13.5)
+    page.draw_rect(pymupdf.Rect(20, 100, 260, 320), color=None, fill=(1, 1, 1))
+    page.insert_text((37, 126), "Gross Sales Value", fontsize=13.5)
+    page.insert_text((72, 300), "2009", fontsize=13.5)
+    page.insert_text((60, 450), "Some running text of the slide", fontsize=14)
+    return doc, page
+
+
+def test_text_set_on_top_in_the_same_type_and_place_as_painted_out_text_stays():
+    from app.extraction.pdf import text_layer_words
+    from app.render import pages
+    doc, page = _repainted_chart_page()
+    words, _t, _b = text_layer_words(page)
+    text = " ".join(w.text for w in words)
+    assert "Gross Sales Value" in text and "Segment" not in text and "EBIT" not in text
+    assert text.split().count("2009") == 1
+    texts = " ".join(p.text for p in pages.page_pieces(page, {"figures": {}}, 1))
+    # (a number the schema holds no figure for stays in the artwork: only the words are checked here)
+    assert "Gross Sales Value" in texts and "Segment" not in texts and "EBIT" not in texts
+
+
 def test_a_question_that_stops_mid_phrase_carries_on_past_the_picture_in_its_way():
     from app.extraction.schema_builder import _heading_tails
     q = _tline("heading", "Q21. Please explain the philosophy & Environment, Social &", 58, 453, 12, True)
@@ -545,3 +573,61 @@ def test_a_dropped_bar_picture_leaves_its_text_in_place():
     assert got == [{"type": "paragraph", "ids": ["t9"]}, {"type": "paragraph", "ids": ["t1"]},
                    {"type": "cards", "cards": [{"title": ["t2"], "body": [], "picture": None}]},
                    {"type": "picture", "picture": "p2", "caption": []}]
+
+
+def test_a_bold_line_first_under_its_sections_heading_or_ending_a_run_of_bold_labels_is_no_heading():
+    from app.render import story
+    body = " ".join(["word"] * 60)
+
+    def para(bid, text, top, bold=False, lines=1, x=64):
+        return {"id": bid, "type": "paragraph", "runs": [{"t": text, "b": True} if bold else {"t": text}],
+                "source": {"page": 1, "bbox": [x, top, 540, top + 11 * lines]}}
+    # "1. Material Accounting Policies" over "Statement of Compliance": the bold line leads its
+    # section's text (a lone number before it changes nothing); a later one stands alone: a heading
+    note = {"id": "s1", "heading": [{"t": "1. Material Accounting Policies"}], "blocks": [
+        para("n", "1", 60), para("a", "Statement of Compliance", 90, True), para("t1", body, 115, lines=5),
+        para("b", "Operating Cycle", 190, True), para("t2", body, 215, lines=5)]}
+    assert story.heading_like({"sections": [note]}) == {"b"}
+    # a run of bold labels one under another at one left edge: the last, with text after it, is
+    # one of them, not a heading
+    labels = {"id": "s2", "blocks": [para("t0", body, 40, lines=5), para("l1", "Diversity, Equity and Inclusion", 110, True),
+                                     para("l2", "Human Rights", 128, True), para("l3", "Learning and Development", 146, True),
+                                     para("t3", body, 175, lines=5)]}
+    assert story.heading_like({"sections": [labels]}) == set()
+    # set apart from the label over it (more than a line and a half), the bold line is a heading
+    labels["blocks"][3] = para("l3", "Learning and Development", 160, True)
+    assert story.heading_like({"sections": [labels]}) == {"l3"}
+
+
+def test_a_heading_set_on_its_icon_tile_keeps_the_smaller_line_under_it_as_its_subheading():
+    from app.extraction.schema_builder import _heading_art_only
+    sec = {"heading": [{"t": "World-Class Talent"}], "source": {"page": 11, "bbox": [237, 172, 331, 208]},
+           "blocks": [{"type": "chart", "extracted": False, "source": {"page": 11, "bbox": [284, 193, 377, 301]}}]}
+    assert _heading_art_only(sec)
+    # a picture away from the heading, a chart read for its values, or any text is content
+    away = {**sec, "blocks": [{"type": "chart", "extracted": False, "source": {"page": 11, "bbox": [400, 300, 500, 400]}}]}
+    read = {**sec, "blocks": [{"type": "chart", "extracted": True, "points": [{}], "source": {"page": 11, "bbox": [284, 193, 377, 301]}}]}
+    text = {**sec, "blocks": sec["blocks"] + [{"type": "paragraph", "runs": [{"t": "x"}], "source": {"page": 11, "bbox": [237, 310, 330, 320]}}]}
+    assert not any(_heading_art_only(s) for s in (away, read, text))
+    # a logo at the page's top that the heading merely touches is the page's, not the heading's
+    logo = {"heading": [{"t": "Ten Years at a Glance"}], "source": {"page": 1, "bbox": [34, 89, 254, 115]},
+            "blocks": [{"type": "chart", "extracted": False, "source": {"page": 1, "bbox": [24, 0, 88, 100]}}]}
+    assert not _heading_art_only(logo)
+
+
+def test_running_text_under_one_column_of_a_graphic_beside_a_taller_drawing_stays_text():
+    # a spread: a framework (left) over three columns of running text, a taller drawing (right)
+    # reaching down beside that text; the text lies in the graphic's box, on none of its pictures
+    words = " ".join(["word"] * 30)
+    left = _block("L", "chart", (0, 100, 579, 494))
+    right = _block("R", "chart", (633, 309, 1162, 717))
+    labels = [_block(f"f{i}", "paragraph", (700 + 90 * i, 295, 760 + 90 * i, 306), "Future Tech") for i in range(4)]
+    inside = _block("p1", "paragraph", (40, 496, 195, 590), words)            # wholly in the box
+    below = _block("p2", "paragraph", (387, 532, 540, 794), words)            # reaching past it
+    members = [left, right] + labels + [inside]
+    box = [0, 100, 1162, 717]
+    bl = [left, inside, below] + labels + [right]
+    parts = site.graphic_parts(members, box, bl, [])
+    shown = {i for _b, ids in parts for i in ids}
+    assert len(parts) == 2 and "p1" not in shown and "p2" not in shown
+    assert all(b[3] <= 494 + 1 for b, ids in parts if "L" in ids)            # the framework alone

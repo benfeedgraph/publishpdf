@@ -207,8 +207,16 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     placed: set[str] = set()
     # text the page paints out and prints anew in its place is not shown: the reader sees only
     # the text on top (extraction.pdf.painted_over)
-    from app.extraction.pdf import painted_over, under_paint
+    from app.extraction.pdf import painted_over, unpainted
     painted = painted_over(page, shown=False)
+    hidden_spans: set[int] = set()
+    if painted:
+        # (each painted-out run takes away only its own words: the same words printed again on
+        # top in their place stay — extraction.pdf.unpainted)
+        allsp = [sp for b in raw["blocks"] if b.get("type") == 0 for ln in b["lines"] for sp in ln["spans"]]
+        kept = {id(sp) for sp in unpainted(allsp, painted, lambda sp: (sp["bbox"], sp["size"], int(sp.get("color") or 0),
+                                                                       "".join(ch["c"] for ch in sp["chars"])))}
+        hidden_spans = {id(sp) for sp in allsp if id(sp) not in kept}
     # a figure set in more than one span ("₹" in a font of its own, then "808.67"): the opening
     # part, held until the rest of the figure completes it on the same baseline
     partial: dict[str, tuple[str, list, float]] = {}
@@ -227,7 +235,7 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                 if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only
                                                                             and not span.get("signs")):
                     continue
-                if painted and any(under_paint(span["bbox"], span["size"], int(span.get("color") or 0), o) for o in painted):
+                if id(span) in hidden_spans:
                     continue
                 fam, weight, italic, stem = face_for(span["font"], span["flags"] | (16 if styles.get(span["font"], (False, False))[0] else 0))
                 base = span["origin"][1]

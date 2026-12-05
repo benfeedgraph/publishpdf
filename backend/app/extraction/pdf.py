@@ -585,16 +585,16 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
     # text the page paints out and prints anew in its place is not on the page (painted_over)
     out = painted_over(page)
     if out:
-        words = [w for w in words if not any(under_paint(w.bbox, w.size, w.style[2], o) for o in out)]
+        words = unpainted(words, out, lambda w: (w.bbox, w.size, w.style[2], w.text))
     return words, total, bad
 
 
-def painted_over(page: pymupdf.Page, shown: bool = True) -> list[tuple[pymupdf.Rect, float, int]]:
+def painted_over(page: pymupdf.Page, shown: bool = True) -> list[tuple]:
     """Text the page paints out: a run of text with an opaque filled shape drawn over it later,
     covering it whole, and other text printed in its place after that shape (a slide's caption set
     again over a box that hides the old one: "DIY & Influencer led" under "DIY and Influencer
     led"). Nobody sees it, so it is no word of the page, nor is it shown on the web page.
-    (box, type size, colour 0xRRGGBB) of each such run, as the page's text trace gives them, in
+    (box, type size, colour 0xRRGGBB, its text, [(box, text) of the text printed over it]) of each such run, as the page's text trace gives them, in
     the page as shown (`shown`; else as the page's text is set, as its rawdict reads it). Only a shape filled without transparency counts (a see-through scrim over
     a photo hides nothing), and only with text printed over it afterwards: a shape over text with
     nothing in its place hides it for some other reason, and its words stay. Paths are streamed
@@ -615,10 +615,11 @@ def painted_over(page: pymupdf.Page, shown: bool = True) -> list[tuple[pymupdf.R
     if not fills:
         return []
     spans = [(int(sp.get("seqno") or 0), pymupdf.Rect(sp["bbox"]), float(sp.get("size") or 0.0),
-              sp.get("color") or (0, 0, 0)) for sp in trace if sp.get("bbox") and sp.get("chars")]
+              sp.get("color") or (0, 0, 0), "".join(chr(c[0]) for c in sp["chars"] if c[0] > 0))
+             for sp in trace if sp.get("bbox") and sp.get("chars")]
     m = upright(page) if shown else None
     out = []
-    for seq, r, size, colour in spans:
+    for seq, r, size, colour, text in spans:
         if r.is_empty:
             continue
         grown = r + (-1, -1, 1, 1)
@@ -629,9 +630,11 @@ def painted_over(page: pymupdf.Page, shown: bool = True) -> list[tuple[pymupdf.R
         # text printed after that shape where this text was: overlapping it across, and up and
         # down by more than half the lower of the two
         h = r.height
-        if any(oseq > first and (min(r.x1, o.x1) - max(r.x0, o.x0)) > 0 and
-               (min(r.y1, o.y1) - max(r.y0, o.y0)) > 0.5 * min(h, o.height) for oseq, o, _s, _c in spans):
-            out.append((r if m is None else r * m, size, _packed_rgb(colour)))
+        top = [(o if m is None else o * m, t) for oseq, o, _s, _c, t in spans
+               if oseq > first and (min(r.x1, o.x1) - max(r.x0, o.x0)) > 0 and
+               (min(r.y1, o.y1) - max(r.y0, o.y0)) > 0.5 * min(h, o.height)]
+        if top:
+            out.append((r if m is None else r * m, size, _packed_rgb(colour), text, top))
     return out
 
 
@@ -648,11 +651,56 @@ def _packed_rgb(colour) -> int:
 
 def under_paint(box, size: float, colour: int, painted: tuple) -> bool:
     """A word (its box, type size and colour) lies in a run of painted-out text (`painted_over`)."""
-    r, psize, pcolour = painted
+    r, psize, pcolour = painted[:3]
     cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
     # (the colour to a couple of steps a channel: the trace and the text layer round it apart)
     near = all(abs(((colour >> k) & 255) - ((pcolour >> k) & 255)) <= 2 for k in (0, 8, 16))
     return r.x0 - 0.5 <= cx <= r.x1 + 0.5 and r.y0 - 0.5 <= cy <= r.y1 + 0.5 and abs(size - psize) <= 0.1 and near
+
+
+def unpainted(items: list, painted: list, key) -> list:
+    """`items` (words or spans; `key(item)` gives box, type size, colour 0xRRGGBB and text) without
+    the ones that are painted-out text (`painted_over`). The text printed again on top often lies
+    in the same place, in the same type and colour ("Gross Sales Value" over a hidden "Segment
+    EBIT", a year "2019" over the same "2019" moved a little), and the page's text layer may hold
+    only the copy on top, so lying in a painted-out run is not enough: an item goes only when its
+    words are that run's own words and no text printed over the run with those words lies nearer
+    to it than the run does; each of the run's words takes one item away (two copies set in the
+    very same place: one stays)."""
+    def far(a, b) -> float:
+        return sum(abs(float(a[i]) - float(b[i])) for i in range(4))
+
+    def take(pool: list, toks: list) -> list | None:
+        pool = list(pool)
+        for t in toks:
+            hit = next((i for i, p in enumerate(pool) if p == t), None)
+            if hit is None:                     # a word the text layer cut apart ("▲" + "16%")
+                hit = next((i for i, p in enumerate(pool) if t in p), None)
+                if hit is None:
+                    return None
+                pool[hit] = pool[hit].replace(t, "", 1)
+                if pool[hit]:
+                    continue
+            pool.pop(hit)
+        return pool
+    left = [o[3].split() for o in painted]
+    out = []
+    for it in items:
+        box, size, colour, text = key(it)
+        toks = text.split()
+        gone = False
+        for k, o in enumerate(painted):
+            if not toks or not under_paint(box, size, colour, o):
+                continue
+            pool = take(left[k], toks)
+            d = far(box, o[0])
+            if pool is None or any(take(t.split(), toks) is not None and far(box, b) < d for b, t in o[4]):
+                continue
+            left[k], gone = pool, True
+            break
+        if not gone:
+            out.append(it)
+    return out
 
 
 def glyph_marks(page: pymupdf.Page, words: list[Word]) -> list[Word]:

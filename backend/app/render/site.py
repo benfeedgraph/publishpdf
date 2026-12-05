@@ -409,7 +409,32 @@ def graphic_parts(members: list[dict], box: list, bl: list[dict], heads: list[di
         def heads_one(sb) -> bool:
             over = [(x0, x1, top) for x0, x1, top in spans if sb[0] < x1 and sb[2] > x0]
             return len(over) == 1 and sb[3] <= top_all + 1
-        if any(t and heads_one(sb) for sb, _p, t in seps):
+
+        # (or running text set under or over one column's pictures, in the graphic's box only
+        # because the next column's picture reaches down (or up) beside it — the page's text
+        # columns under a framework, beside the taller drawing of the next column: one cut-out
+        # over the whole box would take that text into the picture. Such a paragraph is the
+        # page's text even when it lies wholly in the box: it leaves the graphic)
+        art = [o for o in members if o["type"] != "paragraph"]
+        col_art = [[o for o in c if o["type"] != "paragraph"] for c in cols]
+
+        def beside_one(sb) -> bool:
+            cx, cy = (sb[0] + sb[2]) / 2, (sb[1] + sb[3]) / 2
+            over = [k for k, (x0, x1, _top) in enumerate(spans) if sb[0] < x1 and sb[2] > x0]
+            if len(over) != 1 or not col_art[over[0]] or not (box[0] <= cx <= box[2] and box[1] <= cy <= box[3]):
+                return False
+            # (clear of its column's pictures and labels alike: a long label between the labels of
+            # a contents table's column is that column's, not text under it)
+            own = [o for o in cols[over[0]] if not (o["type"] == "paragraph" and _words(o) > GRAPHIC_FRAGMENT_WORDS)]
+            clear = sb[1] >= max(bb(o)[3] for o in own) - 1 or sb[3] <= min(bb(o)[1] for o in own) + 1
+            return clear and any(bb(o)[1] <= cy <= bb(o)[3] for k, ca in enumerate(col_art) if k != over[0] for o in ca)
+        apart = [o for o in members if o["type"] == "paragraph" and _words(o) > GRAPHIC_FRAGMENT_WORDS
+                 and beside_one(bb(o))] if art else []
+        if apart or any(t and (heads_one(sb) or beside_one(sb)) for sb, _p, t in seps):
+            keep = [o for o in members if o not in apart]
+            if apart:
+                return graphic_parts(keep, [min(bb(o)[0] for o in keep), min(bb(o)[1] for o in keep),
+                                            max(bb(o)[2] for o in keep), max(bb(o)[3] for o in keep)], bl, heads)
             out: list[tuple[tuple, list[str]]] = []
             for c, (x0, x1, _top) in zip(cols, spans):
                 cb = [x0, min(bb(o)[1] for o in c), x1, max(bb(o)[3] for o in c)]
