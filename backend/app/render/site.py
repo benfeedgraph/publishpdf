@@ -3217,6 +3217,8 @@ def _runs_html(runs: list[dict], figures: dict) -> str:
         f = figures[r["f"]]
         if has_value(f):
             out.append(f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>')
+        elif f.get("sup"):                  # a note's reference number set raised: as printed, raised
+            out.append(f'<sup class="fn-ref"><span data-fig="{f["id"]}">{html.escape(f["raw"])}</span></sup>')
         else:
             out.append(f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>')
     return "".join(out).strip()
@@ -3269,7 +3271,10 @@ def _jsonld(schema: dict, base: str) -> str:
 
 
 def _md_runs(runs: list[dict], figures: dict) -> str:
-    return "".join(figures[r["f"]]["raw"] if "f" in r else r["t"] for r in runs).replace("|", "\\|")
+    # (a note's reference number set raised stays raised: Markdown passes <sup> through)
+    def fig(f: dict) -> str:
+        return f"<sup>{f['raw']}</sup>" if f.get("sup") else f["raw"]
+    return "".join(fig(figures[r["f"]]) if "f" in r else r["t"] for r in runs).replace("|", "\\|")
 
 
 def render_markdown(schema: dict, base: str) -> str:

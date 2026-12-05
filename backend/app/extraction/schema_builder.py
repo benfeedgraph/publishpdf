@@ -93,6 +93,8 @@ class Builder:
             "confidence": round(tok.conf, 3),
             "status": "active",
             "review": None,
+            # a note's reference number set raised in the PDF ("ARR" + "2"): the page sets it raised
+            **({"sup": True} if tok.raised else {}),
         }
         p = tok.parsed
         if isinstance(p, ParsedNumber):
@@ -931,6 +933,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         merged.append(s)
     sections = merged
     _continued_headings(sections)
+    _notes_with_their_references(sections, b.figures)
 
     for s in sections:
         s["sample_text"] = _sample(s)
@@ -1642,6 +1645,57 @@ def _numbered_title(el: layout.TextEl) -> bool:
         return False
     first, nxt = el.words[0].text, el.words[1].text
     return bool(re.fullmatch(r"\d{1,3}(\.\d{1,3})*\.?", first)) and nxt[:1].isupper()
+
+
+def _raised_refs(runs: list[dict], figures: dict) -> tuple[list[str], list[str]]:
+    """(the raised note numbers a passage opens its lines with — a footnote's own numbers — and the
+    raised note numbers it refers to inside its text), as printed ("2", "3")."""
+    lead, inner = [], []
+    at_start = True
+    for r in runs:
+        if "f" in r:
+            f = figures.get(r["f"]) or {}
+            if f.get("sup"):
+                (lead if at_start else inner).append(f["raw"])
+            at_start = False
+        elif r.get("t", "").strip():
+            # (a note set over lines starts each with its number: "2 Annual Revenue…" / "3 Set up…")
+            at_start = r["t"].endswith("\n")
+    return lead, inner
+
+
+def _notes_with_their_references(sections: list[dict], figures: dict) -> None:
+    """A footnote opened by a raised note number ("3 Annual Revenue Runrate") goes with the section
+    whose text refers to it on its page ("… with ARR3 clocking …"), right after that section's last
+    block on the page, when another section on the page took it in reading order (a question that
+    starts under the reference, a page of answers cut into one web page each). The note's figures
+    move with it. A note whose numbers are referred to from more than one section, or from none,
+    stays where it is."""
+    for k, s in enumerate(sections):
+        for blk in list(s["blocks"]):
+            if not blk.get("footnote"):
+                continue
+            nums, _ = _raised_refs(blk.get("runs") or [], figures)
+            if not nums:
+                continue
+            page = blk["source"]["page"]
+            homes = set()
+            for j, other in enumerate(sections[:k + 1]):
+                for x in other["blocks"]:
+                    if x is blk or x.get("footnote") or x["source"].get("page") != page:
+                        continue
+                    _, refs = _raised_refs(x.get("runs") or [], figures)
+                    if set(refs) & set(nums):
+                        homes.add(j)
+            if len(homes) != 1 or k in homes:
+                continue
+            home = sections[homes.pop()]
+            s["blocks"].remove(blk)
+            at = max(i for i, x in enumerate(home["blocks"]) if x["source"].get("page") == page)
+            home["blocks"].insert(at + 1, blk)
+            for r in blk.get("runs") or []:
+                if "f" in r and r["f"] in figures:
+                    figures[r["f"]]["section_id"] = home["id"]
 
 
 def _ocr_garbage_text(el: layout.TextEl) -> bool:

@@ -3809,10 +3809,16 @@ def _join(pieces: list, figures: dict, *, bold: bool = False, color: int | None 
     block's own type — bold in plain text, italic in upright, another shade ("up 19%" in grey) —
     keep that emphasis, as <strong> and <em>; words in a colour of their own against the
     document's running text (`body`: "19%" in blue, a title line in yellow) are a "pc" span the
-    site colours in a readable shade of that colour (site.emphasis_css)."""
+    site colours in a readable shade of that colour (site.emphasis_css). A note's reference
+    number set raised over a line ("ARR" + "2") is read on that line: the raised piece sits within
+    half the line's own type size of its baseline, so the larger size of the two decides."""
+    def raised(p) -> bool:
+        return bool(p.fid and (figures.get(p.fid) or {}).get("sup"))
+
     rows: list[list] = []
     for p in sorted(pieces, key=lambda p: (round(p.baseline), p.x0)):
-        if rows and abs(rows[-1][0].baseline - p.baseline) < p.size * 0.5:
+        q = rows[-1][0] if rows else None
+        if q is not None and abs(q.baseline - p.baseline) < (max(p.size, q.size) if raised(p) or raised(q) else p.size) * 0.5:
             rows[-1].append(p)
         else:
             rows.append([p])

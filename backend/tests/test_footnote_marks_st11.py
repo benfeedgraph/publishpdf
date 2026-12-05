@@ -1,0 +1,120 @@
+"""Round 11 (st): a note's reference number set raised, and a one-page PDF's folio strip.
+
+  - a digit set smaller and raised against the word before it ("ARR" + raised "2") is a note's
+    reference number: the word keeps its digit as printed, the number is a figure of its own marked
+    raised, and the web page sets it in <sup> ("ARR<sup>2</sup>"), never the name "ARR2";
+  - a digit on the line, or a value set small but not raised, is not one;
+  - a page number set alone in a box that bleeds off the foot of the page is a folio: it and the
+    running title set level with it are page furniture, even on a one-page PDF.
+"""
+
+from __future__ import annotations
+
+import pymupdf
+
+from app.extraction import layout
+from app.extraction.pdf import PageData, Word, raised_digits, text_layer_words
+from app.extraction.schema_builder import Builder
+from app.extraction.tokens import tokenize
+
+META = {"company_name": "Acme Ltd", "report_type": "investor_presentation", "fiscal_year": 2026,
+        "period": "q2", "currency": "INR", "reporting_unit": "₹ crore", "reporting_unit_canonical": "crore"}
+
+
+def _page_with(lines) -> pymupdf.Page:
+    doc = pymupdf.open()
+    page = doc.new_page()
+    for (x, y), text, size in lines:
+        page.insert_text((x, y), text, fontname="helv", fontsize=size)
+    return pymupdf.open("pdf", doc.tobytes())[0]
+
+
+def _raised_line(word: str, mark: str, after: str, *, size=10.6, small=7.0, rise=3.5, y=100.0):
+    w = pymupdf.get_text_length(word, "helv", size)
+    m = pymupdf.get_text_length(mark, "helv", small)
+    return [((50, y), word, size), ((50 + w, y - rise), mark, small), ((50 + w + m + 3, y), after, size)]
+
+
+def test_a_raised_digit_after_a_word_is_a_note_reference_kept_as_printed():
+    page = _page_with(_raised_line("growth; ARR", "2", "clocking appx. 1500 cr."))
+    words, _, _ = text_layer_words(page)
+    arr = next(w for w in words if w.text.startswith("ARR"))
+    assert arr.text == "ARR2" and arr.sup[:2] == (3, 4)          # the digit as printed, marked raised
+    assert abs(arr.size - 10.6) < 0.01                           # the word keeps its own type size
+    b = Builder(META, [PageData(1, 595, 842, "text_layer", words, "test")])
+    runs = b.runs(tokenize(words), 1, section_id="s1")
+    figs = [b.figures[r["f"]] for r in runs if "f" in r]
+    ref = next(f for f in figs if f.get("sup"))
+    assert ref["raw"] == "2" and ref["kind"] == "identifier"
+    text = "".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in runs)
+    assert "ARR2 clocking" in text                               # set against "ARR", no space
+    assert any(f["raw"] == "1500" and not f.get("sup") for f in figs)   # other figures unchanged
+
+
+def test_a_raised_number_opening_a_footnote_is_its_reference_too():
+    page = _page_with([((50, 700), "2", 6.5), ((50 + pymupdf.get_text_length("2", "helv", 6.5) + 2, 703.5),
+                                                "Annual Revenue Run rate", 9.0)])
+    words, _, _ = text_layer_words(page)
+    assert words[0].text == "2" and words[0].sup[:2] == (0, 1)
+    assert words[0].size == 9.0                                  # read in its line's type
+
+
+def test_digits_on_the_line_or_set_small_without_a_rise_are_no_references():
+    # a value set small on the line ("(₹ in Crores) 2026"), a raised word that is no number ("30th"),
+    # and a raised value too long to be a note's number
+    page = _page_with([((50, 100), "Total", 10.0), ((80, 100), "12", 7.0)]
+                      + _raised_line("ended 30", "th", "June", y=150)
+                      + _raised_line("Revenue", "12345", "grew", y=200))
+    words, _, _ = text_layer_words(page)
+    assert not any(w.sup for w in words), [(w.text, w.sup) for w in words if w.sup]
+
+
+def test_raised_digits_needs_the_mark_set_against_its_word():
+    span = lambda t, x0, x1, size, base: {"size": size, "origin": (x0, base),  # noqa: E731
+                                          "chars": [{"c": c, "origin": (x0 + k, base), "bbox": (x0 + k, base - size, x0 + k + 1, base)}
+                                                    for k, c in enumerate(t)]}
+    near = [span("ARR", 10, 13, 10.0, 100), span("2", 13.5, 14.5, 6.0, 96.5)]
+    far = [span("ARR", 10, 13, 10.0, 100), span("2", 40, 41, 6.0, 96.5)]
+    assert raised_digits(near) == {1: 10.0} and raised_digits(far) == {}
+
+
+def test_a_raised_reference_renders_as_sup_in_the_page_and_in_markdown():
+    from app.render.pages import Piece, _inline
+    from app.render.site import _md_runs
+    figs = {"f1": {"id": "f1", "kind": "identifier", "raw": "2", "sup": True}}
+    p = Piece(0, 1, 0, 6, 0, "arimo", 400, False, "sans", "2", "f1", [])
+    assert _inline(p, figs) == '<sup class="fn-ref"><span data-fig="f1">2</span></sup>'
+    assert _md_runs([{"t": "ARR"}, {"f": "f1"}], figs) == "ARR<sup>2</sup>"
+
+
+
+def _bold(text: str, x: float, y: float, size: float = 7.0, bold: bool = True) -> list[Word]:
+    out, cx = [], x
+    for t in text.split():
+        w = Word(t, (cx, y, cx + 0.5 * size * len(t), y + size), 1.0, size, bold, style=(bold, False, 0))
+        out.append(w)
+        cx = w.bbox[2] + 0.25 * size
+    return out
+
+
+
+
+def test_a_footnote_goes_with_the_section_that_refers_to_it():
+    from app.extraction.schema_builder import _notes_with_their_references
+    figs = {"r3": {"id": "r3", "raw": "3", "kind": "identifier", "sup": True, "section_id": "s2"},
+            "n3": {"id": "n3", "raw": "3", "kind": "identifier", "sup": True, "section_id": "s3"}}
+    src = lambda pg: {"page": pg, "bbox": [0, 0, 1, 1]}  # noqa: E731
+    ref = {"id": "b1", "type": "paragraph", "runs": [{"t": "with ARR"}, {"f": "r3"}, {"t": " clocking"}], "source": src(11)}
+    q14 = {"id": "b2", "type": "paragraph", "runs": [{"t": "Margin expansion"}], "source": src(11)}
+    note = {"id": "b3", "type": "paragraph", "footnote": True, "runs": [{"f": "n3"}, {"t": " Annual Revenue Runrate"}], "source": src(11)}
+    sections = [{"id": "s1", "blocks": [{"id": "b0", "type": "paragraph", "runs": [{"t": "x"}], "source": src(10)}]},
+                {"id": "s2", "blocks": [ref]}, {"id": "s3", "blocks": [q14, note]}]
+    _notes_with_their_references(sections, figs)
+    assert [x["id"] for x in sections[1]["blocks"]] == ["b1", "b3"] and [x["id"] for x in sections[2]["blocks"]] == ["b2"]
+    assert figs["n3"]["section_id"] == "s2"
+    # a note referred to from nowhere on its page stays where it is
+    sections[1]["blocks"] = [ref, note := {**note, "runs": [{"f": "n3"}, {"t": " Other"}]}]
+    figs["r3"]["raw"] = "4"
+    before = [[x["id"] for x in s["blocks"]] for s in sections]
+    _notes_with_their_references(sections, figs)
+    assert [[x["id"] for x in s["blocks"]] for s in sections] == before
