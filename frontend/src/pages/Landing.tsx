@@ -20,7 +20,7 @@ const STEPS = [
   },
   {
     key: "design", title: STEP.design.title, icon: <IconDesign size={20} />,
-    lead: "Keep your saved look, or take colours, fonts and logo from your website, a palette or a brand PDF.",
+    lead: "Keep your saved look, or take colours, fonts and logo from your website, a palette or your PDF.",
     points: ["Live preview of your report as you tweak", "Text contrast kept readable automatically", "Save it as the default for future reports"],
   },
   {
@@ -51,7 +51,7 @@ const FEATURES: [ReactNode, string, string][] = [
   [<IconReports size={22} />, "Looks like your PDF", "Photos, colours, charts and columns stay as designed — the words are real text on top, and running headers, page numbers and blank margins are trimmed so it reads as one web page."],
   [<IconDocument size={22} />, "Readable on phones", "On small screens each section re-flows into a single column: headings, paragraphs, tables, and the charts as crops with their labels."],
   [<IconGlobe size={22} />, "Found by search and AI", "Server-built HTML with every figure as text, structured data for search engines, a sitemap, llms.txt, and Markdown/JSON/CSV copies."],
-  [<IconDesign size={22} />, "On brand", "Match your website, a palette or a brand PDF; fonts, colours, header and spacing are yours to fine-tune."],
+  [<IconDesign size={22} />, "On brand", "Match your website, a palette or your PDF; fonts, colours, header and spacing are yours to fine-tune."],
   [<IconList size={22} />, "Contents that work", "The PDF's contents page becomes a menu that jumps to each section; links printed in the PDF become working links."],
   [<IconUsers size={22} />, "Built for teams", "Admins and reviewers, an audit log of every action, version history with one-click rollback."],
   [<IconChart size={22} />, "Analytics", "See how each published report is read."],

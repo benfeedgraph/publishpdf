@@ -425,8 +425,7 @@ def check_report_design(report_id: uuid.UUID, body: ThemeOverrideIn, ctx: Contex
 @router.post("/{report_id}/versions/{version_id}/design/from-pdf")
 def design_from_pdf(report_id: uuid.UUID, version_id: uuid.UUID, ctx: Context = Depends(require("theme.manage"))) -> dict:
     """A design read from this version's own PDF — its colours and fonts — without uploading
-    anything: the same answer as /theme/analyze-references gives for that PDF. Nothing is applied
-    (design/apply does that). Kept per PDF, so asking again is quick."""
+    anything. Nothing is applied (design/apply does that). Kept per PDF, so asking again is quick."""
     from app.render import analyze
     with db.session(ctx) as s:
         _get_report(s, report_id)

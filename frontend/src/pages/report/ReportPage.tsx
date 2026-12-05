@@ -201,7 +201,7 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
       <p className="muted small" style={{ margin: 0 }}>Only colours, fonts and spacing change. The figures, tables and structure stay the same.</p>
       {err && <p className="error">{err}</p>}
       <DesignPicker tenantId={tenantId} reportId={report.id} versionId={versionId}
-        initialSource={!report.theme_override || report.design_source === "pdf" ? "pdf" : "current"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
+        keepOwnDesign={!!report.theme_override && report.design_source !== "pdf"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
         applyLabel="Use this design and rebuild the page" onApply={(theme, opts) => apply.mutate({ theme, ...opts })} />
       <WizardFooter back={back}
         hint={changed ? "Your changes are applied when you continue — the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}

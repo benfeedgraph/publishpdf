@@ -9,7 +9,7 @@ import threading
 from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -191,23 +191,6 @@ def analyze_website(body: UrlIn, ctx: Context = Depends(require("theme.manage"))
     url = body.url if re.match(r"^https?://", body.url) else "https://" + body.url
     try:
         return analyze.analyze_website(url)
-    except analyze.FetchError as e:
-        raise HTTPException(400, str(e)) from e
-
-
-@router.post("/theme/analyze-references")
-async def analyze_references(urls: str = Form(""), images: list[UploadFile] = File(default=[]),
-                             ctx: Context = Depends(require("theme.manage"))) -> dict:
-    url_list = [u.strip() if re.match(r"^https?://", u.strip()) else "https://" + u.strip()
-                for u in urls.splitlines() if u.strip()]
-    blobs = [await f.read(20 * 1024 * 1024) for f in images[:5]]
-    pdfs = [b for b in blobs if b.startswith(b"%PDF-")]
-    pics = [b for b in blobs if not b.startswith(b"%PDF-")]
-    try:
-        if pdfs and not url_list and not pics:
-            return analyze.analyze_pdf(pdfs[0])
-        result = analyze.analyze_references(url_list, pics) if (url_list or pics) else analyze.analyze_pdf(pdfs[0])
-        return result
     except analyze.FetchError as e:
         raise HTTPException(400, str(e)) from e
 

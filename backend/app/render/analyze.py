@@ -1,4 +1,4 @@
-"""Propose theme tokens from a client's website or reference images (brief §5, modes 1 & 3).
+"""Propose theme tokens from a client's website, a colour palette or a report's own PDF.
 
 Fetching is SSRF-guarded: http(s) only, every hop's host must resolve to public
 addresses, redirects are followed manually (max 3) and re-checked, responses are
@@ -205,35 +205,6 @@ def analyze_website(url: str) -> dict:
     fonts = _fonts(css)
     logo = scan.logo_imgs[0] if scan.logo_imgs else (scan.og_image or (scan.icons[-1] if scan.icons else None))
     return _proposal(colors, fonts, urljoin(final, logo) if logo else None, source=final)
-
-
-def analyze_images(images: list[bytes]) -> dict:
-    counts: Counter[str] = Counter()
-    for data in images[:5]:
-        try:
-            im = Image.open(io.BytesIO(data)).convert("RGB")
-        except Exception as e:  # noqa: BLE001
-            raise FetchError("One of the files isn't an image we can read (use PNG or JPEG).") from e
-        im.thumbnail((300, 300))
-        q = im.quantize(colors=8, method=Image.Quantize.MEDIANCUT)
-        pal = q.getpalette() or []
-        for count, idx in sorted(q.getcolors() or [], reverse=True):
-            r, g, b = pal[idx * 3: idx * 3 + 3]
-            counts[f"#{r:02X}{g:02X}{b:02X}"] += count
-    lightest = max(counts, key=lambda c: _sat_light(c)[1]) if counts else "#FFFFFF"
-    bg = lightest if _sat_light(lightest)[1] > 0.9 else "#FFFFFF"
-    return _proposal(palette_from_counts(counts, background=bg), [], None, source="reference images")
-
-
-def analyze_references(urls: list[str], images: list[bytes]) -> dict:
-    proposals = [analyze_website(u) for u in urls[:3]]
-    if images:
-        proposals.append(analyze_images(images))
-    if not proposals:
-        raise FetchError("Add at least one reference URL or image.")
-    base = proposals[0]
-    base["sources"] = [p["source"] for p in proposals]
-    return base
 
 
 def _proposal(colors: dict, fonts: list[str], logo_url: str | None, *, source: str,
