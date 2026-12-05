@@ -314,7 +314,13 @@ class Builder:
                         self.figures[r["f"]]["change"] = change
                 out_cells.append({"runs": runs})
             rows.append({"label": label_runs, "label_text": label_text, "cells": out_cells,
-                         **({"group_start": True} if i in el.group_starts else {})})
+                         **({"group_start": True} if i in el.group_starts else {}),
+                         **({"title": True} if _numbered_title_words(label_words) else {})})
+        # (a table whose rows are mostly numbered titles is a numbered list of items, not one whose
+        # notes are titled inside it)
+        if 2 * sum(1 for r in rows if r.get("title")) > len(rows):
+            for r in rows:
+                r.pop("title", None)
         # rows named together by a box set beside them (a table drawn as boxes): the group's name,
         # on its first row, spans its rows; the rows under it are marked as covered
         for start, span, gw in el.row_groups:
@@ -1696,6 +1702,22 @@ def _notes_with_their_references(sections: list[dict], figures: dict) -> None:
             for r in blk.get("runs") or []:
                 if "f" in r and r["f"] in figures:
                     figures[r["f"]]["section_id"] = home["id"]
+
+
+TITLE_ROW_WORDS = 16   # a note's title in a table's name column is a name, not a passage
+
+
+def _numbered_title_words(words: list[Word]) -> bool:
+    """A table row named by a numbered note's title, set in bold ("3A. Property, Plant and
+    Equipment", "3B. Capital work-in-progress", "5. Loans", "1. Segment Revenue"): a note number —
+    digits, perhaps a capital letter after them ("3A"), a point — then a capitalised name of a few
+    words. Notes of a statement share one table on a page (their values in the same columns): the
+    row is the note's heading inside the table, whether its values are on it or under it
+    (table_block marks it "title"; the page shows it as a heading without cutting the table)."""
+    ws = [w for w in words if not w.sup]           # (a raised note reference is no part of the name)
+    if not 2 <= len(ws) <= TITLE_ROW_WORDS or not all(w.bold for w in ws if any(ch.isalnum() for ch in w.text)):
+        return False
+    return bool(re.fullmatch(r"\d{1,3}[A-Z]?(\.\d{1,3})*\.", ws[0].text)) and ws[1].text[:1].isupper()
 
 
 def _ocr_garbage_text(el: layout.TextEl) -> bool:

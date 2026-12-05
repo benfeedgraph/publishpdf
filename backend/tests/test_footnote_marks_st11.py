@@ -111,6 +111,35 @@ def _bold(text: str, x: float, y: float, size: float = 7.0, bold: bool = True) -
     return out
 
 
+def test_a_numbered_note_title_row_is_the_notes_heading_inside_its_table():
+    """Notes 3A–3G of a statement share one table: each title row stays a row (the table is never
+    cut), marked "title", and the page shows it as a heading (role="heading") with an anchor."""
+    from app.render import site
+    rows = [(_bold("3A. Property, Plant and Equipment", 40, 100), [None, None]),
+            (_bold("Land", 40, 110, bold=False), [_bold("2005.14", 300, 110, bold=False), _bold("58.31", 360, 110, bold=False)]),
+            (_bold("Buildings", 40, 120, bold=False), [_bold("9993.02", 300, 120, bold=False), _bold("401.44", 360, 120, bold=False)]),
+            (_bold("3B. Capital work-in-progress", 40, 130), [_bold("1077.97", 300, 130), _bold("1738.49", 360, 130)]),
+            (_bold("Total", 40, 140), [_bold("100.00", 300, 140), _bold("200.00", 360, 140)])]
+    el = layout.TableEl((40, 90, 400, 150), [330.0, 390.0], [], [[], []], rows)
+    p = PageData(1, 595, 842, "text_layer", [w for lab, cells in rows for w in lab + [x for c in cells if c for x in c]], "t")
+    b = Builder(META, [p])
+    blk = b.table_block(el, 1, "s1", "b1")
+    assert [bool(r.get("title")) for r in blk["rows"]] == [True, False, False, True, False]
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    out = site._ENV.from_string(src).render(b=blk, figures=b.figures, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert out.count('role="heading"') == 2 and out.count("<table") == 1 and 'id="b1-n0"' in out
+    import re
+    heads = re.findall(r'<th scope="(\w+)"><span role="heading" aria-level="3">(.*?)</span></th>', out)
+    plain = [(scope, re.sub(r"<[^>]+>", "", h)) for scope, h in heads]
+    assert plain == [("rowgroup", "3A. Property, Plant and Equipment"),      # a title over its rows
+                     ("row", "3B. Capital work-in-progress")], plain       # a title with its values
+
+
+def test_a_table_of_numbered_items_is_no_table_of_titles():
+    rows = [(_bold(f"{k}. Item number {k}", 40, 100 + 10 * k), [_bold("1.00", 300, 100 + 10 * k)]) for k in range(1, 5)]
+    el = layout.TableEl((40, 90, 400, 150), [330.0], [], [[]], rows)
+    b = Builder(META, [PageData(1, 595, 842, "text_layer", [], "t")])
+    assert not any(r.get("title") for r in b.table_block(el, 1, "s1", "b1")["rows"])
 
 
 def test_a_footnote_goes_with_the_section_that_refers_to_it():

@@ -155,7 +155,8 @@
             "required": ["label", "cells"],
             "properties": {
               "label": { "$ref": "#/$defs/runs" },
-              "cells": { "type": "array", "items": { "type": "object", "required": ["runs"], "properties": { "runs": { "$ref": "#/$defs/runs" } } } }
+              "cells": { "type": "array", "items": { "type": "object", "required": ["runs"], "properties": { "runs": { "$ref": "#/$defs/runs" } } } },
+              "title": { "const": true, "description": "The row is named by a numbered note's title (\"3A. Property, Plant and Equipment\"): the note's heading inside the table." }
             }
           }
         },

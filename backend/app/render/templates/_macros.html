@@ -62,8 +62,13 @@
 {%- for row in b.rows %}
 {#- a row with a name and no values is a group's name ("Expenses"); a row set apart from the one
     above it (a wider gap, a rule) starts a new group of rows -#}
-{%- set cls = (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
-<tr{% if row.page_start %} id="p{{ row.page_start }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
+{%- set grp = row.label and not (row.cells|selectattr("runs")|list) %}
+{%- set cls = (["grp"] if grp else []) + (["sep"] if row.group_start else []) %}
+{#- a row named by a numbered note's title ("3A. Property, Plant and Equipment") is that note's
+    heading inside the table: a heading to assistive technology and search (role="heading"), with
+    an anchor, and the table stays whole — its rows below it are the note's (a row group when the
+    title row holds no values) -#}
+<tr{% if row.page_start %} id="p{{ row.page_start }}"{% elif row.title %} id="{{ b.id }}-n{{ loop.index0 }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="{{ 'rowgroup' if row.title and grp else 'row' }}">{% if row.title %}<span role="heading" aria-level="3">{{ runs(row.label, figures) }}</span>{% else %}{{ runs(row.label, figures) }}{% endif %}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>
