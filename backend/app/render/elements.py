@@ -1670,7 +1670,17 @@ def _wraps(a: Element, b: Element) -> bool:
     if is_bullet(a) and not (b.bbox[0] > a.bbox[0] + 0.3 * size and b.bbox[1] - a.bbox[3] <= 0.6 * size):
         return False
     gap = b.bbox[1] - a.bbox[3]                         # b starts below a's bottom
-    if not (-0.6 * size <= gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
+    # (or above it, where the type's line box is taller than its line spacing — a face with tall
+    # ascenders and descenders set tight, each line's box overlapping the next — when b starts
+    # inside the box of a's last line, LINE_STEP_MIN of the type size or more under its top, and
+    # ends under a: the line after a's last. Each line's box, a's last and b's, is one line's:
+    # at most LINE_BOX_MAX of the type size tall — never a column of a table's rows read as one)
+    last_top = _last_line_top(a)
+    tight = last_top is not None and b.bbox[3] > a.bbox[3] \
+        and 0 < a.bbox[3] - last_top <= LINE_BOX_MAX * size \
+        and (b.bbox[3] - b.bbox[1]) / max(1, b.lines) <= LINE_BOX_MAX * size \
+        and LINE_STEP_MIN * size <= b.bbox[1] - last_top <= a.bbox[3] - last_top
+    if not ((-0.6 * size <= gap or tight) and gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
         return False
     if _box_of_text(a) is not None and _box_of_text(a) == _box_of_text(b) and _next_paragraph(a, b):
         return False
@@ -1679,6 +1689,8 @@ def _wraps(a: Element, b: Element) -> bool:
 
 
 BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
+LINE_STEP_MIN = 0.5   # type sizes: the next line of a paragraph starts at least this far under the top of the line before
+LINE_BOX_MAX = 2.0    # type sizes: one line's box is at most this tall (a face's ascenders and descenders with it)
 
 
 def _box_of_text(e: Element):
@@ -1720,6 +1732,18 @@ def _dash_goes_on(a: Element, b: Element) -> bool:
         and not above.endswith((".", "!", "?", ":", ";", ",")) and abs(b.bbox[0] - a.bbox[0]) <= 0.5 * size
 
 
+def _last_line_top(e: Element) -> float | None:
+    """The top of a text's last line: its own top for one line, its first line's top and the
+    block's line spacing for more, or where the joined line's own last line starts (_combine_text
+    keeps it); None when not known."""
+    if e.meta.get("last_top") is not None:
+        return e.meta["last_top"]
+    if e.lines <= 1:
+        return e.bbox[1]
+    pitch = e.meta.get("pitch")
+    return e.bbox[1] + (e.lines - 1) * pitch if pitch else None
+
+
 def _combine_text(a: Element, b: Element) -> Element:
     return Element(a.id, "text",
                    (min(a.bbox[0], b.bbox[0]), min(a.bbox[1], b.bbox[1]),
@@ -1732,7 +1756,9 @@ def _combine_text(a: Element, b: Element) -> Element:
                          # (the joined paragraph's line spacing: the one either shows, or the step between them)
                          "pitch": a.meta.get("pitch") or b.meta.get("pitch") or b.bbox[1] - (a.bbox[3] - (a.size or 10.0)),
                          **({"unseen": True} if a.meta.get("unseen") and b.meta.get("unseen") else {}),
-                         **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {})})
+                         **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {}),
+                         # (where the joined text's last line starts: b's last line, _last_line_top)
+                         "last_top": _last_line_top(b)})
 
 
 def _trim(pic: tuple, texts: list[tuple]) -> tuple:
