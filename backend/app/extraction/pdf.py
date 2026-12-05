@@ -1279,4 +1279,46 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
             words = [Word(w.text, w.bbox, w.conf, w.bbox[3] - w.bbox[1], src=w.src) for w in fut.result()]
             results[n] = PageData(n + 1, page.rect.width, page.rect.height, "ocr", words, reason, [], [],
                                   logo_regions=_logo_regions(page))
+    font_marks([results[n] for n in numbers if results[n].method != "ocr"])
     return [results[n] for n in numbers]
+
+
+FONT_MARK_LINES = 2      # lines a font opens with its lone letter, at least, to be a font of list marks
+FONT_MARK_SIZE = 1.3     # ... a letter at most this much bigger than the word after it (a drop cap is far bigger)
+LIST_BULLET = "\u2022"
+
+
+def font_marks(pages: list["PageData"]) -> None:
+    """List marks a symbol font draws under a letter's code: the text layer reads "z" where the
+    page shows a bullet. A font that the document uses for nothing but one and the same letter,
+    each opening its line, a gap before the line's first word (set in another font, about its
+    size; no word right before it), on FONT_MARK_LINES lines or more, draws marks: each is read as the list mark it is, so
+    the line reads as the point it is. Decided by how the document uses the font — never by the
+    font's name; a font that sets any other text anywhere, a lettered list (A, B, C) or a drop cap
+    is left as it is. In place, on the pages' words."""
+    uses: dict[str, list[tuple[int, int]]] = {}
+    for pi, pd in enumerate(pages):
+        for k, w in enumerate(pd.words):
+            if w.font and not w.invisible:
+                uses.setdefault(w.font, []).append((pi, k))
+    for font, at in uses.items():
+        texts = {pages[pi].words[k].text for pi, k in at}
+        if len(at) < FONT_MARK_LINES or len(texts) != 1 or len(next(iter(texts))) != 1 or not next(iter(texts)).isalpha():
+            continue
+
+        def opens(pi: int, k: int) -> bool:
+            w = pages[pi].words[k]
+            line = [o for o in pages[pi].words if o is not w and not o.turned
+                    and abs(o.yc - w.yc) <= 0.5 * max(w.h, o.h, 1.0)]
+            # (a word right before it — within a type size, a word space or so — and it opens no
+            # line; words further left are another column's, past its gutter)
+            if w.turned or any(w.bbox[0] - max(w.size, o.size) <= o.bbox[2] <= w.bbox[0] + 0.5 for o in line):
+                return False
+            nxt = min((o for o in line if o.bbox[0] >= w.bbox[2] - 0.5), key=lambda o: o.bbox[0], default=None)
+            return nxt is not None and nxt.font != font and w.size <= FONT_MARK_SIZE * max(nxt.size, 1.0) \
+                and 0.1 * w.size <= nxt.bbox[0] - w.bbox[2] <= 2 * max(w.size, nxt.size)
+        if all(opens(pi, k) for pi, k in at):
+            for pi, k in at:
+                w = pages[pi].words[k]
+                pages[pi].words[k] = Word(LIST_BULLET, w.bbox, w.conf, w.size, w.bold, src=w.src, font=w.font,
+                                          invisible=w.invisible, style=w.style, turned=w.turned, seq=w.seq)
