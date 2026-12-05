@@ -2137,7 +2137,10 @@ def _gutter_between(left: list[dict], right: list[dict], b: dict, fills, around)
     rb = (min(l["bbox"][0] for l in right), min(l["bbox"][1] for l in right),
           max(l["bbox"][2] for l in right), max(l["bbox"][3] for l in right))
     if min(lb[3], rb[3]) <= max(lb[1], rb[1]):
-        return False                                       # one above the other, not side by side
+        # one above the other, not side by side — but a line set up to the right of the other,
+        # a gap apart, is no wrap of it (a wrapped line starts back at the left, below): a value's
+        # note in the next column ("ITC*") read into the block of "2018-19" beside and under it
+        return rb[3] <= lb[1]
     size = min(_text_size(l) for l in left + right)
     few, many = sorted((left, right), key=len)
 

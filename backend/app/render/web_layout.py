@@ -264,6 +264,45 @@ def _spans(els: list[Element], axis: int, gap: float, slack: float = 0.0) -> lis
     return _panels_whole(groups)
 
 
+FLUSH_MIN = 3            # texts starting at one left edge (within FLUSH_PAD), at least, to be a column of their own
+FLUSH_PAD = 1.5          # pt
+
+
+def _flush_columns(els: list[Element]) -> list[list[Element]] | None:
+    """A card's pieces set as two columns a gutter narrower than COL_GAP apart: a column of texts
+    all starting at one left edge (FLUSH_MIN or more) and, beside it on the left, short pieces that
+    all end before that edge (a status pill, a bar's year, "Baseline Year: 2018-19" under it).
+    Returned as [what is set over both, the left column, the flush column, what is set under
+    both], each part non-empty, so the card reads column by column — never the left pieces dealt
+    in between the column's labels and values. Two left pieces or more, at least one of them
+    text; not when every left piece sits level with a piece of the column (a label and its value
+    on each row, read across), nor in a box of figures (most of its texts figures only: a
+    table's columns, read row by row). None otherwise."""
+    texts = [e for e in els if e.kind == "text"]
+    if 2 * sum(1 for e in texts if _figure_text(e.text)) > len(texts):
+        return None
+    for x in sorted({round(e.bbox[0], 1) for e in texts}):
+        flush = [e for e in texts if abs(e.bbox[0] - x) <= FLUSH_PAD]
+        if len(flush) < FLUSH_MIN:
+            continue
+        top, bottom = min(e.bbox[1] for e in flush), max(e.bbox[3] for e in flush)
+        head = [e for e in els if e.bbox[3] <= top + 1]
+        foot = [e for e in els if e.bbox[1] >= bottom - 1 and e not in head]
+        mid = [e for e in els if e not in head and e not in foot]
+        left = [e for e in mid if e.bbox[0] < x - FLUSH_PAD]
+        right = [e for e in mid if e.bbox[0] >= x - FLUSH_PAD]
+        if len(left) < 2 or not any(e.kind == "text" for e in left) or any(e.bbox[2] > x - 1 for e in left):
+            continue
+
+        def level(a: Element) -> bool:
+            cy = (a.bbox[1] + a.bbox[3]) / 2
+            return any(abs(cy - (b.bbox[1] + b.bbox[3]) / 2) <= 0.25 * (a.bbox[3] - a.bbox[1]) for b in right)
+        if all(level(a) for a in left):
+            return None
+        return [p for p in (head, left, right, foot) if p]
+    return None
+
+
 def _holds_cards(texts: list[Element]) -> bool:
     """Two or more coloured boxes among these texts each hold two of them or more: cards."""
     count: dict[tuple, int] = {}
@@ -994,7 +1033,8 @@ class _Builder:
                 title = flow.pop(0)["ids"] if flow and flow[0]["type"] == "heading" else []
                 cards.append({"title": title, "body": [], "picture": None, "flow": flow})
                 continue
-            c = reading_order(c)
+            # (a card of two columns a narrow gutter apart, one of them flush: column by column)
+            c = [e for part in (_flush_columns(c) or [c]) for e in reading_order(part)]
             # the card's pictures as one, when they sit together (a grid of food photos)
             ps = [e for e in c if e.kind == "picture"]
             together = None
@@ -1333,7 +1373,9 @@ def _row_cards(out: list[dict], row: list[tuple], lone: list[Element], by_box: d
         # (every picture in the box stays in its card, where it stands: a second logo with
         # its caption under the first, never moved out of the row of boxes)
         rest = [e for e in ms if e.id not in title] + pics[1:]
-        body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
+        # (a column set a narrow gutter from a flush column beside it is still a column: _flush_columns)
+        body = [e.id for col in _spans(rest, 0, COL_GAP) for part in (_flush_columns(col) or [col])
+                for e in sorted(part, key=lambda e: (e.bbox[1], e.bbox[0]))]
         cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
     ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
     new: list[dict] = []
