@@ -24,6 +24,9 @@ def test_a_paragraph_step_down_is_the_next_paragraph():
     # (running text outside a box keeps joining as before: its columns stay one block each)
     free = t("d", (70, 315, 351, 355), "Wood & Bagasse based in-house pulp manufacturing capability", pitch=21.6)
     assert E._wraps(free, t("e", (70, 380, 292, 398), "Robust fibre sourcing linkages"))
+    # (nor a box's running sentences: its columns stay one block each, read one after the other)
+    prose = t("f", (70, 315, 351, 355), "The Business is a leader in the segment.", pitch=21.6, node=box)
+    assert not E._next_paragraph(prose, nxt)
 
 
 def test_a_lower_case_dash_line_carries_the_line_above_on():

@@ -1544,7 +1544,11 @@ def _next_paragraph(a: Element, b: Element) -> bool:
     paragraph's own line spacing (where one of them shows it — two lines or more) by BLANK_STEP of
     the type size: a line's space down, the box's next paragraph ("… manufacturing capability",
     then "Robust fibre sourcing linkages"), not a's next line. (Only in a box: running text in
-    columns stays one block a column, so the columns are still read one after the other.)"""
+    columns stays one block a column, so the columns are still read one after the other; and so
+    does a box's running text, whose sentences end in a full stop: only phrases, set as a box's
+    items, are told apart this way.)"""
+    if a.text.rstrip().endswith((".", "!", "?")):
+        return False
     size = max(a.size, b.size) or 10.0
     pitch = a.meta.get("pitch") or b.meta.get("pitch")
     return bool(pitch) and b.bbox[1] - (a.bbox[3] - size) > pitch + BLANK_STEP * size
