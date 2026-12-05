@@ -125,3 +125,47 @@ def test_a_label_in_its_papers_colour_under_a_logo_is_hidden_though_the_logo_has
     assert "Empowerment" not in words
     assert "A heading the reader sees" in words and "Body text under the logo" in words
     assert "Empowerment" not in {w.text for w in text_layer_words(page)[0]}
+
+
+
+def _own_mode_page(mode: bytes) -> pymupdf.Page:
+    """A statement's column heading "31.03.2026#" (a small "#" set right after the date, as a
+    note mark) whose text objects set their own render mode inside BT … ET ("0 Tr", as many
+    producers write for every object), with a later filled path whose box spans the heading but
+    that paints only two thin rules beside it (a table's frame drawn as one path)."""
+    doc = pymupdf.open()
+    page = doc.new_page(width=600, height=400)
+    x = 100 + pymupdf.get_text_length("31.03.2026", fontsize=6.6)
+    page.insert_text((100, 100), "31.03.2026", fontsize=6.6)
+    page.insert_text((x, 97), "#", fontsize=4.4)
+    page.insert_text((60, 300), "Some running text of the statement", fontsize=10)
+    frame = page.new_shape()
+    frame.draw_rect(pymupdf.Rect(50, 80, 51, 120))
+    frame.draw_rect(pymupdf.Rect(300, 80, 301, 120))
+    frame.finish(color=None, fill=(0, 0, 0))
+    frame.commit()
+    for xref in page.get_contents():
+        data = doc.xref_stream(xref)
+        if b" Tf " in data:
+            doc.update_stream(xref, data.replace(b" Tf ", b" Tf " + mode + b" Tr "))
+    return doc.reload_page(page)
+
+
+def test_words_whose_text_objects_set_their_own_render_mode_are_judged_as_printed():
+    # the copy without text must print none of it: a "0 Tr" inside the object would undo the
+    # hiding, both renders would match there, and visible words would be taken for unseen
+    page = _own_mode_page(b"0")
+    assert unseen_origins(page) == frozenset()
+    words = " ".join(w.text for w in text_layer_words(page)[0])
+    assert "#" in words and "31.03.2026" in words and "statement" in words
+    assert "#" in [p.text for p in pages.page_pieces(page, {"figures": {}}, 1)]
+
+
+def test_hide_text_can_hide_text_whose_objects_set_their_own_render_mode():
+    from app.extraction.pdf import hide_text
+    stream = b"BT /F1 9 Tf 0 Tr (a) Tj ET BT /F1 9 Tf 2 Tr (b) Tj 5 Tr (c) Tj ET 10 Tr"
+    assert hide_text(stream) == stream.replace(b"BT", b"BT 3 Tr")            # (the artwork's own use)
+    got = hide_text(stream, own_modes=True)
+    assert b" 0 Tr" not in got and b" 2 Tr" not in got and b" 5 Tr" not in got
+    assert b"3 Tr (a)" in got and b"3 Tr (b)" in got and b"7 Tr (c)" in got   # (a clipping mode keeps its clip)
+    assert got.endswith(b"10 Tr")                                              # (not a render mode operator)

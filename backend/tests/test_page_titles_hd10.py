@@ -192,11 +192,11 @@ def test_a_line_stopping_mid_phrase_over_the_title_starts_it_in_another_weight_t
     assert title_lead([kicker, title], title) == []
 
 
-def _painted_page(later_text: bool = True, opacity: float = 1.0):
+def _painted_page(later_text: bool = True, opacity: float = 1.0, colour=(1, 1, 1)):
     import pymupdf
     doc = pymupdf.open()
     page = doc.new_page(width=960, height=540)
-    page.insert_text((84, 105), "DIY & Influencer led", fontsize=20, color=(1, 1, 1))
+    page.insert_text((84, 105), "DIY & Influencer led", fontsize=20, color=colour)
     page.draw_rect(pymupdf.Rect(10, 88, 313, 133), color=None, fill=(0.85, 0.9, 0.95), fill_opacity=opacity)
     if later_text:
         page.insert_text((60, 118), "DIY and Influencer led", fontsize=24, color=(0, 0.13, 0.38))
@@ -214,11 +214,18 @@ def test_text_painted_out_and_set_anew_in_its_place_is_read_once():
 
 
 def test_text_under_a_see_through_shape_or_with_nothing_set_over_it_stays():
-    from app.extraction.pdf import text_layer_words
+    from app.extraction.pdf import painted_over, text_layer_words
+    # the painted-out rule takes neither: a see-through shape hides nothing, and a shape with
+    # nothing set in its place hides it for some other reason
     for kw in ({"opacity": 0.5}, {"later_text": False}):
         doc, page = _painted_page(**kw)
-        words, _t, _b = text_layer_words(page)
-        assert "&" in " ".join(w.text for w in words), kw
+        assert painted_over(page) == [], kw
+    # words a reader sees through a see-through shape stay words of the page (the white words on
+    # white paper above show nothing with or without the shape: the unseen-text rule,
+    # extraction.pdf.unseen_origins, leaves those out, as it does words an opaque shape covers)
+    doc, page = _painted_page(opacity=0.5, colour=(0, 0.13, 0.38))
+    words, _t, _b = text_layer_words(page)
+    assert "&" in " ".join(w.text for w in words)
 
 
 def test_the_web_page_lays_over_only_the_text_on_top():
