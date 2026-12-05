@@ -214,6 +214,38 @@ def test_cross_table_inconsistency_is_reported():
     assert any(i.check == "cross_table" and i.actual == "1,243.56" for i in issues)
 
 
+def _twins(schema, f, *values):
+    """Copies of figure `f` in other tables ("bX0", "bX1" …), one per (raw, value)."""
+    for k, (raw, value) in enumerate(values):
+        twin = deepcopy(f)
+        twin.update(id=f"p9f{k}", table_id=f"bX{k}", raw=raw, value=value)
+        schema["figures"][twin["id"]] = twin
+
+
+def test_an_amount_shown_as_a_deduction_in_another_table_is_the_same_amount():
+    """A cash flow's "Share of (profit) / loss of associates" (182.87) is the results' 182.87."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    f["row_label"] = "Share of (profit) / loss of associates"       # (a name of its own: just these figures)
+    _twins(schema, f, ("(1,234.56)", "-1234.56"))
+    assert not [i for i in validation.check_cross_tables(schema) if i.fid == "p9f0"]
+    _twins(schema, f, ("(1,243.56)", "-1243.56"))
+    assert any(i.fid == "p9f0" and i.actual == "(1,243.56)" for i in validation.check_cross_tables(schema))
+
+
+def test_a_row_name_that_recurs_with_a_different_amount_in_every_table_is_not_one_line_item():
+    """A running total carried from page to page ("Carried over") holds a new amount on every page:
+    with no two tables agreeing there is no one value to hold them to. When two agree, the odd one
+    out is still reported."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    f["row_label"] = "Carried over"
+    _twins(schema, f, ("2,000.00", "2000.00"), ("3,000.00", "3000.00"))
+    assert not [i for i in validation.check_cross_tables(schema) if i.fid in (f["id"], "p9f0", "p9f1")]
+    _twins(schema, f, ("1,234.56", "1234.56"), ("3,000.00", "3000.00"))
+    assert [i.fid for i in validation.check_cross_tables(schema) if i.fid in (f["id"], "p9f0", "p9f1")] == ["p9f1"]
+
+
 def test_consensus_counts_independent_confirmations():
     data, schema, artifact = clean()
     _, summary = validation.run_all(schema, data, artifact, None, threshold=0.95)

@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import re
 
+import pytest
+
 from app.extraction import layout
 from app.extraction.pdf import PageData, Word
 
@@ -710,3 +712,108 @@ def test_a_note_number_in_brackets_is_its_number_never_a_negative_amount():
     assert "".join(r.text or "" for r in t.runs).startswith("()")
     [plain] = [r.token for r in tokenize(ws).runs if r.token is not None]
     assert plain.parsed.negative
+
+
+def numbered_results_words():
+    """A results statement as the quarter's consolidated results print it: a column numbering the
+    rows ("(i)", "(ii)", "1", "2", "3") between the names and the amounts, the unit line set over
+    the last column only, and column names with words before their "… ended <date>" phrase and
+    the audit status under it."""
+    cols = (("", "3 Months", "30.09.2026", "(Unaudited)", 300), ("Corresponding", "3 Months", "30.09.2025", "(Unaudited)", 360),
+            ("Preceding", "3 Months", "30.06.2026", "(Unaudited)", 420), ("", "6 Months", "30.09.2026", "(Unaudited)", 480),
+            ("", "6 Months", "30.09.2025", "(Unaudited)", 540), ("Twelve", "Months", "31.03.2026", "(Audited)", 600))
+    ws = line("(₹ in Crores)", 0, 50, right=600)
+    y = 62
+    ws += line("Particulars", 20, y + 9)
+    for before, length, date, note, r in cols:
+        if before:
+            ws += line(before, 0, y, right=r)
+        ws += line(length, 0, y + 9, right=r) + line("ended", 0, y + 18, right=r) + line(date, 0, y + 27, right=r) \
+            + line(note, 0, y + 36, right=r)
+    yb = y + 50
+    for k, (name, mark) in enumerate((("Gross Revenue from sale of products", "(i)"), ("Other operating revenue", "(ii)"),
+                                      ("REVENUE FROM OPERATIONS", "1"), ("OTHER INCOME", "2"), ("TOTAL INCOME", "3"))):
+        ws += line(name, 20, yb + 10 * k) + line(mark, 0, yb + 10 * k, right=235)
+        for j, (*_, r) in enumerate(cols):
+            ws += line(f"{3000 + 37 * k + j}.25", 0, yb + 10 * k, right=r)
+    return ws
+
+
+def _results_block(words):
+    from app.extraction.schema_builder import Builder
+    p = page(words)
+    t = tables(layout.analyse_page(p, set(), S))[0]
+    meta = {"company_name": "Acme Ltd", "report_type": "quarterly_results", "fiscal_year": 2027, "period": "q2",
+            "currency": "INR", "reporting_unit": "₹ crore", "reporting_unit_canonical": "crore"}
+    b = Builder(meta, [p])
+    return b.table_block(t, 1, "s1", "b1"), b.figures, meta
+
+
+def test_a_column_name_with_words_before_its_period_and_notes_in_brackets_has_that_period():
+    """"Corresponding 3 Months ended 30.09.2025 (Unaudited)" is the quarter ending 30.09.2025; the
+    unit line "(₹ in Crores)" set over the last column is the table's unit, not part of a period."""
+    block, figures, _ = _results_block(numbered_results_words())
+    keys = [(c["period"] or {}).get("key") for c in block["columns"]]
+    assert keys == [None, "quarter@2026-09-30", "quarter@2025-09-30", "quarter@2026-06-30", "half@2026-09-30",
+                    "half@2025-09-30", "year@2026-03-31"]
+    assert (block["unit"], block["currency"], block["unit_source"]) == ("crore", "INR", "caption")
+    # each amount carries its column's period: the period check finds no value against its column
+    amount = next(f for f in figures.values() if f["raw"] == "3000.25")
+    assert amount["period"]["key"] == "quarter@2026-09-30"
+
+
+@pytest.mark.parametrize("labels,unit", [
+    (["", "(₹ in Crores) Twelve Months ended 31.03.2026 (Audited)"], ("crore", "INR", "(₹ in Crores)")),
+    (["For the half year ended 30th September, 2026 (₹ in Crores)"], ("crore", "INR", "(₹ in Crores)")),
+    (["(Rs. in Lakhs) Q2 FY27"], ("lakh", "INR", "(Rs. in Lakhs)")),
+    (["3 Months ended 30.09.2026 (Unaudited)", "Corresponding 3 Months ended 30.09.2025 (Refer Note 4)"], (None, None, None)),
+    (["Revenue in crore"], (None, None, None)),               # words, not a note in brackets
+])
+def test_a_unit_note_in_brackets_in_a_column_name_is_the_tables_unit(labels, unit):
+    from app.extraction.schema_builder import header_unit
+    assert header_unit(labels) == unit
+
+
+def test_the_period_check_reads_these_columns_and_skips_the_row_numbers():
+    from app import validation
+    block, figures, meta = _results_block(numbered_results_words())
+    schema = {"metadata": {**meta, "reporting_unit": "₹ crore"}, "sections": [{"id": "s1", "blocks": [block]}],
+              "figures": figures, "units_mentioned": ["crore"]}
+    assert [i.message for i in validation.check_period_unit(schema)] == []
+
+
+def _block_with_column(texts, labels=None):
+    """A table block whose first column holds `texts` (one per row) and whose second a period's amounts."""
+    figures, rows = {}, []
+    for k, t in enumerate(texts):
+        cells = [{"runs": [{"t": t}] if t else []}, {"runs": [{"f": f"f{k}"}]}]
+        figures[f"f{k}"] = {"id": f"f{k}", "kind": "number", "raw": f"{100 + k}.00", "status": "active",
+                            "period": {"raw": "Q2 FY27", "key": "quarter2:FY2027"}, "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+        rows.append({"label_text": (labels or [f"Row {k}"] * len(texts))[k], "cells": cells})
+    blk = {"type": "table", "unit": "crore", "unit_source": "caption", "source": {"page": 1, "bbox": [0, 0, 1, 1]},
+           "columns": [{"label": "", "period": None}, {"label": "Q2 FY27", "period": {"raw": "Q2 FY27", "key": "quarter2:FY2027"}}],
+           "rows": rows}
+    return {"metadata": {"reporting_unit": "₹ crore", "reporting_unit_canonical": "crore"},
+            "sections": [{"id": "s1", "blocks": [blk]}], "figures": figures, "units_mentioned": ["crore"]}
+
+
+@pytest.mark.parametrize("texts,numbering", [
+    (["(i)", "(ii)", "1", "2", "", "a)", "b)", "3", "4"], True),      # the statement's numbering
+    (["1", "2", "3", "4"], True),
+    (["(a)", "(b)", "(c)"], True),
+    (["1", "4", "9", "16"], False),                                  # whole numbers that don't count up
+    (["1", "2", "2", "3"], False),
+    (["30431.01", "147.39", "507.36"], False),                       # amounts with no column name
+    (["1", "Total"], False),
+    (["3"], False),                                                   # one mark numbers nothing
+])
+def test_a_column_that_numbers_the_rows_has_no_period_to_find(texts, numbering):
+    from app import validation
+    flagged = any("no identifiable period" in i.message for i in validation.check_period_unit(_block_with_column(texts)))
+    assert flagged is not numbering
+
+
+def test_a_mark_on_a_row_with_no_name_is_not_row_numbering():
+    from app import validation
+    schema = _block_with_column(["1", "2", "3"], labels=["Revenue", "", "Total"])
+    assert any("no identifiable period" in i.message for i in validation.check_period_unit(schema))

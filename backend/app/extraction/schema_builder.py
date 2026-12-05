@@ -17,7 +17,7 @@ from typing import Any
 import pymupdf
 
 from app.extraction import classify, layout, noise, page_titles
-from app.extraction.dates import ParsedDate, Period, parse_period
+from app.extraction.dates import ParsedDate, Period, header_notes, parse_column_period, parse_period
 from app.extraction.numbers import ParsedNumber, has_digit
 from app.extraction.pdf import PAGE_SIZED, PageData, Word, direction_mark
 from app.extraction.tokens import (
@@ -266,15 +266,19 @@ class Builder:
     def table_block(self, el: layout.TableEl, page: int, section_id: str, bid: str) -> dict:
         caption_text = " ".join(w.text for w in el.caption_words)
         unit, currency = detect_unit(caption_text)
+        if caption_text:
+            self.section_units.append(caption_text)
+        ncols = len(el.anchors)
+        col_labels = [" ".join(w.text for w in el.header_label_words[c]) for c in range(ncols)]
+        if not unit:
+            unit, currency, note = header_unit(col_labels)
+            if note:
+                self.section_units.append(note)
         unit_source = "caption" if unit else "report_metadata"
         if not unit:
             unit = self.meta["reporting_unit_canonical"]
         if not currency:
             currency = self.meta["currency"]
-        if caption_text:
-            self.section_units.append(caption_text)
-        ncols = len(el.anchors)
-        col_labels = [" ".join(w.text for w in el.header_label_words[c]) for c in range(ncols)]
         col_periods = [_period_from_label(lbl) for lbl in col_labels]
         header_rows = []
         for hr in el.header_rows:
@@ -586,14 +590,29 @@ def _union(boxes: list) -> tuple:
     return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
 
 
+def header_unit(labels: list[str]) -> tuple[str | None, str | None, str | None]:
+    """(unit, currency, note) from the table's unit line set in its header, over or under a
+    column's name ("(₹ in Crores)" over "Twelve Months ended 31.03.2026", "For the half year ended
+    30th September, 2026 (₹ in Crores)"): a note in brackets before or after a name's words that
+    reads as a unit is the table's unit label, as a caption line is."""
+    for label in labels:
+        before, _words, after = header_notes(label)
+        for note in before + after:
+            unit, currency = detect_unit(note)
+            if unit:
+                return unit, currency, note
+    return None, None, None
+
+
 def _period_from_label(label: str) -> Period | None:
+    """A column header's period (dates.parse_column_period: its "… ended <date>" or "as at <date>"
+    phrase, its notes in brackets set aside), else the year its words end on."""
     if not label:
         return None
-    from app.extraction.dates import parse_as_at
-    p = parse_period(label) or parse_as_at(label)
+    p = parse_column_period(label)
     if p:
         return p
-    m = re.fullmatch(r"(?:.*\s)?((?:19|20)\d\d)", label.strip())
+    m = re.fullmatch(r"(?:.*\s)?((?:19|20)\d\d)", header_notes(label)[1])
     if m:
         return Period(label, "year", int(m.group(1)))
     return None
