@@ -625,7 +625,17 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     if boxed:
         def mostly_table(r) -> bool:
             over = [w for w in words if _inside(w, r)]
-            return bool(over) and 2 * sum(1 for w in over if id(w) in boxed) > len(over)
+            tab = sum(1 for w in over if id(w) in boxed)
+            if not over or not tab:
+                return False
+            # (a cluster of coloured shapes holding such a table and, round it, lines of running
+            # text — the table's panel among the page's text boxes, a spread's half — is no chart
+            # either: most of its words are the table's and running text's lines, GUTTER_LONG
+            # words or more, where a chart's are short labels)
+            gap = max(14.0, 2.2 * statistics.median(w.h for w in over))
+            running = sum(len(sg.words) for ln in group_lines([w for w in over if id(w) not in boxed])
+                          for sg in split_segments(ln, gap) if len(sg.words) >= GUTTER_LONG)
+            return 2 * tab > len(over) or 2 * (tab + running) > len(over)
         p = _replace(p, chart_regions=[r for r in p.chart_regions if not mostly_table(r)],
                      image_regions=[r for r in p.image_regions if not mostly_table(r)])
         words = [w for w in words if id(w) not in boxed]
