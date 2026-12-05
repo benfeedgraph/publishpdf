@@ -184,3 +184,24 @@ def test_a_table_beside_another_and_a_name_set_close_to_its_role_stay_whole():
     assert names[0][-1] == "Ms. Pushpa Subrahmanyamx" and len(names[0]) == 7
     assert names[1] == ["Mr. Sanjiv Puri", "Mr. Anil Rajput", "Mr. Hemant Malik"]
     assert found[0][0].rows[-1][1][0] is not None and " ".join(w.text for w in found[0][0].rows[-1][1][0]) == "Independent Director"
+
+
+def test_a_list_of_members_under_a_large_title_with_no_bar_is_one_table_read_from_its_title():
+    """"Corporate Management" / "Committee" set large over "S Puri  Chairman", "S Dutta  Member" …
+    with no bar behind it: the same titled list as under a bar — a table captioned by the title,
+    read where its title stands, before the column of addresses set beside it."""
+    ws = line("Corporate Management", 51, 564, size=16) + line("Committee", 51, 584, size=16)
+    names = ["S Puri", "S Dutta", "S Kaul", "H Malik", "A K Rajput", "R K Singhi"]
+    roles = ["Chairman", "Member", "Member", "Member", "Member", "Secretary"]
+    for k, (n, r) in enumerate(zip(names, roles)):
+        ws += line(n, 51, 609 + 14 * k, size=9) + line(r, 150, 609 + 14 * k, size=9)
+    ws += line("Executive Vice President & Company Secretary", 302, 566, size=10, bold=True)
+    ws += line("Rajendra Kumar Singhi", 302, 578, size=9)
+    els = layout.analyse_page(PageData(1, W, H, "text_layer", ws, "test"), set(), 9)
+    [t] = tables(els)
+    assert [(" ".join(w.text for w in lab), " ".join(w.text for w in cs[0])) for lab, cs in t.rows] == list(zip(names, roles))
+    assert " ".join(w.text for w in t.caption_words) == "Corporate Management Committee"
+    assert els.index(t) < next(i for i, e in enumerate(els) if isinstance(e, layout.TextEl) and layout._text(e).startswith("Executive"))
+    # (a title set no larger than the list is no title over it: no table)
+    small = [Word(w.text, w.bbox, 1.0, 9.0, False) for w in ws]
+    assert not tables(layout.analyse_page(PageData(1, W, H, "text_layer", small, "test"), set(), 9))

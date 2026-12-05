@@ -4488,6 +4488,38 @@ def _spanned_names(rows: list[list[list[Word]]], starts: list[float], rules: lis
     return groups, lone
 
 
+def _title_heads(words: list[Word]) -> list[tuple[float, float, float, float]]:
+    """Titles set over a list with no bar drawn behind them ("Corporate Management" /
+    "Committee" in 16 pt over "S Puri  Chairman" in 9 pt), as boxes titled_lists reads like a
+    title bar's: one to three pieces of lines (_line_pieces) set one under another at one left
+    edge (within 3 points), in one type size at least TITLE_STEP times the size of the piece right
+    under them, at that same edge."""
+    pieces = sorted((p for ln in group_lines(words) for p in _line_pieces(ln)), key=lambda p: min(w.bbox[1] for w in p))
+    size = lambda p: statistics.median(w.size or w.h for w in p)            # noqa: E731
+    out = []
+    used: set[int] = set()
+    for k, p in enumerate(pieces):
+        if k in used:
+            continue
+        run, x0 = [p], p[0].bbox[0]
+        for j in range(k + 1, len(pieces)):
+            q = pieces[j]
+            if abs(q[0].bbox[0] - x0) > 3:
+                continue
+            if abs(size(q) - size(p)) <= 0.5 and len(run) < 3 and min(w.bbox[1] for w in q) - max(w.bbox[3] for w in run[-1]) <= 0.5 * size(p):
+                run.append(q)
+                used.add(j)
+                continue
+            if size(p) >= TITLE_STEP * size(q):
+                ws = [w for r in run for w in r]
+                out.append((min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)))
+            break
+    return [b for b in out if b[2] - b[0] >= 60]
+
+
+TITLE_STEP = 1.5   # a title over a list is set at least this many times the list's type size
+
+
 TITLED_LIST_MIN_ROWS = 3    # a titled list of names with their roles on this many rows or more is a table
 
 
@@ -4505,6 +4537,7 @@ def titled_lists(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]
     out: list[tuple[TableEl, set[int]]] = []
     taken: set[int] = set()
     bars = [b for b in boxes or [] if b[2] - b[0] >= 60]
+    bars += [h for h in _title_heads(words) if not any(_inside_box(h, b) for b in bars)]
     for b in sorted(bars, key=lambda b: (b[1], b[0])):
         title = [w for w in words if _inside(w, b) and id(w) not in taken]
         if not title or len(group_lines(title)) > 3:
@@ -4555,8 +4588,10 @@ def titled_lists(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]
         if roles.most_common(1)[0][1] < max(2, len(rows) / 3) or any(is_numeric_cell(k) for k in roles):
             continue
         ws = [w for ln in lines for w in ln]
-        bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws))
         title_words = [w for ln in group_lines(title) for w in ln]
+        # (the table stands where its title does: read from there, before what is set beside it)
+        bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws + title_words), max(w.bbox[2] for w in ws),
+                max(w.bbox[3] for w in ws))
         out.append((TableEl(bbox, [bbox[2]], [], [[]], [(n, [r]) for n, r in rows], caption_words=title_words,
                             text_cells=True), {id(w) for w in ws + title_words}))
         taken |= {id(w) for w in ws + title_words}
