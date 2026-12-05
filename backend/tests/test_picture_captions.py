@@ -518,7 +518,9 @@ def test_pictures_under_different_title_bars_are_never_one_strip():
     hotels_bar = (530, 346, 857, 404)
     out = _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none, None, None, heads=[hotels_bar])
     assert infotech in out and (530, 406, 858, 518) in out
-    assert _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none) == [(315, 405, 858, 519)]
+    # without the bars: the photo under its own title still never joins the photos beside it,
+    # which join each other (a titled picture never joins one clear of it: _merge_rows)
+    assert _merge_rows([infotech, hotel_a, hotel_b], [True, False, False], none) == [infotech, (530, 406, 858, 518)]
 
 
 def test_a_picture_running_into_the_footer_bar_is_cut_at_the_bar():
