@@ -21,11 +21,11 @@ from app.extraction.pdf import PageData, Word
 S = 9.0
 
 
-def line(text, x, y, *, size=S, bold=False, colour=0) -> list[Word]:
+def line(text, x, y, *, size=S, bold=False, colour=0, h=None) -> list[Word]:
     out, cx = [], x
     for t in text.split():
         w = 0.5 * size * len(t)
-        out.append(Word(t, (cx, y, cx + w, y + size), 1.0, size, bold, style=(bold, False, colour)))
+        out.append(Word(t, (cx, y, cx + w, y + (h or size)), 1.0, size, bold, style=(bold, False, colour)))
         cx += w + 0.3 * size
     return out
 
@@ -112,10 +112,12 @@ def test_a_figure_over_a_heading_is_read_in_it():
 
 
 def test_a_line_set_a_step_further_down_after_a_full_stop_opens_a_paragraph():
-    ws = line("The accompanying notes 1 to 32 are an integral part of the Standalone Financial Statements.", 69, 471.5, size=8)
-    ws += line("In terms of our report attached", 69, 484.9, size=8)
-    ws += line("For S R B C & CO LLP", 69, 494.1, size=8) + line("Chartered Accountants", 69, 503.7, size=8)
-    ws += line("Firm Registration Number", 69, 512.5, size=8)
+    # (glyph boxes a fifth taller than the type, as the PDF gives them: the lines under it overlap
+    # by a little, so the page's tightest spacing alone lets the 3.8 pt gap through)
+    ws = line("The accompanying notes 1 to 32 are an integral part of the Standalone Financial Statements.", 69, 471.5, size=8, h=9.6)
+    ws += line("In terms of our report attached", 69, 484.9, size=8, h=9.6)
+    ws += line("For S R B C & CO LLP", 69, 494.1, size=8, h=9.6) + line("Chartered Accountants", 69, 503.7, size=8, h=9.6)
+    ws += line("Firm Registration Number", 69, 512.5, size=8, h=9.6)
     out = texts(layout.analyse_page(PageData(1, 842, 595, "text_layer", ws, "test"), set(), 8))
     assert out[0] == "The accompanying notes 1 to 32 are an integral part of the Standalone Financial Statements."
     assert out[1].startswith("In terms of our report attached")
@@ -134,6 +136,7 @@ def test_a_heading_under_both_columns_ends_over_what_runs_across_below_it():
              layout.TextEl("paragraph", [line("Navin Agarwal", 273, 134 + 12 * k) for k in range(6)], S)]
     across = layout.TextEl("paragraph", [line("Audit Committee", 51, 264) + line("Nomination Committee", 224, 264)
                                          + line("CSR Committee", 407, 264)], S)
-    order = [layout._text(e)[:16] for e in layout._order(left + right + [across], [], [])]
+    # (a line drawn down between the two columns, down to the foot of the left one)
+    order = [layout._text(e)[:16] for e in layout._order(left + right + [across], [(250, 60, 250, 240)], [])]
     assert order.index("Navin Agarwal Na") < order.index("Board Committees")
     assert order.index("Board Committees") == order.index("Audit Committee ") - 1
