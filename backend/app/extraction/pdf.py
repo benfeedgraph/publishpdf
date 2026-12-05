@@ -776,7 +776,11 @@ def glyph_marks(page: pymupdf.Page, words: list[Word]) -> list[Word]:
     letter under it has no place in rawdict) but the page's text trace still places. Each one set
     alone at the head of a line — no word on it or right before it, the line's first word
     right after it (within two type sizes) — is a word of its own at its place, its own character,
-    so the line reads as the point it is ("Dairy, Snacks …" under "▪ FMCG – Others …")."""
+    so the line reads as the point it is ("Dairy, Snacks …" under "▪ FMCG – Others …").
+
+    So is an icon font's glyph (a private-use code, which the words leave out) set alone at the
+    head of a line the same way: a word of its own, its own code, for font_marks to judge by how
+    the document uses that font — a list's mark, or else left out of the words as before."""
     try:
         trace = page.get_texttrace()
     except Exception:  # noqa: BLE001 - no marks is a safe answer
@@ -788,7 +792,7 @@ def glyph_marks(page: pymupdf.Page, words: list[Word]) -> list[Word]:
         size = float(sp.get("size") or 0.0)
         for ch in sp.get("chars") or ():
             c = chr(ch[0]) if ch[0] >= 0 else ""
-            if not c or not _lone_combining(c) or size < MIN_VISIBLE_PT:
+            if not c or not (_lone_combining(c) or private_use(c)) or size < MIN_VISIBLE_PT:
                 continue
             r = pymupdf.Rect(ch[3]) if m is None else pymupdf.Rect(ch[3]) * m
             ym = (r.y0 + r.y1) / 2
@@ -1395,7 +1399,10 @@ def font_marks(pages: list["PageData"]) -> None:
     size; no word right before it), on FONT_MARK_LINES lines or more, draws marks: each is read as the list mark it is, so
     the line reads as the point it is. Decided by how the document uses the font — never by the
     font's name; a font that sets any other text anywhere, a lettered list (A, B, C) or a drop cap
-    is left as it is. In place, on the pages' words."""
+    is left as it is. So too a font set in nothing but an icon font's glyphs (private-use codes,
+    which glyph_marks hands in alone at their lines' heads), whatever glyphs they are: never
+    letters, so no lettered list is mistaken for marks; one that marks no list is dropped again.
+    In place, on the pages' words."""
     uses: dict[str, list[tuple[int, int]]] = {}
     for pi, pd in enumerate(pages):
         for k, w in enumerate(pd.words):
@@ -1403,7 +1410,12 @@ def font_marks(pages: list["PageData"]) -> None:
                 uses.setdefault(w.font, []).append((pi, k))
     for font, at in uses.items():
         texts = {pages[pi].words[k].text for pi, k in at}
-        if len(at) < FONT_MARK_LINES or len(texts) != 1 or len(next(iter(texts))) != 1 or not next(iter(texts)).isalpha():
+        # (an icon font's glyphs — private-use codes, read by glyph_marks — are never letters, so
+        # no lettered list is mistaken for marks: a font set only in them may draw several kinds,
+        # a square bullet on one slide and an arrow on another)
+        icon_font = all(len(t) == 1 and private_use(t) for t in texts)
+        if len(at) < FONT_MARK_LINES or not icon_font and (
+                len(texts) != 1 or len(next(iter(texts))) != 1 or not next(iter(texts)).isalpha()):
             continue
 
         def opens(pi: int, k: int) -> bool:
@@ -1422,3 +1434,8 @@ def font_marks(pages: list["PageData"]) -> None:
                 w = pages[pi].words[k]
                 pages[pi].words[k] = Word(LIST_BULLET, w.bbox, w.conf, w.size, w.bold, src=w.src, font=w.font,
                                           invisible=w.invisible, style=w.style, turned=w.turned, seq=w.seq)
+    # (an icon font's glyph that marks no list — one alone before an address, or a font that sets
+    # other text too — stays out of the words, as the words always leave private-use codes out)
+    for pd in pages:
+        if any(len(w.text) == 1 and private_use(w.text) for w in pd.words):
+            pd.words = [w for w in pd.words if not (len(w.text) == 1 and private_use(w.text))]
