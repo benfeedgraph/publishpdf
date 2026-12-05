@@ -71,6 +71,25 @@ def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
     return out
 
 
+def spread_fold(p: PageData, excluded: set[int]) -> tuple[float, float, float, float] | None:
+    """Two pages printed side by side on one sheet (a report's spread): the page sets two page
+    numbers in its top or bottom band (header_footer_words), consecutive ("30" | "31"), one in each
+    half, level with each other. The fold between them — a line down the page's middle — divides
+    its two pages as a drawn column line does (_read_order: a gutter where no text crosses it), so
+    the left page is read whole before the right one, its foot before the right page's top."""
+    nums = []
+    for w in p.words:
+        t = w.text.strip()
+        if id(w) in excluded and t.isdigit() and len(t) <= 4:
+            nums.append((int(t), w))
+    mid = p.width / 2
+    for a, wa in nums:
+        for b, wb in nums:
+            if b == a + 1 and wa.bbox[2] < mid < wb.bbox[0] and abs(wa.yc - wb.yc) <= max(wa.h, wb.h):
+                return (mid - 1, 0.0, mid + 1, p.height)
+    return None
+
+
 # ------------------------------------------------------------------ lines & segments
 
 
