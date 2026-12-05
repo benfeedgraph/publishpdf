@@ -112,6 +112,14 @@ def test_under_the_covers_own_title_the_hero_shows_no_period_or_kind_the_cover_d
     assert site._cover_title(secs, {"n": 1}, meta)["kind_shown"] is True          # no PDF: as before
 
 
+def test_the_hero_names_the_report_by_its_entered_period_and_kind_only_where_page_one_prints_them():
+    meta = {"company": "ITC Limited", "period_label": "Q1 FY27", "report_type": "quarterly_results"}
+    # a press release: "Financial Results for the Quarter ended 30th June, 2026" — no "Q1 FY27"
+    assert site.label_printed(meta, "itc limited media statement financial results for the quarter ended 30th june 2026") is False
+    assert site.label_printed(meta, "itc limited q1 fy27 results") is True
+    assert site.label_printed(meta, None) is True                                  # no PDF: as before
+
+
 def _head(sid: str, text: str, box, blocks: list, **kw) -> dict:
     return {"id": sid, "heading": [{"t": text, "b": True}], "heading_text": text, "source": {"page": 22, "bbox": list(box)},
             "blocks": blocks, **kw}
@@ -261,6 +269,14 @@ def test_a_question_the_faq_index_skips_still_opens_its_own_chapter():
     links = {"t1": {"1": "q1", "2": "q2", "4": "q4"}}                 # the index skips Q3
     got = site.report_chapters(secs, None, links)
     assert got and len(got) == 4
+    # a part of a question ("(b) …" under "Q2. (a) …") is no question of its own: it stays in
+    # its question's chapter, as its mark is not of the listed entries' form
+    part = {"id": "s9", "type": "other", "heading": [{"t": "(b) And the second part?"}], "heading_text": "(b) And the second part?",
+            "slug": "b-part", "source": {"page": 4},
+            "blocks": [{"id": "b9", "type": "paragraph", "runs": [{"t": "Its answer."}], "source": {"page": 4}}]}
+    got = site.report_chapters(secs[:2] + [part] + secs[2:], None, links)
+    assert got and len(got) == 4 and "s9" not in [c["start_id"] for c in got]
+    assert "s9" in got[1]["section_ids"]                                   # in Q2's chapter
     # a contents table of plain titles is followed as it is
     plain = [dict(s, heading_text=f"Chapter {k}", heading=[{"t": f"Chapter {k}"}]) for k, s in enumerate(secs, 1)]
     got = site.report_chapters(plain, None, links)
@@ -363,8 +379,14 @@ def test_a_heading_carried_on_with_a_bracketed_note_opens_no_new_heading():
             {"id": "s2", "heading": [{"t": "1. Material Accounting Policies (Contd.)"}],
              "heading_text": "1. Material Accounting Policies (Contd.)"},
             {"id": "s3", "heading": [{"t": "Revenue (Note 21)"}], "heading_text": "Revenue (Note 21)"}]
+    secs[1]["source"] = {"page": 2, "bbox": [50, 150, 215, 160]}
+    secs[1]["blocks"] = [{"id": "b7", "type": "paragraph", "runs": [{"t": "Text."}], "source": {"page": 2}}]
     _continued_headings(secs)
     assert [s["heading_text"] for s in secs] == ["1. Material Accounting Policies", "", "Revenue (Note 21)"]
+    # the line is the PDF's text all the same: it stays, where it is printed, as a paragraph
+    first = secs[1]["blocks"][0]
+    assert first["type"] == "paragraph" and first["runs"] == [{"t": "1. Material Accounting Policies (Contd.)"}]
+    assert first["source"] == {"page": 2, "bbox": [50, 150, 215, 160]} and first["id"] == "b8"
 
 
 def test_a_running_header_set_as_a_heading_heads_only_its_first_page():

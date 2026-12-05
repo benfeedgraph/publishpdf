@@ -48,13 +48,22 @@
   <header class="web-hero"{% if cover %} id="p{{ cover.n }}"{% endif %}>
     <div class="web-hero-in{% if cover %} has-cover{% endif %}">
       <div class="web-hero-text">
+        {#- the report's period and kind as entered for it are on the page only where its first page
+            prints them (site.label_printed); they name it in the document's title anyway -#}
+        {%- set label_ok = label_shown is not defined or label_shown %}
         {%- if company_shown is not defined or company_shown %}
+        {%- if cover_title or label_ok %}
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+        {%- else %}
+        <h1 class="web-hero-title">{{ meta("company", m.company) }}</h1>
+        {%- endif %}
         {%- endif %}
         {%- if cover_title %}
         <h1 class="web-hero-title">{{ runs(cover_title.runs, figures) }}</h1>
-        <p class="web-hero-kind{% if not cover_title.kind_shown %} sr-only{% endif %}">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
-        {%- else %}
+        {%- if cover_title.kind_shown %}
+        <p class="web-hero-kind">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
+        {%- endif %}
+        {%- elif label_ok %}
         <h1>{{ meta("period_label", m.period_label) }} <span>{{ report_type_label }}</span></h1>
         {%- endif %}
         {%- for b in cover_text|default([]) %}<p class="web-cover-line">{{ runs(b.runs, figures) }}</p>{% endfor %}

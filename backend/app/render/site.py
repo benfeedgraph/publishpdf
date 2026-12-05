@@ -1089,10 +1089,18 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
     text = key(sec.get("heading_text") or "")
     if not text or text == key(m.get("company") or ""):
         return None
-    kind = key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}")
-    said = set(kind.split())
-    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split())
-            and (printed is None or said <= set(printed.split()))}
+    said = set(key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}").split())
+    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
+
+
+def label_printed(m: dict, printed: str | None) -> bool:
+    """The report's period and kind as entered for it ("Q1 FY27" "Results") are words its first
+    page prints, given that page's text (`printed_text`): only then are they on the web page's
+    body, as text; otherwise they name the report in the document's title, description and
+    structured data only, never set among the PDF's words. No PDF text to compare: as before."""
+    from app.extraction.page_titles import key
+    said = set(key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}").split())
+    return printed is None or said <= set(printed.split())
 
 
 def page1_is_cover(schema: dict) -> bool:
@@ -2256,9 +2264,13 @@ def on_overlay(text: str, words: str, bbox=None, boxes=None) -> bool:
     # over the page's cut-outs (an overlay reads row by row, so a heading set over two lines
     # beside another column comes out interleaved with it: "Well-established player in One stop
     # shop packaging Paperboards & Specialty Papers solutions provider")
+    # (inside as the overlay itself decides it — a word is laid over a cut-out when its middle is
+    # on it, pages.words_on: a heading reaching a few points past the side of a cut-out that spans
+    # the graphic's labels, its last word's middle still on it, is laid over it all the same; its
+    # top and bottom stay within the cut-out)
     laid = set(" ".join(part for part in words.split(" | ")).split())
     return bbox is not None and set(k.split()) <= laid and any(
-        b[0] - 1.5 <= bbox[0] and bbox[2] <= b[2] + 1.5 and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes)
+        b[0] <= (bbox[0] + bbox[2]) / 2 <= b[2] and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes)
 
 
 def laid_over(b: dict, part_html: str) -> bool:
@@ -2397,6 +2409,13 @@ def _outline_chapters(pdf_bytes: bytes | None, sections: list[dict], page_count:
 MAX_HEADING_CHAPTERS = 25   # more heading-chapters than this: only those that open a page
 
 
+def _mark_form(text: str) -> str:
+    """The shape of a heading's opening mark, its letters and digits each by kind ("Q14." ->
+    "A9.", "(b)" -> "(a)"): two marks of one form number the same level of a list."""
+    mark = (text.split() or [""])[0]
+    return re.sub(r"\d+", "9", re.sub(r"[^\W\d_]", lambda m: "a" if m.group().islower() else "A", mark))
+
+
 def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: dict,
                     skip_ids: set[str] = frozenset(), has_contents_page: bool = False,
                     page_count: int | None = None, ai_starts: list[str] | None = None) -> list[dict] | None:
@@ -2421,11 +2440,16 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         # a contents table whose every entry is a numbered question (an FAQ's index) that skips
         # some questions ("Q8." set on Q7's page): each numbered question is a chapter all the
         # same, as its listed siblings are, never folded into the question before it
+        # (a sibling opens with a mark of the form the listed entries' marks take: "Q8." beside
+        # "Q7." and "Q9."; a part of a question, "(b) …" under "Q14. (a) …", is no question of its
+        # own and stays in its question's chapter)
         from app.extraction.layout import _QMARK
         if len(starts) >= 2 and all(_QMARK.match(t) for _, t in starts):
             listed = {sid for sid, _ in starts}
+            forms = {_mark_form(t) for _, t in starts}
             starts = [(s["id"], (s.get("heading_text") or "").strip()) for s in heads
-                      if s["id"] in listed or _QMARK.match((s.get("heading_text") or "").strip())]
+                      if s["id"] in listed or (_QMARK.match((s.get("heading_text") or "").strip())
+                                               and _mark_form((s.get("heading_text") or "").strip()) in forms)]
     if not starts and ai_starts:
         head_ids = {s["id"] for s in heads}
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
@@ -2924,6 +2948,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 pdf_bytes, [x for x in sections if cover and x.get("heading")
                             and (x.get("source") or {}).get("page") == cover["n"]])[0],
                 printed=printed_text(pdf_bytes, cover["n"]) if cover else None),
+            # (and with no title of its own on the cover, the hero names the report by its period
+            # and kind only where its first page prints them: label_printed)
+            label_shown=label_printed(m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
             ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
             inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
