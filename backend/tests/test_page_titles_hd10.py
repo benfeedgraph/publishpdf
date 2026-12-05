@@ -580,6 +580,10 @@ def test_a_heading_set_on_its_icon_tile_keeps_the_smaller_line_under_it_as_its_s
     read = {**sec, "blocks": [{"type": "chart", "extracted": True, "points": [{}], "source": {"page": 11, "bbox": [284, 193, 377, 301]}}]}
     text = {**sec, "blocks": sec["blocks"] + [{"type": "paragraph", "runs": [{"t": "x"}], "source": {"page": 11, "bbox": [237, 310, 330, 320]}}]}
     assert not any(_heading_art_only(s) for s in (away, read, text))
+    # a logo at the page's top that the heading merely touches is the page's, not the heading's
+    logo = {"heading": [{"t": "Ten Years at a Glance"}], "source": {"page": 1, "bbox": [34, 89, 254, 115]},
+            "blocks": [{"type": "chart", "extracted": False, "source": {"page": 1, "bbox": [24, 0, 88, 100]}}]}
+    assert not _heading_art_only(logo)
 
 
 def test_running_text_under_one_column_of_a_graphic_beside_a_taller_drawing_stays_text():

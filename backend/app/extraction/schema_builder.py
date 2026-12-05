@@ -1534,17 +1534,19 @@ def _trailing_heads(els: list) -> list:
 
 def _heading_art_only(sec: dict) -> bool:
     """A section holding nothing but the heading's own artwork: pictures (not read for data) that
-    the heading is set on or against — its box meets theirs (a tile with its name and an icon).
-    It is as empty as a heading alone, so the smaller line under it is still its subheading
-    ("World-Class Talent" on its icon tile, "Material Issues Addressed" under it), never a section
-    of its own that splits the tile's panel."""
+    the heading is set on or against — its box meets theirs (a tile with its name and an icon) —
+    lying with it or under it, not above it (a logo at the top of the page that the heading
+    merely touches belongs to the page, not to the heading). It is as empty as a heading alone,
+    so the smaller line under it is still its subheading ("World-Class Talent" on its icon tile,
+    "Material Issues Addressed" under it), never a section of its own that splits the tile's panel."""
     hb = (sec.get("source") or {}).get("bbox")
     if not hb or not sec["blocks"]:
         return False
     for blk in sec["blocks"]:
         bb = (blk.get("source") or {}).get("bbox")
         if blk.get("type") != "chart" or blk.get("extracted") or blk.get("texts") or blk.get("points") or not bb \
-                or min(bb[2], hb[2]) - max(bb[0], hb[0]) <= 0 or min(bb[3], hb[3]) - max(bb[1], hb[1]) <= 0:
+                or min(bb[2], hb[2]) - max(bb[0], hb[0]) <= 0 or min(bb[3], hb[3]) - max(bb[1], hb[1]) <= 0 \
+                or (bb[1] + bb[3]) / 2 < hb[1]:
             return False
     return True
 
