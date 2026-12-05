@@ -763,7 +763,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     frames = [f for f in drawn_frames(page)
               if any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
                      for t in text_blocks)]
-    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures) for b in pictures],
+    pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures, lines=TITLE_LINES) for b in pictures],
                            _shared_captions(pictures, [_caption_set(b, text_blocks, pictures, fills, spots) for b in pictures],
                                             text_blocks), frames,
                            {tuple(b) for b in pictures if _lines_inside(b, text_blocks)}, items=named,
@@ -3109,14 +3109,17 @@ def _label_pairs(boxes: list, text_blocks: list[dict]) -> list[tuple]:
     return out
 
 
-def _own_title(pic, text_blocks: list[dict], pictures: list) -> bool:
+def _own_title(pic, text_blocks: list[dict], pictures: list, lines: int = 1) -> bool:
     """A line of words set directly over this picture, within its width and on no picture —
-    the picture's own title ("INR at record lows" over its chart)."""
+    the picture's own title ("INR at record lows" over its chart). With `lines`, a title set
+    over that many lines or fewer ("Digital" / "capabilities" over its wheel), measured by its
+    lines' height."""
     for t in text_blocks:
         tb = t["bbox"]
-        if len(t.get("lines") or []) != 1 or any(_inside(tb, p) for p in pictures):
+        n = len(t.get("lines") or [])
+        if not 1 <= n <= lines or any(_inside(tb, p) for p in pictures):
             continue
-        h = tb[3] - tb[1]
+        h = (tb[3] - tb[1]) / n
         if pic[1] - 1.6 * h <= tb[3] <= pic[1] + 0.5 * h and pic[0] - 2 <= tb[0] and tb[2] <= pic[2] + 0.2 * (pic[2] - pic[0]) \
                 and pic[0] <= (tb[0] + tb[2]) / 2 <= pic[2]:
             return True
@@ -3273,6 +3276,10 @@ def _framed_apart(a, b, frames: list | None) -> bool:
     return any((holds(f, a) and out(f, b)) or (holds(f, b) and out(f, a)) for f in frames or ())
 
 
+TITLE_LINES = 2          # a picture's own title may be set over two lines (a narrow column's name)
+PRESSED_GAP = 6.0        # points: a small mark this close to a picture is pressed up against it
+
+
 def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                 captions: list[frozenset] | None = None, frames: list | None = None,
                 bars: set | None = None, items: set | None = None, heads: list | tuple = ()) -> list[tuple]:
@@ -3304,6 +3311,11 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
             for j in range(i + 1, len(rows)):
                 a, b = rows[i], rows[j]
                 if named[i] and named[j]:
+                    continue
+                # (nor a picture under its own title and one beside it clear of it — the next
+                # column's logo, more than a pressed-up mark's gap away: "LEED Zero" beside the
+                # wheel titled "Digital capabilities" is one of the credentials titled further left)
+                if named[i] != named[j] and max(a[0], b[0]) - min(a[2], b[2]) > PRESSED_GAP:
                     continue
                 if (caps[i] or caps[j]) and caps[i] != caps[j]:
                     continue                    # (a captioned picture joins only one over the same caption)
@@ -3342,7 +3354,7 @@ def _merge_rows(boxes: list[tuple], titled: list[bool] | None = None,
                     return dx >= 0.25 * (o[2] - o[0]) and dy >= 0.25 * (o[3] - o[1])
                 if any(k not in (i, j) and cuts(k) for k in range(len(rows))):
                     continue
-                if (lo / hi >= 0.45 and gap <= 0.35 * lo) or gap <= 6:
+                if (lo / hi >= 0.45 and gap <= 0.35 * lo) or gap <= PRESSED_GAP:
                     rows[i] = u
                     rows.pop(j)
                     nj = named.pop(j)

@@ -66,6 +66,21 @@ def heading_level(e: Element, body: float) -> int | None:
     return None
 
 
+def _tagline_of(head: list[Element], run: list[Element]) -> bool:
+    """`run` is the tagline of the heading `head` read just before it: one line set beside the
+    heading (starting right of where it ends), level with it (sharing at least half the height of
+    the lower of the two), in smaller type (by more than SIZE_SAME) — the second, smaller phrase
+    of a slide's title bar ("Smart Consumer" | "Personalised Consumer Journey across
+    Touchpoints"), as page_titles.taglines reads it. It follows the title as text, never as a
+    heading of its own: two headings would make the bar's phrases two sections."""
+    if len(head) != 1 or len(run) != 1 or head[0].kind != "text" or run[0].kind != "text" or run[0].lines != 1:
+        return False
+    a, b = head[0], run[0]
+    shared = min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1])
+    return b.bbox[0] >= a.bbox[2] and shared >= 0.5 * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1]) \
+        and (b.size or 0) < (a.size or 0) - SIZE_SAME
+
+
 LABELS_MIN = 3           # this many headings with nothing under them on one page: a graphic's labels
 SIZE_SAME = 0.5          # type sizes within half a point are one size (elements._same_style)
 
@@ -475,6 +490,42 @@ def _cols_past_pictures(els: list[Element]) -> list[list[Element]] | None:
     return out
 
 
+BARS_MIN = 2             # title bars set level side by side: a row of them heads the columns under it
+
+
+def _bars_head_below(groups: list[list[Element]]) -> list[list[Element]]:
+    """Rows (_spans) where a row ends in a row of title bars — BARS_MIN or more label bars
+    (text on a filled bar) level with each other, nothing of their row lower than their tops —
+    with the next row starting right under them (within half a bar's height), each bar standing
+    on something of it: the bars head the columns under them ("New Offerings" | "Value-accretive
+    Acquisition" over their photos), so they open the next row, never close the one above (a
+    photo whose box reaches down to the bars would otherwise take the bar beside it as its
+    card's title)."""
+    out = [list(g) for g in groups]
+    for k in range(len(out) - 1):
+        g, h = out[k], out[k + 1]
+        bars = [e for e in g if e.kind == "text" and e.meta.get("bg_box")]
+        if len(bars) < BARS_MIN:
+            continue
+        top = min(e.meta["bg_box"][1] for e in bars)
+        bh = min(e.meta["bg_box"][3] - e.meta["bg_box"][1] for e in bars)
+        row = [e for e in bars if e.meta["bg_box"][1] <= top + 0.5 * bh]
+        rest = [e for e in g if not any(e is b for b in row)]
+        # (bars: distinct filled bars — a contents entry's title and its page range on one bar
+        # are one bar)
+        if len({tuple(e.meta["bg_box"]) for e in row}) < BARS_MIN or not rest \
+                or any(e.bbox[3] > top + 0.5 * bh for e in rest):
+            continue
+        foot = max(e.meta["bg_box"][3] for e in row)
+
+        def stands(b: Element) -> bool:
+            bx = b.meta["bg_box"]
+            return any(min(bx[2], e.bbox[2]) - max(bx[0], e.bbox[0]) > 0 and e.bbox[1] - foot <= 0.5 * bh for e in h)
+        if all(stands(b) for b in row):
+            out[k], out[k + 1] = rest, row + h
+    return out
+
+
 def xy_cut(els: list[Element], depth: int = 0) -> dict:
     """{"rows": [...]} | {"cols": [...]} | {"leaf": [elements]} — rows first, the way a
     page is read; a leaf is one column of elements top to bottom."""
@@ -505,7 +556,7 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
                 if grid:
                     return {"cols": [xy_cut(c, depth + 1) for c in grid]}
                 groups = rows
-            return {"rows": [xy_cut(g, depth + 1) for g in groups]}
+            return {"rows": [xy_cut(g, depth + 1) for g in _bars_head_below(groups)]}
         if len(cols) > 1:
             return {"cols": [xy_cut(c, depth + 1) for c in cols]}
     # a region no cut divides: top to bottom, a value read with the label stacked under it
@@ -784,6 +835,8 @@ class _Builder:
                 out.append({"type": "list", "items": items})
             else:
                 lvl = self.run_level(run)
+                if lvl and i and out and out[-1]["type"] == "heading" and _tagline_of(rs[i - 1], run):
+                    lvl = None
                 if lvl:
                     out.append({"type": "heading", "level": lvl, "ids": [x.id for x in run]})
                 else:
