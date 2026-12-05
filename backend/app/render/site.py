@@ -1090,7 +1090,8 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
     if not text or text == key(m.get("company") or ""):
         return None
     said = set(key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}").split())
-    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
+    return {"runs": sec["heading"], "id": sec["id"],
+            "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
 
 
 def label_printed(m: dict, printed: str | None) -> bool:
