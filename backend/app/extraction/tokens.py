@@ -38,6 +38,7 @@ class Token:
     parsed: object | None = None          # ParsedNumber | ParsedDate | Period
     unit_hint: str | None = None
     currency_hint: str | None = None
+    raised: bool = False                  # a note's reference number set raised ("ARR" + "2"): Word.sup
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -125,12 +126,44 @@ def looks_numeric_unparsed(raw: str) -> bool:
 NOTE_NUMBER = re.compile(r"^\((\d{1,2})\)$")
 
 
+def _unraised(words: list[Word]) -> tuple[list[Word], set[int]]:
+    """Words with a note's reference number set raised in them (Word.sup: "ARR2", "HIGHLIGHTS1")
+    cut into their pieces — the word before it, the raised number, any word after it — each piece
+    after the first set against the one before with no space; the raised piece's sup covers it
+    whole. Returns (words, indexes of the pieces glued to the word before)."""
+    if not any(w.sup for w in words):
+        return words, set()
+    from dataclasses import replace
+    out: list[Word] = []
+    glued: set[int] = set()
+    for w in words:
+        if not w.sup:
+            out.append(w)
+            continue
+        a, b, box = w.sup
+        x0, y0, x1, y1 = w.bbox
+        pieces = [(w.text[:a], (x0, y0, box[0], y1), ()), (w.text[a:b], box, (0, b - a, box)),
+                  (w.text[b:], (box[2], y0, x1, y1), ())]
+        first = True
+        for text, bb, sup in pieces:
+            if not text:
+                continue
+            if not first:
+                glued.add(len(out))
+            out.append(replace(w, text=text, bbox=bb, src=None, sup=sup))
+            first = False
+    return out, glued
+
+
 def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = False,
              note_number: bool = False) -> Tokenized:
     """Tokenise words (already in reading order) into runs. With `note_number`, a first word that
     is a number in brackets ("(1)") is a note's number: the figure is the number, its brackets
-    text — never a negative amount (the caller has told it opens a note)."""
+    text — never a negative amount (the caller has told it opens a note). A note's reference
+    number set raised (Word.sup) is a figure of its own, an identifier marked raised, set against
+    the word it follows: "ARR" then "2", never the name "ARR2"."""
     out = Tokenized()
+    words, glued = _unraised(words)
     i = 0
     n = len(words)
     if note_number and words and (m := NOTE_NUMBER.match(words[0].text)):
@@ -141,14 +174,21 @@ def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = Fals
         i = 1
     while i < n:
         w = words[i]
-        sep = " " if i > 0 else ""
+        sep = " " if i > 0 and i not in glued else ""
+        if w.sup:
+            tok = Token("identifier", w.text, [w], None, raised=True)
+            out.add_text(sep)
+            out.runs.append(Run(token=tok))
+            i += 1
+            continue
         # --- multi-word figures (longest match first) -------------------------------
         best = None
         for span in (4, 3, 2):
             if i + span > n:
                 continue
             group = words[i:i + span]
-            if not any(has_digit(g.text) for g in group):
+            if not any(has_digit(g.text) for g in group) or any(g.sup for g in group) \
+                    or any(k in glued for k in range(i + 1, i + span)):
                 continue
             raw_full = " ".join(g.text for g in group)
             lead, core, trail = _split_punct(raw_full)

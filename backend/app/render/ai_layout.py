@@ -973,12 +973,24 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                     above = c["title"] and c["picture"] and by_id[c["title"][0]].bbox[1] < by_id[c["picture"]].bbox[1]
                     # a tile's own colour from the PDF, as the card's accent
                     accent = c.get("accent")
-                    tag = (f'<div class="ai-card ai-tile-card" style="border-top:6px solid {html_mod.escape(accent)}">'
-                           if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else '<div class="ai-card">')
+                    # (a box joined to a drawing's part is named after that part for screen readers:
+                    # its words, never a number — an attribute never carries one)
+                    key = " ".join(w for w in (c.get("key") or "").split() if not has_digit(w))
+                    named = f' role="group" aria-label="{html_mod.escape(key)}"' if key else ""
+                    tag = (f'<div class="ai-card ai-tile-card"{named} style="border-top:6px solid {html_mod.escape(accent)}">'
+                           if accent and re.fullmatch(r"#[0-9a-f]{6}", accent) else f'<div class="ai-card"{named}>')
+                    if sec.get("rows"):
+                        # (a row: its label's picture, the box's text beside it — web_layout.label_row_cards)
+                        cards.append(f'{tag}{pic}<div class="ai-row-body">{title}{lead}{body}</div></div>')
+                        continue
                     cards.append(f'{tag}{title}{lead}{pic}{body}</div>' if above else f'{tag}{lead}{pic}{title}{body}</div>')
                 # (a row holding a picture with words laid over it wraps rather than shrink them)
                 mw = _mw_style(min_width_of("".join(cards)))
-                parts.append(f'<div class="ai-cards" style="--cols:{min(4, max(1, len(cards)))}{mw}">' + "".join(cards) + "</div>")
+                # (boxes keyed to a drawing's parts keep its columns: web_layout.keyed_cards)
+                keyed = " ai-keyed" if sec.get("keyed") else " ai-rows" if sec.get("rows") else ""
+                cols = sec.get("cols") if sec.get("keyed") else None
+                parts.append(f'<div class="ai-cards{keyed}" style="--cols:{cols or min(4, max(1, len(cards)))}{mw}">'
+                             + "".join(cards) + "</div>")
             elif t == "stats":
                 parts.append('<div class="ai-stats">' + "".join(f'<div class="ai-stat">{text(it)}</div>' for it in sec["items"]) + "</div>")
             elif t == "gallery":
@@ -1027,6 +1039,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
 
     def panel_of(sec: dict):
         """The colour panel (id, colour) most of a top-level section's text sits on, if any."""
+        if sec.get("keyed") or sec.get("rows"):
+            return None         # (a grid or stack of boxes, each its own card: no one panel round them)
         try:
             ids = _section_ids(sec)
         except Exception:  # noqa: BLE001 - an unusual section shape just gets no panel

@@ -279,6 +279,7 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .doc-body p{margin:0 0 .95em}
 .doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
 .doc-body ul.doc-list li{margin-bottom:.5em}.doc-body ul.doc-list li::marker{color:var(--c-link)}
+.doc-body ol.doc-num{list-style:none;margin:0 0 .9em;padding-left:0}.doc-body ol.doc-num>li{margin-bottom:.5em;padding-left:1.2em;text-indent:-1.2em}
 .doc-body ul.doc-list li.doc-list-on{list-style:none}
 .doc-body p.li{position:relative;padding-left:1.5em;margin-bottom:.65em}
 .doc-body p.li::before{content:"";position:absolute;left:.3em;top:.74em;width:.42em;height:.42em;border-radius:1px;background:var(--c-primary);transform:rotate(45deg)}
@@ -944,7 +945,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     if read_by_blocks(own, labels, blocks, inside, _charts):
                         inside = web_layout.words_in_order(inside, blocks)
                     else:
-                        inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))       # row by row
+                        inside = pages_mod.overlay_order(inside)      # row by row; a chart's columns down
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
                     if overlays is not None:
@@ -1133,14 +1134,19 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
             "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
 
 
-def company_heads_page(sections: list[dict], cover: dict | None, m: dict) -> bool:
-    """The first page's own heading is the company's name, as entered for the report (compared as
-    titles are, `page_titles.key`): a statement page headed "ITC Limited" over its table."""
+def company_heads_page(sections: list[dict], cover: dict | None, m: dict, printed: str | None = None) -> bool:
+    """The first page shows the company's name itself, as entered for the report (compared as
+    titles are, `page_titles.key`): as its own heading, or among the words it prints (`printed`,
+    `printed_text`): a statement page with "ITC Limited" set over its table."""
     from app.extraction.page_titles import key
     name = key(m.get("company") or "")
     first = cover["n"] if cover else 1
-    return bool(name) and any(key(x.get("heading_text") or "") == name for x in sections
-                              if x.get("heading") and (x.get("source") or {}).get("page") == first)
+    if not name:
+        return False
+    if printed and f" {name} " in f" {printed} ":
+        return True
+    return any(key(x.get("heading_text") or "") == name for x in sections
+               if x.get("heading") and (x.get("source") or {}).get("page") == first)
 
 
 def label_printed(m: dict, printed: str | None) -> bool:
@@ -1298,6 +1304,22 @@ def _value_like(e, figures: dict) -> bool:
     lead = next((i for i, t in enumerate(toks) if any(ch.isdigit() for ch in t)), None)
     return numeric and lead is not None and not any(sum(ch.isalpha() for ch in t) >= 2 for t in toks[:lead]) \
         and len([w for w in _plain_words(e.text) if any(ch.isalpha() for ch in w)]) <= KEY_VALUE_WORDS
+
+
+def _mid_sentence(v, pool: list) -> bool:
+    """A value set right under (within two of its lines, across half the narrower of the two) a line
+    that carries on a sentence: it starts in lower case (layout._starts_lower, the second half of a
+    sentence) and ends without a full stop, question or exclamation mark."""
+    from app.extraction.layout import _starts_lower
+    for u in pool:
+        if u is v or u.kind != "text" or not u.text.strip():
+            continue
+        lh = (u.bbox[3] - u.bbox[1]) / max(1, u.lines)
+        across = min(u.bbox[2], v.bbox[2]) - max(u.bbox[0], v.bbox[0])
+        if 0 <= v.bbox[1] - u.bbox[3] <= 2 * lh and across >= 0.5 * min(u.bbox[2] - u.bbox[0], v.bbox[2] - v.bbox[0]) \
+                and _starts_lower(u.text) and not u.text.rstrip().endswith((".", "!", "?")):
+            return True
+    return False
 
 
 def _amount(f: dict) -> bool:
@@ -1478,6 +1500,11 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     values = [i for i, e in enumerate(pool) if _value_like(e, figures) and sizes[i] >= KEY_TILE_SIZE * body]
     # (a value is one number, and no step's or item's count: _one_figure, _counted)
     values = [i for i in values if _one_figure(pool[i], figures) and not _counted(i, values, pool, sizes, figures)]
+    # (nor a figure set inside a running sentence: right under a line that carries a sentence on —
+    # it starts in lower case and ends no sentence — the figure is that sentence's next word
+    # ("…of land, equivalent to" / "3X ITC's Net Water Consumption"): the words beside it name only
+    # the end of the sentence, never what the figure measures, so it is no headline of its own)
+    values = [i for i in values if not _mid_sentence(pool[i], pool)]
     labels = [i for i, e in enumerate(pool) if _label_like(e, figures)]
     pairs = sorted((g, kind != "stack", vi, li, kind) for vi in values for li in labels
                    if pool[li].size <= sizes[vi] and (k := _label_gap(pool[vi], pool[li], sizes[vi])) is not None
@@ -1770,6 +1797,7 @@ WEB_CSS = """
 @media (min-width:641px){.web-vis[style*="--mw"]{overflow-x:auto}.web-vis[style*="--mw"]>.rf-vis{min-width:var(--mw)}}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
 .rf-vis img{position:absolute;max-width:none;height:auto}
+.rf-vis.cell-pic{display:block;width:min(100%,var(--vw));box-shadow:none;border-radius:0}
 .rf-vis-t{position:absolute;inset:0}
 .rf-vis-t h4,.rf-vis-t ul,.rf-vis-t li{all:unset}
 .rf-vis .w,.part .w{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);font-size:calc(var(--s)*1cqw);line-height:1;white-space:pre;
@@ -1818,6 +1846,7 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 @container (min-width:378px){.ai-cards:where(:has(>:nth-child(2)):not(:has(>:nth-child(3):last-child)):not(:has(.ai-chart))){grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (min-width:576px){.ai-cards:where(:has(>:nth-child(3):last-child),:has(>:nth-child(5))):where(:not(:has(.ai-chart))){grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container (min-width:774px){.ai-cards:where(:has(>:nth-child(4):last-child):not(:has(.ai-chart))){grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* boxes keyed to a drawing's parts: as many columns as the drawing has parts a row, each box at its part's place */
 .ai-card{padding:18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);
   box-shadow:var(--shadow-1)}
 .ai-card>:last-child{margin-bottom:0}
@@ -1884,6 +1913,15 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-gallery:not(.ai-pairs):has(.ai-chart)[style*="--mw"]{grid-template-columns:repeat(auto-fit,minmax(min(max(280px,var(--mw)),100%),1fr))}
 @media (min-width:601px){.ai-gallery.ai-pairs[style*="--mw"]{grid-template-columns:repeat(auto-fill,minmax(min(100%,max((100% - (var(--cols) - 1) * 18px) / var(--cols),var(--mw))),1fr))}}
 .ai-gallery.ai-pairs{grid-template-columns:repeat(var(--cols),minmax(0,1fr));align-items:center}
+/* boxes keyed to a drawing's parts (web_layout.keyed_cards): as many columns as the drawing has
+   parts a row, each box at its part's place; rows of a label (a picture) beside the box of text it
+   names (web_layout.label_row_cards): one row each, the label first. (After the grid rules above, and as
+   specific as the most specific of them, so they win over the rules for pictures with words.) */
+@container (min-width:378px){.ai-page .ai-cards.ai-keyed{grid-template-columns:repeat(var(--cols),minmax(0,1fr))}}
+.ai-page .ai-cards.ai-rows{grid-template-columns:minmax(0,1fr)}
+.ai-rows>.ai-card{display:flex;gap:16px;align-items:center}
+.ai-rows>.ai-card>.ai-pic,.ai-rows>.ai-card>.ai-figure{flex:0 0 auto;width:min(40%,var(--vw,160px));margin:0}
+.ai-rows>.ai-card>.ai-row-body{flex:1 1 auto;min-width:0}.ai-row-body>:last-child{margin-bottom:0}
 @media (max-width:600px){.ai-gallery.ai-pairs{grid-template-columns:1fr}}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
 .ai-chart-vals dt{}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
@@ -2793,6 +2831,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     else:
                         a[3] = max(a[1] + 20, nxt[1] - 2)
             vis_boxes[pg] = [(bid, tuple(bb)) for bid, bb in boxes]
+            # (a table row named by a picture, a brand's logo in a ruled grid: its name cell, cut out)
+            vis_boxes[pg] += [(f"{b['id']}-r{k}", tuple(r["picture"])) for b in bl if b["type"] == "table"
+                              for k, r in enumerate(b["rows"]) if r.get("picture")]
         # Only pages the web page shows as pictures need artwork: a picture-led cover, pages
         # with charts or graphics to cut out, and picture pages. Text pages are web text.
         total_pages = page_count or max([p for x in sections for p in [(x.get("source") or {}).get("page") or 0]] + [1])
@@ -3021,7 +3062,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             label_shown=label_printed(m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
             # (a first page whose own heading is the company's name shows that name itself: the
             # hero's name is then for screen readers only, never the same title twice on the page)
-            company_heads_page=company_heads_page(sections, cover, m),
+            company_heads_page=company_heads_page(sections, cover, m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
             ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
             inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
@@ -3225,6 +3266,8 @@ def _runs_html(runs: list[dict], figures: dict) -> str:
         f = figures[r["f"]]
         if has_value(f):
             out.append(f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>')
+        elif f.get("sup"):                  # a note's reference number set raised: as printed, raised
+            out.append(f'<sup class="fn-ref"><span data-fig="{f["id"]}">{html.escape(f["raw"])}</span></sup>')
         else:
             out.append(f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>')
     return "".join(out).strip()
@@ -3277,7 +3320,10 @@ def _jsonld(schema: dict, base: str) -> str:
 
 
 def _md_runs(runs: list[dict], figures: dict) -> str:
-    return "".join(figures[r["f"]]["raw"] if "f" in r else r["t"] for r in runs).replace("|", "\\|")
+    # (a note's reference number set raised stays raised: Markdown passes <sup> through)
+    def fig(f: dict) -> str:
+        return f"<sup>{f['raw']}</sup>" if f.get("sup") else f["raw"]
+    return "".join(fig(figures[r["f"]]) if "f" in r else r["t"] for r in runs).replace("|", "\\|")
 
 
 def render_markdown(schema: dict, base: str) -> str:
