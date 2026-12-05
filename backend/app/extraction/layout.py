@@ -1600,6 +1600,9 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
 # The same words the web page's chapter list already uses to drop such titles (render/site.py).
 DANGLING = re.compile(r"(\b(on|of|and|the|to|for|in|with|by|at|from|a|an)|&)\s*$", re.I)
 _UNFINISHED = re.compile(r"[,、，/+\-–—]\s*$")
+# a line opening with a sign that joins it to the line before ("Providers of Financial Capital" /
+# "/ Shareholders"): carried on, as one ending on it is (_UNFINISHED). (Not a dash: it opens a list's point.)
+_JOINERS = "/&+"
 def list_item(text: str) -> bool:
     """"• CET1 ratio of 11.6%", "– Net charge-off ratio": a list mark and a space (pdf.list_mark)."""
     return bool(lead_list_mark(text, space=True))
@@ -1996,7 +1999,8 @@ def _heading_continues(b: TextEl, seg: Segment, size: float, boxes=()) -> bool:
         and Counter(w.style[2] for w in last).most_common(1)[0][0] == Counter(w.style[2] for w in seg.words).most_common(1)[0][0]
     stacked = len(last) <= 2 and _letters(so_far) and _letters(seg.text) and abs(size - b.size) <= 0.5 \
         and (abs(last[0].bbox[0] - seg.x0) <= 3 or centred) and -0.3 * lh <= gap <= 0.3 * lh     # words, never a number ("100.00%")
-    if not (stacked or DANGLING.search(so_far) or _UNFINISHED.search(so_far) or seg.text[:1].islower()):
+    if not (stacked or DANGLING.search(so_far) or _UNFINISHED.search(so_far) or seg.text[:1].islower()
+            or seg.text[:1] in _JOINERS):
         return False
     if len(b.lines) >= 5 or abs(size - b.size) > 1.5 or all(w.bold for w in last) != all(w.bold for w in seg.words):
         return False
@@ -2376,7 +2380,8 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     heads = {id(h) for b in shared for h in [_head_over(b, elements, set(), shared)] if h is not None}
     captions = {i: c for i, c in captions.items() if i not in heads}
     titles = {i: c for i, c in titles.items() if i not in heads}
-    order = _panels_first(elements, boxes or [], lambda es, extra=(): _read_order(es, dividers, keys, key, extra), keys, key)
+    order = _panels_first(elements, _tabbed_cards(boxes or [], elements), lambda es, extra=(): _read_order(es, dividers, keys, key, extra),
+                          keys, key)
     return _tiles_in_turn(_titles_before(_captions_after(order, captions), titles))
 
 
@@ -2388,6 +2393,42 @@ class _Panel:
         self.members = members
         self.bbox = (min([box[0]] + [m.bbox[0] for m in members]), min([box[1]] + [m.bbox[1] for m in members]),
                      max([box[2]] + [m.bbox[2] for m in members]), max([box[3]] + [m.bbox[3] for m in members]))
+
+
+# Two boxes' side edges this close are one edge (a layout program's rounding)
+CARD_EDGE = 2.0
+
+
+def _tabbed_cards(boxes: list, elements: list) -> list:
+    """A card drawn as a title tab over its body: two boxes of one width (left and right edges
+    within CARD_EDGE), the shorter on top, its foot running a little way over the body's top (less
+    than half the tab's height: the seam), the tab holding a title and nothing but text (two tiles
+    stacked, the upper's shadow over the lower — a figure, an icon in it — are no tab and body).
+    Crossing, neither is a panel (_panels_first), so a row
+    of such cards reads all their titles across before any body. The card is one box (the two
+    together, added: a panel read whole, its title first) and the tab is cut at the body's top, so
+    inside the card the two no longer cross: tab, then body. A box that would pair with two others
+    (a stack of boxes run into each other) makes no card."""
+    pairs = []
+    uniq = list(dict.fromkeys(tuple(x[:4]) for x in boxes))     # (a box listed twice is one box)
+    for t in uniq:
+        for b in uniq:
+            if t == b or abs(t[0] - b[0]) > CARD_EDGE or abs(t[2] - b[2]) > CARD_EDGE:
+                continue
+            seam = t[3] - b[1]
+            if t[1] < b[1] and 0 < seam < 0.5 * (t[3] - t[1]) and t[3] - t[1] < b[3] - b[1]:
+                on_tab = [e for e in elements if _in_panel(e, (t[0], t[1], t[2], b[1]))]
+                if any(isinstance(e, TextEl) and e.kind == "heading" for e in on_tab) \
+                        and all(isinstance(e, TextEl) for e in on_tab):
+                    pairs.append((t, b))
+    if not pairs:
+        return boxes
+    used = [x for t, b in pairs for x in (t, b)]
+    pairs = [(t, b) for t, b in pairs if sum(1 for x in used if x == t) == 1 and sum(1 for x in used if x == b) == 1]
+    if not pairs:
+        return boxes
+    tabs = {t: (t[0], t[1], t[2], b[1]) for t, b in pairs}
+    return [tabs.get(tuple(x[:4]), x) for x in boxes] + [(min(t[0], b[0]), t[1], max(t[2], b[2]), b[3]) for t, b in pairs]
 
 
 def _in_panel(e, box: tuple) -> bool:
