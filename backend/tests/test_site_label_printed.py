@@ -27,3 +27,14 @@ def test_a_release_whose_page_prints_no_period_label_has_none_in_its_page_body()
     assert "FY27" not in re.sub(r"<[^>]+>", " ", hero) and "<h1" in hero
     # the document's title still names the report
     assert "FY27" in re.search(r"<title>(.*?)</title>", home, re.S).group(1)
+
+
+def test_a_first_page_headed_by_the_company_name_shows_it_once():
+    # a one-page statement headed "ITC Limited" over its table: the hero's name is for screen
+    # readers only, so the page never shows the same title twice
+    from app.render.site import company_heads_page
+    sections = [{"heading": [{"t": "ITC Limited"}], "heading_text": "ITC Limited", "source": {"page": 1}},
+                {"heading": [{"t": "Balance Sheet"}], "heading_text": "Balance Sheet", "source": {"page": 1}}]
+    assert company_heads_page(sections, None, {"company": "ITC Limited"})
+    assert not company_heads_page(sections, None, {"company": "Acme Ltd"})
+    assert not company_heads_page([dict(sections[0], source={"page": 2})], None, {"company": "ITC Limited"})

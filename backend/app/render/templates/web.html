@@ -55,7 +55,7 @@
         {%- if cover_title or label_ok %}
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
         {%- else %}
-        <h1 class="web-hero-title">{{ meta("company", m.company) }}</h1>
+        <h1 class="web-hero-title{% if company_heads_page is defined and company_heads_page %} sr-only{% endif %}">{{ meta("company", m.company) }}</h1>
         {%- endif %}
         {%- endif %}
         {%- if cover_title %}

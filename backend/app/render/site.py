@@ -1125,6 +1125,16 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
             "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
 
 
+def company_heads_page(sections: list[dict], cover: dict | None, m: dict) -> bool:
+    """The first page's own heading is the company's name, as entered for the report (compared as
+    titles are, `page_titles.key`): a statement page headed "ITC Limited" over its table."""
+    from app.extraction.page_titles import key
+    name = key(m.get("company") or "")
+    first = cover["n"] if cover else 1
+    return bool(name) and any(key(x.get("heading_text") or "") == name for x in sections
+                              if x.get("heading") and (x.get("source") or {}).get("page") == first)
+
+
 def label_printed(m: dict, printed: str | None) -> bool:
     """The report's period and kind as entered for it ("Q1 FY27" "Results") are words its first
     page prints, given that page's text (`printed_text`): only then are they on the web page's
@@ -3001,6 +3011,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # (and with no title of its own on the cover, the hero names the report by its period
             # and kind only where its first page prints them: label_printed)
             label_shown=label_printed(m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
+            # (a first page whose own heading is the company's name shows that name itself: the
+            # hero's name is then for screen readers only, never the same title twice on the page)
+            company_heads_page=company_heads_page(sections, cover, m),
             ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
             inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
