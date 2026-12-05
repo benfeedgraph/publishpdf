@@ -228,6 +228,34 @@ def test_the_web_page_lays_over_only_the_text_on_top():
     assert "DIY and Influencer led" in texts and "&" not in texts
 
 
+def _repainted_chart_page():
+    """A chart pasted over an older one: its title and years hidden under an opaque box, the new
+    title set in the same type, colour and place, the years again a few points across."""
+    import pymupdf
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_text((30, 125), "Segment EBIT", fontsize=13.5)
+    page.insert_text((66, 299), "2009", fontsize=13.5)
+    page.draw_rect(pymupdf.Rect(20, 100, 260, 320), color=None, fill=(1, 1, 1))
+    page.insert_text((37, 126), "Gross Sales Value", fontsize=13.5)
+    page.insert_text((72, 300), "2009", fontsize=13.5)
+    page.insert_text((60, 450), "Some running text of the slide", fontsize=14)
+    return doc, page
+
+
+def test_text_set_on_top_in_the_same_type_and_place_as_painted_out_text_stays():
+    from app.extraction.pdf import text_layer_words
+    from app.render import pages
+    doc, page = _repainted_chart_page()
+    words, _t, _b = text_layer_words(page)
+    text = " ".join(w.text for w in words)
+    assert "Gross Sales Value" in text and "Segment" not in text and "EBIT" not in text
+    assert text.split().count("2009") == 1
+    texts = " ".join(p.text for p in pages.page_pieces(page, {"figures": {}}, 1))
+    # (a number the schema holds no figure for stays in the artwork: only the words are checked here)
+    assert "Gross Sales Value" in texts and "Segment" not in texts and "EBIT" not in texts
+
+
 def test_a_question_that_stops_mid_phrase_carries_on_past_the_picture_in_its_way():
     from app.extraction.schema_builder import _heading_tails
     q = _tline("heading", "Q21. Please explain the philosophy & Environment, Social &", 58, 453, 12, True)
