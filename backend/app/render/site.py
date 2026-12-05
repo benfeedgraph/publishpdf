@@ -1114,7 +1114,8 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
     if not text or text == key(m.get("company") or ""):
         return None
     said = set(key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}").split())
-    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
+    return {"runs": sec["heading"], "id": sec["id"],
+            "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
 
 
 def label_printed(m: dict, printed: str | None) -> bool:
@@ -1554,6 +1555,13 @@ def key_figures(schema: dict, pdf, skip: set[int] = frozenset()) -> list[dict]:
             if not any(sz >= floor for _bb, sz in digit_spans):
                 continue
             els = elements.page_elements(page, schema, n, chart_boxes(schema, n))
+            # (a line in the page's top margin band, FURNITURE_BAND, set on a band the page's full
+            # width, BAND_MIN_WIDTH — the slide's title bar — names the page: a number in it is part
+            # of that name, "e-Choupal 4.0", a version, never a headline figure)
+            W, H = page.rect.width, page.rect.height
+            els = [e for e in els if not (e.kind == "text" and e.bbox[3] <= elements.FURNITURE_BAND * H
+                                          and (bx := e.meta.get("panel_box") or e.meta.get("bg_box"))
+                                          and bx[2] - bx[0] >= elements.BAND_MIN_WIDTH * W)]
             out += _page_key_figures(els, figures, body, stats.get(n, []), n, digit_spans)
     finally:
         if own:
@@ -2836,7 +2844,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                          | ({cover["n"]} if cover else set()))
         # (and the title set over the contents list, "Index" over its table: it names a list the
         # web page leaves out, so it would head whatever follows it instead)
-        titled = story.heading_like(schema)
+        titled = heading_ids = story.heading_like(schema)
         for x in sections:
             for i, b in enumerate(x["blocks"]):
                 pg = (b.get("source") or {}).get("page")
@@ -2967,7 +2975,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             **{**common, "css": css_all}, qparts=qparts, faq=story.is_faq(schema), front=front,
             front_blocks=front_blocks, first_q=next((x for x in sections if qparts[x["id"]]), None),
             doclayout=doclayout, doc_order=doc_order,
-            heading_ids=story.heading_like(schema), index_links=index_links, crops=crops,
+            heading_ids=heading_ids, heading_sub=story.heading_nested(schema, heading_ids), index_links=index_links, crops=crops,
             graphic_start=set(region_at), in_graphic=in_graphic, cover=cover, quiet=quiet,
             # the cover's own lines of text (its date, its tagline) as text in the cover band:
             # the cover picture alone would carry them only in its artwork
@@ -3162,7 +3170,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             visuals={}, qparts=qparts, faq=story.is_faq(schema), front=front,
             first_q=next((s for s in sections if qparts[s["id"]]), None),
             doclayout=doclayout, doc_order=story.document_order(schema, doclayout),
-            heading_ids=story.heading_like(schema), index_links=story.index_links(schema, page_count)).encode()
+            heading_ids=(hl := story.heading_like(schema)), heading_sub=story.heading_nested(schema, hl),
+            index_links=story.index_links(schema, page_count)).encode()
     for k in [k for k in files if k.endswith(".html")]:
         files[k] = _with_emphasis_css(files[k], theme)
     files[base.lstrip("/") + "report.md"] = render_markdown(schema, base).encode()

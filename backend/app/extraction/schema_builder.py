@@ -664,7 +664,10 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             (statistics.median(w.h for w in p.words) if p.words else 0.0)
         els = layout.analyse_page(p, exclude[p.number], page_body)
         els = els + _logo_pictures(p, els, running.get(p.number, []), doc[p.number - 1])
-        page_els.append((p, page_body, layout._order(els + _backdrop_pictures(p, els, doc[p.number - 1]), p.dividers, layout.seen_boxes(p))))
+        # (a spread is read one page at a time: layout.spread_fold, spread_order)
+        page_els.append((p, page_body, layout.spread_order(els + _backdrop_pictures(p, els, doc[p.number - 1]),
+                                                           layout.spread_fold(p, exclude[p.number]), p.dividers,
+                                                           layout.seen_boxes(p))))
     # A page's title is judged against the report's body text, not the page's own: on a page whose
     # only text is its title (a picture page), the page's own "body" would be the title itself.
     # Scanned pages are measured by glyph height: the report's text-layer body size when it has
@@ -868,14 +871,31 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
 
     # Merge empty heading-only sections into the following one (e.g. a title line).
     merged: list[dict] = []
-    for s in sections:
+
+    def one_of_a_set(k: int, prev: dict) -> bool:
+        """sections[k] opens a section of its page as a later heading of that page in its type does
+        ("Reporting Framework" as "Reporting Boundary", each over its own text): one of those
+        sections, never the title's subheading (type sizes within half a point are one size). Not
+        the next line of the empty heading before it, though: in its type, at its left edge, no
+        more than a line under it ("Risk and Crisis" / "Management") — one heading set on two lines."""
+        x = sections[k]
+        size, page = head_size.get(x["id"]), (x["source"] or {}).get("page")
+        xb, pb = (x["source"] or {}).get("bbox"), (prev["source"] or {}).get("bbox")
+        if size and xb and pb and abs(head_size.get(prev["id"], 0.0) - size) <= 0.5 and abs(xb[0] - pb[0]) <= size \
+                and -0.5 * size <= xb[1] - pb[3] <= size:
+            return False
+        return bool(size) and bool(x["blocks"]) and any(
+            (y["source"] or {}).get("page") == page and y["blocks"] and abs(head_size.get(y["id"], 0.0) - size) <= 0.5
+            for y in sections[k + 1:])
+    for k, s in enumerate(sections):
         # Only merge one level deep, so no heading text is ever dropped.
         # A numbered question is never folded into the one before it, even if that one
         # has no answer text of its own. Nor is the next page's heading: a page break ends a
         # section, so a caption at the foot of one page never takes the next page's title.
         if merged and (not merged[-1]["blocks"] or _heading_art_only(merged[-1])) and merged[-1]["heading"] and s["heading"] \
                 and not merged[-1].get("subheading") and not layout._QMARK.match(s["heading_text"]) \
-                and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page"):
+                and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page") \
+                and not one_of_a_set(k, merged[-1]):
             prev = merged[-1]
             # a small line set over a heading in clearly larger type (a logo's tagline over a divider
             # slide's name, "Enduring Value" over "Agri Business"; a kicker over a title), on a page
@@ -1486,8 +1506,10 @@ def _band_labels(els: list, boxes: list, keep: tuple = ()) -> list:
                 if not (x0 >= cx0 - 2 and x1 <= cx1 + 2 and cy1 - 2 <= y0 <= cy1 + 1.5 * e.size):
                     continue
                 # (the band as wide as the picture, edge to edge: a pill set under a banner that runs
-                # across the slide is the banner's neighbour, not its label)
-                if any(layout._in_panel(e, b) and cy1 - 2 <= b[1] <= cy1 + e.size
+                # across the slide is the banner's neighbour, not its label; its top at the picture's
+                # foot, or tucked under it by up to a line of the label's type — a band drawn first
+                # with the photo laid over its top edge)
+                if any(layout._in_panel(e, b) and cy1 - e.size <= b[1] <= cy1 + e.size
                        and abs(b[0] - cx0) <= e.size and abs(b[2] - cx1) <= e.size for b in boxes):
                     e = layout.TextEl("paragraph", e.lines, e.size, e.list_level)
                     break

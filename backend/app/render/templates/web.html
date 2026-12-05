@@ -109,7 +109,12 @@
       {#- the first section's own page anchor goes before its heading (its page may be the one after
           the cover): a link to that page lands on its heading, and the heading counts on its page -#}
       {%- for n in anchors.get(start.id, []) %}{% if not (cover and n == cover.n) %}<span class="pa" id="p{{ n }}"></span>{% endif %}{% endfor %}
+      {#- (a chapter opened by the cover's own title, which the hero above already shows as the
+          page's <h1>, starts here without a second copy of it) -#}
+      {%- if cover_title and cover_title.id == start.id %}<span id="start"></span>
+      {%- else %}
       <h2 class="web-sec-title" id="start">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h2>
+      {%- endif %}
       {%- endif %}
       {{ section_body(sections_by_id[sid], 'h2', sid != current.start_id) }}
       {%- endfor %}

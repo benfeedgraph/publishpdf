@@ -912,12 +912,15 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
             out.append({**c, "flow": chunk, "title": c["title"] if first else [], "picture": c["picture"] if first else None})
         return out
 
-    def draw(secs: list[dict]) -> list[str]:
+    def draw(secs: list[dict], depth: int = 0) -> list[str]:
+        """The sections as HTML; `depth` 1 inside a card with a title of its own: its headings are a
+        level below that title (the card's <h4>), so the card's title heads them, never a heading
+        stacked on theirs at one level."""
         parts = []
         for sec in secs:
             t = sec["type"]
             if t == "heading":
-                tag = {1: "h2", 2: "h3", 3: "h4"}[sec["level"]]
+                tag = f'h{min(6, sec["level"] + 1 + depth)}'
                 # its words keep the PDF's weight: bold where the PDF sets them bold (<strong>),
                 # regular where it doesn't (the heading tag carries no weight of its own)
                 h_html = text(sec["ids"], alt=sec.get("alt"), pictured=bool(sec.get("pictured")))
@@ -962,7 +965,8 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                             i in by_id and over_pic(i) for i in seq[lead_n]):
                         lead_n += 1
                     if flow is not None:
-                        lead, body = "".join(draw(flow[:lead_n])), "".join(draw(flow[lead_n:]))
+                        deeper = 1 if c["title"] else 0
+                        lead, body = "".join(draw(flow[:lead_n], deeper)), "".join(draw(flow[lead_n:], deeper))
                     else:
                         lead, body = (items(c["body"][:lead_n]) if lead_n else ""), items(c["body"][lead_n:])
                     # the label above or below the photo, as printed

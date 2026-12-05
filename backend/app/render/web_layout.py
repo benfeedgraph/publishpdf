@@ -117,7 +117,7 @@ def one_title(ids: list[str], by_id: dict) -> tuple[list[str], list[str]]:
 def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
     """The headings of a page rebuilt as web sections, whichever layout made them (built-in or
     AI), held to one rule before they are drawn: a heading or card title that isn't
-    `title_like` is kept as text. And headings with nothing of their own under them — nothing
+    `title_like`, or is a block of lines in two sizes, is kept as text. And headings with nothing of their own under them — nothing
     before the next heading of the same or a higher level, or before the end of their column (not
     beside a picture); a card with only a title — are the labels of a diagram, map or list when the page has
     LABELS_MIN or more of them: they stay on the page as text, not as headings. Nothing is
@@ -126,6 +126,9 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
 
     def ok(ids: list[str]) -> bool:
         return title_like([by_id[i] for i in ids if i in by_id]) and all(i in by_id for i in ids)
+
+    def sized(ids: list[str]) -> bool:
+        return any(i in by_id and by_id[i].meta.get("sized") for i in ids)
 
     empty: list[tuple[str, dict]] = []
 
@@ -166,15 +169,17 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
             # (text set beside a picture: the picture is what its last heading is about)
             return (nxt is None and not beside_picture) or (nxt is not None and nxt["type"] == "heading" and nxt["level"] <= out[k]["level"])
 
-        for k, s in enumerate(out):
-            if s["type"] == "heading" and bare(k):
-                empty.append(("heading", s))
+        bare_now = [s["type"] == "heading" and bare(k) for k, s in enumerate(out)]
         # A heading with nothing of its own under it, set right under a heading of its level in
         # larger type and not on a label bar itself, is that heading's text: a bar's line of
         # explanation in smaller bold ("Platform: Inputs" over "On-demand service marketplace"),
         # never a second heading stacked on the first with neither holding anything. (Both still
         # count as headings with nothing under them: a page of LABELS_MIN such labels keeps them
-        # all as text, as before.)
+        # all as text, as before — unless the first is a label bar and the line is set under the
+        # bar, outside it: then the bar holds that line, as the bars beside it with their lines in
+        # plain type do ("Crop Advisory & Forums" over its catalogue line), and one card's bars stay
+        # alike, not two of them headings and two labels.)
+        held: set[int] = set()
         for k in range(1, len(out)):
             s, prev = out[k], out[k - 1]
             if s["type"] == "heading" and prev["type"] == "heading" and s["level"] == prev["level"] and bare(k):
@@ -182,6 +187,12 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
                 if e is not None and p is not None and not e.meta.get("bg") and e.size < p.size - SIZE_SAME:
                     s["type"] = "paragraph"
                     s.pop("level", None)
+                    bar = p.meta.get("bg_box") if p.meta.get("bg") else None
+                    if bar and e.bbox[1] >= bar[3] - 1:
+                        held.add(k - 1)
+        for k, s in enumerate(out):
+            if bare_now[k] and k not in held:
+                empty.append(("heading", s))
         return out
 
     out = visit(secs)
@@ -192,6 +203,24 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
             else:
                 x["type"] = "paragraph"
                 x.pop("level", None)
+
+    # A block of lines in two sizes kept as one — a name over its smaller tagline, "Farmer" over
+    # "The Central Figure", a value over its label ("8,344 cr." / "FY24 Revenue") — is a label read
+    # whole, never a heading that runs the name into the line under it (elements.page_elements,
+    # "sized"). Set as text last, so the page's count of labels above is as it was.
+    def unsized(flow: list[dict]) -> None:
+        for x in flow:
+            if x["type"] == "heading" and sized(x["ids"]):
+                x["type"] = "paragraph"
+                x.pop("level", None)
+            elif x["type"] == "cards":
+                for c in x["cards"]:
+                    if c["title"] and sized(c["title"]):
+                        _as_text(c)
+                    unsized(c.get("flow") or [])
+            elif x["type"] == "media":
+                unsized(x.get("body") or [])
+    unsized(out)
     return out
 
 

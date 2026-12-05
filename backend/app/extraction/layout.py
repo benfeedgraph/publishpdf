@@ -71,6 +71,37 @@ def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
     return out
 
 
+def spread_fold(p: PageData, excluded: set[int]) -> tuple[float, float, float, float] | None:
+    """Two pages printed side by side on one sheet (a report's spread): the page sets two page
+    numbers in its top or bottom band (header_footer_words), consecutive ("30" | "31"), one in each
+    half, level with each other. The fold between them: a line down the page's middle (see
+    spread_order)."""
+    nums = []
+    for w in p.words:
+        t = w.text.strip()
+        if id(w) in excluded and t.isdigit() and len(t) <= 4:
+            nums.append((int(t), w))
+    mid = p.width / 2
+    for a, wa in nums:
+        for b, wb in nums:
+            if b == a + 1 and wa.bbox[2] < mid < wb.bbox[0] and abs(wa.yc - wb.yc) <= max(wa.h, wb.h):
+                return (mid - 1, 0.0, mid + 1, p.height)
+    return None
+
+
+def spread_order(elements: list, fold: tuple | None, dividers: list | None = None, boxes: list | None = None) -> list:
+    """Reading order of a page; of a spread (spread_fold), one page at a time: the elements whose
+    middle lies left of the fold, read as a page of their own (_order), then those right of it — the
+    left page whole before the right one, its foot before the right page's top, each page read as
+    it would be alone."""
+    if not fold:
+        return _order(elements, dividers, boxes)
+    mid = (fold[0] + fold[2]) / 2
+    left = [e for e in elements if (e.bbox[0] + e.bbox[2]) / 2 < mid]
+    right = [e for e in elements if (e.bbox[0] + e.bbox[2]) / 2 >= mid]
+    return [e for half in (left, right) if half for e in _order(half, dividers, boxes)]
+
+
 # ------------------------------------------------------------------ lines & segments
 
 

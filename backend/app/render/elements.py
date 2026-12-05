@@ -861,6 +861,20 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # inside a sentence, not a heading set in bold
         bold_chars = sum(n for (_, b, _), n in weight.items() if b)
         mixed = 0.1 < bold_chars / max(1, sum(weight.values())) < 0.9
+        # lines set in two sizes, kept as one block ("Farmer" over a smaller "The Central Figure", a
+        # value over its label: _split_type_runs, _value_over_label): a label, never a heading that
+        # runs the name into the line under it (each line's size, that of most of its letters; a
+        # note mark or a sign set smaller inside a line is no line of its own; two sizes a size step
+        # apart, SIZE_STEP)
+        line_sizes = set()
+        for ln in blk["lines"]:
+            per: dict[float, int] = {}
+            for sp in ln["spans"]:
+                if sp["text"].strip() and sp["size"] >= MIN_VISIBLE_PT:
+                    per[round(sp["size"], 1)] = per.get(round(sp["size"], 1), 0) + len(sp["text"].strip())
+            if per:
+                line_sizes.add(max(per.items(), key=lambda kv: kv[1])[0])
+        sized = bool(line_sizes) and max(line_sizes) >= SIZE_STEP * min(line_sizes)
         # the block's typeface, as one of the bundled faces (pages.face_for)
         fonts: dict[tuple, int] = {}
         for sp in spans:
@@ -894,7 +908,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             Element(f"t{len(out) + 1}" if host is None else f"l{host + 1}.{len(on_picture.get(host, [])) + 1}",
                     "text", bx, text=text, html=html_, size=size, bold=bold,
                     color=_hex(color), safe=safe, lines=len(blk["lines"]),
-                    meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed),
+                    meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed), ("sized", sized),
                                             ("after_break", blk.get("_after_break")),
                                             ("unseen", all(unseen_span(s) for s in spans)),
                                             ("bg_box", tuple(panel[0]) if panel else None),

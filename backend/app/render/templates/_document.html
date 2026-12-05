@@ -67,7 +67,7 @@
   {%- set li = bullet_runs(b) -%}
   {%- set ll = lead_label(b.runs) -%}
   {%- if li is not none and b.list_open is defined -%}{{ b.list_open|safe }}<li>{{ runs(li, figures) }}{{ b.list_close|safe }}
-  {%- elif b.id in heading_ids -%}<{{ sub }} class="doc-h">{{ runs(b.runs, figures) }}</{{ sub }}>
+  {%- elif b.id in heading_ids -%}{% set hx = ('h' ~ (sub[1:]|int + 1)) if (heading_sub is defined and b.id in heading_sub) else sub %}<{{ hx }} class="doc-h">{{ runs(b.runs, figures) }}</{{ hx }}>
   {%- elif li is not none -%}<p class="li">{{ runs(li, figures) }}</p>
   {%- elif ll -%}<p>{% if b.runs[0].b %}<strong class="lead-label">{{ ll[0] }}</strong>{% else %}<span class="lead-label">{{ ll[0] }}</span>{% endif %} {{ runs(ll[1], figures) }}</p>
   {%- else -%}<p>{{ runs(b.runs, figures) }}</p>{%- endif -%}
