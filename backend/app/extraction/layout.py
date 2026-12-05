@@ -772,7 +772,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         elements += tile_els
         words = [w for w in words if id(w) not in tiled]
     if not words:
-        return _order(elements, p.dividers, seen_boxes(p))
+        return _order(elements, grid_dividers(p), seen_boxes(p))
 
     # A list whose bullets are small pictures (a red dot, a chevron) reads as a list: each such
     # picture is the mark of the line it opens (picture_marks)
@@ -1055,7 +1055,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _mark_lists(blocks)
     _demote_labels(blocks, elements, p.boxes)
     elements.extend(blocks)
-    return _order(elements, p.dividers, seen_boxes(p))
+    return _order(elements, grid_dividers(p), seen_boxes(p))
 
 
 # A tile's lines sit closer than this many text heights; the rows of tiles are set further apart.
@@ -2093,6 +2093,33 @@ def table_problems(t: TableEl) -> list[str]:
 
 BADGE_CHARS = 3   # a mark this short (a step's number) is read with the line it is set level with (_order)
 BADGE_GAP = 3.0   # line heights: ... when it stands no further than this left of the line
+
+
+# A line drawn across a line drawn down the page crosses it (the "+" where a grid's lines meet)
+# when it reaches at least this many points past it on each side and meets it at least this far
+# from either end: a line that only meets it (the "T" or "L" at a panel's edge or corner) doesn't.
+GRID_CROSS = 3.0
+
+
+def grid_dividers(p: PageData) -> list:
+    """The lines drawn down the page (pdf.PageData.dividers) for reading order, each cut where a
+    line drawn across the page crosses it (pdf.PageData.rules). Lines crossing make a grid of
+    cells ("Gross Revenue | Net Revenue" over "EBITDA | PAT", one line down between the columns,
+    one across between the rows): its cells are read row by row, each row's cells left to right,
+    as the line across parts the rows; a line down that ran on through it would read each column
+    down both rows first. (Not where they cross on a picture or a chart: lines drawn over it are
+    its own.)"""
+    out = []
+    pics = list(p.image_regions or []) + list(p.chart_regions or [])
+    for d in p.dividers or []:
+        x0, y0, x1, y1 = d[:4]
+        cuts = sorted(r[1] for r in p.rules or []
+                      if r[0] <= x0 - GRID_CROSS and r[2] >= x1 + GRID_CROSS and y0 + GRID_CROSS <= r[1] <= y1 - GRID_CROSS
+                      and not any(g[0] <= x0 and x1 <= g[2] and g[1] <= r[1] <= g[3] for g in pics))
+        tops = [y0] + cuts
+        bottoms = cuts + [y1]
+        out.extend((x0, a, x1, b) for a, b in zip(tops, bottoms) if b > a)
+    return out
 
 
 def seen_boxes(p: PageData) -> list:
