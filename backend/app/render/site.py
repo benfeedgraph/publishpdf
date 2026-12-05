@@ -423,7 +423,9 @@ def graphic_parts(members: list[dict], box: list, bl: list[dict], heads: list[di
             over = [k for k, (x0, x1, _top) in enumerate(spans) if sb[0] < x1 and sb[2] > x0]
             if len(over) != 1 or not col_art[over[0]] or not (box[0] <= cx <= box[2] and box[1] <= cy <= box[3]):
                 return False
-            own = col_art[over[0]]
+            # (clear of its column's pictures and labels alike: a long label between the labels of
+            # a contents table's column is that column's, not text under it)
+            own = [o for o in cols[over[0]] if not (o["type"] == "paragraph" and _words(o) > GRAPHIC_FRAGMENT_WORDS)]
             clear = sb[1] >= max(bb(o)[3] for o in own) - 1 or sb[3] <= min(bb(o)[1] for o in own) + 1
             return clear and any(bb(o)[1] <= cy <= bb(o)[3] for k, ca in enumerate(col_art) if k != over[0] for o in ca)
         apart = [o for o in members if o["type"] == "paragraph" and _words(o) > GRAPHIC_FRAGMENT_WORDS
