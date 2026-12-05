@@ -918,9 +918,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # line: the block is one line high)
         row = t.lines > 1 and t.bbox[3] - t.bbox[1] <= 1.5 * (t.size or 1.0)
         lh = (t.bbox[3] - t.bbox[1]) / (1 if row else max(1, t.lines))
-        # (a period is a short token with a digit — "Q2", "FY27", "Sep-25", "2026" — or a date)
-        if (t.lines != 1 and not row) or not t.text.split() or not all(layout._period_word(w) or (_DIGIT.search(w) and len(w) <= 6)
-                                                         for w in t.text.split()):
+        if (t.lines != 1 and not row) or not _axis_words(t.text):
             continue
         for k, p in enumerate(pictures):
             # (a part of the row may start a little above the picture's foot: the picture's box
@@ -2617,9 +2615,23 @@ def _titles_over(pictures: list[tuple], texts: list[Element], frames: list[tuple
     the frame's width — a chart's name at its panel's top-left, left of the chart itself."""
     if not texts:
         return {}
+    first = _titles_over_pass(pictures, texts, frames, {})
+    # In a grid of pictures each titled from above (two or more found so), a line set between two
+    # pictures heads the one under it, when the one above already has its title over it — it is no
+    # caption of that one ("Digital capabilities" under the first row's photo, over its own).
+    if len(first) >= 2:
+        return _titles_over_pass(pictures, texts, frames, first)
+    return first
+
+
+def _titles_over_pass(pictures: list[tuple], texts: list[Element], frames: list, titled: dict) -> dict[int, Element]:
+    """One pass of _titles_over; `titled`: the titles a first pass found (their pictures take no
+    caption under them)."""
     largest = max(e.size for e in texts)
-    out: dict[int, Element] = {}
+    out: dict[int, Element] = dict(titled)
     for k, p in enumerate(pictures):
+        if k in out:
+            continue
         own = [f for f in frames if _inside(p, f, pad=2.0) and 1.1 * _area(p) < _area(f) < 4 * _area(p)
                and not any(j != k and _inside(q, f, pad=2.0) for j, q in enumerate(pictures))]
         fr = min(own, key=_area) if own else None
@@ -2631,13 +2643,17 @@ def _titles_over(pictures: list[tuple], texts: list[Element], frames: list[tuple
                     or not t.safe:
                 continue
             within = p[0] - 2 <= tb[0] and tb[2] <= p[2] + 0.2 * (p[2] - p[0])
+            # (or centred over it: its middle in the picture's middle third — a column's name set
+            # wider than the icon under it)
+            w3 = (p[2] - p[0]) / 3
+            centred = p[0] + w3 <= (tb[0] + tb[2]) / 2 <= p[2] - w3
             framed = fr is not None and _inside(tb, fr, pad=1.0)
-            if not (p[1] - 1.5 * lh <= tb[3] <= p[1] + 0.5 * lh and (within or framed)):
+            if not (p[1] - 1.5 * lh <= tb[3] <= p[1] + 0.5 * lh and (within or centred or framed)):
                 continue
             others = [q for j, q in enumerate(pictures) if j != k and min(tb[2], q[2]) - max(tb[0], q[0]) > 0
                       and 0 <= q[1] - tb[3] <= 2 * lh]
             # a line set directly under another picture as well is that picture's caption
-            under = [q for j, q in enumerate(pictures) if j != k and min(tb[2], q[2]) - max(tb[0], q[0]) > 0
+            under = [q for j, q in enumerate(pictures) if j != k and j not in titled and min(tb[2], q[2]) - max(tb[0], q[0]) > 0
                      and -0.5 * lh <= tb[1] - q[3] <= 2 * lh]
             if others or under or any(t is v for v in out.values()):
                 continue
@@ -2646,6 +2662,16 @@ def _titles_over(pictures: list[tuple], texts: list[Element], frames: list[tuple
         if best is not None:
             out[k] = best
     return out
+
+
+def _axis_words(text: str) -> bool:
+    """Words that can be a chart's axis set under its picture: periods — short tokens with a digit,
+    "Q2", "FY27", "Sep-25", "2026" — or dates, and at least two of them unless the one is a period.
+    A bare number alone is no axis: a figure set large under a photo ("29" over "hotels in 24
+    months") is the page's own text, never a label laid on the photo."""
+    ws = text.split()
+    return bool(ws) and all(layout._period_word(w) or (_DIGIT.search(w) and len(w) <= 6) for w in ws) \
+        and (len(ws) > 1 or layout._period_word(ws[0]))
 
 
 def _area(b) -> float:

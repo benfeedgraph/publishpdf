@@ -601,3 +601,28 @@ def test_an_icon_grids_icons_each_head_their_own_item_card():
     assert cards[2]["body"] == ["t4"]
     # two tiles' pictures are never grouped into one picture
     assert web_layout._apart([by["p1"], by["p2"]])
+
+
+def test_a_lone_figure_under_a_photo_is_no_axis():
+    from app.render.elements import _axis_words
+    assert _axis_words("Q2 FY22  Q2 FY25  Q2 FY27") and _axis_words("2026") and _axis_words("12.5 13.2")
+    assert not _axis_words("29")                       # (AR p26: 'Openings 29' set large under a photo)
+    assert not _axis_words("hotels in 24 months")
+
+
+def test_a_name_centred_over_a_narrower_icon_heads_it_and_a_grid_of_titled_pictures_keeps_its_titles():
+    from app.render.elements import Element, _titles_over
+
+    def tx(i, t, b):
+        return Element(i, "text", b, text=t, html=t, size=14.0, color="#002060")
+    big = Element("t0", "text", (10, 10, 300, 40), text="Synergistic Growth", html="", size=24.0)
+    icon, photo = (188, 130, 262, 204), (333, 126, 441, 217)
+    wheel = (330, 279, 434, 363)
+    gov = tx("t1", "Robust Governance, Systems & Processes", (160, 80, 299, 115))
+    talent = tx("t2", "High quality Talent Pool", (340, 80, 430, 115))
+    digital = tx("t3", "Digital capabilities", (352, 236, 428, 271))
+    out = _titles_over([icon, photo, wheel], [big, gov, talent, digital])
+    assert out[0] is gov and out[1] is talent        # centred over a narrower icon
+    assert out[2] is digital                          # under a titled photo, over its own picture
+    # alone (no grid of titled pictures), a line between two pictures is the upper one's caption
+    assert 1 not in _titles_over([photo, wheel], [big, digital])
