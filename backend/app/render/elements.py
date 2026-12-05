@@ -848,6 +848,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     color=_hex(color), safe=safe, lines=len(blk["lines"]),
                     meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed),
                                             ("after_break", blk.get("_after_break")),
+                                            ("pitch", _pitch(blk["lines"])),
                                             ("unseen", all(unseen_span(s) for s in spans)),
                                             ("bg_box", tuple(panel[0]) if panel else None),
                                             ("face", pages_mod.face_class(fam, fw, fit))) if v}))
@@ -1499,8 +1500,8 @@ def _wraps(a: Element, b: Element) -> bool:
     """b is the next wrapped line directly under a, in the same paragraph. Weight and face may
     differ (a paragraph can carry bold or differently-set phrases); size and colour must match,
     so a heading or a coloured label never merges into body text."""
-    if not (a.safe and b.safe) or is_bullet(b) or a.meta.get("bg") or b.meta.get("bg") or a.meta.get("row") or b.meta.get("row") \
-            or b.meta.get("after_break"):
+    if not (a.safe and b.safe) or (is_bullet(b) and not _dash_goes_on(a, b)) or a.meta.get("bg") or b.meta.get("bg") \
+            or a.meta.get("row") or b.meta.get("row") or b.meta.get("after_break"):
         return False
     if a.meta.get("node") != b.meta.get("node"):       # two boxes of a drawing, or a box and text outside it
         return False
@@ -1516,8 +1517,41 @@ def _wraps(a: Element, b: Element) -> bool:
     gap = b.bbox[1] - a.bbox[3]                         # b starts below a's bottom
     if not (-0.6 * size <= gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
         return False
+    if _next_paragraph(a, b):
+        return False
     overlap = min(a.bbox[2], b.bbox[2]) - max(a.bbox[0], b.bbox[0])
     return overlap >= 0.5 * min(a.bbox[2] - a.bbox[0], b.bbox[2] - b.bbox[0])
+
+
+BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
+
+
+def _next_paragraph(a: Element, b: Element) -> bool:
+    """`b`, under `a`, is set further under a's last line than their paragraph's own line spacing
+    (where one of them shows it — two lines or more) by BLANK_STEP of the type size: a line's
+    space down, the next paragraph ("… manufacturing capability", then "Robust fibre sourcing
+    linkages"), not a's next line."""
+    size = max(a.size, b.size) or 10.0
+    pitch = a.meta.get("pitch") or b.meta.get("pitch")
+    return bool(pitch) and b.bbox[1] - (a.bbox[3] - size) > pitch + BLANK_STEP * size
+
+
+def _pitch(lines: list[dict]) -> float | None:
+    """A block's line spacing, top to top (the median step between its lines); None for one line."""
+    tops = sorted(ln["bbox"][1] for ln in lines)
+    steps = sorted(b - a for a, b in zip(tops, tops[1:]))
+    return steps[len(steps) // 2] if steps else None
+
+
+def _dash_goes_on(a: Element, b: Element) -> bool:
+    """`b`, opened by a dash and going on in lower case ("– large market"), carries on the line
+    above it, set at the same left edge and closing nothing ("Strong presence in North"): that
+    line's phrase, not a list's point (as layout._dash_carries_on reads the PDF's lines)."""
+    t = b.text.lstrip()
+    above = a.text.rstrip()
+    size = max(a.size, b.size) or 10.0
+    return bool(t) and t[0] in "-‐‑‒–—―" and t[1:].lstrip()[:1].islower() and not is_bullet(a) and bool(above) \
+        and not above.endswith((".", "!", "?", ":", ";", ",")) and abs(b.bbox[0] - a.bbox[0]) <= 0.5 * size
 
 
 def _combine_text(a: Element, b: Element) -> Element:
@@ -1529,6 +1563,8 @@ def _combine_text(a: Element, b: Element) -> Element:
                    lines=a.lines + b.lines,
                    # a bold line joined with a plain one is a sentence with emphasis, not a heading
                    meta={**{k: v for k, v in a.meta.items() if k != "unseen"}, "last_w": b.meta.get("last_w", b.bbox[2] - b.bbox[0]),
+                         # (the joined paragraph's line spacing: the one either shows, or the step between them)
+                         "pitch": a.meta.get("pitch") or b.meta.get("pitch") or b.bbox[1] - (a.bbox[3] - (a.size or 10.0)),
                          **({"unseen": True} if a.meta.get("unseen") and b.meta.get("unseen") else {}),
                          **({"mixed": True} if a.bold != b.bold or b.meta.get("mixed") else {})})
 
@@ -1672,7 +1708,7 @@ def _split_columns(blocks: list[dict], *, fills: list[tuple] = (), pictures: lis
     around = [(tuple(ln["bbox"]), id(b)) for b in blocks for ln in b.get("lines", [])] + \
         [(tuple(p), None) for p in pictures]
     blocks = [nb for b in blocks for sb in _side_by_side(b, fills=fills, around=around) for pb in _split_bullets(sb)
-              for nb in _split_short(pb)]
+              for bb in _split_blank(pb) for nb in _split_short(bb)]
     for b in blocks:
         if len(b["lines"]) != 1:
             out.append(_with_text(b))
@@ -1808,6 +1844,31 @@ def _drawn_mark_cuts(blocks: list[dict], marks: list[tuple]) -> list[dict]:
                         "bbox": (min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
                                  max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))})
     return out
+
+
+def _split_blank(b: dict) -> list[dict]:
+    """A block's lines parted by a blank line's worth of space (a gap of BLANK_LINE of their type
+    size or more, where its other lines sit close: "manufacturing capability", then a line's
+    space down, "Robust fibre sourcing linkages") are two paragraphs, one each side of it."""
+    lines = b["lines"]
+    if len(lines) < 2:
+        return [b]
+    parts: list[list[dict]] = [[lines[0]]]
+    for ln in lines[1:]:
+        prev = parts[-1][-1]
+        size = max(_text_size(ln), _text_size(prev)) or 10.0
+        if ln["bbox"][1] - prev["bbox"][3] >= BLANK_LINE * size:
+            parts.append([ln])
+        else:
+            parts[-1].append(ln)
+    if len(parts) == 1:
+        return [b]
+    return [{**b, "lines": pl, **({"_after_break": True} if k else {}),
+             "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
+                      max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for k, pl in enumerate(parts)]
+
+
+BLANK_LINE = 1.0   # type sizes: white space this tall between two lines of a block is a blank line
 
 
 def _split_short(b: dict) -> list[dict]:
@@ -3915,7 +3976,8 @@ def _join_node_labels(texts: list[Element], nodes: list[tuple]) -> list[Element]
         # more of the label above it)
         runs = [[on[0]]]
         for a, b in zip(on, on[1:]):
-            if abs(a.size - b.size) <= 1.0 and a.color == b.color and not (b.meta.get("bullet") or is_bullet(b)):
+            if abs(a.size - b.size) <= 1.0 and a.color == b.color and not (b.meta.get("bullet") or is_bullet(b)) \
+                    and not _next_paragraph(runs[-1][-1] if len(runs[-1]) == 1 else _combine_text(runs[-1][0], runs[-1][-1]), b):
                 runs[-1].append(b)
             else:
                 runs.append([b])
