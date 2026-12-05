@@ -779,7 +779,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     cards = {b for b in text_boxes if any(_alike(b, c) for c in labelled)
              and any(sum(1 for o in boxes_ if o == b or (_alike(b, o) and abs(o[k] - b[k]) <= ALIKE * (b[k + 2] - b[k])))
                      >= SET_MIN for k in (0, 1))}
-    pictures = [b for b in pictures if tuple(b) not in text_boxes or tuple(b) in cards]
+    # ...and an image holding more than its words, card of no set — a photo under its caption
+    # line, a row of logos under its heading — is no text box either, where the document's photos
+    # can't be told from its plain boxes (_more_than_its_text): a picture, shown as a photo with a
+    # passage set on it is (above), its words the page's text
+    more = {b for b in text_boxes if b not in cards and _more_than_its_text(page, b, text_blocks)}
+    backdrops |= {b for b in more if not drawing(b) and not any(_overlap(b, d) > 0 for d in drawings)
+                  and not _boxed_words(b, text_blocks, _word_box_shapes(page, fills))}
+    pictures = [b for b in pictures if tuple(b) not in text_boxes or tuple(b) in cards or tuple(b) in more]
     # A plain bar drawn as an image round a short label (the caption bar under an award photo) is
     # the label's background, not a picture: its words stay the page's text (and become the
     # caption of the picture they sit against, _captions_under).
@@ -1463,6 +1470,23 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
         else:
             out.append(e)
     return out
+
+
+TEXT_BOX_FILL = 0.5   # a text box drawn as an image is mostly its words: no stretch of it this share of its height or more is free of them and shows something
+
+
+def _more_than_its_text(page: pymupdf.Page, box, text_blocks: list[dict]) -> bool:
+    """An image holding more than the words set on it: the stretch of it above or below its lines,
+    TEXT_BOX_FILL of its height or more, shows something (_shows: not a flat patch of one colour)
+    — a photo under a caption set on its foot, a row of logos under a heading set on its top. A
+    text box drawn as an image (its words on a plain shape) shows nothing beyond its words."""
+    lines = [ln["bbox"] for t in text_blocks if _inside(t["bbox"], box) for ln in t["lines"]]
+    if not lines:
+        return False
+    y0, y1 = min(lb[1] for lb in lines), max(lb[3] for lb in lines)
+    h = box[3] - box[1]
+    return any(r[3] - r[1] >= TEXT_BOX_FILL * h and _shows(page, r)
+               for r in ((box[0], box[1], box[2], y0), (box[0], y1, box[2], box[3])))
 
 
 def _lines_inside(box, text_blocks: list[dict]) -> list[list[str]]:
