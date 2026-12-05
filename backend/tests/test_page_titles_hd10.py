@@ -544,3 +544,39 @@ def test_a_dropped_bar_picture_leaves_its_text_in_place():
     assert got == [{"type": "paragraph", "ids": ["t9"]}, {"type": "paragraph", "ids": ["t1"]},
                    {"type": "cards", "cards": [{"title": ["t2"], "body": [], "picture": None}]},
                    {"type": "picture", "picture": "p2", "caption": []}]
+
+
+def test_a_bold_line_first_under_its_sections_heading_or_ending_a_run_of_bold_labels_is_no_heading():
+    from app.render import story
+    body = " ".join(["word"] * 60)
+
+    def para(bid, text, top, bold=False, lines=1, x=64):
+        return {"id": bid, "type": "paragraph", "runs": [{"t": text, "b": True} if bold else {"t": text}],
+                "source": {"page": 1, "bbox": [x, top, 540, top + 11 * lines]}}
+    # "1. Material Accounting Policies" over "Statement of Compliance": the bold line leads its
+    # section's text (a lone number before it changes nothing); a later one stands alone: a heading
+    note = {"id": "s1", "heading": [{"t": "1. Material Accounting Policies"}], "blocks": [
+        para("n", "1", 60), para("a", "Statement of Compliance", 90, True), para("t1", body, 115, lines=5),
+        para("b", "Operating Cycle", 190, True), para("t2", body, 215, lines=5)]}
+    assert story.heading_like({"sections": [note]}) == {"b"}
+    # a run of bold labels one under another at one left edge: the last, with text after it, is
+    # one of them, not a heading
+    labels = {"id": "s2", "blocks": [para("t0", body, 40, lines=5), para("l1", "Diversity, Equity and Inclusion", 110, True),
+                                     para("l2", "Human Rights", 128, True), para("l3", "Learning and Development", 146, True),
+                                     para("t3", body, 175, lines=5)]}
+    assert story.heading_like({"sections": [labels]}) == set()
+    # set apart from the label over it (more than a line and a half), the bold line is a heading
+    labels["blocks"][3] = para("l3", "Learning and Development", 160, True)
+    assert story.heading_like({"sections": [labels]}) == {"l3"}
+
+
+def test_a_heading_set_on_its_icon_tile_keeps_the_smaller_line_under_it_as_its_subheading():
+    from app.extraction.schema_builder import _heading_art_only
+    sec = {"heading": [{"t": "World-Class Talent"}], "source": {"page": 11, "bbox": [237, 172, 331, 208]},
+           "blocks": [{"type": "chart", "extracted": False, "source": {"page": 11, "bbox": [284, 193, 377, 301]}}]}
+    assert _heading_art_only(sec)
+    # a picture away from the heading, a chart read for its values, or any text is content
+    away = {**sec, "blocks": [{"type": "chart", "extracted": False, "source": {"page": 11, "bbox": [400, 300, 500, 400]}}]}
+    read = {**sec, "blocks": [{"type": "chart", "extracted": True, "points": [{}], "source": {"page": 11, "bbox": [284, 193, 377, 301]}}]}
+    text = {**sec, "blocks": sec["blocks"] + [{"type": "paragraph", "runs": [{"t": "x"}], "source": {"page": 11, "bbox": [237, 310, 330, 320]}}]}
+    assert not any(_heading_art_only(s) for s in (away, read, text))

@@ -870,7 +870,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
         # A numbered question is never folded into the one before it, even if that one
         # has no answer text of its own. Nor is the next page's heading: a page break ends a
         # section, so a caption at the foot of one page never takes the next page's title.
-        if merged and not merged[-1]["blocks"] and merged[-1]["heading"] and s["heading"] \
+        if merged and (not merged[-1]["blocks"] or _heading_art_only(merged[-1])) and merged[-1]["heading"] and s["heading"] \
                 and not merged[-1].get("subheading") and not layout._QMARK.match(s["heading_text"]) \
                 and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page"):
             prev = merged[-1]
@@ -893,7 +893,7 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
             else:
                 prev["subheading"] = s["heading"]
                 prev["subheading_text"] = s["heading_text"]
-            prev["blocks"] = s["blocks"]
+            prev["blocks"] = prev["blocks"] + s["blocks"]      # (the heading's own artwork first)
             for fid, f in b.figures.items():
                 if f["section_id"] == s["id"]:
                     f["section_id"] = prev["id"]
@@ -1530,6 +1530,23 @@ def _trailing_heads(els: list) -> list:
                 continue
         out.append(e)
     return out
+
+
+def _heading_art_only(sec: dict) -> bool:
+    """A section holding nothing but the heading's own artwork: pictures (not read for data) that
+    the heading is set on or against — its box meets theirs (a tile with its name and an icon).
+    It is as empty as a heading alone, so the smaller line under it is still its subheading
+    ("World-Class Talent" on its icon tile, "Material Issues Addressed" under it), never a section
+    of its own that splits the tile's panel."""
+    hb = (sec.get("source") or {}).get("bbox")
+    if not hb or not sec["blocks"]:
+        return False
+    for blk in sec["blocks"]:
+        bb = (blk.get("source") or {}).get("bbox")
+        if blk.get("type") != "chart" or blk.get("extracted") or blk.get("texts") or blk.get("points") or not bb \
+                or min(bb[2], hb[2]) - max(bb[0], hb[0]) <= 0 or min(bb[3], hb[3]) - max(bb[1], hb[1]) <= 0:
+            return False
+    return True
 
 
 def _continued_headings(sections: list[dict]) -> None:

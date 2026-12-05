@@ -436,6 +436,20 @@ def heading_like(schema: dict) -> set[str]:
                 (bullet_runs(nxt) is not None or _words(nxt) > LABEL_MAX_WORDS) and \
                 bool(bb) and bool(nb) and nb[1] >= bb[3] - 1 and \
                 (pb is None or bb[1] - pb[3] >= 0.5 * (bb[3] - bb[1]))
+            # (not the first words under its section's own heading — nothing but a lone number or
+            # mark between them: it leads that section's text, and made a heading too, the two
+            # would stand stacked over one body, "1. Material Accounting Policies" over "Statement
+            # of Compliance", or a label inside the panel its section heads)
+            if bold and s.get("heading") and all(x["type"] == "paragraph" and not any(
+                    ch.isalpha() for r in x.get("runs") or [] for ch in (r.get("t") or "")) for x in bl[:i]):
+                bold = False
+            # (nor one line of a run of bold labels set one under another at one left edge, line
+            # after line — "Diversity, Equity and Inclusion / Human Rights / Learning and
+            # Development": the last of them has text after it, yet it is an item of that run)
+            if bold and pb is not None and before["type"] == "paragraph" and all_bold(before) and \
+                    len("".join(r.get("t", "") for r in before.get("runs") or []).split()) <= LABEL_MAX_WORDS and \
+                    abs(pb[0] - bb[0]) <= 2 and bb[1] - pb[3] <= 1.5 * (bb[3] - bb[1]):
+                bold = False
             if bl[i + 1]["type"] not in ("table", "chart") and not bold:
                 continue
             text = "".join(r.get("t", "") for r in b["runs"]).strip()
