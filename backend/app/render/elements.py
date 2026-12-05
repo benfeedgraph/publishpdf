@@ -558,6 +558,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def is_bold(sp: dict) -> bool:
         return bool(sp["flags"] & 16) or styles.get(sp["font"], (False, False))[0]
     marks, fills = _drawn(page)
+    outlines = _fill_outlines(page)
     text_blocks = _drawn_mark_cuts(_mark_columns(_split_type_runs(_split_kpi_lines(_split_columns(
         [b for b in raw["blocks"] if b.get("type") == 0], fills=fills, pictures=boxes)), is_bold)), marks)
     # the boxes of a drawing, each with one short label; shapes drawn into each other (a cycle's
@@ -824,7 +825,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
         bullet = _mark_for(bx, (first[1], first[3]), marks) or blk.get("_bullet")
-        panel = _panel_for(bx, fills)
+        panel = _panel_for(bx, fills, outlines)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
         # chart's words, not a label bar: it stays with the chart — and so for a chart the
         # extractor read from a picture, a shape drawn over it (the trend arrow under its values)
@@ -915,7 +916,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # apart stay apart, _next_paragraph)
     early = _panels(fills, text_blocks, W, H)
     for e in out:
-        pc = _panel_at(e.bbox, early) if e.kind == "text" and early else None
+        pc = _panel_at(e.bbox, early, outlines) if e.kind == "text" and early else None
         if pc:
             e.meta["set_in"] = next(tuple(f) for pid, f, _c in early if pid == pc[0])
     texts = _join_wrapped(_join_node_labels(_badge_marks(_rows_across([e for e in out if e.kind == "text"])), nodes))
@@ -1075,7 +1076,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     if panels:
         for e in out:
             if e.kind == "text":
-                pc = _panel_at(e.bbox, panels)
+                pc = _panel_at(e.bbox, panels, outlines)
                 if pc:
                     e.meta["panel"] = pc
                     e.meta["panel_box"] = next(tuple(f) for pid, f, _c in panels if pid == pc[0])
@@ -1095,9 +1096,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
     # a column's: taller than it is wide; a wide frame round a whole diagram is no column)
     from app.extraction.pdf import BOX_MAX_SHARE, PANEL_MAX_SHARE, _boxes
+    # (a group of tiles filled in one go as one outline, _fill_outlines, is a panel whatever its shape)
     whole_boxes = [tuple(b) for b in _boxes(page, PANEL_MAX_SHARE)
-                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]]
-    out = panel_order(out, whole_boxes)
+                   if _area(b) <= BOX_MAX_SHARE * W * H or b[3] - b[1] >= b[2] - b[0]
+                   or tuple(round(v) for v in b[:4]) in outlines]
+    out = panel_order(out, whole_boxes, outlines)
     # (a box no bigger than BOX_MAX_SHARE of the page, holding some of the page's text: each text
     # wholly in it is tagged with it, so the web page keeps its contents together —
     # web_layout.box_units; a row of text running across a shaded column is not in the column)
@@ -1289,34 +1292,50 @@ def _head_over_frame(box: tuple, els: list[Element], taken: set, frames: list) -
     return best
 
 
-def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
+def panel_order(els: list[Element], boxes: list[tuple], outlines: dict | None = None) -> list[Element]:
     """Elements in reading order with each drawn panel read whole (layout._panels_first, on the web
     page's elements): the outermost boxes holding two or more elements, and not all of them, are
     one block each. Blocks are read in bands down the page (pieces whose heights overlap are one
     band), a band cut down a panel's edge where every piece lies wholly on one side of it (panels
     side by side: the left one, then the right); a band no edge cuts reads as reading_order reads
     it, its panels opened up. Then each panel's own contents are read the same way. A grid of tiles, each its own panel,
-    still reads row by row: its rows are bands."""
+    still reads row by row: its rows are bands.
+    A panel drawn as an outline (`outlines`, _fill_outlines: a colour's group of tiles as one
+    L-shaped fill) holds what its shape holds, not what its box does; such panels interlock (one's
+    box runs under another's arm), so two of them cross only when they share an element, and a
+    band holding them reads them whole, one after the other, by where each starts."""
     if len(els) < 3 or not boxes:
         return reading_order(els)
+
+    def shaped(b) -> bool:
+        return tuple(round(v) for v in b[:4]) in (outlines or {})
+
+    def holds(e, b) -> bool:
+        return layout._in_panel(e, b) and _in_outline((e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2, b, outlines)
     held = []
     for b in boxes:
-        ms = [e for e in els if layout._in_panel(e, b)]
+        ms = [e for e in els if holds(e, b)]
         # (a box that text runs out of doesn't hold its contents: no panel)
         if 2 <= len(ms) < len(els) and not any(
                 not layout._in_panel(e, b) and e.kind == "text" and b[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= b[2]
-                and b[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= b[3] for e in els):
+                and b[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= b[3]
+                and _in_outline((e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2, b, outlines) for e in els):
             held.append((b, ms))
     # (a shape crossing a smaller panel's frame — a backdrop band running across the page's
     # columns — frames none of them: the columns' own frames are the panels)
+    members = {tuple(b): {id(m) for m in ms} for b, ms in held}
+
     def crosses(a, b) -> bool:
+        if shaped(a) and shaped(b):
+            return bool(members.get(tuple(a), set()) & members.get(tuple(b), set()))
         return _overlap(a, b) > 0 and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0)
     held = [(b, ms) for b, ms in held if not any(crosses(b, c) and _area(c) < _area(b) for c, _ in held)]
     held.sort(key=lambda t: -_area(t[0]))
     units: list[Element] = []
     taken: set[int] = set()
     for b, ms in held:
-        if any(id(m) in taken for m in ms) or any(_overlap(b, u.meta["box"]) > 0 for u in units):
+        if any(id(m) in taken for m in ms) or any(_overlap(b, u.meta["box"]) > 0 and not (shaped(b) and shaped(u.meta["box"]))
+                                                  for u in units):
             continue
         bb = (min([b[0]] + [m.bbox[0] for m in ms]), min([b[1]] + [m.bbox[1] for m in ms]),
               max([b[2]] + [m.bbox[2] for m in ms]), max([b[3]] + [m.bbox[3] for m in ms]))
@@ -1363,6 +1382,10 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
                             break
                     if done:
                         break
+            if not done and sum(1 for e in band if e.kind == "panel" and shaped(e.meta["box"])) >= 2:
+                # (outline panels interlocking in the band: each read whole, by where it starts)
+                out += sorted(band, key=lambda e: (e.bbox[1], e.bbox[0]))
+                done = True
             if not done:
                 # (no panel edge parts this band — a picture or a line runs across the panels: it
                 # reads as before, piece by piece, its panels opened up)
@@ -1375,7 +1398,7 @@ def panel_order(els: list[Element], boxes: list[tuple]) -> list[Element]:
         if e.kind == "panel":
             b = e.meta["box"]
             inner = [q for q in boxes if q != b and _inside(q, b, pad=1.0)]
-            out += panel_order(e.meta["members"], inner)
+            out += panel_order(e.meta["members"], inner, outlines)
         else:
             out.append(e)
     return out
@@ -1714,12 +1737,15 @@ def _mark_for(bx: tuple, first_line: tuple, marks: list[tuple]) -> str | None:
     return None
 
 
-def _panel_for(bx: tuple, fills: list[tuple]) -> tuple | None:
+def _panel_for(bx: tuple, fills: list[tuple], outlines: dict | None = None) -> tuple | None:
     """The fill of a bar the text sits on (a label), when it is a bar for this text — not a
-    big panel holding many lines. White and near-white fills are no label."""
+    big panel holding many lines, nor a shape the text only stands in the box of (beside an arm
+    of an outline: _fill_outlines). White and near-white fills are no label."""
     h = bx[3] - bx[1]
     best = None
     for f, colour in fills:
+        if not _in_outline((bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2, f, outlines):
+            continue
         # the text on the bar: within it across, its middle on it, most of its height on it
         # (a text box's descent often pokes out below a tight bar)
         cy = (bx[1] + bx[3]) / 2
@@ -1829,13 +1855,68 @@ def _seen_parts(kept: list[tuple], order: list[tuple]) -> list[tuple]:
     return out
 
 
-def _panel_at(bbox: tuple, panels: list[tuple]) -> tuple | None:
-    """The (id, colour) of the smallest panel whose box contains this element's centre. A label
+# A filled outline covering less than this share of its box is no box: its shape decides what it holds
+OUTLINE_SHARE = 0.9
+
+
+def _fill_outlines(page: pymupdf.Page) -> dict[tuple, list]:
+    """{box rounded to the point: its edges} of each filled path drawn as outlines of lines and
+    curves (no rectangles) covering clearly less of its box than the box does (OUTLINE_SHARE): a
+    group of tiles filled in one go as one L-shaped outline, whose box takes in what is set beside
+    its arms — a tile of another group, the page's title. Each edge a pair of points (a curve by
+    its chord: a rounded corner). Streamed with callback= (a page of artwork never built at once)."""
+    out: dict[tuple, list] = {}
+    m = pdf_mod.upright(page)
+
+    def pt(p) -> tuple:
+        q = pymupdf.Point(p) if m is None else pymupdf.Point(p) * m
+        return (q.x, q.y)
+
+    def take(d: dict) -> None:
+        items = d.get("items") or []
+        if not d.get("fill") or len(items) < 6 or any(it[0] not in ("l", "c") for it in items):
+            return
+        edges, area, ring = [], 0.0, []
+        for it in items + [None]:
+            a, b = (pt(it[1]), pt(it[-1])) if it else (None, None)
+            # (a subpath ends where the next one doesn't start at its end: closed back to its start)
+            if ring and (it is None or abs(a[0] - ring[-1][0]) > 0.01 or abs(a[1] - ring[-1][1]) > 0.01):
+                edges += list(zip(ring, ring[1:] + ring[:1]))
+                area += abs(sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(ring, ring[1:] + ring[:1]))) / 2
+                ring = []
+            if it is not None:
+                ring += ([a] if not ring else []) + [b]
+        r = pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m
+        if r.width * r.height > 0 and area < OUTLINE_SHARE * r.width * r.height:
+            out[tuple(round(v) for v in (r.x0, r.y0, r.x1, r.y1))] = edges
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - no outlines: boxes decide, as before
+        return {}
+    return out
+
+
+def _in_outline(x: float, y: float, f: tuple, outlines: dict | None) -> bool:
+    """The point lies inside fill `f`'s drawn shape (_fill_outlines: crossings of a ray to the
+    right, odd inside); a fill with no outline of its own is its box."""
+    edges = (outlines or {}).get(tuple(round(v) for v in f[:4]))
+    if not edges:
+        return True
+    inside = False
+    for (x0, y0), (x1, y1) in edges:
+        if (y0 > y) != (y1 > y) and x < x0 + (y - y0) * (x1 - x0) / (y1 - y0):
+            inside = not inside
+    return inside
+
+
+def _panel_at(bbox: tuple, panels: list[tuple], outlines: dict | None = None) -> tuple | None:
+    """The (id, colour) of the smallest panel whose box contains this element's centre (and whose
+    drawn shape does, for a panel drawn as an outline: _fill_outlines). A label
     centred on the edge two stacked panels share (a band's tab set on its top border) is the one
     below's: it heads the band it opens, never closes the one above."""
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
     hits = [(pid, f, colour) for pid, f, colour in panels  # smallest first: the first hit is the tightest
-            if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2]
+            if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2 and _in_outline(cx, cy, f, outlines)]
     if not hits:
         return None
     pid, f, colour = hits[0]
