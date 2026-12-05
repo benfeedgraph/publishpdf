@@ -987,7 +987,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
                 # (a row holding a picture with words laid over it wraps rather than shrink them)
                 mw = _mw_style(min_width_of("".join(cards)))
                 # (boxes keyed to a drawing's parts keep its columns: web_layout.keyed_cards)
-                keyed = " ai-keyed" if sec.get("keyed") else ""
+                keyed = " ai-keyed" if sec.get("keyed") else " ai-rows" if sec.get("rows") else ""
                 cols = sec.get("cols") if sec.get("keyed") else None
                 parts.append(f'<div class="ai-cards{keyed}" style="--cols:{cols or min(4, max(1, len(cards)))}{mw}">'
                              + "".join(cards) + "</div>")
@@ -1039,7 +1039,7 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
 
     def panel_of(sec: dict):
         """The colour panel (id, colour) most of a top-level section's text sits on, if any."""
-        if sec.get("keyed"):
+        if sec.get("keyed") or sec.get("rows"):
             return None         # (a grid or stack of boxes, each its own card: no one panel round them)
         try:
             ids = _section_ids(sec)

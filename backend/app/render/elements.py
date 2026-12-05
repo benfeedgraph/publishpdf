@@ -577,6 +577,15 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # a grid of icons (one-ink line art, each beside its own text): each icon heads its own item,
     # kept apart from every merge (a column of icons is no collage) and shown in its item's card
     # (_mark_icon_items)
+    # a column of rows, each a label drawn as a picture (its icon before it) beside the box of text
+    # that explains it: each row's picture is its own, kept apart from every merge (_label_rows)
+    label_rows = _label_rows(boxes, text_blocks, fills)
+    in_rows = {g for _k, _u, _f, grp in label_rows for g in grp}
+    boxes = [b for b in boxes if tuple(b) not in in_rows]
+    row_boxes: dict[tuple, tuple] = {}            # row picture -> (set, row, its box of text)
+    for k in sorted({r[0] for r in label_rows}):
+        for i, (_k, u, f, _g) in enumerate(sorted((r for r in label_rows if r[0] == k), key=lambda r: r[2][1])):
+            row_boxes[u] = (k, i, f)
     icons = _icon_grid(page, boxes, text_blocks)
     boxes = [b for b in boxes if tuple(b) not in icons]
     # a picture and the short label set right beside it (a brand's logo and its ranking pill) are
@@ -615,6 +624,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # a region read round a pair's label (a pill read as a one-value chart) is the pair's
         if any(_overlap(tuple(bb), lb) >= 0.9 * _area(lb) or _overlap(tuple(bb), u) >= 0.5 * _area(bb)
                for _lg, lb, u in pairs):
+            continue
+        # (and one read round a row's label is the row's)
+        if any(_overlap(tuple(bb), u) >= 0.5 * _area(bb) for u in row_boxes):
             continue
         if tuple(bb) not in whole and not any(_overlap(tuple(bb), p) >= 0.8 * _area(bb) for p in pics):
             # A chart drawn with shapes: the region the extractor read is wide (shapes within a
@@ -810,6 +822,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     collages = {p for p in pictures if p not in before}     # (photos, never a chart with an axis)
     pair_boxes = {u for _lg, _lb, u in pairs}
     pictures += sorted(pair_boxes)
+    pictures += sorted(row_boxes)
     pictures += sorted(tuple(b) for b in icons)
     pieces = pages_mod.page_pieces(page, schema, n)
     # a drawn direction mark goes with the text block it touches on its line (it sits just
@@ -961,8 +974,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     def strip_of(b) -> int | None:
         cy = (b[1] + b[3]) / 2
         return next((k for k, s in enumerate(strips) if s[1] - 1 <= cy <= s[3] + 1), None)
-    titles = {k: t for k, t in titles.items() if strip_of(t.bbox) == strip_of(pictures[k])}
+    # (a row's label is named by its own words: no line over it titles it)
+    titles = {k: t for k, t in titles.items() if strip_of(t.bbox) == strip_of(pictures[k]) and tuple(pictures[k]) not in row_boxes}
     skip = {k for k, p in enumerate(pictures) if tuple(p) in backdrops or tuple(p) in pair_boxes or tuple(p) in icons
+            or tuple(p) in row_boxes
             or tuple(p) in drawn_boxes or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
             or _area(p) >= PAGE_SIZED * W * H}
     largest = max((sp["size"] for b in text_blocks for ln in b.get("lines", ()) for sp in ln["spans"]
@@ -1060,6 +1075,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         if tuple(p) in pair_boxes:
             meta["pair"] = True                     # a picture and its label: one item
+        if tuple(p) in row_boxes:
+            meta["lrow"] = row_boxes[tuple(p)][:2]  # a row's label: one unit with the box beside it
         if k - 1 in captions:
             for j, c in enumerate(captions[k - 1], start=1):
                 c.id = f"p{k}c{j}"
@@ -1074,6 +1091,16 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                                           [] if labels else drawn_furniture.get(page.number, []), H),
                            meta=meta))
     _mark_tiles(out, fills)
+    # each row's box of text goes with its label (web_layout.label_row_cards)
+    for k, i, f in row_boxes.values():
+        for e in out:
+            if e.kind == "text" and f[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= f[2] and f[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= f[3]:
+                e.meta["lrow"] = (k, i)
+                # (the row's box is the card it is shown in, not a label bar under its words)
+                bg = e.meta.get("bg_box")
+                if bg and all(abs(bg[j] - f[j]) <= 2.0 for j in range(4)):
+                    e.meta.pop("bg", None)
+                    e.meta.pop("bg_box", None)
     _mark_bands(out, fills, W, H)
     _mark_diagram(out, nodes, fills, W, H, frames)
     if fills and any(e.kind == "picture" and e.meta.get("labels") for e in out):
@@ -4502,5 +4529,94 @@ def _mark_keys(els: list[Element], lines: list[tuple[tuple, tuple]], fills: list
                                                               and f[1] <= (lb.bbox[1] + lb.bbox[3]) / 2 <= f[3]]))
             for e in held(bx):
                 e.meta["key"] = (pid, k, colour, " ".join(words.split()))
+
+
+# A column of rows, each a label drawn as a picture (a dark pill with its name on it, maybe an
+# icon before it) and, right beside it, a box of text that explains it ("Retail Tech" | "App for
+# online ordering …"): each row is one unit, its label never joined to the label of the next row.
+ROW_OVERLAP = 0.6        # a label and its box share most of the taller one's height: one row, as tall as each other
+ROWS_MIN = 2             # rows of one column: two or more stacked, their boxes alike (_alike)
+
+
+def _label_rows(boxes: list, text_blocks: list[dict], fills: list[tuple]) -> list[tuple[int, tuple, tuple, list[tuple]]]:
+    """[(set, the row's picture box, its box of text, the images in the row)]: a picture holding
+    only a short label (a few lines of a few words, as _label_pairs reads one) set right beside a filled box of text on its
+    right — the two sharing most of the taller one's height (ROW_OVERLAP), the label touching the
+    box or within half its own height of it (PAIR_GAP) — in a column of ROWS_MIN such rows or more
+    whose boxes are alike (_alike: one template). A picture with no words set right before the
+    label on its row (an icon) is part of the row's picture. Each row's picture is its own: two
+    labels stacked edge to edge are never one picture."""
+    def words_on(b) -> list[dict]:
+        return [t for t in text_blocks if _on_picture(tuple(t["bbox"]), tuple(b))]
+
+    def short(ts: list[dict]) -> bool:
+        # (a few lines of a few words; however tall the picture round them — the row's box sets
+        # its height, ROW_OVERLAP)
+        lines = [ln for t in ts for ln in t.get("lines", ())]
+        return bool(lines) and len(lines) <= PAIR_LABEL_LINES and all(len(_line_text(ln).split()) <= PAIR_LABEL_WORDS for ln in lines)
+
+    on = [words_on(b) for b in boxes]
+    rows: list[tuple[tuple, int]] = []                  # (box of text, label index)
+    for f, _c in fills:
+        held = [t for t in text_blocks if f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2]
+                and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]]
+        # (a box drawn on a picture is part of that picture)
+        if not held or any(_overlap(f, b) >= 0.5 * _area(f) for b in boxes):
+            continue
+        # the box explains its label in one column of text: blocks side by side are a table's
+        # cells ("3" | "Channels" | "10"), and a bar inside a larger box holding more text (a
+        # card's title bar) is that card's, not a row's box
+        if any(min(a["bbox"][3], b["bbox"][3]) - max(a["bbox"][1], b["bbox"][1]) > 0.5 * min(a["bbox"][3] - a["bbox"][1], b["bbox"][3] - b["bbox"][1])
+               and (a["bbox"][2] <= b["bbox"][0] or b["bbox"][2] <= a["bbox"][0]) for i, a in enumerate(held) for b in held[i + 1:]):
+            continue
+        def card_of(g) -> bool:
+            # (g holds text of its own and f lies in it, or the two are set flush, edge to edge
+            # along most of a side: a card's title bar and its body)
+            if g == f or not any(_inside(t["bbox"], g, pad=2.0) and t not in held for t in text_blocks):
+                return False
+            if _inside(f, g, pad=1.0) and _area(g) > _area(f):
+                return True
+            across = min(f[2], g[2]) - max(f[0], g[0])
+            down = min(f[3], g[3]) - max(f[1], g[1])
+            return (across >= 0.5 * (f[2] - f[0]) and -SEAM <= down <= SEAM) or (down >= 0.5 * (f[3] - f[1]) and -SEAM <= across <= SEAM)
+        if any(card_of(g) for g, _cg in fills):
+            continue
+        best = None
+        for j, b in enumerate(boxes):
+            if not on[j] or not short(on[j]) or b[0] >= f[0] or any(t in held for t in on[j]):
+                continue
+            # (as tall as each other: their shared height is most of the taller one's)
+            hi = max(b[3] - b[1], f[3] - f[1])
+            gap = f[0] - b[2]
+            if min(b[3], f[3]) - max(b[1], f[1]) < ROW_OVERLAP * hi or not -0.25 * (b[2] - b[0]) <= gap <= PAIR_GAP * (b[3] - b[1]):
+                continue
+            if best is None or abs(gap) < abs(f[0] - boxes[best][2]):
+                best = j
+        if best is not None and not any(r[1] == best or r[0] == tuple(f) for r in rows):
+            rows.append((tuple(f), best))
+    # the rows of one column: boxes alike, one under another
+    sets: list[list[tuple[tuple, int]]] = []
+    for r in sorted(rows, key=lambda r: r[0][1]):
+        st = next((s for s in sets if _alike(s[-1][0], r[0]) and abs(s[-1][0][0] - r[0][0]) <= ALIKE * (r[0][2] - r[0][0])), None)
+        if st is not None:
+            st.append(r)
+        else:
+            sets.append([r])
+    out = []
+    labels = {r[1] for st in sets if len(st) >= ROWS_MIN for r in st}
+    for k, st in enumerate(s for s in sets if len(s) >= ROWS_MIN):
+        for f, j in st:
+            lb = boxes[j]
+            lh = lb[3] - lb[1]
+            # (an icon before the label: no words, its middle level with the label, at most half the
+            # label's height before it, and nearer this label than any other)
+            icons = [b for i, b in enumerate(boxes) if i not in labels and not on[i] and b[2] <= lb[0] + 0.25 * (b[2] - b[0])
+                     and lb[1] <= (b[1] + b[3]) / 2 <= lb[3] and lb[0] - b[2] <= PAIR_GAP * lh
+                     and _area(b) <= _area(lb)]
+            group = [tuple(lb)] + [tuple(b) for b in icons]
+            # (cut at the box's edge: a label image running a little under its box shows none of it)
+            u = (min(g[0] for g in group), min(g[1] for g in group), min(max(g[2] for g in group), f[0]), max(g[3] for g in group))
+            out.append((k, u, f, group))
+    return out
 
 

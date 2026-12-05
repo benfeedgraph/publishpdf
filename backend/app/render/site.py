@@ -1878,8 +1878,14 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 @media (min-width:601px){.ai-gallery.ai-pairs[style*="--mw"]{grid-template-columns:repeat(auto-fill,minmax(min(100%,max((100% - (var(--cols) - 1) * 18px) / var(--cols),var(--mw))),1fr))}}
 .ai-gallery.ai-pairs{grid-template-columns:repeat(var(--cols),minmax(0,1fr));align-items:center}
 /* boxes keyed to a drawing's parts (web_layout.keyed_cards): as many columns as the drawing has
+   parts a row, each box at its part's place; rows of a label (a picture) beside the box of text it
+   names (web_layout.label_row_cards): one row each, the label first. (After the grid rules above, and as
    specific as the most specific of them, so they win over the rules for pictures with words.) */
 @container (min-width:378px){.ai-page .ai-cards.ai-keyed{grid-template-columns:repeat(var(--cols),minmax(0,1fr))}}
+.ai-page .ai-cards.ai-rows{grid-template-columns:minmax(0,1fr)}
+.ai-rows>.ai-card{display:flex;gap:16px;align-items:center}
+.ai-rows>.ai-card>.ai-pic,.ai-rows>.ai-card>.ai-figure{flex:0 0 auto;width:min(40%,var(--vw,160px));margin:0}
+.ai-rows>.ai-card>.ai-row-body{flex:1 1 auto;min-width:0}.ai-row-body>:last-child{margin-bottom:0}
 @media (max-width:600px){.ai-gallery.ai-pairs{grid-template-columns:1fr}}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
 .ai-chart-vals dt{}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}

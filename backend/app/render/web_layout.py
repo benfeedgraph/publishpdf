@@ -1628,12 +1628,75 @@ def keyed_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
+def _flat_secs(secs: list[dict]):
+    """Every section, those inside cards and beside pictures too."""
+    for s in secs:
+        yield s
+        if s["type"] == "cards":
+            for c in s["cards"]:
+                yield from _flat_secs(c.get("flow") or [])
+        elif s["type"] == "media":
+            yield from _flat_secs(s["body"])
+
+
+def label_row_cards(secs: list[dict], els: list[Element]) -> list[dict]:
+    """A column of rows, each a label drawn as a picture beside the box of text that explains it
+    (elements._label_rows), as one stack of rows: a card a row, its label's picture first and its
+    box's text beside it, rows in the PDF's order (top to bottom) — whatever the layout made of
+    them (labels stacked in one strip, a box's text read as another label's caption) gives way, at
+    the place the first row stood. Nothing is dropped: every id of a row is placed in its card."""
+    order = {e.id: k for k, e in enumerate(els)}
+    by_id = {e.id: e for e in els}
+    sets: dict[int, dict[int, dict]] = {}
+    for e in els:
+        r = e.meta.get("lrow")
+        if not r:
+            continue
+        card = sets.setdefault(r[0], {}).setdefault(r[1], {"title": [], "body": [], "picture": None})
+        if e.kind == "picture" and card["picture"] is None:
+            card["picture"] = e.id
+        else:
+            card["body"].append(e.id)
+    out = secs
+    for k in sorted(sets):
+        cards = []
+        for i in sorted(sets[k]):
+            c = sets[k][i]
+            c["body"].sort(key=lambda x: order.get(x, 0))
+            cards.append(c)
+        ids = {i for c in cards for i in c["body"] + ([c["picture"]] if c["picture"] else [])}
+        # the line set right over the column of rows, within its width, heads them (its name bar):
+        # it stays with them, never left beside a picture across the page
+        mine = [by_id[i] for i in ids if i in by_id]
+        x0, x1, top = min(e.bbox[0] for e in mine), max(e.bbox[2] for e in mine), min(e.bbox[1] for e in mine)
+        step = min(e.bbox[3] - e.bbox[1] for e in mine if e.kind == "picture") if any(e.kind == "picture" for e in mine) else 0.0
+        heads = [e for e in els if e.kind == "text" and e.id not in ids and x0 <= (e.bbox[0] + e.bbox[2]) / 2 <= x1
+                 and 0 <= top - e.bbox[3] <= step and title_like([e])]
+        head = max(heads, key=lambda e: e.bbox[3]) if heads else None
+        held = next((s for s in _flat_secs(out) if head is not None and s["type"] in ("heading", "paragraph")
+                     and head.id in _section_ids(s)), None)
+        lead = [] if held is None else [{**held, "ids": [head.id]}]
+        drop = ids | ({head.id} if lead else set())
+        first = min(order.get(i, 0) for i in drop)
+        new: list[dict] = []
+        for sec in out:
+            rest = _without(sec, drop) if drop & set(_section_ids(sec)) else sec
+            if rest:
+                new.append(rest)
+        # (before the first section holding words the page reads after the first row)
+        at = next((j for j, s in enumerate(new) if any(order.get(i, -1) > first for i in _section_ids(s))), len(new))
+        new[at:at] = lead + [{"type": "cards", "cards": cards, "rows": True}]
+        out = new
+    return out
+
+
 def structure(secs: list[dict], els: list[Element]) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
     side-by-side boxes as groups, pictures with their labels as one grid, a box's text kept
     together, a list cut into pieces joined again, a diagram's boxes as one unit, group by
-    group, and boxes joined by lines to a drawing's parts as the drawing's grid of cards."""
-    return keyed_cards(diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els), els), els)
+    group, boxes joined by lines to a drawing's parts as the drawing's grid of cards, and rows of a
+    label beside its box as one stack of rows."""
+    return label_row_cards(keyed_cards(diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:
