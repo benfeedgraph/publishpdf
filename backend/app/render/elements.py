@@ -855,6 +855,13 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # Many design-tool PDFs store each wrapped line of a paragraph as its own text object, so a
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
     # into one paragraph element, so the web page reads as prose, not one line per row.
+    # (each text's coloured card, if any, known before the joins: a card's paragraphs set a line
+    # apart stay apart, _next_paragraph)
+    early = _panels(fills, text_blocks, W, H)
+    for e in out:
+        pc = _panel_at(e.bbox, early) if e.kind == "text" and early else None
+        if pc:
+            e.meta["set_in"] = next(tuple(f) for pid, f, _c in early if pid == pc[0])
     texts = _join_wrapped(_join_node_labels(_badge_marks(_rows_across([e for e in out if e.kind == "text"])), nodes))
     _mark_furniture(texts, schema, n, H)
     for i, e in enumerate(texts, start=1):
@@ -1517,7 +1524,7 @@ def _wraps(a: Element, b: Element) -> bool:
     gap = b.bbox[1] - a.bbox[3]                         # b starts below a's bottom
     if not (-0.6 * size <= gap <= 1.4 * size) or b.bbox[1] < a.bbox[1] - 1:
         return False
-    if _next_paragraph(a, b):
+    if _box_of_text(a) is not None and _box_of_text(a) == _box_of_text(b) and _next_paragraph(a, b):
         return False
     overlap = min(a.bbox[2], b.bbox[2]) - max(a.bbox[0], b.bbox[0])
     return overlap >= 0.5 * min(a.bbox[2] - a.bbox[0], b.bbox[2] - b.bbox[0])
@@ -1526,11 +1533,18 @@ def _wraps(a: Element, b: Element) -> bool:
 BLANK_STEP = 0.5   # type sizes: a line set this much further down than its paragraph's spacing starts another
 
 
+def _box_of_text(e: Element):
+    """The drawn box a text is set in: a diagram's node or a panel (meta), None for free text."""
+    box = e.meta.get("node") or e.meta.get("set_in")
+    return tuple(box) if box is not None else None
+
+
 def _next_paragraph(a: Element, b: Element) -> bool:
-    """`b`, under `a`, is set further under a's last line than their paragraph's own line spacing
-    (where one of them shows it — two lines or more) by BLANK_STEP of the type size: a line's
-    space down, the next paragraph ("… manufacturing capability", then "Robust fibre sourcing
-    linkages"), not a's next line."""
+    """`b`, under `a` in the same drawn box, is set further under a's last line than their
+    paragraph's own line spacing (where one of them shows it — two lines or more) by BLANK_STEP of
+    the type size: a line's space down, the box's next paragraph ("… manufacturing capability",
+    then "Robust fibre sourcing linkages"), not a's next line. (Only in a box: running text in
+    columns stays one block a column, so the columns are still read one after the other.)"""
     size = max(a.size, b.size) or 10.0
     pitch = a.meta.get("pitch") or b.meta.get("pitch")
     return bool(pitch) and b.bbox[1] - (a.bbox[3] - size) > pitch + BLANK_STEP * size
@@ -1708,7 +1722,7 @@ def _split_columns(blocks: list[dict], *, fills: list[tuple] = (), pictures: lis
     around = [(tuple(ln["bbox"]), id(b)) for b in blocks for ln in b.get("lines", [])] + \
         [(tuple(p), None) for p in pictures]
     blocks = [nb for b in blocks for sb in _side_by_side(b, fills=fills, around=around) for pb in _split_bullets(sb)
-              for bb in _split_blank(pb) for nb in _split_short(bb)]
+              for nb in _split_short(pb)]
     for b in blocks:
         if len(b["lines"]) != 1:
             out.append(_with_text(b))
@@ -1844,31 +1858,6 @@ def _drawn_mark_cuts(blocks: list[dict], marks: list[tuple]) -> list[dict]:
                         "bbox": (min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
                                  max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls))})
     return out
-
-
-def _split_blank(b: dict) -> list[dict]:
-    """A block's lines parted by a blank line's worth of space (a gap of BLANK_LINE of their type
-    size or more, where its other lines sit close: "manufacturing capability", then a line's
-    space down, "Robust fibre sourcing linkages") are two paragraphs, one each side of it."""
-    lines = b["lines"]
-    if len(lines) < 2:
-        return [b]
-    parts: list[list[dict]] = [[lines[0]]]
-    for ln in lines[1:]:
-        prev = parts[-1][-1]
-        size = max(_text_size(ln), _text_size(prev)) or 10.0
-        if ln["bbox"][1] - prev["bbox"][3] >= BLANK_LINE * size:
-            parts.append([ln])
-        else:
-            parts[-1].append(ln)
-    if len(parts) == 1:
-        return [b]
-    return [{**b, "lines": pl, **({"_after_break": True} if k else {}),
-             "bbox": (min(l["bbox"][0] for l in pl), min(l["bbox"][1] for l in pl),
-                      max(l["bbox"][2] for l in pl), max(l["bbox"][3] for l in pl))} for k, pl in enumerate(parts)]
-
-
-BLANK_LINE = 1.0   # type sizes: white space this tall between two lines of a block is a blank line
 
 
 def _split_short(b: dict) -> list[dict]:

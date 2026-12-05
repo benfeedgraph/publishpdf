@@ -19,7 +19,7 @@ import math
 import re
 from statistics import median
 
-from app.extraction.layout import _period_word, not_a_title
+from app.extraction.layout import TILE_MAX_WORDS, _period_word, not_a_title
 from app.extraction.numbers import has_digit
 from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, reading_order, stray
 
@@ -916,6 +916,13 @@ def _tile_rows(nodes: list[dict], body: float) -> list[dict] | None:
     for st in stacks:
         els = [_flat(t) for t in st]
         if any(not any(e.kind == "text" for e in t) for t in els):
+            return None
+        # (a tile is short — a figure and its label, TILE_MAX_WORDS words at most — and never a
+        # sentence carried on from the tile before it: paragraphs of two columns of running text
+        # that happen to start level are no tiles, each column reads down)
+        texts = [[e for e in t if e.kind == "text"] for t in els]
+        if any(sum(_words(e) for e in t) > TILE_MAX_WORDS for t in texts) or \
+                any(e.text.lstrip()[:1].islower() for t in texts for e in t):
             return None
         heads = [heading_level(next(e for e in reading_order(t) if e.kind == "text"), body) is not None for t in els]
         if heads[0] and not all(heads):
