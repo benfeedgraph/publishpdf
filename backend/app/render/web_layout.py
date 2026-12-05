@@ -608,7 +608,24 @@ def _apart(pics: list[Element]) -> bool:
     figures, or one picture with its own title among others — one picture made of them has no
     title (_Builder.group), so the title set over its own picture ("High quality Talent Pool" over
     the people beside the hands of "Robust Governance") would be lost from the page."""
-    return sum(1 for p in pics if _charted(p)) >= 2 or (len(pics) > 1 and any(p.meta.get("title") is not None for p in pics))
+    return sum(1 for p in pics if _charted(p)) >= 2 or (len(pics) > 1 and any(p.meta.get("title") is not None for p in pics)) \
+        or _worded_beside(pics)
+
+
+def _worded_beside(pics: list[Element]) -> bool:
+    """A picture with words laid over it (a diagram, its labels set on it as text) and another
+    picture no wider than it standing clear beside it, across a column's gap (COL_GAP: a column of
+    photos next to the diagram): two figures, never one. Made one picture, the pair is shown at the
+    width of one picture, so the diagram's words shrink by the share of the row its neighbour
+    takes ("Pilot Plants for all" on a hexagon squeezed to a third of a card). Pictures set closer
+    than that — edge to edge, a logo against its name — are one artwork's parts and still go
+    together, and so does a small worded piece beside a wider picture (a value's box at the end of
+    the arrow from its tier of a pyramid): it is that picture's callout."""
+    def w(e: Element) -> float:
+        return e.bbox[2] - e.bbox[0]
+    worded = [p for p in pics if p.meta.get("labels") and not p.meta.get("backdrop")]
+    return any(q is not p and w(q) <= w(p) and (q.bbox[0] >= p.bbox[2] + COL_GAP or q.bbox[2] <= p.bbox[0] - COL_GAP)
+               for p in worded for q in pics)
 
 
 class _Builder:
@@ -1417,7 +1434,13 @@ def auto_layout(elements: list[Element], band: tuple[float, float] | None = None
     for e in keep:
         if e.kind == "text" and e.meta.get("panel_box"):
             by_box.setdefault(tuple(e.meta["panel_box"]), []).append(e)
+    # (never the page's running bar: a box holding the page's furniture — its page number, its
+    # running title — is no box of points, so a line set over it, on the photo above, is not its
+    # title; joined to the bar, that line would pull the bar's footnote up the page with it)
+    furniture = {tuple(e.meta["panel_box"]) for e in elements if e.meta.get("furniture") and e.meta.get("panel_box")}
     for bx, ms in by_box.items():
+        if bx in furniture:
+            continue
         h = _head_over(bx, ms, keep, by_box)
         if h is not None and not h.meta.get("panel_box"):
             h.meta["head_of"] = bx

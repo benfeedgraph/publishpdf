@@ -388,3 +388,29 @@ def test_a_line_of_several_texts_over_a_frame_heads_nothing():
     foot = [_el("n", (900, 525, 950, 535), "Page 19")]
     got = [e.id for e in E.panel_order(caps + foot + [_el("m", (20, 525, 80, 535), "Footer note")], [(0, 522, 960, 540)])]
     assert got[:3] == ["c0", "c1", "c2"]
+
+
+def test_a_diagram_with_its_words_on_it_and_a_photo_column_beside_it_are_two_figures():
+    diagram = Element("d", "picture", (400, 84, 701, 503), meta={"labels": [_el("l", (420, 400, 480, 420), "Pilot Plants")]})
+    photos = Element("p", "picture", (730, 96, 951, 515))
+    assert web_layout._apart([diagram, photos])
+    # pictures set edge to edge (a logo against its worded name) and a small worded box at the end
+    # of a wider picture's arrow stay one picture
+    logo = Element("g", "picture", (370, 23, 427, 89))
+    name = Element("n", "picture", (430, 23, 587, 92), meta={"labels": [_el("m", (440, 40, 580, 60), "ITC Limited")]})
+    tier = Element("t", "picture", (305, 76, 507, 202))
+    value = Element("v", "picture", (525, 127, 643, 182), meta={"labels": [_el("x", (540, 140, 630, 170), ">4500 cr.")]})
+    assert not web_layout._apart([logo, name]) and not web_layout._apart([tier, value])
+
+
+def test_a_line_over_the_pages_running_bar_is_not_its_title():
+    photo = Element("p", "picture", (0, 66, 960, 523), meta={"backdrop": True})
+    label = _el("a", (180, 200, 300, 240), "Specialised Research Platforms")
+    line = _el("b", (350, 485, 613, 501), "Ranked Top Innovator in India^", size=16.0)
+    bar = (0, 522, 960, 540)
+    note = _el("c", (512, 526, 892, 538), "^amongst peers (source)", panel_box=bar)
+    mark = _el("d", (7, 524, 102, 537), "Investor Day", panel_box=bar, furniture=True)
+    num = _el("e", (920, 525, 954, 539), "27", panel_box=bar, furniture=True)
+    secs, drawn = web_layout.auto_layout([photo, label, line, note, mark, num])
+    ids = [i for s in secs for i in web_layout._section_ids(s)]
+    assert ids.index("c") > ids.index("b") and line.meta.get("head_of") is None
