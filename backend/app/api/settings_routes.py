@@ -7,14 +7,15 @@ import hashlib
 import re
 import threading
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit, db, domain_jobs, domains, storage
+from app import audit, db, domain_jobs, domains, plans, storage
 from app.api.deps import require
 from app.config import get_settings as get_platform_settings
 from app.models import Domain, EdgeHit, Report, ReportVersion, Tenant
@@ -35,6 +36,20 @@ from app.reports import (
 from app.tenancy import Context
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["settings"])
+# Called by Razorpay, not a signed-in browser: checked by its signature instead.
+webhook_router = APIRouter(prefix="/api/payments", tags=["payments"])
+WEBHOOK_PATH = "/api/payments/razorpay/webhook"
+
+
+@webhook_router.post("/razorpay/webhook", include_in_schema=False)
+async def razorpay_webhook(request: Request) -> dict:
+    """Razorpay's payment.captured / payment.failed, signed with RAZORPAY_WEBHOOK_SECRET."""
+    from app import payments
+    raw = await request.body()
+    try:
+        return await run_in_threadpool(payments.handle_webhook, raw, request.headers.get("x-razorpay-signature"))
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
 
 
 # ------------------------------------------------------------------ general settings
@@ -125,13 +140,151 @@ def get_ai_history_csv(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|
     return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+def _usage_dates(start: date | None, end: date | None) -> tuple[date, date]:
+    """A UTC date range; unset = the last 30 days up to today."""
+    today = datetime.now(timezone.utc).date()
+    end = end or today
+    return start or end - timedelta(days=29), end
+
+
+def _bad_range(e: Exception) -> HTTPException:
+    return HTTPException(400, str(e))
+
+
+@router.get("/ai-usage/range")
+def get_ai_usage_range(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                       group: str = Query("feature", pattern="^(feature|report|model)$"),
+                       ctx: Context = Depends(require("report.view"))) -> dict:
+    """Usage between two UTC dates: totals, the period before, and each day by feature, report or model."""
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        return ai_usage.usage_range(ctx, start=start, end=end, group=group)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+
+
+@router.get("/ai-usage/range.csv")
+def get_ai_usage_range_csv(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                           group: str = Query("feature", pattern="^(feature|report|model)$"),
+                           ctx: Context = Depends(require("report.view"))) -> Response:
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        body = ai_usage.usage_range_csv(ctx, start=start, end=end, group=group)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+    name = f"publishpdf-ai-usage-{start}-to-{end}-by-{group}.csv"
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+_ID = r"^[0-9a-f-]{36}$|^none$"
+
+
+def _activity_filters(feature: str | None, report: str | None, model: str | None, status: str | None) -> dict:
+    return {"feature": feature, "report": report, "model": model, "status": status}
+
+
+@router.get("/ai-usage/requests")
+def get_ai_usage_requests(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                          feature: str | None = Query(None, max_length=60), report: str | None = Query(None, pattern=_ID),
+                          model: str | None = Query(None, max_length=120), status: str | None = Query(None, pattern="^(ok|failed)$"),
+                          page: int = Query(1, ge=1), page_size: int = Query(15, ge=1, le=200),
+                          ctx: Context = Depends(require("report.view"))) -> dict:
+    """Every request in a range, newest first, filtered by feature, report, model and status, paged."""
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        return ai_usage.request_log(ctx, start=start, end=end, filters=_activity_filters(feature, report, model, status),
+                                    page=page, page_size=page_size)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+
+
+@router.get("/ai-usage/requests.csv")
+def get_ai_usage_requests_csv(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                              feature: str | None = Query(None, max_length=60), report: str | None = Query(None, pattern=_ID),
+                              model: str | None = Query(None, max_length=120), status: str | None = Query(None, pattern="^(ok|failed)$"),
+                              ctx: Context = Depends(require("report.view"))) -> Response:
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        body = ai_usage.request_log_csv(ctx, start=start, end=end, filters=_activity_filters(feature, report, model, status))
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+    name = f"publishpdf-ai-requests-{start}-to-{end}.csv"
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 # ------------------------------------------------------------------ plan
 
 
 @router.get("/plan")
 def get_plan(ctx: Context = Depends(require("report.view"))) -> dict:
-    from app import plans
     return plans.state(ctx)
+
+
+# ------------------------------------------------------------------ paying for a plan (Razorpay)
+
+
+def _payment_failed(e) -> HTTPException:
+    return HTTPException(e.status, e.message)
+
+
+@router.get("/payments")
+def get_payments(ctx: Context = Depends(require("report.view"))) -> dict:
+    """The workspace's paid and failed plan payments, newest first."""
+    from app import payments
+    return {"payments": payments.listing(ctx)}
+
+
+class CheckoutIn(BaseModel):
+    # Only plans the plan table prices can be bought (not Free, not Enterprise).
+    plan: str = Field(pattern="^(" + "|".join(p["key"] for p in plans.PLANS if plans.payable(p["key"])) + ")$")
+
+
+@router.post("/plan/checkout")
+def start_checkout(body: CheckoutIn, request: Request, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Open a Razorpay order for one month of a plan. The price comes from the plan table."""
+    from app import payments
+    auth = getattr(request.state, "auth", None)
+    try:
+        return payments.create_order(ctx, body.plan, email=auth.user.email if auth else None)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
+
+
+class CheckoutDoneIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    razorpay_signature: str = Field(max_length=200)
+
+
+@router.post("/plan/checkout/verify")
+def verify_checkout(body: CheckoutDoneIn, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Checkout's success result: the signature is checked, then the plan starts (once)."""
+    from app import payments
+    try:
+        out = payments.verify(ctx, body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
+    return {**out, "plan_state": plans.state(ctx)}
+
+
+class CheckoutFailedIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str | None = Field(default=None, pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    description: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/plan/checkout/failed")
+def checkout_failed(body: CheckoutFailedIn, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Checkout's payment.failed: kept with Razorpay's reason; the plan doesn't change."""
+    from app import payments
+    try:
+        return payments.record_failure(ctx, body.razorpay_order_id, body.razorpay_payment_id, body.description)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
 
 
 class PlanRequestIn(BaseModel):
@@ -140,8 +293,7 @@ class PlanRequestIn(BaseModel):
 
 @router.post("/plan/request")
 def request_plan(body: PlanRequestIn, ctx: Context = Depends(require("team.manage"))) -> dict:
-    """Ask for another plan. There's no card payment yet: a PublishPDF admin assigns it."""
-    from app import plans
+    """Ask for a plan a PublishPDF admin sets up (Enterprise: "Contact us"); they assign it."""
     plans.request_upgrade(ctx, body.plan)
     return plans.state(ctx)
 
