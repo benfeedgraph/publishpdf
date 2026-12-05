@@ -2801,7 +2801,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                          | ({cover["n"]} if cover else set()))
         # (and the title set over the contents list, "Index" over its table: it names a list the
         # web page leaves out, so it would head whatever follows it instead)
-        titled = story.heading_like(schema)
+        titled = heading_ids = story.heading_like(schema)
         for x in sections:
             for i, b in enumerate(x["blocks"]):
                 pg = (b.get("source") or {}).get("page")
@@ -2932,7 +2932,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             **{**common, "css": css_all}, qparts=qparts, faq=story.is_faq(schema), front=front,
             front_blocks=front_blocks, first_q=next((x for x in sections if qparts[x["id"]]), None),
             doclayout=doclayout, doc_order=doc_order,
-            heading_ids=story.heading_like(schema), index_links=index_links, crops=crops,
+            heading_ids=heading_ids, heading_sub=story.heading_nested(schema, heading_ids), index_links=index_links, crops=crops,
             graphic_start=set(region_at), in_graphic=in_graphic, cover=cover, quiet=quiet,
             # the cover's own lines of text (its date, its tagline) as text in the cover band:
             # the cover picture alone would carry them only in its artwork
@@ -3127,7 +3127,8 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             visuals={}, qparts=qparts, faq=story.is_faq(schema), front=front,
             first_q=next((s for s in sections if qparts[s["id"]]), None),
             doclayout=doclayout, doc_order=story.document_order(schema, doclayout),
-            heading_ids=story.heading_like(schema), index_links=story.index_links(schema, page_count)).encode()
+            heading_ids=(hl := story.heading_like(schema)), heading_sub=story.heading_nested(schema, hl),
+            index_links=story.index_links(schema, page_count)).encode()
     for k in [k for k in files if k.endswith(".html")]:
         files[k] = _with_emphasis_css(files[k], theme)
     files[base.lstrip("/") + "report.md"] = render_markdown(schema, base).encode()

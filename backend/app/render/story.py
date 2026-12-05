@@ -449,12 +449,68 @@ def inline_anchors(order: dict[str, list[dict]], hidden: set[str] | frozenset[st
     return out
 
 
+def _text_columns(schema: dict) -> tuple[dict, dict, dict]:
+    """Per page: where its running text (lines of more words than a label) starts and ends, every
+    block's box, and the page's width."""
+    from app.extraction.layout import LABEL_MAX_WORDS
+    from app.render.site import _words
+    column: dict[int, tuple[float, float]] = {}
+    boxes: dict[int, list] = {}
+    for s in schema["sections"]:
+        for b in s["blocks"]:
+            pg, bb = (b.get("source") or {}).get("page"), (b.get("source") or {}).get("bbox")
+            if pg and bb:
+                boxes.setdefault(pg, []).append((b["id"], bb))
+                if b["type"] == "paragraph" and _words(b) > LABEL_MAX_WORDS and not b.get("footnote"):
+                    x0, x1 = column.get(pg, (bb[0], bb[2]))
+                    column[pg] = (min(x0, bb[0]), max(x1, bb[2]))
+    return column, boxes, {pi.get("page"): pi.get("width") for pi in schema.get("pages") or []}
+
+
+def _centred(bid: str, bb: list, pg: int, column: dict, boxes: dict, width: dict) -> bool:
+    """A line set centred on its page's text column: on a page whose running text spans most of its
+    width (a column of text, not a slide), narrower than half that column, its middle within its
+    own line height of the column's middle, and nothing else on the page beside it at its height —
+    a title set centred, never a caption in a row of pictures or a short line at the left margin."""
+    if pg not in column or not width.get(pg):
+        return False
+    x0, x1 = column[pg]
+    h = bb[3] - bb[1]
+    return x1 - x0 >= 0.6 * width[pg] and bb[2] - bb[0] < 0.5 * (x1 - x0) and bb[0] - x0 > h \
+        and abs((bb[0] + bb[2]) / 2 - (x0 + x1) / 2) <= h \
+        and not any(o != bid and ob[1] < bb[3] and ob[3] > bb[1] for o, ob in boxes.get(pg, []))
+
+
+def heading_nested(schema: dict, ids: set[str]) -> set[str]:
+    """Of the heading-like lines (heading_like), those set at the text's left edge under a centred
+    one on their page ("Standalone" and "Consolidated" under the centred "Highlights" of a press
+    release): one level below it, as the PDF nests them, up to the next centred one."""
+    column, boxes, width = _text_columns(schema)
+    out: set[str] = set()
+    for s in schema["sections"]:
+        top: set[int] = set()
+        for b in s["blocks"]:
+            pg, bb = (b.get("source") or {}).get("page"), (b.get("source") or {}).get("bbox")
+            if b["id"] not in ids or not bb:
+                continue
+            if _centred(b["id"], bb, pg, column, boxes, width):
+                top.add(pg)
+            elif pg in top and pg in column and abs(bb[0] - column[pg][0]) <= bb[3] - bb[1]:
+                out.add(b["id"])
+    return out
+
+
+_NOTED_WORD = re.compile(r"^[^\W\d_]{2,}\d{1,2}$")   # a word with a note's number set against it: "HIGHLIGHTS1"
+
+
 def heading_like(schema: dict) -> set[str]:
     """Short title lines the PDF sets above a table or chart ("Index") — shown as headings. On a
     page of running text, also a short line set wholly in bold over the text that follows it on
-    its page ("Media Statement", "FMCG – CIGARETTES" in a press release): the PDF's own section
-    heading, set at body size. Only lines that can be titles at all (layout.not_a_title): never a
-    lone mark or a number, nor a line holding a figure (a date, an amount)."""
+    its page ("FMCG – CIGARETTES" in a press release), or alone on its line and centred on the
+    page's text column ("Media Statement", "Highlights"): the PDF's own section heading, set at
+    body size. Only lines that can be titles at all (layout.not_a_title): never a lone mark or a
+    number, nor a line holding a figure (a date, an amount); a last word with its note's number
+    set against it ("PERFORMANCE HIGHLIGHTS¹", read as one identifier) is still a word."""
     from app.extraction.layout import LABEL_MAX_WORDS, not_a_title
     from app.render.site import REFLOW_MIN_WORDS, _words
     words: dict[int, int] = {}
@@ -462,6 +518,22 @@ def heading_like(schema: dict) -> set[str]:
         for b in s["blocks"]:
             if b["type"] == "paragraph" and (b.get("source") or {}).get("page"):
                 words[b["source"]["page"]] = words.get(b["source"]["page"], 0) + _words(b)
+    column, boxes, width = _text_columns(schema)
+    figures = schema.get("figures") or {}
+
+    def plain(runs: list[dict]) -> bool:
+        """Words only: text runs, the last one possibly a word with its note's number."""
+        for k, r in enumerate(runs):
+            if "t" in r:
+                continue
+            f = figures.get(r.get("f")) if isinstance(figures, dict) else None
+            if not (k == len(runs) - 1 and f and f.get("kind") == "identifier" and _NOTED_WORD.match(f.get("raw") or "")):
+                return False
+        return True
+
+    def all_bold(x: dict) -> bool:
+        return all(r.get("b") for r in x.get("runs") or [] if (r.get("t") or "").strip() or "f" in r)
+
     ids = set()
     for s in schema["sections"]:
         bl = s["blocks"]
@@ -470,31 +542,32 @@ def heading_like(schema: dict) -> set[str]:
                 continue
             pg = (b.get("source") or {}).get("page")
             nxt, before = bl[i + 1], (bl[i - 1] if i else None)
-
-            def all_bold(x: dict) -> bool:
-                return all(r.get("b") for r in x.get("runs") or [] if (r.get("t") or "").strip())
             bb, nb = (b.get("source") or {}).get("bbox"), (nxt.get("source") or {}).get("bbox")
             pb = (before.get("source") or {}).get("bbox") if before and (before.get("source") or {}).get("page") == pg else None
+            # (a picture beside the line, sharing none of its width — a logo by the heading — is not over it)
+            if pb and before["type"] != "paragraph" and bb and (pb[2] <= bb[0] or pb[0] >= bb[2]):
+                pb = None
+            text_all = "".join(r.get("t", "") for r in b.get("runs") or [])
             # (standing alone: space above it — half its own height at least — and running text after
-            # it on its page, more words than a label, or the points of a list; a bold line over
-            # another short line, a bold lead-in or a bold first word of a paragraph is emphasis)
+            # it on its page, more words than a label, or the points of a list; or set centred, alone
+            # on its line; a bold line over another short line, a bold lead-in or a bold first word of
+            # a paragraph is emphasis)
             # (nor a label that introduces what follows it, "Note: …": a colon in it)
-            bold = all_bold(b) and len("".join(r.get("t", "") for r in b["runs"]).split()) <= LABEL_MAX_WORDS and \
-                ":" not in "".join(r.get("t", "") for r in b["runs"]) and \
-                words.get(pg, 0) >= REFLOW_MIN_WORDS and b.get("list") is None and not b.get("footnote") and \
-                nxt["type"] == "paragraph" and (nxt.get("source") or {}).get("page") == pg and \
-                (bullet_runs(nxt) is not None or _words(nxt) > LABEL_MAX_WORDS) and \
-                bool(bb) and bool(nb) and nb[1] >= bb[3] - 1 and \
-                (pb is None or bb[1] - pb[3] >= 0.5 * (bb[3] - bb[1]))
-            if bl[i + 1]["type"] not in ("table", "chart") and not bold:
+            under = nxt["type"] == "paragraph" and (nxt.get("source") or {}).get("page") == pg and \
+                bool(nb) and bool(bb) and nb[1] >= bb[3] - 1 and \
+                (bullet_runs(nxt) is not None or _words(nxt) > LABEL_MAX_WORDS)
+            bold = bool(b.get("runs")) and all_bold(b) and len(text_all.split()) <= LABEL_MAX_WORDS and \
+                ":" not in text_all and words.get(pg, 0) >= REFLOW_MIN_WORDS and b.get("list") is None and \
+                not b.get("footnote") and bool(bb) and (pb is None or bb[1] - pb[3] >= 0.5 * (bb[3] - bb[1])) and \
+                (under or _centred(b["id"], bb, pg, column, boxes, width))
+            if nxt["type"] not in ("table", "chart") and not bold:
                 continue
-            text = "".join(r.get("t", "") for r in b["runs"]).strip()
+            text = text_all.strip()
             # (a line of several letters whose box is taller than it is wide is set running up or
             # down the page: a side tab printed in the margin, "ITC Limited" beside a statement,
             # never the title of the table next to it)
-            bb = (b.get("source") or {}).get("bbox")
             turned = bool(bb) and len(text) > 1 and bb[3] - bb[1] > bb[2] - bb[0]
-            if text and len(text.split()) <= 6 and all("t" in r for r in b["runs"]) and text[-1] not in ".,;:!?" \
+            if text and len(text.split()) <= 6 and plain(b["runs"]) and text[-1] not in ".,;:!?" \
                     and not not_a_title(text) and not turned:
                 ids.add(b["id"])
     return ids
