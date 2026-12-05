@@ -193,17 +193,31 @@ def unseen_span(span: dict) -> bool:
 MIN_VISIBLE_PT = 2.5   # text smaller than this can't be read by a person (hidden layers behind images)
 
 _BT = re.compile(rb"(?<![A-Za-z0-9_])BT(?![A-Za-z0-9_])")
+# a render mode the stream sets itself ("0 Tr" inside a text object, as many producers write for
+# every object) would undo the "3 Tr" set at its BT and print the text after all
+_TR = re.compile(rb"(?<![\w.+-])([0-7])(\s+Tr)(?![A-Za-z0-9_])")
 _INLINE_IMAGE = re.compile(rb"(?<![A-Za-z])BI(?![A-Za-z]).*?(?<![A-Za-z])EI(?![A-Za-z])", re.S)
 
 
-def hide_text(stream: bytes) -> bytes:
-    """A content stream with every text object made invisible (render mode 3) — outside inline image data."""
+def _no_paint(m: re.Match) -> bytes:
+    """A render mode that paints nothing: 3 for one that only paints, 7 for one that also clips
+    (4–6), so what the page draws through its text stays clipped as before."""
+    return (b"7" if m.group(1) >= b"4" else b"3") + m.group(2)
+
+
+def hide_text(stream: bytes, *, own_modes: bool = False) -> bytes:
+    """A content stream with every text object made invisible (render mode 3) — outside inline
+    image data. With `own_modes`, every render mode the stream sets itself is made one that paints
+    nothing too, so no text at all is printed (what unseen_origins needs to compare against)."""
+    def hidden(part: bytes) -> bytes:
+        part = _BT.sub(b"BT 3 Tr", part)
+        return _TR.sub(_no_paint, part) if own_modes else part
     out, last = [], 0
     for m in _INLINE_IMAGE.finditer(stream):
-        out.append(_BT.sub(b"BT 3 Tr", stream[last:m.start()]))
+        out.append(hidden(stream[last:m.start()]))
         out.append(m.group(0))
         last = m.end()
-    out.append(_BT.sub(b"BT 3 Tr", stream[last:]))
+    out.append(hidden(stream[last:]))
     return b"".join(out)
 
 
@@ -324,11 +338,15 @@ def _unseen_origins(page: pymupdf.Page) -> frozenset[tuple[int, int]]:
         for xref in set(refs):
             data = tmp.xref_stream(xref)
             if data and b"BT" in data:
-                tmp.update_stream(xref, hide_text(data))
+                tmp.update_stream(xref, hide_text(data, own_modes=True))
         bp = tmp.reload_page(bp)
         pb = bp.get_pixmap(matrix=mat, clip=clip, alpha=False)
         if (pa.width, pa.height) != (pb.width, pb.height):
             return frozenset()
+        # where text is still printed on the copy (set in a way hide_text doesn't reach): the two
+        # renders are alike there whether or not anyone sees it, so nothing can be told of it
+        still = {(round(c[2][0] * 4), round(c[2][1] * 4)) for o in bp.get_texttrace()
+                 if o.get("type", 0) not in (3, 7) for c in o["chars"]}
         ia = Image.frombytes("RGB", (pa.width, pa.height), pa.samples)
         ib = Image.frombytes("RGB", (pb.width, pb.height), pb.samples)
     except Exception:  # noqa: BLE001 - a page we can't render twice: nothing is taken for unseen
@@ -348,6 +366,8 @@ def _unseen_origins(page: pymupdf.Page) -> frozenset[tuple[int, int]]:
         x1, y1 = min(x1, ink.width), min(y1, ink.height)
         if x1 <= x0 or y1 <= y0:
             continue
+        if still and any(origin_unseen(c[2], still) for c in sp["chars"]):
+            continue                             # still printed without the text layer: can't tell, kept
         # (only its own box is looked at: the ink of the runs round it, where they overlap it, is theirs)
         mask = Image.new("L", (x1 - x0, y1 - y0), 255)
         draw = ImageDraw.Draw(mask)
