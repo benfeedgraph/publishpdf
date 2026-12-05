@@ -879,6 +879,14 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
                 el = layout.TextEl("paragraph", el.lines, el.size)
             elif p.method == "text_layer" and isinstance(el, layout.TextEl) and el.kind == "paragraph" and _numbered_title(el):
                 el = layout.TextEl("heading", el.lines, el.size)
+            elif p.method == "text_layer" and isinstance(el, layout.TextEl) and el.kind == "heading" \
+                    and el is not titles.get(p.number) and layout.picked_figure(el.words):
+                # a line with a number picked out in larger type than its words ("250+" set big
+                # before "factories including"; "… value chains support 90 lakh sustainable
+                # livelihoods" with the figure and its unit set larger): a figure called out, part of
+                # the page's text — never a section's heading. (The page's own title keeps its
+                # heading, a figure in it or not.)
+                el = layout.TextEl("paragraph", el.lines, el.size)
             elif el is titles.get(p.number) and el.kind != "heading":
                 # The page's own title (its top line in its largest type) opens the page's
                 # section, even when it reads like a sentence: otherwise the whole page would

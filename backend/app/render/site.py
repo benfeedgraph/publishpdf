@@ -1635,6 +1635,18 @@ def _mark_with_number(h: str) -> str:
     return re.sub(r'(<span class="dir"[^>]*>[^<]*</span>)\s+', "\\1&nbsp;", h)
 
 
+_PAGE_HREF = re.compile(r'href="#p(\d+)"')
+
+
+def page_links_elsewhere(page_html: str, shown_at: dict[int, str]) -> str:
+    """A report split into chapter pages: a link to a PDF page ("#p27", from the PDF's own links laid
+    over a page or a cut-out) whose page is on another chapter page goes to that chapter page, at
+    the page's anchor; one whose page is on this page stays as it is."""
+    here = set(re.findall(r'id="p(\d+)"', page_html))
+    return _PAGE_HREF.sub(lambda m: m.group(0) if m.group(1) in here or int(m.group(1)) not in shown_at
+                          else f'href="{shown_at[int(m.group(1))]}"', page_html)
+
+
 def linked_key_figures(ranked: list[dict], shown_at: dict[int, str], sections: list[dict]) -> list[dict]:
     """The strip's items: the ranked key figures whose page the web edition shows (a link to where
     it does), up to KEY_FIGURES_MAX, each with the title of the section that page opens or belongs
@@ -1806,8 +1818,8 @@ WEB_CSS = """
 .web-page .part{border-radius:12px;box-shadow:0 0 0 1px var(--c-border),var(--shadow-2)}
 .part-bg{position:absolute;inset:0;width:100%;height:100%;display:block;user-select:none}
 .part-t{position:absolute;inset:0}
-.part .pl{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);width:calc(var(--lw)*1%);height:calc(var(--lh)*1%);border-radius:2px}
-.part .pl:hover,.part .pl:focus-visible{background:color-mix(in srgb,var(--c-primary) 12%,transparent)}
+.part .pl,.rf-vis .pl{position:absolute;left:calc(var(--x)*1%);top:calc(var(--y)*1%);width:calc(var(--lw)*1%);height:calc(var(--lh)*1%);border-radius:2px}
+.part .pl:hover,.part .pl:focus-visible,.rf-vis .pl:hover,.rf-vis .pl:focus-visible{background:color-mix(in srgb,var(--c-primary) 12%,transparent)}
 .web .doc-note{margin:40px auto 0;padding-top:28px;border-top:1px solid var(--c-border)}
 /* Design-led pages rebuilt as web sections: the PDF's structure (label bars, columns, cards)
    drawn in the selected design's colours and typefaces. It, and a page shown as designed, fill
@@ -2976,7 +2988,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 overlay_quiet.add(x["id"])
             else:
                 overlaid_heads.add(x["id"])
-                # its subheading, set with it, laid over the same cut-out: for screen readers only too
+                # its subheading, set with it, laid over the same cut-out: read there, never a second time
                 sub_words = set(_key_of(x.get("subheading_text") or "").split())
                 if sub_words and sub_words <= set(overlaid.get(pg, "").replace(" | ", " ").split()):
                     overlaid_subs.add(x["id"])
@@ -3210,7 +3222,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 sdesc = (f"{m['company']} {m['period_label']} {type_label}" + (f": {ex}" if ex else ""))[:300]
                 is_first = i == 0
                 path = "index.html" if is_first else c["slug"] + "/index.html"
-                files[base.lstrip("/") + path] = tmpl.render(
+                files[base.lstrip("/") + path] = page_links_elsewhere(tmpl.render(
                     **{**ctx, "anchors": c_anchors, "entry_heads": ctx["entry_heads"] | c_repeats, "ai_pages": c_ai},
                     mode="section", nav=nav, current=c, sec_href=sec_href, is_home=is_first,
                     start_href="#start" if is_first else None,
@@ -3218,7 +3230,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                     page_title=(title if is_first else f"{c['title']} · {title}"),
                     canonical_path=(base if is_first else base + c["slug"] + "/"),
                     description=(desc if is_first else sdesc),
-                    jsonld=(Markup(_jsonld(schema, base)) if is_first else None)).encode()
+                    jsonld=(Markup(_jsonld(schema, base)) if is_first else None)), shown_at).encode()
         else:
             shown_at = {n: f"#p{n}" for ns in anchors.values() for n in ns} | {n: f"#p{n}" for n in joins["rows"]}
             shown_at |= {p["n"]: f"#p{p['n']}" for ps in pictures.values() for p in ps if p["n"] in picture_anchors}

@@ -470,7 +470,8 @@ def overlay_order(ps: list[Piece]) -> list[Piece]:
     values from the tallest bar down and the names after them. The category row: the lowest row of
     AXIS_MIN names or more set side by side; a value belongs to the name whose column (halfway to
     each neighbour) holds its middle. Any other word over the picture (a title, a callout, a
-    second value in a column), or values all on one row: row by row, as before."""
+    second value in a column), or values all on one row: panel by panel where a clear gutter
+    runs down between panels (panel_order), else row by row, as before."""
     rows: list[list[Piece]] = []
     for q in sorted(ps, key=lambda q: (q.baseline, q.x0)):
         if rows and abs(rows[-1][0].baseline - q.baseline) < 0.5 * min(q.size, rows[-1][0].size):
@@ -480,10 +481,10 @@ def overlay_order(ps: list[Piece]) -> list[Piece]:
     plain = sorted(ps, key=lambda q: (round(q.baseline / 4), q.x0))
     axis = next((r for r in reversed(rows) if len(r) >= AXIS_MIN), None)
     if axis is None:
-        return plain
+        return panel_order(ps) or plain
     axis = sorted(axis, key=lambda q: q.x0)
     if any(b.x0 < a.x1 for a, b in zip(axis, axis[1:])):
-        return plain
+        return panel_order(ps) or plain
     mids = [(q.x0 + q.x1) / 2 for q in axis]
     edges = [-1e9] + [(a + b) / 2 for a, b in zip(mids, mids[1:])] + [1e9]
     top = min(q.baseline - q.size for q in axis)
@@ -497,8 +498,143 @@ def overlay_order(ps: list[Piece]) -> list[Piece]:
         cols[c].append(q)
     if any(len(c) != 1 for c in cols) or len(above) + len(axis) != len(ps) \
             or len({round(q.baseline) for q in above}) < 2:
-        return plain
+        return panel_order(ps) or plain
     return [q for k in range(len(axis)) for q in (cols[k][0], axis[k])]
+
+
+GUTTER_EM = 1.5     # a gutter between panels: empty space at least this many type sizes wide
+
+
+def _row_order(ps: list[Piece]) -> list[Piece]:
+    return sorted(ps, key=lambda q: (round(q.baseline / 4), q.x0))
+
+
+def _baseline_rows(ps: list[Piece]) -> list[float]:
+    """The baselines of the rows the pieces are set on (pieces within half a type size of a row's
+    first baseline are on it)."""
+    rows: list[Piece] = []
+    for q in sorted(ps, key=lambda q: q.baseline):
+        if not rows or abs(rows[-1].baseline - q.baseline) >= 0.5 * min(q.size, rows[-1].size):
+            rows.append(q)
+    return [q.baseline for q in rows]
+
+
+def _columns(ps: list[Piece]) -> tuple[list[list[Piece]], float] | None:
+    """The pieces split at every clear gutter — empty space GUTTER_EM type sizes wide or more that
+    runs top to bottom through all of them — when that splits them into side-by-side panels: each
+    of two rows or more, and no two neighbours that are the columns of a table (read row by row, as
+    before): every row of the shorter one level with a row of the other, starting or ending level
+    with it, one of them a column of cells (_cells: a contents list's page numbers beside its
+    entries). Two boxes of centred lines, three lines beside two, are not: theirs are level in the
+    middle only; nor two blocks of text lines set level. And one of them at least holds a line of
+    text. With the widest gutter."""
+    em = sorted(q.size for q in ps)[len(ps) // 2]
+    cols: list[list[Piece]] = []
+    end, widest = None, 0.0
+    for q in sorted(ps, key=lambda q: q.x0):
+        if end is None or q.x0 - end >= GUTTER_EM * em:
+            if end is not None:
+                widest = max(widest, q.x0 - end)
+            cols.append([])
+            end = q.x1
+        cols[-1].append(q)
+        end = max(end, q.x1)
+    if len(cols) < 2:
+        return None
+    rows = [_baseline_rows(c) for c in cols]
+    if any(len(r) < 2 for r in rows):
+        return None
+    # (panels of text: one of them at least holds a line of words, not only cells — the bars of a
+    # chart set in groups, values and years, stay one chart read row by row)
+    if all(_cells(c, r) for c, r in zip(cols, rows)):
+        return None
+    for (a, ra), (b, rb) in zip(zip(cols, rows), zip(cols[1:], rows[1:])):
+        few, many = (ra, rb) if len(ra) <= len(rb) else (rb, ra)
+        tol = 0.5 * min(q.size for q in a + b)
+        if all(any(abs(y - z) < tol for z in many) for y in few) and \
+                (abs(few[0] - many[0]) < tol or abs(few[-1] - many[-1]) < tol) and (_cells(a, ra) or _cells(b, rb)):
+            return None
+    return cols, widest
+
+
+CELL_WORDS = 3      # a table's cell: a figure, a page number, a name or a role — a few words at most
+
+
+def _cells(ps: list[Piece], rows: list[float]) -> bool:
+    """Every row of the column is a few words at most (CELL_WORDS): a table's column of figures,
+    page numbers or names — not a block of text lines ("Execution Speed & Agility" over "Over 30
+    interventions implemented" beside a block of the same build, its lines level with these)."""
+    tol = 0.5 * min(q.size for q in ps)
+    return all(sum(len(q.text.split()) for q in ps if abs(q.baseline - y) < tol) <= CELL_WORDS for y in rows)
+
+
+def _bands(ps: list[Piece]) -> list[list[Piece]]:
+    """The pieces in horizontal bands, split at every empty strip that runs right across them."""
+    bands: list[list[Piece]] = []
+    end = None
+    for q in sorted(ps, key=lambda q: q.baseline - q.size):
+        if end is None or q.baseline - q.size >= end:
+            bands.append([])
+            end = q.baseline
+        bands[-1].append(q)
+        end = max(end, q.baseline)
+    return bands
+
+
+def _panels_read(ps: list[Piece]) -> tuple[list[Piece], bool]:
+    """The pieces in reading order by cutting them up (an XY-cut), and whether any cut was one
+    between side-by-side panels. Each step cuts along the widest empty space through them all: a
+    clear gutter between panels (_columns: the panels then read one after another, left to right)
+    or an empty strip right across them (the part above read before the part below) — so two rows
+    of boxes read box by box along the first row, then the second, and a title box spanning two
+    panels is read before both. Each part is cut again the same way; one that can't be is read
+    row by row."""
+    cut = _columns(ps)
+    bands = _bands(ps)
+    gaps = [min(q.baseline - q.size for q in b) - max(q.baseline for q in a) for a, b in zip(bands, bands[1:])]
+    if cut and (not gaps or cut[1] >= max(gaps)):
+        return [q for c in cut[0] for q in _panels_read(c)[0]], True
+    if not gaps:
+        return _row_order(ps), False
+    k = gaps.index(max(gaps)) + 1
+    top, a = _panels_read([q for b in bands[:k] for q in b])
+    bottom, b = _panels_read([q for b in bands[k:] for q in b])
+    return top + bottom, a or b
+
+
+def panel_order(ps: list[Piece]) -> list[Piece] | None:
+    """Words laid over a cut-out that holds panels side by side ("Over 2 times …" beside "As part
+    of its 2030 Goals … 4 times …", six boxes in two rows of three) in the order they are read:
+    each panel whole, never a line of one then the line of its neighbour set at the same height.
+    Only where a clear gutter (_columns) runs right down between groups of words of two rows or
+    more; None for any other cut-out (it keeps the row order)."""
+    if len(ps) < 4 or _chart_axis(ps):
+        return None
+    got, split = _panels_read(ps)
+    return got if split else None
+
+
+def _chart_axis(ps: list[Piece]) -> bool:
+    """The words hold a chart's category row: AXIS_MIN names or more of a word or two set side by side,
+    a gutter (GUTTER_EM) apart, with AXIS_MIN numbers or more set over them ("FY17 FY18 FY19 FY20
+    FY21" under their bars' values). A chart is read as before, never cut at the space between two
+    of its bars."""
+    rows: list[list[Piece]] = []
+    for q in sorted(ps, key=lambda q: (q.baseline, q.x0)):
+        if rows and abs(rows[-1][0].baseline - q.baseline) < 0.5 * min(q.size, rows[-1][0].size):
+            rows[-1].append(q)
+        else:
+            rows.append([q])
+    for r in rows:
+        r = sorted(r, key=lambda q: q.x0)
+        if len(r) < AXIS_MIN or any(len(q.text.split()) > 2 for q in r) or \
+                any(b.x0 - a.x1 < GUTTER_EM * min(a.size, b.size) for a, b in zip(r, r[1:])):
+            continue
+        top = min(q.baseline - q.size for q in r)
+        if sum(1 for q in ps if q.baseline < top and r[0].x0 <= (q.x0 + q.x1) / 2 <= r[-1].x1
+               and any(ch.isdigit() for ch in q.text)) >= AXIS_MIN:
+            return True
+    return False
 
 
 def pieces_html(ps: list[Piece], one) -> str:
@@ -573,16 +709,22 @@ def piece_html(p: Piece, W: float, H: float, figures: dict, y0: float = 0.0, x0:
 
 
 def links_html(page: pymupdf.Page, W: float, H: float, page_count: int, y0: float = 0.0, y1: float | None = None,
-               kept: set[int] | None = None) -> str:
+               kept: set[int] | None = None, box: tuple | None = None) -> str:
+    """The page's own links (to its other pages, to websites) laid over it where they are printed.
+    With a box (x0, y0, x1, y1): the links of a part of the page cut out on its own (a contents
+    list cut out with its words laid over it), each whose middle is in it, placed on the cut-out."""
     out = []
     y1 = page.rect.height if y1 is None else y1
+    x0 = box[0] if box else 0.0
     for ln in page.get_links():
         r = ln.get("from")
         if not r or r.y1 <= y0 or r.y0 >= y1:
             continue
+        if box and not (box[0] <= (r.x0 + r.x1) / 2 <= box[2] and box[1] <= (r.y0 + r.y1) / 2 <= box[3]):
+            continue
         if ln.get("kind") == pymupdf.LINK_GOTO and kept is not None and ln.get("page", -1) + 1 not in kept:
             continue                       # points at a page the web edition leaves out
-        style = (f"--x:{_n(r.x0 / W * 100)};--y:{_n((r.y0 - y0) / H * 100)};"
+        style = (f"--x:{_n((r.x0 - x0) / W * 100)};--y:{_n((r.y0 - y0) / H * 100)};"
                  f"--lw:{_n((r.x1 - r.x0) / W * 100)};--lh:{_n((r.y1 - r.y0) / H * 100)}")
         if ln.get("kind") == pymupdf.LINK_GOTO and 0 <= ln.get("page", -1) < page_count:
             out.append(f'<a class="pl" style="{style}" href="#p{ln["page"] + 1}" aria-label="Go to the linked page"></a>')
@@ -838,7 +980,7 @@ def _build_page(n: int) -> dict:
         ov = pieces_html(overlay_order(own),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
-                    "top": _n((y0 - c0) / rh * 100), "html": ov}
+                    "top": _n((y0 - c0) / rh * 100), "html": ov, "box": (x0, y0, x1, y1)}
     return {"n": n, "kind": "part", "W": W, "c0": c0, "c1": c1, "webp": webp(crop), "pdf_page": printed, "bg_w": crop.width,
             "bg_h": crop.height, "body": pieces_html(inside, lambda p: piece_html(p, W, H, figures, c0)), "ocr": ocr,
             "vis": vis}
@@ -930,6 +1072,11 @@ def render_pages(schema: dict, pdf_bytes: bytes, *, page_methods: dict[int, str]
             name = f"pages/p{n:04d}.webp"
             files[name] = r["webp"]
             links = links_html(doc[n - 1], W, c1 - c0, doc.page_count, c0, c1, kept)
+            # (a part of the page cut out with its words laid over it keeps the page's links on it:
+            # a contents list cut out from its page still goes to the pages it lists)
+            for v in r["vis"].values():
+                bx = v.pop("box")
+                v["html"] += links_html(doc[n - 1], v["w"], v["h"], doc.page_count, bx[1], bx[3], kept, bx)
             parts.append({"n": n, "w": W, "h": c1 - c0, "c0": c0, "bg": name, "bg_w": r["bg_w"], "bg_h": r["bg_h"],
                           "html": r["body"] + links, "ocr": r["ocr"], "vis": r["vis"]})
         # Menu entries point at the part that holds their page (or the next one kept).
