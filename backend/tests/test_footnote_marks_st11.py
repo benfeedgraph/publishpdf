@@ -87,6 +87,20 @@ def test_a_raised_reference_renders_as_sup_in_the_page_and_in_markdown():
     assert _md_runs([{"t": "ARR"}, {"f": "f1"}], figs) == "ARR<sup>2</sup>"
 
 
+def test_a_folio_tab_bleeding_off_the_foot_is_page_furniture_on_a_one_page_pdf():
+    W, H = 595.0, 842.0
+    folio = Word("130", (36.5, 817, 54, 830), 1.0, 10.5, True)
+    title = [Word(t, (x, 815, x + 30, 830), 1.0, 8.0) for t, x in (("ITC", 62), ("Limited", 84), ("REPORT", 125))]
+    sign = Word("Kolkata,", (34, 788, 66, 798), 1.0, 8.75)           # the last line of the page's own text
+    body = [Word(f"Body{k}", (40 + 60 * k, 300, 90 + 60 * k, 312), 1.0, 9.0) for k in range(4)]
+    boxes = [(34.0, 812.0, 57.0, 842.0), (58.0, 812.0, 248.0, 842.0)]
+    p = PageData(1, W, H, "text_layer", [folio, *title, sign, *body], "test", boxes=boxes)
+    out = layout.header_footer_words([p])[1]
+    assert {id(folio), *map(id, title)} <= out and id(sign) not in out and not any(id(w) in out for w in body)
+    # a number in a box that stops short of the page's edge is a value in a box, not a folio
+    p2 = PageData(1, W, H, "text_layer", [folio, *title, sign], "test", boxes=[(34.0, 812.0, 57.0, 835.0)])
+    assert not layout.header_footer_words([p2])[1]
+
 
 def _bold(text: str, x: float, y: float, size: float = 7.0, bold: bool = True) -> list[Word]:
     out, cx = [], x

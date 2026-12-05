@@ -41,8 +41,44 @@ def _band_lines(p: PageData) -> list[tuple[str, list[Word]]]:
     return [(" ".join(w.text for w in sg.words), sg.words) for ln in group_lines(band) for sg in split_segments(ln, gap)]
 
 
+FOLIO_EDGE = 1.0   # points: a box running this close to the page's bottom edge, or past it, bleeds off it
+FOLIO_TOUCH = 3.0  # points: boxes this close side by side are one strip
+
+
+def folio_words(p: PageData) -> set[int]:
+    """{id(word)} of a page's folio strip: its page number set alone in a box of its own that
+    bleeds off the foot of the page (a folio tab), and the words in the boxes drawn on against it
+    that bleed off the foot too — the running title set beside it ("130" | "ITC Limited REPORT AND
+    ACCOUNTS 2026"). Page furniture told by how it is drawn, not by repetition: a one-page PDF has
+    no other page to repeat it on. A note or a source line set at the foot beside the strip, on
+    the page itself, stays."""
+    def bleeds(b) -> bool:
+        return b[3] >= p.height - FOLIO_EDGE and b[1] > p.height * (1 - BAND) - FOLIO_EDGE
+
+    def holds(b, w) -> bool:
+        return b[0] - 1 <= w.xc <= b[2] + 1 and b[1] - 1 <= w.yc <= b[3] + 1
+
+    foot = [b for b in p.boxes if bleeds(b)]
+    out: set[int] = set()
+    for tab in foot:
+        inside = [w for w in p.words if holds(tab, w)]
+        if len(inside) != 1 or not _PAGE_NO.match(inside[0].text.strip()):
+            continue
+        strip = [tab]
+        grew = True
+        while grew:
+            grew = False
+            for b in foot:
+                if b not in strip and any(b[0] - FOLIO_TOUCH <= s[2] and s[0] - FOLIO_TOUCH <= b[2] for s in strip):
+                    strip.append(b)
+                    grew = True
+        out.update(id(w) for w in p.words if any(holds(b, w) for b in strip))
+    return out
+
+
 def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
-    """{page_no: {id(word)...}} of repeated headers/footers and page numbers to exclude."""
+    """{page_no: {id(word)...}} of repeated headers/footers and page numbers to exclude, and of a
+    page's folio strip (folio_words)."""
     counts: Counter[str] = Counter()
     per_page = {}
     for p in pages:
@@ -67,7 +103,7 @@ def header_footer_words(pages: list[PageData]) -> dict[int, set[int]]:
         for text, ln in per_page[p.number]:
             if (len(pages) >= 2 and repeated(_sig(text))) or _PAGE_NO.match(text.strip()):
                 ex.update(id(w) for w in ln)
-        out[p.number] = ex
+        out[p.number] = ex | folio_words(p)
     return out
 
 
