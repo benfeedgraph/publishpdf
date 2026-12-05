@@ -1520,6 +1520,13 @@ def key_figures(schema: dict, pdf, skip: set[int] = frozenset()) -> list[dict]:
             if not any(sz >= floor for _bb, sz in digit_spans):
                 continue
             els = elements.page_elements(page, schema, n, chart_boxes(schema, n))
+            # (a line in the page's top margin band, FURNITURE_BAND, set on a band the page's full
+            # width, BAND_MIN_WIDTH — the slide's title bar — names the page: a number in it is part
+            # of that name, "e-Choupal 4.0", a version, never a headline figure)
+            W, H = page.rect.width, page.rect.height
+            els = [e for e in els if not (e.kind == "text" and e.bbox[3] <= elements.FURNITURE_BAND * H
+                                          and (bx := e.meta.get("panel_box") or e.meta.get("bg_box"))
+                                          and bx[2] - bx[0] >= elements.BAND_MIN_WIDTH * W)]
             out += _page_key_figures(els, figures, body, stats.get(n, []), n, digit_spans)
     finally:
         if own:
