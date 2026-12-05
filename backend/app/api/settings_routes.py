@@ -7,7 +7,7 @@ import hashlib
 import re
 import threading
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
@@ -137,6 +137,82 @@ def get_ai_history_csv(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|
     from app import ai_usage
     body = ai_usage.history_csv(ctx, month)
     name = f"publishpdf-ai-credits-{month or 'this-month'}.csv"
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+def _usage_dates(start: date | None, end: date | None) -> tuple[date, date]:
+    """A UTC date range; unset = the last 30 days up to today."""
+    today = datetime.now(timezone.utc).date()
+    end = end or today
+    return start or end - timedelta(days=29), end
+
+
+def _bad_range(e: Exception) -> HTTPException:
+    return HTTPException(400, str(e))
+
+
+@router.get("/ai-usage/range")
+def get_ai_usage_range(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                       group: str = Query("feature", pattern="^(feature|report|model)$"),
+                       ctx: Context = Depends(require("report.view"))) -> dict:
+    """Usage between two UTC dates: totals, the period before, and each day by feature, report or model."""
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        return ai_usage.usage_range(ctx, start=start, end=end, group=group)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+
+
+@router.get("/ai-usage/range.csv")
+def get_ai_usage_range_csv(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                           group: str = Query("feature", pattern="^(feature|report|model)$"),
+                           ctx: Context = Depends(require("report.view"))) -> Response:
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        body = ai_usage.usage_range_csv(ctx, start=start, end=end, group=group)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+    name = f"publishpdf-ai-usage-{start}-to-{end}-by-{group}.csv"
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+_ID = r"^[0-9a-f-]{36}$|^none$"
+
+
+def _activity_filters(feature: str | None, report: str | None, model: str | None, status: str | None) -> dict:
+    return {"feature": feature, "report": report, "model": model, "status": status}
+
+
+@router.get("/ai-usage/requests")
+def get_ai_usage_requests(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                          feature: str | None = Query(None, max_length=60), report: str | None = Query(None, pattern=_ID),
+                          model: str | None = Query(None, max_length=120), status: str | None = Query(None, pattern="^(ok|failed)$"),
+                          page: int = Query(1, ge=1), page_size: int = Query(15, ge=1, le=200),
+                          ctx: Context = Depends(require("report.view"))) -> dict:
+    """Every request in a range, newest first, filtered by feature, report, model and status, paged."""
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        return ai_usage.request_log(ctx, start=start, end=end, filters=_activity_filters(feature, report, model, status),
+                                    page=page, page_size=page_size)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+
+
+@router.get("/ai-usage/requests.csv")
+def get_ai_usage_requests_csv(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                              feature: str | None = Query(None, max_length=60), report: str | None = Query(None, pattern=_ID),
+                              model: str | None = Query(None, max_length=120), status: str | None = Query(None, pattern="^(ok|failed)$"),
+                              ctx: Context = Depends(require("report.view"))) -> Response:
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        body = ai_usage.request_log_csv(ctx, start=start, end=end, filters=_activity_filters(feature, report, model, status))
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+    name = f"publishpdf-ai-requests-{start}-to-{end}.csv"
     return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
