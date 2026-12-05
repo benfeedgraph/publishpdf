@@ -2606,6 +2606,16 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         t = out[k][0]
         if over(t) and any(u is not t and alike(u, t) and over(u) and not under_any(u) for u in texts):
             del out[k]
+    # (two titles set level side by side under one picture, set alike — "Foundation" | "Management
+    # System" over the two boxes under a photo — head those boxes: neither is the picture's caption)
+    every = all_texts if all_texts is not None else texts
+    for k in list(out):
+        t, p = out[k][0], pictures[k]
+        if any(u is not t and u.kind == "text" and abs(u.bbox[1] - t.bbox[1]) <= 0.3 * lh(t)
+               and abs(u.size - t.size) < 0.5 and u.bold == t.bold and u.color == t.color
+               and (u.bbox[2] <= t.bbox[0] or t.bbox[2] <= u.bbox[0])
+               and p[0] - 2 <= u.bbox[0] and u.bbox[2] <= p[2] + 2 for u in every):
+            del out[k]
     # captions of a row sit on one line: a text level with the caption of another picture of the
     # row (its top within half a line of that caption's), under a picture of the row that has none
     # of its own, is that picture's caption however far its picture's bottom stops above it (a
