@@ -226,7 +226,16 @@ def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool
     that all sit in the corner, a few packs drawn there, are judged as before.)"""
     out = [o for o in others if not _in_corner(o, W, H)]
     return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H) \
-        and not in_a_set(b, out) and not in_a_run(b, out)
+        and not in_a_set(b, out) and not in_a_run(b, out) and not _key_under_picture(b, out)
+
+
+def _key_under_picture(b: tuple, others: list | tuple) -> bool:
+    """The box is set right under (or over) a larger picture that stands out of the corner, no
+    further from it than its own height, its span within that picture's: it is that picture's key
+    (the colour key under a map of rainfall), not the template's corner mark, which stands alone."""
+    h = b[3] - b[1]
+    return any(_area(o) > _area(b) and o[0] - 1 <= b[0] and b[2] <= o[2] + 1
+               and -1 <= max(b[1] - o[3], o[1] - b[3]) <= h for o in others)
 
 
 RUN_STEP_MATCH = 0.25   # the next item of a run is set at the run's own step, within a quarter of it

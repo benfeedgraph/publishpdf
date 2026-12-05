@@ -294,3 +294,15 @@ def test_one_line_items_in_a_box_two_lines_apart_are_two_paragraphs():
     # the next line of a wrapped phrase (set 1.2 sizes down, top to top) still runs on
     c = Element("c", "text", (487, 172.6, 700, 190.6), text="with a strong base", size=18.0, meta=dict(box))
     assert _wraps(a, c)
+
+
+# ---------------------------------------------------------------------------------------------
+# a key set right under a picture in the page's corner band is that picture's, no corner mark
+
+def test_a_key_right_under_a_map_is_no_corner_mark():
+    from app.render.elements import corner_mark
+    W, H = 960, 540
+    key, the_map = (26, 492, 257, 520), (1, 121, 305, 466)
+    assert corner_mark(key, W, H, [key])                         # alone in the corner: the template's mark
+    assert not corner_mark(key, W, H, [the_map, key])            # under the map, in its span: its key
+    assert corner_mark(key, W, H, [(400, 121, 700, 466), key])   # a picture beside it, not over it: still a mark
