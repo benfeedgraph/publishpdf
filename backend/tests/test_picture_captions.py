@@ -550,3 +550,85 @@ def test_a_word_beside_a_photo_tile_is_no_name_of_it():
     pack = (558, 252, 604, 361)
     label = _t("t2", (607, 289, 683, 303), "Savlon", bg="#2b5f9e")
     assert _captions_beside([pack], [label], fills=[], skip=set()) == {}     # a word on a badge: a status
+
+
+def test_a_logo_carrying_on_a_column_of_logos_into_the_margin_band_is_content_a_template_mark_is_not():
+    # (AR narrative p6: one brand logo before each row of packs, the last one in the page's foot band)
+    from app.render.elements import corner_mark, corner_marks, in_a_run
+    W, H = 595.0, 842.0
+    yippee, bingo, sunrise = (47, 511, 104, 550), (39, 610, 111, 652), (46, 720, 105, 754)
+    packs = [(128, 721, 503, 763), (118, 601, 543, 647)]
+    assert in_a_run(sunrise, [yippee, bingo, *packs])
+    assert not corner_mark(sunrise, W, H, [yippee, bingo, sunrise, *packs])
+    assert sunrise not in corner_marks([yippee, bingo, sunrise, *packs], W, H)
+    # a template's mark stands alone: off the line of the logos under it (its middle far from
+    # theirs), or set at another step than theirs, it is still the corner mark
+    itc, msci, dow = (882, 0, 960, 85), (818, 172, 933, 213), (818, 299, 933, 341)
+    assert corner_mark(itc, 960, 540, [itc, msci, dow])
+    assert corner_mark(sunrise, W, H, [(46, 400, 105, 434), (46, 520, 105, 554), sunrise])   # gaps 86 / 166
+    # a lone small picture in the corner, no run at all, is the mark as before
+    assert corner_mark(sunrise, W, H, [sunrise, (128, 721, 503, 763)])
+
+
+def test_an_icon_grids_icons_each_head_their_own_item_card():
+    # (acquisition p6: six one-ink icons, each with its figure and words right of it)
+    from app.render import elements, web_layout
+    from app.render.elements import Element
+
+    def pic(i, b):
+        return Element(i, "picture", b)
+
+    def tx(i, t, b, **m):
+        return Element(i, "text", b, text=t, html=t, size=12.0, color="#002060", meta=dict(m))
+    icons = {(105, 101, 172, 168), (547, 104, 614, 171), (98, 249, 178, 315), (553, 252, 607, 306)}
+    els = [pic("p1", (105, 101, 172, 168)), tx("t1", "8,344 cr. FY24 Revenue", (183, 103, 300, 150)),
+           pic("p2", (547, 104, 614, 171)), tx("t2", "21% EBITDA Margin", (624, 103, 740, 160)),
+           pic("p3", (98, 249, 178, 315)), tx("t3", "Well-established player", (183, 258, 420, 300)),
+           tx("t4", "Scale | Range", (183, 300, 330, 312)),
+           pic("p4", (553, 252, 607, 306)), tx("t5", "In its own card", (620, 255, 800, 290), panel_box=(610, 240, 900, 320)),
+           tx("t6", "*Note", (700, 500, 800, 510))]
+    lone = elements._mark_icon_items(els, icons)
+    by = {e.id: e for e in els}
+    assert [e.id for e in lone] == ["p4"]                       # its words are a panel's: no free item
+    assert by["p1"].meta["tile"][2] == "picture" and by["t1"].meta["tile"] == (by["p1"].meta["tile"][0], None, "title")
+    assert by["t4"].meta["tile"] == (by["p3"].meta["tile"][0], None, "body")
+    assert "tile" not in by["t5"].meta and "tile" not in by["t6"].meta
+    secs = [{"type": "paragraph", "ids": ["t1", "t2", "t3", "t4"]}, {"type": "gallery", "items": [
+        {"picture": "p1", "caption": []}, {"picture": "p2", "caption": []}, {"picture": "p3", "caption": []}]}]
+    out = web_layout.tile_cards(secs, [e for e in els if e.id != "p4"])
+    cards = out[0]["cards"]
+    assert [(c["title"], c["picture"]) for c in cards] == [(["t1"], "p1"), (["t2"], "p2"), (["t3"], "p3")]
+    assert cards[2]["body"] == ["t4"]
+    # two tiles' pictures are never grouped into one picture
+    assert web_layout._apart([by["p1"], by["p2"]])
+
+
+def test_a_lone_figure_under_a_photo_is_no_axis():
+    from app.render.elements import _axis_words
+    assert _axis_words("Q2 FY22  Q2 FY25  Q2 FY27") and _axis_words("2026") and _axis_words("12.5 13.2")
+    assert not _axis_words("29")                       # (AR p26: 'Openings 29' set large under a photo)
+    assert not _axis_words("hotels in 24 months")
+
+
+def test_a_name_centred_over_a_narrower_icon_heads_it_and_a_grid_of_titled_pictures_keeps_its_titles():
+    from app.render.elements import Element, _titles_over
+
+    def tx(i, t, b):
+        return Element(i, "text", b, text=t, html=t, size=14.0, color="#002060")
+    big = Element("t0", "text", (10, 10, 300, 40), text="Synergistic Growth", html="", size=24.0)
+    icon, photo = (188, 130, 262, 204), (333, 126, 441, 217)
+    wheel = (330, 279, 434, 363)
+    gov = tx("t1", "Robust Governance, Systems & Processes", (160, 80, 299, 115))
+    talent = tx("t2", "High quality Talent Pool", (340, 80, 430, 115))
+    digital = tx("t3", "Digital capabilities", (352, 236, 428, 271))
+    out = _titles_over([icon, photo, wheel], [big, gov, talent, digital])
+    assert out[0] is gov and out[1] is talent        # centred over a narrower icon
+    assert out[2] is digital                          # under a titled photo, over its own picture
+    # alone (no grid of titled pictures), a line between two pictures is the upper one's caption
+    assert 1 not in _titles_over([photo, wheel], [big, digital])
+    # a label pill drawn as an image carries its own name: the slide's tagline centred over it
+    # (Q1 p14 'Reinforcing market standing' over 'Portfolio Fortification') is no title of it
+    pill = (597, 71, 839, 107)
+    tagline = tx("t4", "Reinforcing market standing", (560, 30, 880, 52))
+    assert 0 in _titles_over([pill], [big, tagline])
+    assert 0 not in _titles_over([pill], [big, tagline], worded={0})

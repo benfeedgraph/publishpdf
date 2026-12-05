@@ -900,8 +900,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     blocks = [lb.bbox for lb in labels] + [t.bbox for t in _drawn if t.kind == "text" and
                                                            own[0] <= (t.bbox[0] + t.bbox[2]) / 2 <= own[2] and
                                                            own[1] <= (t.bbox[1] + t.bbox[3]) / 2 <= own[3]]
-                    if len(blocks) >= 2 and not any(lb.meta.get("in_chart") for lb in labels) \
-                            and not any(_overlap_share(own, c) >= 0.5 for c in _charts):
+                    if read_by_blocks(own, labels, blocks, inside, _charts):
                         inside = web_layout.words_in_order(inside, blocks)
                     else:
                         inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))       # row by row
@@ -1119,6 +1118,17 @@ def page1_is_cover(schema: dict) -> bool:
                 elif b["type"] == "table" or b.get("from_table"):
                     has_table = True
     return not (words >= REFLOW_MIN_WORDS or has_table)
+
+
+def read_by_blocks(own: tuple, labels: list, blocks: list, inside: list, charts: list) -> bool:
+    """The words laid on a picture are read block by block (web_layout.words_in_order) — unless
+    they are a chart's: labels the extractor's chart took (in_chart), or words set inside a chart
+    region lying on the picture (its values and axis, read row by row). A chart region with none
+    of the words in it (a photo the extractor kept as an image-only chart) leaves them blocks."""
+    def holds_words(c) -> bool:
+        return any(c[0] <= (q.x0 + q.x1) / 2 <= c[2] and c[1] <= q.baseline - 0.3 * q.size <= c[3] for q in inside)
+    return len(blocks) >= 2 and not any(lb.meta.get("in_chart") for lb in labels) \
+        and not any(_overlap_share(own, c) >= 0.5 and holds_words(c) for c in charts)
 
 
 def _overlap_share(a: tuple, b: tuple) -> float:

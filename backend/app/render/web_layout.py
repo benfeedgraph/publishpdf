@@ -649,8 +649,11 @@ def _apart(pics: list[Element]) -> bool:
     """Pictures that are each their own figure, never one picture: two or more charts or titled
     figures, or one picture with its own title among others — one picture made of them has no
     title (_Builder.group), so the title set over its own picture ("High quality Talent Pool" over
-    the people beside the hands of "Robust Governance") would be lost from the page."""
-    return sum(1 for p in pics if _charted(p)) >= 2 or (len(pics) > 1 and any(p.meta.get("title") is not None for p in pics))
+    the people beside the hands of "Robust Governance") would be lost from the page. Pictures of
+    two tiles (elements._mark_tiles, an icon grid's items) are each their own tile's: tile_cards
+    sets each in its own card."""
+    return sum(1 for p in pics if _charted(p)) >= 2 or (len(pics) > 1 and any(p.meta.get("title") is not None for p in pics)) \
+        or len({p.meta["tile"][0] for p in pics if p.meta.get("tile")}) >= 2
 
 
 class _Builder:
@@ -1017,7 +1020,17 @@ def tile_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     # tiles in rows, left to right: titles of one row start within a title's height of each other
     heights = sorted(n.bbox[3] - n.bbox[1] for n in map(name, tiles.values()) if n is not None)
     row_h = max(1.0, heights[len(heights) // 2]) if heights else 1.0
-    for k in sorted(tiles, key=lambda k: (round(name(tiles[k]).bbox[1] / row_h) if name(tiles[k]) is not None else 0, tiles[k]["_x"])):
+    # (a row starts at its first title, top to bottom; a title starting more than a title's height
+    # under it opens the next row — never a cut at fixed steps, which can part two titles a point
+    # apart)
+    tops = {k: (name(t).bbox[1] if name(t) is not None else 0.0) for k, t in tiles.items()}
+    row_of: dict[int, int] = {}
+    start, r = None, -1
+    for k in sorted(tiles, key=lambda k: tops[k]):
+        if start is None or tops[k] - start > row_h:
+            start, r = tops[k], r + 1
+        row_of[k] = r
+    for k in sorted(tiles, key=lambda k: (row_of[k], tiles[k]["_x"])):
         c = tiles[k]
         c["body"].sort(key=lambda i: (by_id[i].bbox[1], by_id[i].bbox[0]))
         c.pop("_x")

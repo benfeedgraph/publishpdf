@@ -329,3 +329,56 @@ def test_a_box_scattered_by_the_layout_is_gathered_its_pictures_never_dropped():
                     meta={"in_box": box}) for k in (1, 2, 3)]
     secs = [{"type": "paragraph", "ids": ["n1", "p1"]}, {"type": "paragraph", "ids": ["n2", "n3"]}]
     assert web_layout.box_units(secs, nums + logos) == secs
+
+
+def test_a_wheel_segment_whose_words_hold_a_figure_still_closes_the_wheel():
+    # (kotak p24: 'Strong Farm Linkage in 22 States' is no node — it holds a figure — but it is
+    # drawn as large as the other four segments; without it the wheel is open and never joined)
+    strong, multi = (11, 150, 145, 273), (153, 150, 287, 273)
+    geo, crop, attr = (-1, 260, 101, 419), (197, 260, 299, 419), (69, 368, 231, 453)
+    nodes = [geo, attr, multi, crop]
+    assert elements._interlocked(nodes) == []
+    fills = [(f, "#3e8e99") for f in [strong, *nodes]] + [((236, 171, 508, 471), "#d9d9d9")]
+    texts = [((48, 189, 117, 221), ""), ((178, 189, 253, 238), ""), ((10, 308, 79, 323), ""),
+             ((214, 298, 284, 330), ""), ((90, 395, 210, 427), "")]
+    like = elements._like_nodes(fills, nodes, texts)
+    assert like == [strong]
+    segs: list = []
+    assert elements._interlocked(nodes, like, segs) == [(-1, 150, 299, 453)]
+    assert sorted(segs) == sorted([strong, *nodes])
+    # a shape as large as a node but holding no words is no segment
+    assert elements._like_nodes(fills, nodes, texts[1:]) == []
+
+
+def test_a_wheel_segment_label_written_as_several_lines_is_one_label_so_the_wheel_reads_round():
+    seg = (153, 150, 287, 273)
+    a = txt("l1", "Multi", (202, 189, 229, 204))
+    b = txt("l2", "Modal Transportation", (178, 206, 253, 238))
+    out = elements._join_node_labels([a, b], [seg])
+    assert [e.text for e in out] == ["Multi Modal Transportation"]
+
+
+def test_a_model_drawn_round_a_disc_with_its_hub_box_and_photos_on_the_rim_is_one_drawing():
+    # (acquisition p8: a grey disc, the hub box at its middle, five photos set on its rim)
+    disc, hub = (232, 95, 731, 465), (365, 292, 598, 343)
+    top, left, right = (334, 68, 626, 209), (90, 228, 317, 378), (621, 228, 906, 378)
+    bottom, under = (413, 414, 553, 481), (365, 482, 594, 519)          # logos on the rim, their label bar
+    pics = [top, left, right, bottom, under, (700, 20, 760, 60)]
+    assert elements._round_models([disc], [hub], pics) == [(90, 68, 906, 519)]
+    # no hub box at the disc's middle: a photo laid over a panel's edge is no model
+    assert elements._round_models([disc], [(240, 100, 300, 130)], pics) == []
+    # pictures on one side of it only: no model
+    assert elements._round_models([disc], [hub], [left, (100, 100, 240, 200), (90, 400, 300, 470)]) == []
+
+
+def test_words_over_an_image_only_chart_region_are_read_block_by_block_a_charts_own_words_row_by_row():
+    from types import SimpleNamespace as NS
+    from app.render import site
+    own = (0, 0, 400, 300)
+    photo = (0, 0, 200, 150)                                  # an image the extractor kept as a chart, no words on it
+    words = [NS(x0=10, x1=60, baseline=200, size=10), NS(x0=210, x1=260, baseline=40, size=10)]
+    lab = [txt("l1", "Fibre chain", (10, 190, 60, 202)), txt("l2", "HPRB", (210, 30, 260, 42))]
+    blocks = [lb.bbox for lb in lab]
+    assert site.read_by_blocks(own, lab, blocks, words, [photo])
+    chart = (200, 0, 400, 150)                                # a chart with a word of the picture on it
+    assert not site.read_by_blocks(own, lab, blocks, words, [chart])
