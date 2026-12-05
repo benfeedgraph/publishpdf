@@ -2256,9 +2256,13 @@ def on_overlay(text: str, words: str, bbox=None, boxes=None) -> bool:
     # over the page's cut-outs (an overlay reads row by row, so a heading set over two lines
     # beside another column comes out interleaved with it: "Well-established player in One stop
     # shop packaging Paperboards & Specialty Papers solutions provider")
+    # (inside as the overlay itself decides it — a word is laid over a cut-out when its middle is
+    # on it, pages.words_on: a heading reaching a few points past the side of a cut-out that spans
+    # the graphic's labels, its last word's middle still on it, is laid over it all the same; its
+    # top and bottom stay within the cut-out)
     laid = set(" ".join(part for part in words.split(" | ")).split())
     return bbox is not None and set(k.split()) <= laid and any(
-        b[0] - 1.5 <= bbox[0] and bbox[2] <= b[2] + 1.5 and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes)
+        b[0] <= (bbox[0] + bbox[2]) / 2 <= b[2] and b[1] - 1.5 <= bbox[1] and bbox[3] <= b[3] + 1.5 for b in boxes)
 
 
 def laid_over(b: dict, part_html: str) -> bool:

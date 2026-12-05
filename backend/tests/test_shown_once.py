@@ -30,6 +30,10 @@ def test_a_heading_is_found_on_an_overlay_only_as_one_whole_phrase():
     assert not site.on_overlay("Segment Revenue", words, (20.0, 30.0, 180.0, 55.0), cut)    # the title bar, above it
     assert not site.on_overlay("Segment Revenue", words, None, cut)
     assert not site.on_overlay("Segment Revenue", words, (100.0, 95.0, 220.0, 112.0), [])
+    # a heading reaching a few points past the cut-out's side, its middle on it, is laid over it
+    # as the overlay itself takes words (by their middle): never shown a second time under it
+    assert site.on_overlay("Segment Revenue", words, (380.0, 95.0, 505.0, 112.0), cut)
+    assert not site.on_overlay("Segment Revenue", words, (470.0, 95.0, 590.0, 112.0), cut)  # mostly beside it
 
 
 def _pic(eid, bbox, *labels):
