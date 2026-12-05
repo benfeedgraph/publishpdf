@@ -964,6 +964,14 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 pictures[k] = (p[0], p[1], p[2], max(p[3], t.bbox[3]))
                 texts.remove(t)
                 break
+    # titles each underlined by the rule of the cell they head (_ruled_heads): never a caption of
+    # the picture over them
+    ruled = _ruled_heads(texts, _rules(page)) if pictures else {}
+    # (only a grid of picture cells: RULED_MIN or more, every one holding a picture, as _mark_ruled
+    # reads it — a page whose underlined lines head text too, a table's column names, is no such grid)
+    held = [bool(_ruled_pictures(t, ruled, texts, pictures, H)) for t in texts if id(t) in ruled]
+    if len(held) < RULED_MIN or not all(held):
+        ruled = {}
     # (the frames drawn round pictures: a panel's title belongs to the picture in it)
     titles = _titles_over(pictures, texts, [tuple(b) for b in pdf_mod._boxes(page)],
                           {k for k, ws in on_picture.items() if ws})
@@ -1022,7 +1030,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         return " ".join(x.split()).casefold()
     heads = {_key(sec.get("heading_text") or "") for sec in schema.get("sections") or []
              if (sec.get("source") or {}).get("page") == n and sec.get("heading_text")}
-    free = [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots) and _key(t.text) not in heads]
+    free = [t for t in texts if not any(_on_picture(t.bbox, ph) for ph in spots) and _key(t.text) not in heads
+            and id(t) not in ruled]
     # (a name set beside its product is that product's, before any is read as the caption of the
     # product above it)
     beside = _captions_beside(pictures, free, fills, skip, largest)
@@ -1091,6 +1100,11 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                                           [] if labels else drawn_furniture.get(page.number, []), H),
                            meta=meta))
     _mark_tiles(out, fills)
+    # a grid of cells each headed by an underlined title (web_layout.ruled_cards)
+    if len(ruled) >= RULED_MIN:
+        _mark_ruled(out, [(e, None, ruled[id(e)]) for e in out if e.kind == "text" and id(e) in ruled]
+                    + [(e.meta["title"], e, ruled[id(e.meta["title"])]) for e in out
+                       if e.kind == "picture" and e.meta.get("title") is not None and id(e.meta["title"]) in ruled], H)
     # each row's box of text goes with its label (web_layout.label_row_cards)
     for k, i, f in row_boxes.values():
         for e in out:
@@ -4618,5 +4632,115 @@ def _label_rows(boxes: list, text_blocks: list[dict], fills: list[tuple]) -> lis
             u = (min(g[0] for g in group), min(g[1] for g in group), min(max(g[2] for g in group), f[0]), max(g[3] for g in group))
             out.append((k, u, f, group))
     return out
+
+
+# A grid of titled cells, each title underlined by a rule drawn across its cell ("Globally
+# acclaimed Sustainability credentials" over a rule that runs over its logos): the rule's span is
+# the cell's width, so everything set under the rule within it, down to the next title below,
+# belongs to that title — a logo beside a picture in the next cell is never read with that one.
+RULE_THIN = 3.0          # points: a rule is a hairline stroke, or a fill no taller than this
+RULE_GAP = 1.2           # the rule lies under its title within this many of the title's lines
+RULED_MIN = 2            # a grid: two cells or more, each holding a picture
+
+
+def _rules(page: pymupdf.Page) -> list[tuple]:
+    """[(x0, y, x1)] of the level hairlines the page draws on their own (a path of straight level
+    strokes no thicker than RULE_THIN — an edge of a drawn frame or outline is none — or a filled
+    bar no taller than RULE_THIN), leaving out a table's cell borders: a level line with an end on
+    an upright hairline is one side of a cell. Paths are read one at a time through a callback,
+    never page.get_drawings."""
+    m = pdf_mod.upright(page)
+    level: list[tuple] = []
+    upright: list[tuple] = []          # (x, y0, y1)
+
+    def pt(q) -> pymupdf.Point:
+        return pymupdf.Point(q) if m is None else pymupdf.Point(q) * m
+
+    def take(d: dict) -> None:
+        r = pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m
+        if d.get("fill") is not None and d.get("type") == "f":
+            if 0 < r.height <= RULE_THIN and r.width >= 4 * RULE_THIN:
+                level.append((r.x0, (r.y0 + r.y1) / 2, r.x1))
+            elif 0 < r.width <= RULE_THIN and r.height >= RULE_THIN:
+                upright.append(((r.x0 + r.x1) / 2, r.y0, r.y1))
+            return
+        items = d.get("items") or []
+        if d.get("type") != "s" or (d.get("width") or 1.0) > RULE_THIN or d.get("closePath") \
+                or not items or any(it[0] != "l" for it in items):
+            return
+        segs = [(pt(it[1]), pt(it[2])) for it in items]
+        if all(abs(a.y - b.y) <= 0.5 for a, b in segs):
+            level.extend((min(a.x, b.x), (a.y + b.y) / 2, max(a.x, b.x)) for a, b in segs if abs(a.x - b.x) >= 4 * RULE_THIN)
+        for a, b in segs:
+            if abs(a.x - b.x) <= 0.5 and abs(a.y - b.y) > 0.5:
+                upright.append(((a.x + b.x) / 2, min(a.y, b.y), max(a.y, b.y)))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - no rules found is a safe answer
+        return []
+
+    def on_upright(x: float, y: float) -> bool:
+        return any(abs(ux - x) <= RULE_THIN and y0 - RULE_THIN <= y <= y1 + RULE_THIN for ux, y0, y1 in upright)
+    return [r for r in level if not on_upright(r[0], r[1]) and not on_upright(r[2], r[1])]
+
+
+def _ruled_heads(texts: list[Element], rules: list[tuple]) -> dict[int, tuple]:
+    """{id(text): its rule}: a title (a few lines of a phrase, no bullet) with a rule drawn right
+    under it (within RULE_GAP of its lines) that runs past both its ends — the rule of the cell it
+    heads, not a line drawn under its own words (an underline spans the words alone) — and that no
+    other text stands on."""
+    out: dict[int, tuple] = {}
+    for t in texts:
+        if t.lines > TITLE_LINES or len(t.text.split()) > TITLE_MAX_WORDS or is_bullet(t) or not t.text.strip():
+            continue
+        lh = (t.bbox[3] - t.bbox[1]) / max(1, t.lines)
+        under = [r for r in rules if t.bbox[3] - 1 <= r[1] <= t.bbox[3] + RULE_GAP * lh
+                 and r[0] <= t.bbox[0] - 2 and r[2] >= t.bbox[2] + 2]
+        if not under:
+            continue
+        r = min(under, key=lambda r: r[1])
+        # (the rule is its title's alone: a rule two texts stand on is a row's divider under their
+        # captions, not a cell's)
+        if any(u is not t and r[0] <= (u.bbox[0] + u.bbox[2]) / 2 <= r[2] and t.bbox[1] - lh <= u.bbox[3] <= r[1] + 1
+               and _overlap(u.bbox, t.bbox) == 0 for u in texts):
+            continue
+        out[id(t)] = r
+    return out
+
+
+def _ruled_pictures(t: Element, ruled: dict[int, tuple], texts: list[Element], pictures: list, H: float) -> list:
+    """The pictures (boxes) in the cell that underlined title `t` heads (_mark_ruled's cell)."""
+    r = ruled[id(t)]
+    below = [u.bbox[1] for u in texts if id(u) in ruled and ruled[id(u)][1] > r[1] + RULE_THIN
+             and min(ruled[id(u)][2], r[2]) - max(ruled[id(u)][0], r[0]) >= 0.5 * min(ruled[id(u)][2] - ruled[id(u)][0], r[2] - r[0])]
+    bottom = min(below) if below else H
+    return [p for p in pictures if r[0] <= (p[0] + p[2]) / 2 <= r[2] and r[1] <= (p[1] + p[3]) / 2 <= bottom]
+
+
+def _mark_ruled(els: list[Element], heads: list[tuple[Element, Element | None, tuple]], H: float) -> None:
+    """Tag the cells of a grid of underlined titles (`heads`: (title, the picture it titles or None,
+    its rule)) meta["ruled"] = (cell, "head"|"item", the cell's box): a cell runs across its rule's
+    span, from the rule down to the next title whose rule lies under it across the same span (or to
+    the page's foot); what has its middle in it is the cell's. Only a grid: RULED_MIN cells or more
+    that each hold a picture, and no underlined title heading text alone (a page of underlined text
+    headings, a table's column names, is read by its columns as before)."""
+    cells = []
+    for t, pic, r in heads:
+        below = [h[0].bbox[1] for h in heads if h[2][1] > r[1] + RULE_THIN
+                 and min(h[2][2], r[2]) - max(h[2][0], r[0]) >= 0.5 * min(h[2][2] - h[2][0], r[2] - r[0])]
+        box = (r[0], min(t.bbox[1], r[1]), r[2], min(below) if below else H)
+        inner = [e for e in els if e is not t and e.meta.get("ruled") is None and not e.meta.get("furniture")
+                 and box[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= box[2] and r[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= box[3]]
+        cells.append((t, pic, box, inner))
+    pictured = [pic is not None or any(e.kind == "picture" for e in inner) for _t, pic, _b, inner in cells]
+    if len(pictured) < RULED_MIN or not all(pictured):
+        return
+    for k, (t, pic, box, inner) in enumerate(cells):
+        if pic is None and not inner:
+            continue
+        if pic is None:
+            t.meta["ruled"] = (k, "head", box)
+        for e in inner:
+            e.meta.setdefault("ruled", (k, "item", box))
 
 
