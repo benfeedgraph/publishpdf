@@ -3556,7 +3556,11 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
         periods = len(row.segments) >= 2 and all(s.x0 >= left_edge - 12 for s in row.segments) \
             and (_period_row(row) or _names_with_years(row)
                  or len({re.sub(r"\d", "#", s.text) for s in row.segments}) == 1 and _letters(row.segments[0].text))
-        if apart and not periods and not _over_all_columns(row, span_lo, span_hi, colw):
+        # (and so is a line of group names over the value columns, ruled off from the column names
+        # under it, "Reserves and Surplus" | "Items of Other Comprehensive Income": the names the
+        # columns under them fall into)
+        groups = _group_names(row, rows[k + 1].y0, rules or [], left_edge) if apart and not periods else None
+        if apart and not periods and not groups and not _over_all_columns(row, span_lo, span_hi, colw):
             break
         # Header text sits over the numeric columns; a title/caption starting at the
         # label column's left edge is not a header.
@@ -3589,10 +3593,16 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             if all(abs((sg.x0 + sg.x1) / 2 - (edges[b[0]] + edges[b[-1] + 1]) / 2) <= 0.25 * colw
                    for sg, b in zip(segs, blocks)):
                 line_cols = blocks
+        # (group names over the columns their rule reaches, each centred on its own group, the
+        # groups side by side: each group ends where the name's centre puts it — as far right of
+        # the centre as the group starts left of it — at the nearest column's middle)
+        parts = _group_parts(segs, groups, anchors, col_left) if groups and len(segs) == len(row.segments) else None
         for si, s in enumerate(segs):
             span_cols = line_cols[si]
+            if parts:
+                span_cols = parts[si]
             # (a drawn frame round the name says which columns it holds: no centring then)
-            if len(span_cols) >= 2 and not _framed_columns(s, segs, frames, anchors, col_left):
+            elif len(span_cols) >= 2 and not _framed_columns(s, segs, frames, anchors, col_left):
                 span_cols = _centred_span(s, span_cols, [c for o, cs in enumerate(line_cols) if o != si for c in cs],
                                           anchors, col_left, colw)
             if not span_cols:
@@ -3631,6 +3641,43 @@ def _build_table(rows: list[Row], members: list[int], anchors: list[float], med_
             max(r.segments[-1].x1 for r in all_rows), max(r.y1 for r in all_rows))
     return TableEl(bbox, anchors, header_rows, col_words, body, caption, corner_words=corner, unplaced=unplaced,
                    stray_rows=stray_rows, group_starts=_group_starts(body, med_h, rules or [], bbox)), extra
+
+
+def _group_names(row: "Row", below: float, rules: list, left_edge: float) -> tuple[float, float] | None:
+    """A line of two or more names set over a table's value columns (none over its row names), in
+    words, no figure, with a rule drawn under them — whole or cell by cell — reaching across all of
+    them before the column names below (`below`, their top): the names of the groups the columns
+    under them fall into ("Reserves and Surplus" | "Items of Other Comprehensive Income"). The
+    rule's reach across the page, or None."""
+    segs = row.segments
+    if len(segs) < 2 or row.numeric or any(s.x0 < left_edge - 12 or not _letters(s.text) for s in segs):
+        return None
+    spans = sorted((r[0], r[2]) for r in rules if row.y1 - 1 <= r[1] <= below + 1)
+    reach: list[list[float]] = []
+    for a, b in spans:
+        if reach and a <= reach[-1][1] + 2:
+            reach[-1][1] = max(reach[-1][1], b)
+        else:
+            reach.append([a, b])
+    return next(((lo, hi) for lo, hi in reach if lo - 2 <= segs[0].x0 and segs[-1].x1 <= hi + 2), None)
+
+
+def _group_parts(segs: list[Segment], reach: tuple[float, float], anchors: list[float],
+                 col_left: list[float]) -> list[list[int]] | None:
+    """The value columns under each group name of a line (_group_names), the groups side by side
+    across the rule's reach: the first starts where the rule does, and each ends as far right of
+    its name's centre as it starts left of it; a column falls in the group its middle is in. None
+    when a name would get no column."""
+    mids = [(col_left[c] + anchors[c]) / 2 for c in range(len(anchors))]
+    start, out = reach[0], []
+    for k, sg in enumerate(segs):
+        end = reach[1] if k == len(segs) - 1 else 2 * (sg.x0 + sg.x1) / 2 - start
+        cols = [c for c, m in enumerate(mids) if start <= m < end]
+        if not cols:
+            return None
+        out.append(cols)
+        start = end
+    return out
 
 
 def _centred_span(seg: Segment, cols: list[int], taken: list[int], anchors: list[float], col_left: list[float],

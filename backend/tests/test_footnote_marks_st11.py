@@ -161,3 +161,26 @@ def test_a_footnote_goes_with_the_section_that_refers_to_it():
     before = [[x["id"] for x in s["blocks"]] for s in sections]
     _notes_with_their_references(sections, figs)
     assert [[x["id"] for x in s["blocks"]] for s in sections] == before
+
+
+def test_group_names_ruled_off_over_the_column_names_head_their_columns():
+    """"Reserves and Surplus" | "Items of Other Comprehensive Income" set over eight and four value
+    columns, a rule drawn under them cell by cell: each name heads the columns it is centred on."""
+    from app.extraction.layout import Row, Segment, _group_names, _group_parts
+    left = [214.0 + 43 * c for c in range(12)]
+    right = [x + 38 for x in left]
+    res = Segment(_bold("Reserves and Surplus", 0, 156, 8.0))
+    oci = Segment(_bold("Items of Other Comprehensive Income", 0, 156, 8.0))
+    # centre each name on its group
+    def centre(seg, lo, hi):
+        w = seg.x1 - seg.x0
+        x = (lo + hi) / 2 - w / 2
+        return Segment([Word(v.text, (v.bbox[0] - seg.x0 + x, v.bbox[1], v.bbox[2] - seg.x0 + x, v.bbox[3]), 1.0, v.size, True)
+                        for v in seg.words])
+    res, oci = centre(res, 210, left[8] - 2.5), centre(oci, left[8] - 2.5, right[11] + 2.5)
+    row = Row([res, oci])
+    rules = [(a, row.y1 + 2, a + 43) for a in range(210, 726, 43)]
+    reach = _group_names(row, row.y1 + 6, rules, left[0] - 40)
+    assert reach is not None
+    assert _group_parts([res, oci], reach, right, left) == [list(range(8)), list(range(8, 12))]
+    assert _group_names(row, row.y1 + 6, [], left[0] - 40) is None          # no rule under them: not group names
