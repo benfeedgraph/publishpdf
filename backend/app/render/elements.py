@@ -900,6 +900,12 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         fname, fflags = max(fonts.items(), key=lambda kv: kv[1])[0]
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
         mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
+        # (on one of the block's own lines: a block whose box reaches round the label set beside its
+        # last line — "33" beside "Platinum Rated Buildings" — never takes that label's words too)
+        lines_at = [ln["bbox"] for ln in blk.get("lines", ())]
+        if len(lines_at) > 1:
+            mine = [p for p in mine if any(lb[0] - 1 <= (p.x0 + p.x1) / 2 <= lb[2] + 1
+                                           and lb[1] - 1 <= p.baseline - p.size * 0.3 <= lb[3] + 1 for lb in lines_at)]
         mine += mark_of.get(bi, [])
         split = _value_over_label(mine)
         if split:
@@ -1272,6 +1278,14 @@ def reading_order(els: list[Element]) -> list[Element]:
         if els[j].kind == "picture" and beside(i, 1) is None and beside(i, -1) is None \
                 and any(beside(j, side) is not None and els[beside(j, side)].kind == "picture" for side in (1, -1)):
             continue
+        # ...and so a line alone on its row over the middle one of a row of values set alike
+        # ("Growing Urbanization" over "2010 31%" | "2021 35%" | "2031 40%"): it heads the whole
+        # row, read before it left to right — never as the middle value's own title
+        # (the line a name, no figure in it; the row's pieces each a value, a figure in each)
+        if els[i].kind == els[j].kind == "text" and not _DIGIT.search(els[i].text) and _DIGIT.search(els[j].text) \
+                and beside(i, 1) is None and beside(i, -1) is None \
+                and all((c := beside(j, side)) is not None and alike(j, c) and _DIGIT.search(els[c].text) for side in (1, -1)):
+            continue
         nxt[i] = j
     heads = sorted((i for i in range(n) if i not in set(nxt.values())), key=lambda i: (boxes[i][1], boxes[i][0]))
 
@@ -1453,13 +1467,21 @@ def _join_wrapped(texts: list[Element], short: bool = True) -> list[Element]:
     # (a line the PDF ended short starts a line of its own: _ends_short; a picture's own labels,
     # broken to fit their place on it, are joined whole however their lines end)
     reach = _reaches(items) if short else None
+    # a label set beside a figure larger than it, on the figure's row ("2X" | "Large scale
+    # Programme on Doubling Farm Income"), is that figure's label: never the wrapped line of the
+    # text above it ("Baareh Mahine Hariyali")
+    valued = {id(b) for b in items if any(c is not b and _DIGIT.search(c.text) and len(c.text.split()) <= 2
+                                          and c.size >= SIZE_STEP * b.size and c.bbox[2] <= b.bbox[0] + 1
+                                          and b.bbox[0] - c.bbox[2] <= c.size
+                                          and min(c.bbox[3], b.bbox[3]) - max(c.bbox[1], b.bbox[1]) >= 0.5 * (c.bbox[3] - c.bbox[1])
+                                          for c in items)}
     changed = True
     while changed:
         changed = False
         for i, a in enumerate(items):
             best, gap = None, 1e9
             for j, b in enumerate(items):
-                if i != j and _wraps(a, b) and not (reach is not None and _ends_short(a, b, reach)):
+                if i != j and id(b) not in valued and _wraps(a, b) and not (reach is not None and _ends_short(a, b, reach)):
                     g = b.bbox[1] - a.bbox[3]
                     if g < gap:
                         best, gap = j, g

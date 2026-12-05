@@ -1317,7 +1317,10 @@ def _row_cards(out: list[dict], row: list[tuple], lone: list[Element], by_box: d
         # (every picture in the box stays in its card, where it stands: a second logo with
         # its caption under the first, never moved out of the row of boxes)
         rest = [e for e in ms if e.id not in title] + pics[1:]
-        body = [e.id for col in _spans(rest, 0, COL_GAP) for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0]))]
+        # (each column top to bottom, pieces set level with each other read left to right: a figure
+        # beside its label reads first, however a point higher the label's box starts — "3X" |
+        # "ITC's Net Water Consumption")
+        body = [e.id for col in _spans(rest, 0, COL_GAP) for e in _level_rows(col)]
         cards.append({"title": title, "body": body, "picture": pics[0].id if pics else None})
     ids = {i for c in cards for i in c["title"] + c["body"] + ([c["picture"]] if c["picture"] else [])}
     new: list[dict] = []
@@ -1333,6 +1336,23 @@ def _row_cards(out: list[dict], row: list[tuple], lone: list[Element], by_box: d
     if not placed:
         new.append({"type": "cards", "cards": cards})
     return new
+
+
+LEVEL_SHARE = 0.25       # pieces whose middles are this share of the shorter one's height apart are level (elements.ROW_CENTRE)
+
+
+def _level_rows(col: list[Element]) -> list[Element]:
+    """Pieces top to bottom; pieces set level with the first of a row (their middles within
+    LEVEL_SHARE of the shorter one's height) are that row, read left to right."""
+    rows: list[list[Element]] = []
+    for e in sorted(col, key=lambda e: (e.bbox[1], e.bbox[0])):
+        if rows:
+            a = rows[-1][0]
+            if abs((a.bbox[1] + a.bbox[3]) - (e.bbox[1] + e.bbox[3])) / 2 <= LEVEL_SHARE * min(a.bbox[3] - a.bbox[1], e.bbox[3] - e.bbox[1]):
+                rows[-1].append(e)
+                continue
+        rows.append([e])
+    return [e for r in rows for e in sorted(r, key=lambda e: e.bbox[0])]
 
 
 def box_units(secs: list[dict], els: list[Element]) -> list[dict]:
