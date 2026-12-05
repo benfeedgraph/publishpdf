@@ -279,6 +279,7 @@ h1.doc-q{font-size:clamp(1.45em,3vw,2em);line-height:1.25}
 .doc-body p{margin:0 0 .95em}
 .doc-body ul.doc-list{margin:0 0 .9em;padding-left:1.4em}.doc-body ul.doc-list ul{margin:.4em 0 .2em;padding-left:1.3em}
 .doc-body ul.doc-list li{margin-bottom:.5em}.doc-body ul.doc-list li::marker{color:var(--c-link)}
+.doc-body ol.doc-num{list-style:none;margin:0 0 .9em;padding-left:0}.doc-body ol.doc-num>li{margin-bottom:.5em;padding-left:1.2em;text-indent:-1.2em}
 .doc-body ul.doc-list li.doc-list-on{list-style:none}
 .doc-body p.li{position:relative;padding-left:1.5em;margin-bottom:.65em}
 .doc-body p.li::before{content:"";position:absolute;left:.3em;top:.74em;width:.42em;height:.42em;border-radius:1px;background:var(--c-primary);transform:rotate(45deg)}
@@ -935,7 +936,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     if read_by_blocks(own, labels, blocks, inside, _charts):
                         inside = web_layout.words_in_order(inside, blocks)
                     else:
-                        inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))       # row by row
+                        inside = pages_mod.overlay_order(inside)      # row by row; a chart's columns down
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
                     if overlays is not None:

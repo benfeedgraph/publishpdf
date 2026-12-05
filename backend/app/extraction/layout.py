@@ -405,6 +405,7 @@ class TextEl:
     size: float
     list_level: int | None = None            # a list item: 0 for the outer list, 1 for one nested in it, …
     tile: int | None = None                  # a scanned slide's tile: its place, row by row (ocr_tiles)
+    numbered: bool = False                   # a list item opened by its own number ("1.", "(2)"): _numbered_items
     follows: "TextEl | None" = None          # a figure read right after this heading (_figures_under_headings)
 
     @property
@@ -1167,6 +1168,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
                 blocks.append(b)
                 open_blocks = [x for x in open_blocks if abs(x.lines[-1][0].bbox[0] - seg.x0) >= 18] + [b]
     _mark_lists(blocks)
+    _numbered_items(blocks)
     _demote_labels(blocks, elements, p.boxes)
     _steps_alike(blocks)
     _figures_under_headings(blocks)
@@ -1513,6 +1515,60 @@ def list_depths(levels: list[int]) -> list[int]:
             stack.append(lv)
         out.append(len(stack) - 1)
     return out
+
+
+_ITEM_NO = re.compile(r"^\(?(\d{1,2})[.)]$")
+NUMBERED_MIN = 2   # notes numbered one after another: at least this many make a numbered list
+
+
+def _item_no(line: list[Word]) -> int | None:
+    """The number opening a line as a numbered item's ("1.", "(2)"), when it is set apart from the
+    item's text (_numbered_text_x: a hanging number), else None."""
+    if _numbered_text_x(line) is None:
+        return None
+    head = line[0].text.strip()
+    if len(line) > 2 and line[1].text.strip() in (".", ")") and line[1].bbox[0] - line[0].bbox[2] < 1.0:
+        head += line[1].text.strip()
+    m = _ITEM_NO.match(head)
+    return int(m.group(1)) if m else None
+
+
+def _numbered_items(blocks: list[TextEl]) -> None:
+    """Notes numbered one after another ("1. The unaudited …", "2. The continuing …"; "(1)",
+    "(2)"): paragraphs each opened by its number set apart from its text (a hanging number), at
+    one left edge, one under the other: when their numbers go up one by one, NUMBERED_MIN or more,
+    a numbered list — each an item of its own, its number kept as printed. Numbers that skip or
+    start again ("1, 2, 5", a second "1.") are no list: the paragraphs stay as they are. A
+    paragraph set under an item at its text's edge (the item going on in a second paragraph) is
+    part of the run. Not a list already."""
+    paras = sorted((b for b in blocks if b.kind == "paragraph" and b.list_level is None),
+                   key=lambda b: (b.bbox[1], b.bbox[0]))
+    run: list[tuple[TextEl, int]] = []
+    bottom = [0.0]                       # the foot of the run's last paragraph (an item or its text going on)
+
+    def close() -> None:
+        nums = [n for _b, n in run]
+        if len(run) >= NUMBERED_MIN and all(b == a + 1 for a, b in zip(nums, nums[1:])):
+            for b, _n in run:
+                b.list_level, b.numbered = 0, True
+        run.clear()
+
+    for b in paras:
+        n = _item_no(b.lines[0])
+        left = b.bbox[0]
+        near = bool(run) and b.bbox[1] - bottom[0] < 4 * max(b.size, 1.0)
+        if n is not None and near and abs(left - run[-1][0].bbox[0]) <= 3:
+            run.append((b, n))
+        elif n is not None:
+            close()
+            run.append((b, n))
+        elif near and left > run[-1][0].bbox[0] + 3:
+            pass                         # (the item above going on, set at its text's edge)
+        else:
+            close()
+            continue
+        bottom[0] = b.bbox[3]
+    close()
 
 
 def _mark_lists(blocks: list[TextEl]) -> None:
