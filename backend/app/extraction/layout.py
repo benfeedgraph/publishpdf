@@ -561,8 +561,43 @@ def _whole_lines(region: tuple, words: list[Word], picture: bool, gap: float) ->
                 out_ids.update(id(w) for w in mine)
                 wrapped = max(wrapped, max(w.bbox[3] for w in mine) + 1)
                 break
+    # ...and, at the region's foot, the first line of a passage that runs on under it ("It gives me
+    # great pleasure to present" / "ITC's 23rd Sustainability Report, …" under a photo's panel, in
+    # the margin a drawn chart's region takes round its marks): set in the type of the lines under
+    # it, at their left edge, the next line at most half a line below and at least one more after
+    # it, words rather than values (a figure or two in a sentence: "FSA 3.0 Silver benchmark for").
+    # It stays the page's text with the passage it opens, and so does a line of it over that one
+    # (read from the foot up). (Each column's run of words on its own.)
+    opened = region[3]
+    runs_under = [sg.words for o in outside for sg in split_segments(o, gap)]
+    freed: list[list[Word]] = []
+    for sg in sorted((sg for ln in group_lines(inside) for sg in split_segments(ln, gap)),
+                     key=lambda sg: -max(w.bbox[3] for w in sg.words)):
+        mine = [w for w in sg.words if id(w) not in out_ids]
+        if not mine or 4 * sum(1 for w in mine if _is_label(w)) > len(mine):
+            continue
+        bottom, h = max(w.bbox[3] for w in mine), max(w.h for w in mine)
+        first = min(mine, key=lambda w: w.bbox[0])
+
+        def next_line(above_bottom: float, lead_x: float):
+            for o in runs_under + freed:
+                lead = min(o, key=lambda w: w.bbox[0])
+                if -0.25 * h <= min(w.bbox[1] for w in o) - above_bottom <= 0.5 * h and abs(lead.bbox[0] - lead_x) <= h \
+                        and abs((lead.size or lead.h) - (first.size or first.h)) <= 0.5 and lead.bold == first.bold \
+                        and 4 * sum(1 for w in o if _is_label(w)) <= len(o):
+                    return o
+            return None
+        o1 = next_line(bottom, first.bbox[0])
+        # (a line at the region's foot, or over a line of the passage already taken out)
+        if o1 is not None and (region[3] - bottom <= h or any(o1 is f for f in freed)) \
+                and next_line(max(w.bbox[3] for w in o1), first.bbox[0]) is not None:
+            out_ids.update(id(w) for w in mine)
+            opened = min(opened, min(w.bbox[1] for w in mine) - 1)
+            freed.append(mine)
     if picture and (y0, y1) != (region[1], region[3]) and y1 - y0 >= (region[3] - region[1]) / 3:
         region = (x0, y0, x1, y1)
+    if opened < region[3] and opened - region[1] >= (region[3] - region[1]) / 3:
+        region = (region[0], region[1], region[2], opened)     # (its area ends over that line)
     if wrapped > region[1] and region[3] - wrapped >= (region[3] - region[1]) / 3:
         region = (region[0], wrapped, region[2], region[3])     # (its area starts under that line)
     return region, [w for w in inside if id(w) not in out_ids]
