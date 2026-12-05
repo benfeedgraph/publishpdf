@@ -4176,6 +4176,14 @@ def text_tables(words: list[Word], dividers: list | None, rules: list | None = N
             starts = [p[0].bbox[0] for p in head]
             left = starts[0] - 3
             right = min((pc[0].bbox[0] for pc in pcs if pc[0].bbox[0] > head[-1][-1].bbox[2]), default=1e9) - 1
+            # (nor past the frame drawn round the table — the smallest box holding its column
+            # names and more under them: a facing page's lines beside the frame are not its rows)
+            cols = (head[0][0].bbox[0], min(w.bbox[1] for p in head for w in p), head[-1][-1].bbox[2],
+                    max(w.bbox[3] for p in head for w in p))
+            frame = min((b for b in boxes or [] if b[0] <= cols[0] and b[2] >= cols[2] and b[1] <= cols[1]
+                         and b[3] > cols[3] + size), key=lambda b: (b[2] - b[0]) * (b[3] - b[1]), default=None)
+            if frame is not None:
+                right = min(right, frame[2])
             body: list[list[tuple[int, list[Word]]]] = []
             bottom = max(w.bbox[3] for w in lines[i])
             k = i + 1
@@ -4187,7 +4195,7 @@ def text_tables(words: list[Word], dividers: list | None, rules: list | None = N
                 if min(w.bbox[1] for w in ln) - bottom > 2.5 * size or all(w.bold for w in ln):
                     break
                 placed = []
-                for p in _line_pieces(ln):
+                for p in _at_column_starts(_line_pieces(ln), starts):
                     col = next((c for c, s in enumerate(starts) if abs(p[0].bbox[0] - s) <= 3), None)
                     if col is None or (col + 1 < len(starts) and p[-1].bbox[2] > starts[col + 1] - 2) \
                             or any(c == col for c, _p in placed):
@@ -4281,15 +4289,47 @@ def text_tables(words: list[Word], dividers: list | None, rules: list | None = N
                               [(r[1], [c or None for c in r[2:]]) for r in rows], corner_words=list(head[1]),
                               text_cells=True, row_groups=groups[0], group_corner_words=list(head[0]))
                 out.append((tbl, {id(w) for w in ws}))
-                i = k
+                band, lines, i = _past_table(band, ws, hb)
                 continue
             anchors = [(starts[c + 1] - 2) if c + 1 < len(starts) else bbox[2] for c in range(1, len(starts))]
             header = [[TableCell(list(p)) for p in head[1:]]]
             tbl = TableEl(bbox, anchors, header, [list(p) for p in head[1:]],
                           [(r[0], [c or None for c in r[1:]]) for r in rows], corner_words=list(head[0]), text_cells=True)
             out.append((tbl, {id(w) for w in ws}))
-            i = k
+            band, lines, i = _past_table(band, ws, hb)
     return out
+
+
+def _at_column_starts(pieces: list[list[Word]], starts: list[float]) -> list[list[Word]]:
+    """Pieces of a table's line (_line_pieces), each cut before a word starting where a column
+    starts (within 3 points, as text_tables places cells) when the space before that word is the
+    widest in the piece: a long name ("Ms. Pushpa Subrahmanyam") set up close to the next cell
+    ("Independent Director") is still two cells."""
+    out = []
+    for pc in pieces:
+        cur = [pc[0]]
+        gaps = [b.bbox[0] - a.bbox[2] for a, b in zip(pc, pc[1:])]
+        for k, (a, b) in enumerate(zip(pc, pc[1:])):
+            if any(abs(b.bbox[0] - s) <= 3 for s in starts) and all(gaps[k] > g for j, g in enumerate(gaps) if j != k):
+                out.append(cur)
+                cur = [b]
+            else:
+                cur.append(b)
+        out.append(cur)
+    return out
+
+
+def _past_table(band: list[Word], taken: list[Word], head_box: tuple) -> tuple[list[Word], list[list[Word]], int]:
+    """text_tables goes on past a table it found: the band's words without the table's, their
+    lines, and the first line under the table's column names. Lines beside the table (a spread's
+    other page, a second table set beside it: "Name | Designation" under "Strategic Supervision"
+    left of a facing page's table) are still read for column names of their own; skipping every
+    line down to the table's last row would lose them."""
+    ids = {id(w) for w in taken}
+    rest = [w for w in band if id(w) not in ids]
+    lines = group_lines(rest)
+    i = next((k for k, ln in enumerate(lines) if min(w.bbox[1] for w in ln) > head_box[1]), len(lines))
+    return rest, lines, i
 
 
 def _spanned_names(rows: list[list[list[Word]]], starts: list[float], rules: list | None, bbox) -> tuple | None:

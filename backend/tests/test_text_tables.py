@@ -143,3 +143,44 @@ def test_lists_of_members_under_title_bars_are_one_table_each():
     assert rows == [("A Nayak", "Chairman"), ("S Puri", "Member"), ("A K Seth", "Member"), ("P Subrahmanyam", "Member")]
     texts = [" ".join(w.text for ln in e.lines for w in ln) for e in els if isinstance(e, layout.TextEl)]
     assert any("Navin Agarwal" in x for x in texts)          # two columns of names: no table
+
+
+def _people_table(x, y, rows, frame_right):
+    """A "Name | Designation" table in its frame: bold column names on a band, a rule under each row."""
+    ws = line("Name", x, y, bold=True) + line("Designation", x + 100, y, bold=True)
+    rules, yy = [], y + 14
+    for name, role in rows:
+        ws += line(name, x, yy) + line(role, x + 100, yy)
+        rules += [(x - 4, yy + S + 1, x + 96), (x + 96, yy + S + 1, frame_right - 10)]
+        yy += 13
+    box = (x - 20, y - 50, frame_right, yy + 30)
+    return ws, rules, box
+
+
+def test_a_table_beside_another_and_a_name_set_close_to_its_role_stay_whole():
+    """A spread: a table on the right page found first never makes the finder skip the left
+    page's tables set level with it; each is bounded by the frame round it (the facing page's
+    lines are no rows of it); and a long name set close up to its role ("Ms. Pushpa
+    Subrahmanyam" two points from "Independent Director") is still two cells."""
+    right, r_rules, _ = _people_table(670, 200, [(f"Mr. Person Right{k}", "Divisional Chief Executive") for k in range(14)], 1130)
+    rows = [(f"Mr. Name Left{k}", "Independent Director") for k in range(6)]
+    left, l_rules, box = _people_table(318, 268, rows, 544)
+    # the last row's name runs up close to the role column
+    last = line("Ms. Pushpa Subrahmanyamx", 318, 268 + 14 + 13 * 6)
+    gap = 318 + 100 - last[-1].bbox[2]
+    assert 0.3 * S < gap < 0.8 * S         # wider than a word space, narrower than a column gap
+    left += last + line("Independent Director", 418, 268 + 14 + 13 * 6)
+    l_rules += [(314, 268 + 14 + 13 * 6 + S + 1, 414), (414, 268 + 14 + 13 * 6 + S + 1, 534)]
+    second, s_rules, box2 = _people_table(318, 594, [("Mr. Sanjiv Puri", "Chairman & Managing Director"),
+                                                     ("Mr. Anil Rajput", "President, Corporate Affairs"),
+                                                     ("Mr. Hemant Malik", "Executive Director")], 544)
+    note = line("Note: Reference to Division includes Strategic Business Unit", 662, 640)
+    bands = [(666, 196, 1130, 211), (314, 264, 534, 280), (314, 590, 534, 606)]
+    page = PageData(1, 1190, 842, "text_layer", right + left + second + note, "test",
+                    rules=r_rules + l_rules + s_rules, boxes=bands + [box, box2])
+    found = sorted(layout.text_tables(page.words, page.dividers, page.rules, page.boxes), key=lambda t: (t[0].bbox[0], t[0].bbox[1]))
+    names = [[" ".join(w.text for w in lab) for lab, _ in t.rows] for t, _ in found]
+    assert len(found) == 3
+    assert names[0][-1] == "Ms. Pushpa Subrahmanyamx" and len(names[0]) == 7
+    assert names[1] == ["Mr. Sanjiv Puri", "Mr. Anil Rajput", "Mr. Hemant Malik"]
+    assert found[0][0].rows[-1][1][0] is not None and " ".join(w.text for w in found[0][0].rows[-1][1][0]) == "Independent Director"
