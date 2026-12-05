@@ -80,3 +80,13 @@ def test_a_picture_under_its_own_title_never_joins_the_next_columns_logo():
     # a small mark pressed right up against a titled picture still joins it
     mark = (432.0, 300.0, 440.0, 340.0)
     assert len(elements._merge_rows([wheel, mark], [True, False])) == 1
+
+
+def test_two_texts_on_one_bar_are_no_row_of_title_bars():
+    # a contents entry: its title and page range on one bar, the entries under it right below
+    intro = txt("t1", "Contents", (61, 90, 221, 139))
+    title = txt("t2", "ITC: Building a Future-Forward Enterprise", (63, 152, 390, 167), bg="#0c6f6c", bg_box=(55, 147, 539, 174))
+    pages = txt("t3", "i-xxiv", (480, 152, 530, 167), bg="#0c6f6c", bg_box=(55, 147, 539, 174))
+    entry = txt("t4", "Board of Directors and Committees", (63, 176, 255, 190))
+    rows = [[intro, title, pages], [entry]]
+    assert web_layout._bars_head_below(rows) == rows

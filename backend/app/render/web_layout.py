@@ -482,7 +482,10 @@ def _bars_head_below(groups: list[list[Element]]) -> list[list[Element]]:
         bh = min(e.meta["bg_box"][3] - e.meta["bg_box"][1] for e in bars)
         row = [e for e in bars if e.meta["bg_box"][1] <= top + 0.5 * bh]
         rest = [e for e in g if not any(e is b for b in row)]
-        if len(row) < BARS_MIN or not rest or any(e.bbox[3] > top + 0.5 * bh for e in rest):
+        # (bars: distinct filled bars — a contents entry's title and its page range on one bar
+        # are one bar)
+        if len({tuple(e.meta["bg_box"]) for e in row}) < BARS_MIN or not rest \
+                or any(e.bbox[3] > top + 0.5 * bh for e in rest):
             continue
         foot = max(e.meta["bg_box"][3] for e in row)
 
