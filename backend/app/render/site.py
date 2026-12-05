@@ -935,7 +935,7 @@ def _web_pages(schema: dict, pdf_bytes: bytes, numbers: list[int], layouts: dict
                     if read_by_blocks(own, labels, blocks, inside, _charts):
                         inside = web_layout.words_in_order(inside, blocks)
                     else:
-                        inside.sort(key=lambda q: (round(q.baseline / 4), q.x0))       # row by row
+                        inside = pages_mod.overlay_order(inside)      # row by row; a chart's columns down
                     html_ = hub_html(inside, labels, lambda ps: pages_mod.pieces_html(
                         ps, lambda q: pages_mod.piece_html(q, rw, rh, schema["figures"], y0, x0)))
                     if overlays is not None:

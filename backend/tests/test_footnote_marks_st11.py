@@ -208,3 +208,23 @@ def test_group_names_ruled_off_over_the_column_names_head_their_columns():
     assert reach is not None
     assert _group_parts([res, oci], reach, right, left) == [list(range(8)), list(range(8, 12))]
     assert _group_names(row, row.y1 + 6, [], left[0] - 40) is None          # no rule under them: not group names
+
+
+def test_a_charts_values_over_their_names_are_read_column_by_column():
+    """Bar values set at heights of their own over a row of years ("14728" high over "FY21", "3642"
+    low over "FY10"): the words laid over the chart read "3642 FY10 … 14728 FY21", each value
+    with its year, never the tallest bar's value first and the years after them."""
+    from app.render.pages import Piece, overlay_order
+    def pc(text, x, base, fid=None):
+        return Piece(x, x + 6 * len(text), base, 10.0, 0, "arimo", 400, False, "sans", text, fid, [])
+    title = pc("Revenue (Rs. cr.)", 40, 20)
+    years = [pc(f"FY{y}", 40 + 50 * k, 200) for k, y in enumerate((19, 20, 21))]
+    values = [pc(v, 40 + 50 * k, 150 - 40 * k, fid=f"f{k}") for k, v in enumerate(("3642", "4482", "14728"))]
+    out = [q.text for q in overlay_order([*reversed(values), *years])]
+    assert out == ["3642", "FY19", "4482", "FY20", "14728", "FY21"], out
+    # any other word over the chart (its title, a callout): row by row, as before
+    out = [q.text for q in overlay_order([title, *reversed(values), *years])]
+    assert out == ["Revenue (Rs. cr.)", "14728", "4482", "3642", "FY19", "FY20", "FY21"], out
+    # values on one row (a table-like strip) keep reading row by row
+    flat = [pc(v, 40 + 50 * k, 150, fid=f"g{k}") for k, v in enumerate(("1", "2", "3"))]
+    assert [q.text for q in overlay_order([*flat, *years])] == ["1", "2", "3", "FY19", "FY20", "FY21"]
