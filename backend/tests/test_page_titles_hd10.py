@@ -254,6 +254,14 @@ def test_a_question_the_faq_index_skips_still_opens_its_own_chapter():
     links = {"t1": {"1": "q1", "2": "q2", "4": "q4"}}                 # the index skips Q3
     got = site.report_chapters(secs, None, links)
     assert got and len(got) == 4
+    # a part of a question ("(b) …" under "Q2. (a) …") is no question of its own: it stays in
+    # its question's chapter, as its mark is not of the listed entries' form
+    part = {"id": "s9", "type": "other", "heading": [{"t": "(b) And the second part?"}], "heading_text": "(b) And the second part?",
+            "slug": "b-part", "source": {"page": 4},
+            "blocks": [{"id": "b9", "type": "paragraph", "runs": [{"t": "Its answer."}], "source": {"page": 4}}]}
+    got = site.report_chapters(secs[:2] + [part] + secs[2:], None, links)
+    assert got and len(got) == 4 and "s9" not in [c["start_id"] for c in got]
+    assert "s9" in got[1]["section_ids"]                                   # in Q2's chapter
     # a contents table of plain titles is followed as it is
     plain = [dict(s, heading_text=f"Chapter {k}", heading=[{"t": f"Chapter {k}"}]) for k, s in enumerate(secs, 1)]
     got = site.report_chapters(plain, None, links)

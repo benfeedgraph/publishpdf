@@ -2397,6 +2397,13 @@ def _outline_chapters(pdf_bytes: bytes | None, sections: list[dict], page_count:
 MAX_HEADING_CHAPTERS = 25   # more heading-chapters than this: only those that open a page
 
 
+def _mark_form(text: str) -> str:
+    """The shape of a heading's opening mark, its letters and digits each by kind ("Q14." ->
+    "A9.", "(b)" -> "(a)"): two marks of one form number the same level of a list."""
+    mark = (text.split() or [""])[0]
+    return re.sub(r"\d+", "9", re.sub(r"[^\W\d_]", lambda m: "a" if m.group().islower() else "A", mark))
+
+
 def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: dict,
                     skip_ids: set[str] = frozenset(), has_contents_page: bool = False,
                     page_count: int | None = None, ai_starts: list[str] | None = None) -> list[dict] | None:
@@ -2421,11 +2428,16 @@ def report_chapters(sections: list[dict], pdf_bytes: bytes | None, index_links: 
         # a contents table whose every entry is a numbered question (an FAQ's index) that skips
         # some questions ("Q8." set on Q7's page): each numbered question is a chapter all the
         # same, as its listed siblings are, never folded into the question before it
+        # (a sibling opens with a mark of the form the listed entries' marks take: "Q8." beside
+        # "Q7." and "Q9."; a part of a question, "(b) …" under "Q14. (a) …", is no question of its
+        # own and stays in its question's chapter)
         from app.extraction.layout import _QMARK
         if len(starts) >= 2 and all(_QMARK.match(t) for _, t in starts):
             listed = {sid for sid, _ in starts}
+            forms = {_mark_form(t) for _, t in starts}
             starts = [(s["id"], (s.get("heading_text") or "").strip()) for s in heads
-                      if s["id"] in listed or _QMARK.match((s.get("heading_text") or "").strip())]
+                      if s["id"] in listed or (_QMARK.match((s.get("heading_text") or "").strip())
+                                               and _mark_form((s.get("heading_text") or "").strip()) in forms)]
     if not starts and ai_starts:
         head_ids = {s["id"] for s in heads}
         starts = [(sid, (by_id_all[sid].get("heading_text") or "").strip()) for sid in ai_starts
