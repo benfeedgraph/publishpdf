@@ -169,13 +169,17 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
             # (text set beside a picture: the picture is what its last heading is about)
             return (nxt is None and not beside_picture) or (nxt is not None and nxt["type"] == "heading" and nxt["level"] <= out[k]["level"])
 
+        bare_now = [s["type"] == "heading" and bare(k) for k, s in enumerate(out)]
         # A heading with nothing of its own under it, set right under a heading of its level in
         # larger type and not on a label bar itself, is that heading's text: a bar's line of
         # explanation in smaller bold ("Platform: Inputs" over "On-demand service marketplace"),
-        # never a second heading stacked on the first with neither holding anything. The bar's
-        # heading then holds that line: it has something of its own under it, as the bars beside
-        # it with their lines in plain type do ("Crop Advisory & Forums" over its catalogue line),
-        # so one card's bars stay alike — all headings, or all labels of a diagram.
+        # never a second heading stacked on the first with neither holding anything. (Both still
+        # count as headings with nothing under them: a page of LABELS_MIN such labels keeps them
+        # all as text, as before — unless the first is a label bar and the line is set under the
+        # bar, outside it: then the bar holds that line, as the bars beside it with their lines in
+        # plain type do ("Crop Advisory & Forums" over its catalogue line), and one card's bars stay
+        # alike, not two of them headings and two labels.)
+        held: set[int] = set()
         for k in range(1, len(out)):
             s, prev = out[k], out[k - 1]
             if s["type"] == "heading" and prev["type"] == "heading" and s["level"] == prev["level"] and bare(k):
@@ -183,8 +187,11 @@ def checked_headings(secs: list[dict], els: list[Element]) -> list[dict]:
                 if e is not None and p is not None and not e.meta.get("bg") and e.size < p.size - SIZE_SAME:
                     s["type"] = "paragraph"
                     s.pop("level", None)
+                    bar = p.meta.get("bg_box") if p.meta.get("bg") else None
+                    if bar and e.bbox[1] >= bar[3] - 1:
+                        held.add(k - 1)
         for k, s in enumerate(out):
-            if s["type"] == "heading" and bare(k):
+            if bare_now[k] and k not in held:
                 empty.append(("heading", s))
         return out
 
