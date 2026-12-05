@@ -1768,16 +1768,64 @@ def _panels(fills: list[tuple], text_blocks: list[dict], W: float, H: float) -> 
         if any(_overlap(f, g) >= 0.85 * area for g, _ in kept):
             continue                                # a near-duplicate of a panel already kept
         kept.append((f, colour))
+    kept = _seen_parts(kept, [f for f, _c in fills])
     return [(i, f, colour) for i, (f, colour) in enumerate(kept)]
 
 
+SPAN_PAD = 2.0           # pt: a panel painted over another reaches across it when within this of both its sides
+SEEN_MIN = 0.5           # a panel cut back by the band painted over its edge keeps at least this share of its height
+
+
+def _seen_parts(kept: list[tuple], order: list[tuple]) -> list[tuple]:
+    """Each panel cut back to the part of it the page shows: coloured bands stacked down a page
+    and laid one over the next (an "Inputs" band whose foot the "Business Activities" band is
+    painted over, which in turn is painted over the "Outcomes" band's head) each show only up to
+    the edge of the band painted over them, so a line in the overlap is in the band drawn there,
+    never in the one hidden under it. Only a panel painted later (`order`: the page's fills in the
+    order the PDF paints them) in another colour (one of the same colour shows no edge over it),
+    set to the same margin (its left or its right edge on the other's, within SPAN_PAD: bands of
+    one column, not a shape cut to a photo's tile), that reaches across the other's whole width and
+    runs past its top or its foot cuts it: a card or header strip drawn inside a panel, or a panel
+    beside it, cuts nothing; nor does one painted over most of it (less than SEEN_MIN of it left
+    to see). Sorted smallest first again."""
+    def z(f: tuple) -> int:
+        return next((i for i, g in enumerate(order) if g == f), -1)
+    out = []
+    for f, colour in kept:
+        x0, y0, x1, y1 = f
+        for g, c in kept:
+            if g is f or c.lower() == colour.lower() or z(g) <= z(f) or g[0] > x0 + SPAN_PAD or g[2] < x1 - SPAN_PAD \
+                    or (abs(g[0] - x0) > SPAN_PAD and abs(g[2] - x1) > SPAN_PAD):
+                continue
+            # (a band laid over the other's edge lies mostly beyond it: more of it past that edge
+            # than over the other — a stripe set a little lower than the one under it is a layer)
+            if y0 < g[1] < y1 < g[3] and g[3] - f[3] > f[3] - g[1]:    # over its foot: it shows down to g's top
+                y1 = min(y1, g[1])
+            elif g[1] < y0 < g[3] < y1 and f[1] - g[1] > g[3] - f[1]:  # over its head: it shows from g's foot
+                y0 = max(y0, g[3])
+        # (a band laid over another's edge hides an edge strip of it: one painted over most of it —
+        # a table's row stripes drawn as two shapes, a column's header over its body — is a layer of
+        # one drawing, not a band over the next one)
+        out.append(((x0, y0, x1, y1) if y1 - y0 >= SEEN_MIN * (f[3] - f[1]) else f, colour))
+    out.sort(key=lambda fc: (fc[0][2] - fc[0][0]) * (fc[0][3] - fc[0][1]))
+    return out
+
+
 def _panel_at(bbox: tuple, panels: list[tuple]) -> tuple | None:
-    """The (id, colour) of the smallest panel whose box contains this element's centre."""
+    """The (id, colour) of the smallest panel whose box contains this element's centre. A label
+    centred on the edge two stacked panels share (a band's tab set on its top border) is the one
+    below's: it heads the band it opens, never closes the one above."""
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
-    for pid, f, colour in panels:                   # smallest first: the first hit is the tightest
-        if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2:
-            return (pid, colour)
-    return None
+    hits = [(pid, f, colour) for pid, f, colour in panels  # smallest first: the first hit is the tightest
+            if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2]
+    if not hits:
+        return None
+    pid, f, colour = hits[0]
+    if abs(cy - f[3]) <= 2:
+        below = next((h for h in hits[1:] if abs(cy - h[1][1]) <= 2 and abs(h[1][1] - f[3]) <= 2), None)
+        if below is not None:
+            pid, f, colour = below
+    return (pid, colour)
 
 
 def _lum(colour: str) -> float:

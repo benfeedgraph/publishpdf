@@ -380,20 +380,36 @@ def _panel_bands(els: list[Element]) -> list[list[Element]] | None:
     over an "Outcomes" band): the page is cut into rows at their borders first, so each band's
     pieces are read together and a cut down the columns never runs through a panel's border
     (the Outcomes figures never land under the Activities heading). Only when two or more panels
-    hold text, none overlaps another top to bottom, and nothing on the page straddles a border."""
+    hold text, none overlaps another top to bottom, and nothing on the page straddles a border —
+    a band's own label set on its border (its tab, elements._panel_at) goes with its band."""
     boxes = sorted({tuple(e.meta["panel_box"]) for e in els if e.kind == "text" and e.meta.get("panel_box")},
                    key=lambda b: b[1])
     if len(boxes) < 2 or any(b[1] < a[3] - 1 for a, b in zip(boxes, boxes[1:])):
         return None
     cuts = [(a[3] + b[1]) / 2 for a, b in zip(boxes, boxes[1:])]
-    if any(e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
+
+    def band(e: Element) -> int | None:
+        box = tuple(e.meta["panel_box"]) if e.kind == "text" and e.meta.get("panel_box") else None
+        return boxes.index(box) if box in boxes else None
+    if any(band(e) is None and e.bbox[1] < y - 1 and e.bbox[3] > y + 1 for y in cuts for e in els):
         return None
     groups: list[list[Element]] = [[] for _ in range(len(cuts) + 1)]
     for e in els:
         cy = (e.bbox[1] + e.bbox[3]) / 2
-        groups[sum(1 for y in cuts if cy > y)].append(e)
-    groups = [g for g in groups if g]
-    return groups if len(groups) > 1 else None
+        k = band(e)
+        groups[sum(1 for y in cuts if cy > y) if k is None else k].append(e)
+    # (a band with a tab — a piece set across its top border — has what it holds over that border,
+    # the tab and the page's title over the first band, read as a row of its own before it: the tab
+    # heads the whole band, never one column of it)
+    out: list[list[Element]] = []
+    for box, g in zip(boxes, groups):
+        head = [e for e in g if (e.bbox[1] + e.bbox[3]) / 2 <= box[1] + 2]
+        body = [e for e in g if (e.bbox[1] + e.bbox[3]) / 2 > box[1] + 2]
+        if head and body and any(e.bbox[1] < box[1] - 1 and e.bbox[3] > box[1] + 1 for e in head):
+            out += [head, body]
+        elif g:
+            out.append(g)
+    return out if len(out) > 1 else None
 
 
 FRAME_COL_MATCH = 0.6    # panels of one row of columns: each at least this share of the tallest's height, level with it
