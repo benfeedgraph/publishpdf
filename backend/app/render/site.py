@@ -1292,6 +1292,22 @@ def _value_like(e, figures: dict) -> bool:
         and len([w for w in _plain_words(e.text) if any(ch.isalpha() for ch in w)]) <= KEY_VALUE_WORDS
 
 
+def _mid_sentence(v, pool: list) -> bool:
+    """A value set right under (within two of its lines, across half the narrower of the two) a line
+    that carries on a sentence: it starts in lower case (layout._starts_lower, the second half of a
+    sentence) and ends without a full stop, question or exclamation mark."""
+    from app.extraction.layout import _starts_lower
+    for u in pool:
+        if u is v or u.kind != "text" or not u.text.strip():
+            continue
+        lh = (u.bbox[3] - u.bbox[1]) / max(1, u.lines)
+        across = min(u.bbox[2], v.bbox[2]) - max(u.bbox[0], v.bbox[0])
+        if 0 <= v.bbox[1] - u.bbox[3] <= 2 * lh and across >= 0.5 * min(u.bbox[2] - u.bbox[0], v.bbox[2] - v.bbox[0]) \
+                and _starts_lower(u.text) and not u.text.rstrip().endswith((".", "!", "?")):
+            return True
+    return False
+
+
 def _amount(f: dict) -> bool:
     """A figure that is an amount: a number, percentage, bps or multiple with a value, or a count
     printed with a mark the extractor keeps as written ("150+", "80+")."""
@@ -1470,6 +1486,11 @@ def _page_key_figures(els: list, figures: dict, body: float, stats: list[dict], 
     values = [i for i, e in enumerate(pool) if _value_like(e, figures) and sizes[i] >= KEY_TILE_SIZE * body]
     # (a value is one number, and no step's or item's count: _one_figure, _counted)
     values = [i for i in values if _one_figure(pool[i], figures) and not _counted(i, values, pool, sizes, figures)]
+    # (nor a figure set inside a running sentence: right under a line that carries a sentence on —
+    # it starts in lower case and ends no sentence — the figure is that sentence's next word
+    # ("…of land, equivalent to" / "3X ITC's Net Water Consumption"): the words beside it name only
+    # the end of the sentence, never what the figure measures, so it is no headline of its own)
+    values = [i for i in values if not _mid_sentence(pool[i], pool)]
     labels = [i for i, e in enumerate(pool) if _label_like(e, figures)]
     pairs = sorted((g, kind != "stack", vi, li, kind) for vi in values for li in labels
                    if pool[li].size <= sizes[vi] and (k := _label_gap(pool[vi], pool[li], sizes[vi])) is not None
