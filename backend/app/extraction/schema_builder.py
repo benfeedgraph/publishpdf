@@ -1486,8 +1486,10 @@ def _band_labels(els: list, boxes: list, keep: tuple = ()) -> list:
                 if not (x0 >= cx0 - 2 and x1 <= cx1 + 2 and cy1 - 2 <= y0 <= cy1 + 1.5 * e.size):
                     continue
                 # (the band as wide as the picture, edge to edge: a pill set under a banner that runs
-                # across the slide is the banner's neighbour, not its label)
-                if any(layout._in_panel(e, b) and cy1 - 2 <= b[1] <= cy1 + e.size
+                # across the slide is the banner's neighbour, not its label; its top at the picture's
+                # foot, or tucked under it by up to a line of the label's type — a band drawn first
+                # with the photo laid over its top edge)
+                if any(layout._in_panel(e, b) and cy1 - e.size <= b[1] <= cy1 + e.size
                        and abs(b[0] - cx0) <= e.size and abs(b[2] - cx1) <= e.size for b in boxes):
                     e = layout.TextEl("paragraph", e.lines, e.size, e.list_level)
                     break
