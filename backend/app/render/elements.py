@@ -574,8 +574,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     segments: list[tuple] = []          # a wheel's segments, each holding one label (_rings)
     cycles = _interlocked(nodes, _like_nodes(fills, nodes, [(tuple(b["bbox"]), "") for b in text_blocks]), segments)
     nodes = [f for f in nodes if not any(_inside(f, c, pad=1.0) for c in cycles)]
-    # a grid of icons (one-ink line art, each beside its own text) says nothing the text doesn't:
-    # the web page shows the text alone
+    # a grid of icons (one-ink line art, each beside its own text): each icon heads its own item,
+    # kept apart from every merge (a column of icons is no collage) and shown in its item's card
+    # (_mark_icon_items)
     icons = _icon_grid(page, boxes, text_blocks)
     boxes = [b for b in boxes if tuple(b) not in icons]
     # a picture and the short label set right beside it (a brand's logo and its ranking pill) are
@@ -587,6 +588,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # set as pictures): one drawing, its labels laid on it
     # (its pictures are its pieces: never merged with pictures beside it, the drawing is shown whole)
     chains = _drawn_into(nodes, [tuple(b) for b in boxes], [(tuple(b["bbox"]), blk_text(b)) for b in text_blocks], fills)
+    # a model drawn round a disc (its hub's box at the middle, pictures set on its rim): one drawing
+    if nodes and len(boxes) >= INTERLOCK_MIN:
+        chains += _round_models(_discs(page), nodes, [tuple(b) for b in boxes if not any(_inside(b, c, pad=2.0) for c in chains)])
     nodes = [f for f in nodes if not any(_inside(f, c, pad=1.0) for c in chains)]
     boxes = [b for b in boxes if not any(_inside(b, c, pad=2.0) for c in chains)]
     body = body_colour(page.parent)
@@ -806,6 +810,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     collages = {p for p in pictures if p not in before}     # (photos, never a chart with an axis)
     pair_boxes = {u for _lg, _lb, u in pairs}
     pictures += sorted(pair_boxes)
+    pictures += sorted(tuple(b) for b in icons)
     pieces = pages_mod.page_pieces(page, schema, n)
     # a drawn direction mark goes with the text block it touches on its line (it sits just
     # outside that block's box: "▲" | "12.0%")
@@ -936,7 +941,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         cy = (b[1] + b[3]) / 2
         return next((k for k, s in enumerate(strips) if s[1] - 1 <= cy <= s[3] + 1), None)
     titles = {k: t for k, t in titles.items() if strip_of(t.bbox) == strip_of(pictures[k])}
-    skip = {k for k, p in enumerate(pictures) if tuple(p) in backdrops or tuple(p) in pair_boxes
+    skip = {k for k, p in enumerate(pictures) if tuple(p) in backdrops or tuple(p) in pair_boxes or tuple(p) in icons
             or tuple(p) in drawn_boxes or any(_overlap(p, w) >= 0.5 * _area(w) for w in whole)
             or _area(p) >= PAGE_SIZED * W * H}
     largest = max((sp["size"] for b in text_blocks for ln in b.get("lines", ()) for sp in ln["spans"]
@@ -1066,6 +1071,10 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 if any(o is not e and o.kind == "text" and o.meta.get("panel") == e.meta["panel"]
                        and o.bbox[3] <= e.bbox[1] + 1 for o in out):
                     e.meta["in_card"] = True
+    # (an icon with no free item of its own — its words in a panel's card — says nothing its
+    # card's text doesn't, and is left out as before)
+    lone = _mark_icon_items(out, icons)
+    out = [e for e in out if not any(e is x for x in lone)]
     # (a picture with its own title reads from where its title starts; tops within half a line are one row)
     # Each panel the PDF draws round its contents (a framed or filled box) is read whole.
     # (a frame larger than a box — up to PANEL_MAX_SHARE of the page — is a panel only when it is
@@ -3392,6 +3401,40 @@ TILE_MIN_DARK = 0.85     # a tile's fill is a colour (luminance under this), not
 TILE_SIZE_MATCH = 0.2    # tiles of one set are this alike in width and height, and start this close in height
 
 
+def _mark_icon_items(els: list[Element], icons: set) -> list[Element]:
+    """Each icon of an icon grid (_icon_grid) heads its own item: the icon and the text set right
+    of it or right under it (as _icon_grid finds it beside its icon) are one card, tagged as a
+    tile's are (meta["tile"]: the text's first block its title, the rest its body, the icon its
+    picture; no colour of its own), so the web page shows icon and words together, item by item
+    (web_layout.tile_cards), never the icons as specks dropped or a strip of their own. Only free
+    items: words set in a panel of their own belong to that panel's card. Returns the icons left
+    with no item."""
+    if not icons:
+        return []
+    k = max((e.meta["tile"][0] for e in els if e.meta.get("tile")), default=0)
+    texts = [e for e in els if e.kind == "text" and not e.meta.get("furniture") and not e.meta.get("tile")
+             and not e.meta.get("panel_box")]
+    lone = []
+    for e in sorted((e for e in els if e.kind == "picture" and any(_inside(e.bbox, ic, pad=2.0) for ic in icons)),
+                    key=lambda e: (e.bbox[1], e.bbox[0])):
+        b = e.bbox
+        w, h = b[2] - b[0], b[3] - b[1]
+        mine = sorted((t for t in texts if (b[2] - 2 <= t.bbox[0] <= b[2] + w
+                                             and min(b[3], t.bbox[3]) - max(b[1], t.bbox[1]) >= 0.3 * min(h, t.bbox[3] - t.bbox[1]))
+                       or (b[3] - 2 <= t.bbox[1] <= b[3] + h
+                           and min(b[2], t.bbox[2]) - max(b[0], t.bbox[0]) >= 0.3 * min(w, t.bbox[2] - t.bbox[0]))),
+                      key=lambda t: (t.bbox[1], t.bbox[0]))
+        if not mine:
+            lone.append(e)
+            continue
+        k += 1
+        e.meta["tile"] = (k, None, "picture")
+        for j, t in enumerate(mine):
+            t.meta["tile"] = (k, None, "title" if j == 0 else "body")
+            texts.remove(t)
+    return lone
+
+
 def _mark_tiles(els: list[Element], fills: list[tuple]) -> None:
     """Coloured tiles set side by side, each with its own title (and maybe an icon) on a fill of
     its own colour, and its explanation right under it ("Calibrated Response" over "Minimise
@@ -3954,6 +3997,46 @@ def _drawn_into(nodes: list[tuple], pictures: list[tuple], texts: list[tuple[tup
                for b, t in texts):
             continue
         out.append(u)
+    return out
+
+
+def _discs(page: pymupdf.Page) -> list[tuple]:
+    """Filled shapes drawn round: an outline of curves only (a disc, an ellipse), as boxes."""
+    try:
+        return [tuple(d["rect"]) for d in page.get_drawings() if d.get("fill") is not None and len(d.get("items") or ()) >= 4
+                and all(it[0] == "c" for it in d["items"])]
+    except Exception:  # noqa: BLE001 - nothing found is a safe answer
+        return []
+
+
+def _round_models(discs: list[tuple], nodes: list[tuple], pictures: list[tuple]) -> list[tuple]:
+    """A model drawn round a disc: a disc holding a labelled box at its middle (the hub's box, its
+    middle in the disc's middle third) with INTERLOCK_MIN or more pictures set on its rim (each
+    partly on the disc, partly off it), round it in two directions (on both sides of its middle,
+    across and down) — one drawing, as the union of the disc, its rim pictures and the pictures on
+    it, with the pictures set edge to edge (within SEAM) on a rim picture's outer side (a label bar
+    under its photo). Its words are its labels, laid on it. A photo laid over a plain panel's edge
+    is no such model: the panel is no disc, or holds no hub box."""
+    out = []
+    for d in discs:
+        w, h = d[2] - d[0], d[3] - d[1]
+        if not any(_inside(n, d, pad=1.0) and d[0] + w / 3 <= (n[0] + n[2]) / 2 <= d[2] - w / 3
+                   and d[1] + h / 3 <= (n[1] + n[3]) / 2 <= d[3] - h / 3 for n in nodes):
+            continue
+        rim = [p for p in pictures if _overlap(p, d) > 0 and not _inside(p, d, pad=1.0) and not _inside(d, p, pad=1.0)]
+        cx, cy = (d[0] + d[2]) / 2, (d[1] + d[3]) / 2
+        xs = [(p[0] + p[2]) / 2 - cx for p in rim]
+        ys = [(p[1] + p[3]) / 2 - cy for p in rim]
+        if len(rim) < INTERLOCK_MIN or not (min(xs) < 0 < max(xs) and min(ys) < 0 < max(ys)):
+            continue
+        group = [d, *rim, *(p for p in pictures if _inside(p, d, pad=1.0))]
+
+        def meets(a, b) -> bool:
+            gx = max(a[0], b[0]) - min(a[2], b[2])
+            gy = max(a[1], b[1]) - min(a[3], b[3])
+            return (-SEAM <= gx <= SEAM and gy < 0) or (-SEAM <= gy <= SEAM and gx < 0)
+        group += [p for p in pictures if p not in group and _overlap(p, d) <= 0 and any(meets(p, r) for r in rim)]
+        out.append((min(g[0] for g in group), min(g[1] for g in group), max(g[2] for g in group), max(g[3] for g in group)))
     return out
 
 

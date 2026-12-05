@@ -356,3 +356,29 @@ def test_a_wheel_segment_label_written_as_several_lines_is_one_label_so_the_whee
     b = txt("l2", "Modal Transportation", (178, 206, 253, 238))
     out = elements._join_node_labels([a, b], [seg])
     assert [e.text for e in out] == ["Multi Modal Transportation"]
+
+
+def test_a_model_drawn_round_a_disc_with_its_hub_box_and_photos_on_the_rim_is_one_drawing():
+    # (acquisition p8: a grey disc, the hub box at its middle, five photos set on its rim)
+    disc, hub = (232, 95, 731, 465), (365, 292, 598, 343)
+    top, left, right = (334, 68, 626, 209), (90, 228, 317, 378), (621, 228, 906, 378)
+    bottom, under = (413, 414, 553, 481), (365, 482, 594, 519)          # logos on the rim, their label bar
+    pics = [top, left, right, bottom, under, (700, 20, 760, 60)]
+    assert elements._round_models([disc], [hub], pics) == [(90, 68, 906, 519)]
+    # no hub box at the disc's middle: a photo laid over a panel's edge is no model
+    assert elements._round_models([disc], [(240, 100, 300, 130)], pics) == []
+    # pictures on one side of it only: no model
+    assert elements._round_models([disc], [hub], [left, (100, 100, 240, 200), (90, 400, 300, 470)]) == []
+
+
+def test_words_over_an_image_only_chart_region_are_read_block_by_block_a_charts_own_words_row_by_row():
+    from types import SimpleNamespace as NS
+    from app.render import site
+    own = (0, 0, 400, 300)
+    photo = (0, 0, 200, 150)                                  # an image the extractor kept as a chart, no words on it
+    words = [NS(x0=10, x1=60, baseline=200, size=10), NS(x0=210, x1=260, baseline=40, size=10)]
+    lab = [txt("l1", "Fibre chain", (10, 190, 60, 202)), txt("l2", "HPRB", (210, 30, 260, 42))]
+    blocks = [lb.bbox for lb in lab]
+    assert site.read_by_blocks(own, lab, blocks, words, [photo])
+    chart = (200, 0, 400, 150)                                # a chart with a word of the picture on it
+    assert not site.read_by_blocks(own, lab, blocks, words, [chart])

@@ -568,3 +568,36 @@ def test_a_logo_carrying_on_a_column_of_logos_into_the_margin_band_is_content_a_
     assert corner_mark(sunrise, W, H, [(46, 400, 105, 434), (46, 520, 105, 554), sunrise])   # gaps 86 / 166
     # a lone small picture in the corner, no run at all, is the mark as before
     assert corner_mark(sunrise, W, H, [sunrise, (128, 721, 503, 763)])
+
+
+def test_an_icon_grids_icons_each_head_their_own_item_card():
+    # (acquisition p6: six one-ink icons, each with its figure and words right of it)
+    from app.render import elements, web_layout
+    from app.render.elements import Element
+
+    def pic(i, b):
+        return Element(i, "picture", b)
+
+    def tx(i, t, b, **m):
+        return Element(i, "text", b, text=t, html=t, size=12.0, color="#002060", meta=dict(m))
+    icons = {(105, 101, 172, 168), (547, 104, 614, 171), (98, 249, 178, 315), (553, 252, 607, 306)}
+    els = [pic("p1", (105, 101, 172, 168)), tx("t1", "8,344 cr. FY24 Revenue", (183, 103, 300, 150)),
+           pic("p2", (547, 104, 614, 171)), tx("t2", "21% EBITDA Margin", (624, 103, 740, 160)),
+           pic("p3", (98, 249, 178, 315)), tx("t3", "Well-established player", (183, 258, 420, 300)),
+           tx("t4", "Scale | Range", (183, 300, 330, 312)),
+           pic("p4", (553, 252, 607, 306)), tx("t5", "In its own card", (620, 255, 800, 290), panel_box=(610, 240, 900, 320)),
+           tx("t6", "*Note", (700, 500, 800, 510))]
+    lone = elements._mark_icon_items(els, icons)
+    by = {e.id: e for e in els}
+    assert [e.id for e in lone] == ["p4"]                       # its words are a panel's: no free item
+    assert by["p1"].meta["tile"][2] == "picture" and by["t1"].meta["tile"] == (by["p1"].meta["tile"][0], None, "title")
+    assert by["t4"].meta["tile"] == (by["p3"].meta["tile"][0], None, "body")
+    assert "tile" not in by["t5"].meta and "tile" not in by["t6"].meta
+    secs = [{"type": "paragraph", "ids": ["t1", "t2", "t3", "t4"]}, {"type": "gallery", "items": [
+        {"picture": "p1", "caption": []}, {"picture": "p2", "caption": []}, {"picture": "p3", "caption": []}]}]
+    out = web_layout.tile_cards(secs, [e for e in els if e.id != "p4"])
+    cards = out[0]["cards"]
+    assert [(c["title"], c["picture"]) for c in cards] == [(["t1"], "p1"), (["t2"], "p2"), (["t3"], "p3")]
+    assert cards[2]["body"] == ["t4"]
+    # two tiles' pictures are never grouped into one picture
+    assert web_layout._apart([by["p1"], by["p2"]])
