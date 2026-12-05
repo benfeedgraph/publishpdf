@@ -871,14 +871,31 @@ def extract(pdf_bytes: bytes, metadata: dict[str, Any], *, llm: classify.LlmCall
 
     # Merge empty heading-only sections into the following one (e.g. a title line).
     merged: list[dict] = []
-    for s in sections:
+
+    def one_of_a_set(k: int, prev: dict) -> bool:
+        """sections[k] opens a section of its page as a later heading of that page in its type does
+        ("Reporting Framework" as "Reporting Boundary", each over its own text): one of those
+        sections, never the title's subheading (type sizes within half a point are one size). Not
+        the next line of the empty heading before it, though: in its type, at its left edge, no
+        more than a line under it ("Risk and Crisis" / "Management") — one heading set on two lines."""
+        x = sections[k]
+        size, page = head_size.get(x["id"]), (x["source"] or {}).get("page")
+        xb, pb = (x["source"] or {}).get("bbox"), (prev["source"] or {}).get("bbox")
+        if size and xb and pb and abs(head_size.get(prev["id"], 0.0) - size) <= 0.5 and abs(xb[0] - pb[0]) <= size \
+                and -0.5 * size <= xb[1] - pb[3] <= size:
+            return False
+        return bool(size) and bool(x["blocks"]) and any(
+            (y["source"] or {}).get("page") == page and y["blocks"] and abs(head_size.get(y["id"], 0.0) - size) <= 0.5
+            for y in sections[k + 1:])
+    for k, s in enumerate(sections):
         # Only merge one level deep, so no heading text is ever dropped.
         # A numbered question is never folded into the one before it, even if that one
         # has no answer text of its own. Nor is the next page's heading: a page break ends a
         # section, so a caption at the foot of one page never takes the next page's title.
         if merged and not merged[-1]["blocks"] and merged[-1]["heading"] and s["heading"] \
                 and not merged[-1].get("subheading") and not layout._QMARK.match(s["heading_text"]) \
-                and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page"):
+                and (merged[-1]["source"] or {}).get("page") == (s["source"] or {}).get("page") \
+                and not one_of_a_set(k, merged[-1]):
             prev = merged[-1]
             # a small line set over a heading in clearly larger type (a logo's tagline over a divider
             # slide's name, "Enduring Value" over "Agri Business"; a kicker over a title), on a page
