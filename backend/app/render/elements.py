@@ -1076,6 +1076,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     _mark_tiles(out, fills)
     _mark_bands(out, fills, W, H)
     _mark_diagram(out, nodes, fills, W, H, frames)
+    if fills and any(e.kind == "picture" and e.meta.get("labels") for e in out):
+        _mark_keys(out, _connector_lines(page), fills)
     # a coloured card/section behind a group of text: tag its text so the web page paints it
     panels = _panels(fills, text_blocks, W, H)
     if panels:
@@ -4352,3 +4354,153 @@ def _mark_diagram(els: list[Element], nodes: list[tuple], fills: list[tuple], W:
             e.meta["dg"] = (g, "pic" if e.kind == "picture" else "head", k)
         for k, e in enumerate(items):
             e.meta["dg"] = (g, "item", k)
+
+
+# Boxes joined to the parts of a drawing by lines (a box of points beside each quadrant of a
+# framework, a dashed elbow running from the box to its quadrant): each box is paired with the
+# part its line points at.
+CONNECTOR_STROKE = 2.0   # points: a connector is a hairline, stroked no thicker than this
+CONNECTOR_JOIN = 1.5     # points: two strokes whose ends meet this close are one line drawn in pieces (an elbow)
+CONNECTOR_REACH = 4.0    # points: a line's end this close to a shape's edge, or closer, touches it (a line is
+                         # drawn to within a hair of the box it joins, seldom exactly onto its edge)
+KEYED_MIN = 2            # a drawing with boxes joined to two of its parts or more: its parts are keys to its boxes
+
+
+def _connector_lines(page: pymupdf.Page) -> list[tuple[tuple, tuple]]:
+    """[(end, end)] of each line the page draws to join two things: a thin open stroke (no fill,
+    straight or curved pieces), or several strokes meeting end to end (an elbow drawn as two
+    lines), that has exactly two free ends — a branching tree or a closed outline is none.
+    (Paths are read one at a time through a callback, never page.get_drawings: a page of vector
+    artwork can hold tens of thousands of paths — see extraction.pdf.vector_paths.)"""
+    m = pdf_mod.upright(page)
+    pieces: list[list] = []
+
+    def pt(q) -> tuple:
+        p = pymupdf.Point(q) if m is None else pymupdf.Point(q) * m
+        return (p.x, p.y)
+
+    def take(d: dict) -> None:
+        if d.get("fill") is not None or d.get("closePath") or (d.get("width") or 1.0) > CONNECTOR_STROKE:
+            return
+        items = d.get("items") or []
+        if not items or any(it[0] not in ("l", "c") for it in items):
+            return
+        run: list = []
+        for it in items:
+            a, b = pt(it[1]), pt(it[-1])
+            if run and abs(a[0] - run[-1][0]) + abs(a[1] - run[-1][1]) <= 0.5:
+                run.append(b)
+                continue
+            if len(run) >= 2:
+                pieces.append([run[0], run[-1]])
+            run = [a, b]
+        if len(run) >= 2:
+            pieces.append([run[0], run[-1]])
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - no lines found is a safe answer
+        return []
+    # (a closed run — an outline drawn as one stroke — joins nothing)
+    pieces = [p for p in pieces if abs(p[0][0] - p[1][0]) + abs(p[0][1] - p[1][1]) > CONNECTOR_JOIN]
+    # ends that meet: found through a grid of cells a join wide, so a page of line art stays quick
+    cell: dict[tuple, list[tuple[int, int]]] = {}
+    for i, p in enumerate(pieces):
+        for j in (0, 1):
+            cell.setdefault((int(p[j][0] // CONNECTOR_JOIN), int(p[j][1] // CONNECTOR_JOIN)), []).append((i, j))
+    parent = list(range(len(pieces)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    met: set[tuple[int, int]] = set()
+    for i, p in enumerate(pieces):
+        for j in (0, 1):
+            x, y = p[j]
+            cx, cy = int(x // CONNECTOR_JOIN), int(y // CONNECTOR_JOIN)
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for (k, e) in cell.get((cx + dx, cy + dy), ()):
+                        if k != i and abs(pieces[k][e][0] - x) + abs(pieces[k][e][1] - y) <= CONNECTOR_JOIN:
+                            met |= {(i, j), (k, e)}
+                            parent[root(i)] = root(k)
+    free: dict[int, list[tuple]] = {}
+    for i, p in enumerate(pieces):
+        for j in (0, 1):
+            if (i, j) not in met:
+                free.setdefault(root(i), []).append(p[j])
+    return [(ends[0], ends[1]) for ends in free.values() if len(ends) == 2]
+
+
+def _edge_gap(p: tuple, r: tuple) -> float:
+    """How far point p lies from the edge of box r, inside it or out."""
+    x, y = p
+    if r[0] <= x <= r[2] and r[1] <= y <= r[3]:
+        return min(x - r[0], r[2] - x, y - r[1], r[3] - y)
+    return ((max(r[0] - x, 0.0, x - r[2])) ** 2 + (max(r[1] - y, 0.0, y - r[3])) ** 2) ** 0.5
+
+
+def _mark_keys(els: list[Element], lines: list[tuple[tuple, tuple]], fills: list[tuple]) -> None:
+    """Boxes of text joined by a line each to a part of a drawing (a filled shape inside a picture
+    that carries words — a framework's quadrant, its name on it): each box's texts are tagged
+    meta["key"] = (picture id, the part's place in the drawing's reading order, its fill colour,
+    its words), so the web page sets each box under the drawing as the card of its part, in the
+    drawing's order, accented with the part's colour (web_layout.keyed_cards). A line's end
+    touches the smallest shape whose edge it reaches (CONNECTOR_REACH); a box is a filled shape
+    holding text of the page and lying on no picture. A drawing needs KEYED_MIN parts joined so:
+    a single leader line from one box is a callout, read where it stands."""
+    if not lines:
+        return
+    texts = [e for e in els if e.kind == "text"]
+    pics = [e for e in els if e.kind == "picture" and e.meta.get("labels")]
+    if not pics or not texts:
+        return
+
+    def touched(p: tuple) -> list[tuple]:
+        hits = [(f, c) for f, c in fills if _edge_gap(p, f) <= CONNECTOR_REACH]
+        return sorted(hits, key=lambda fc: _area(fc[0]))
+
+    def held(f: tuple) -> list[Element]:
+        return [e for e in texts if f[0] <= (e.bbox[0] + e.bbox[2]) / 2 <= f[2] and f[1] <= (e.bbox[1] + e.bbox[3]) / 2 <= f[3]]
+    pairs: dict[str, dict[tuple, tuple]] = {}       # picture id -> {part: (colour, box)}
+    for a, b in lines:
+        for one, other in ((a, b), (b, a)):
+            part = next(((f, c) for f, c in touched(one) if any(_inside(f, p.bbox, pad=2.0) for p in pics)), None)
+            box = next((f for f, _c in touched(other) if held(f) and not any(_overlap(f, p.bbox) > 0 for p in pics)), None)
+            if part is None or box is None or _overlap(part[0], box) > 0:
+                continue
+            pic = next(p for p in pics if _inside(part[0], p.bbox, pad=2.0))
+            # (the part carries words of the picture: its name)
+            if not any(part[0][0] <= (lb.bbox[0] + lb.bbox[2]) / 2 <= part[0][2]
+                       and part[0][1] <= (lb.bbox[1] + lb.bbox[3]) / 2 <= part[0][3] for lb in pic.meta["labels"]):
+                continue
+            pairs.setdefault(pic.id, {})[tuple(part[0])] = (part[1], tuple(box))
+            break
+    for pid, got in pairs.items():
+        boxes = [bx for _c, bx in got.values()]
+        # one box to one part: a box joined to two parts (or two boxes reading as one) says nothing
+        # of which it belongs to
+        got = {f: cb for f, cb in got.items() if boxes.count(cb[1]) == 1}
+        if len(got) < KEYED_MIN:
+            continue
+        pic = next(p for p in pics if p.id == pid)
+        # the parts in the drawing's reading order: rows of parts level with each other (tops within
+        # half a part's height), each read left to right
+        rows: list[list[tuple]] = []
+        for f in sorted(got, key=lambda f: f[1]):
+            if rows and f[1] - rows[-1][0][1] <= 0.5 * (rows[-1][0][3] - rows[-1][0][1]):
+                rows[-1].append(f)
+            else:
+                rows.append([f])
+        order = [f for r in rows for f in sorted(r, key=lambda f: f[0])]
+        pic.meta["keyed"] = max(len(r) for r in rows)        # the drawing's parts a row: its columns
+        for k, f in enumerate(order):
+            colour, bx = got[f]
+            words = " ".join(lb.text for lb in reading_order([lb for lb in pic.meta["labels"]
+                                                              if f[0] <= (lb.bbox[0] + lb.bbox[2]) / 2 <= f[2]
+                                                              and f[1] <= (lb.bbox[1] + lb.bbox[3]) / 2 <= f[3]]))
+            for e in held(bx):
+                e.meta["key"] = (pid, k, colour, " ".join(words.split()))
+
+

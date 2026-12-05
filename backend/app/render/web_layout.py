@@ -1587,12 +1587,53 @@ def node_cards(secs: list[dict], els: list[Element]) -> list[dict]:
     return out
 
 
+def keyed_cards(secs: list[dict], els: list[Element]) -> list[dict]:
+    """Boxes joined by a line each to a part of a drawing (elements._mark_keys) follow the drawing
+    as one grid of cards: a card a box, in the order of the parts they point at (the drawing's
+    rows, left to right), laid out in as many columns as the drawing has parts a row, each accented
+    with its part's colour and named after it for screen readers — so each box stands at its part's
+    place under the drawing, as the line joins them in the PDF. Whatever the layout made of the
+    boxes gives way; the drawing stays where it was placed and the grid comes right after it.
+    Nothing is dropped or added: every id of a box is placed in its card."""
+    by_id = {e.id: e for e in els}
+    order = {e.id: k for k, e in enumerate(els)}
+    sets: dict[str, dict[int, dict]] = {}
+    for e in els:
+        key = e.meta.get("key") if e.kind == "text" else None
+        if key and key[0] in by_id:
+            pid, k, colour, words = key
+            sets.setdefault(pid, {}).setdefault(k, {"title": [], "body": [], "picture": None, "accent": colour,
+                                                    "key": words})["body"].append(e.id)
+    out = secs
+    for pid, parts in sets.items():
+        cards = []
+        for k in sorted(parts):
+            c = parts[k]
+            c["body"].sort(key=lambda i: order.get(i, 0))
+            cards.append(c)
+        grid = {"type": "cards", "cards": cards, "cols": by_id[pid].meta.get("keyed") or 1, "keyed": True}
+        ids = {i for c in cards for i in c["body"]}
+        new: list[dict] = []
+        for sec in out:
+            rest = _without(sec, ids) if ids & set(_section_ids(sec)) else sec
+            if rest:
+                new.append(rest)
+        at = next((k + 1 for k, s in enumerate(new) if pid in _section_ids(s)), None)
+        if at is None:
+            # (the drawing itself went nowhere the layout shows: the grid stands where its first box stood)
+            first = min(order.get(i, 0) for i in ids)
+            at = next((k for k, s in enumerate(new) if any(order.get(i, -1) > first for i in _section_ids(s))), len(new))
+        new.insert(at, grid)
+        out = new
+    return out
+
+
 def structure(secs: list[dict], els: list[Element]) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
     side-by-side boxes as groups, pictures with their labels as one grid, a box's text kept
-    together, a list cut into pieces joined again, and a diagram's boxes as one unit, group by
-    group."""
-    return diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els), els)
+    together, a list cut into pieces joined again, a diagram's boxes as one unit, group by
+    group, and boxes joined by lines to a drawing's parts as the drawing's grid of cards."""
+    return keyed_cards(diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(tile_cards(secs, els), els), els), els), els), els), els), els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:

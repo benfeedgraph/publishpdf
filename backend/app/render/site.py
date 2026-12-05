@@ -1810,6 +1810,7 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 @container (min-width:378px){.ai-cards:where(:has(>:nth-child(2)):not(:has(>:nth-child(3):last-child)):not(:has(.ai-chart))){grid-template-columns:repeat(2,minmax(0,1fr))}}
 @container (min-width:576px){.ai-cards:where(:has(>:nth-child(3):last-child),:has(>:nth-child(5))):where(:not(:has(.ai-chart))){grid-template-columns:repeat(3,minmax(0,1fr))}}
 @container (min-width:774px){.ai-cards:where(:has(>:nth-child(4):last-child):not(:has(.ai-chart))){grid-template-columns:repeat(4,minmax(0,1fr))}}
+/* boxes keyed to a drawing's parts: as many columns as the drawing has parts a row, each box at its part's place */
 .ai-card{padding:18px;border:1px solid var(--c-border);border-radius:var(--radius);background:var(--c-background);
   box-shadow:var(--shadow-1)}
 .ai-card>:last-child{margin-bottom:0}
@@ -1876,6 +1877,9 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-gallery:not(.ai-pairs):has(.ai-chart)[style*="--mw"]{grid-template-columns:repeat(auto-fit,minmax(min(max(280px,var(--mw)),100%),1fr))}
 @media (min-width:601px){.ai-gallery.ai-pairs[style*="--mw"]{grid-template-columns:repeat(auto-fill,minmax(min(100%,max((100% - (var(--cols) - 1) * 18px) / var(--cols),var(--mw))),1fr))}}
 .ai-gallery.ai-pairs{grid-template-columns:repeat(var(--cols),minmax(0,1fr));align-items:center}
+/* boxes keyed to a drawing's parts (web_layout.keyed_cards): as many columns as the drawing has
+   specific as the most specific of them, so they win over the rules for pictures with words.) */
+@container (min-width:378px){.ai-page .ai-cards.ai-keyed{grid-template-columns:repeat(var(--cols),minmax(0,1fr))}}
 @media (max-width:600px){.ai-gallery.ai-pairs{grid-template-columns:1fr}}
 .ai-chart-vals{display:flex;flex-wrap:wrap;gap:6px 18px;margin:.4em 0}.ai-chart-vals div{display:flex;gap:6px}
 .ai-chart-vals dt{}.ai-chart-vals dd{margin:0;font-variant-numeric:tabular-nums;color:var(--c-text)}
