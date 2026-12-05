@@ -124,6 +124,54 @@ def test_the_title_bar_names_the_page_over_column_heads_set_a_little_larger():
 
 
 # ---------------------------------------------------------------------------------------------
+# a pie drawn with shapes
+
+def _pie_page(fills) -> pymupdf.Page:
+    """Three slices as a slide draws them: a side from the middle, the arc (curves of 90° at most),
+    the other side back to the middle."""
+    import math
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    mid, r = pymupdf.Point(716, 261), 105.0
+
+    def at(a: float) -> pymupdf.Point:
+        return mid + (r * math.cos(a), r * math.sin(a))
+    a0 = 0.0
+    for share, fill in zip((0.73, 0.22, 0.05), fills):
+        a1 = a0 + 2 * math.pi * share
+        sh = page.new_shape()
+        sh.draw_line(mid, at(a0))
+        a = a0
+        while a < a1 - 1e-9:
+            b = min(a + math.pi / 2, a1)
+            k = 4 / 3 * math.tan((b - a) / 4) * r
+            sh.draw_bezier(at(a), at(a) + (-k * math.sin(a), k * math.cos(a)),
+                           at(b) - (-k * math.sin(b), k * math.cos(b)), at(b))
+            a = b
+        sh.draw_line(at(a1), mid)
+        sh.finish(fill=fill, color=None, closePath=False)
+        sh.commit()
+        a0 = a1
+    return page
+
+
+def test_slices_meeting_at_one_middle_are_one_pie():
+    from app.render.elements import _pie_charts, _pies
+    page = _pie_page([(1, 0.85, 0.4), (0.56, 0.67, 0.86), (0.66, 0.82, 0.56)])
+    pies = _pies(page)
+    assert len(pies) == 1
+    x0, y0, x1, y1 = pies[0]
+    assert abs((x0 + x1) / 2 - 716) < 12 and abs((y0 + y1) / 2 - 261) < 12 and 190 < x1 - x0 < 215
+    # with the label set half outside its thin slice, inside the extractor's chart region
+    label = {"bbox": (795, 336, 852, 363), "lines": []}
+    got = _pie_charts((500, 100, 900, 450), pies, [label])
+    assert len(got) == 1 and got[0][2] >= 852
+    assert _pie_charts((0, 0, 400, 300), pies, [label]) == []         # not in that region
+    # one colour throughout: shapes, not a pie's slices
+    assert _pies(_pie_page([(0.5, 0.5, 0.5)] * 3)) == []
+
+
+# ---------------------------------------------------------------------------------------------
 # a title bar drawn as a picture over a text line set only a little larger
 
 def test_a_title_bar_picture_above_names_the_page_over_a_slightly_larger_column_head():

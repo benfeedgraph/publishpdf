@@ -624,6 +624,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     pics = [tuple(b) for b in boxes]
     drawn_boxes: set[tuple] = set()
     shapes = None
+    pies = None
     logos: list = []
     for bb in chart_boxes or []:
         # a region read round a pair's label (a pill read as a one-value chart) is the pair's
@@ -639,6 +640,20 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                 shapes = _filled_paths(page)
             found = _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H, logos) \
                 or _drawn_lines(tuple(bb), page, text_blocks)
+            # a pie drawn with shapes is a chart too: its slices hold their labels, so they read
+            # as cards of words to the bar finder, and the pie was lost with only its labels left
+            # (a pie that is part of a chart found already — one of a diagram's round gauges — is
+            # that chart's: it joins it, never cut out of it as a picture of its own)
+            if pies is None:
+                pies = _pies(page)
+            found = list(found)
+            for g in _pie_charts(tuple(bb), pies, text_blocks):
+                hit = [k for k, f in enumerate(found) if _overlap(g, f) > 0]
+                for k in hit:
+                    f = found[k]
+                    found[k] = (min(f[0], g[0]), min(f[1], g[1]), max(f[2], g[2]), max(f[3], g[3]))
+                if not hit:
+                    found.append(g)
             for g in found:
                 drawn_boxes.add(g)
             continue
@@ -2945,6 +2960,73 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
                     joined = True
         out.append(tuple(box))
     return out or strip()
+
+
+PIE_POINT = 1.5       # pt: the slices of one pie meet at one point, to a point and a half
+PIE_ROUND = 0.1       # ...and every end of their arcs lies at one distance from it (the radius), within a tenth
+
+
+def _pies(page: pymupdf.Page) -> list[tuple]:
+    """The pies drawn with shapes on the page, each the box round its slices. A slice is a filled
+    path of two straight sides from one point (the pie's middle) and its arc between their other
+    ends (one curve or more); a pie is two slices or more in two fills or more that meet at the
+    same middle, the ends of all their arcs at one distance from it (its radius). Read from the
+    paths one at a time (a callback), never page.get_drawings."""
+    wedges: list[tuple] = []                        # (middle, radius, box, fill)
+
+    def take(d):
+        fill = d.get("fill")
+        items = d.get("items") or []
+        if not fill or not any(it[0] == "c" for it in items):
+            return
+        sides = [it for it in items if it[0] == "l"]
+        if len(sides) != 2 or any(it[0] not in ("l", "c") for it in items):
+            return
+        ends = [(float(p[0]), float(p[1])) for it in sides for p in (it[1], it[2])]
+        mid = next((q for q in ends if sum(1 for o in ends if abs(o[0] - q[0]) <= PIE_POINT and abs(o[1] - q[1]) <= PIE_POINT) >= 2), None)
+        if mid is None:
+            return
+        rim = [(float(p[0]), float(p[1])) for it in items for p in (it[1], it[-1])
+               if abs(p[0] - mid[0]) > PIE_POINT or abs(p[1] - mid[1]) > PIE_POINT]
+        dist = [((x - mid[0]) ** 2 + (y - mid[1]) ** 2) ** 0.5 for x, y in rim]
+        if not dist or max(dist) > (1 + PIE_ROUND) * min(dist):
+            return
+        r = d["rect"]
+        wedges.append((mid, sum(dist) / len(dist), (r[0], r[1], r[2], r[3]), tuple(fill)))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - nothing found is a safe answer
+        return []
+    out, used = [], set()
+    for i, (m, rad, _b, _f) in enumerate(wedges):
+        if i in used:
+            continue
+        group = [k for k, (m2, r2, _b2, _f2) in enumerate(wedges) if k not in used
+                 and abs(m2[0] - m[0]) <= PIE_POINT and abs(m2[1] - m[1]) <= PIE_POINT and abs(r2 - rad) <= PIE_ROUND * rad]
+        if len(group) >= 2 and len({wedges[k][3] for k in group}) >= 2:
+            used.update(group)
+            bs = [wedges[k][2] for k in group]
+            out.append((min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)))
+    return out
+
+
+def _pie_charts(region: tuple, pies: list[tuple], text_blocks: list[dict]) -> list[tuple]:
+    """The pies (_pies) whose middle lies in an extractor's chart region, each with the labels set
+    on or across its slices (a text block overlapping its box: "Employees, 5%" set half outside
+    its thin slice): one picture, its labels laid over it. A name set above it, clear of it, stays
+    the page's text."""
+    out = []
+    for p in pies:
+        cx, cy = (p[0] + p[2]) / 2, (p[1] + p[3]) / 2
+        if not (region[0] <= cx <= region[2] and region[1] <= cy <= region[3]):
+            continue
+        box = list(p)
+        for t in text_blocks:
+            tb = t["bbox"]
+            if _overlap(tb, p) > 0:
+                box = [min(box[0], tb[0]), min(box[1], tb[1]), max(box[2], tb[2]), max(box[3], tb[3])]
+        out.append(tuple(box))
+    return out
 
 
 MARK_ROW_MIN = 3      # a strip of logos: three marks or more in a row
