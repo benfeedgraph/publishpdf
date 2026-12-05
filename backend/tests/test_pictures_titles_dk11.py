@@ -172,6 +172,31 @@ def test_slices_meeting_at_one_middle_are_one_pie():
 
 
 # ---------------------------------------------------------------------------------------------
+# a list is read whole
+
+def _item(text: str, x: float, top: float, x1: float, level: int = 0) -> TextEl:
+    words = _phrase(text, x, top, 16)
+    words[-1] = Word(words[-1].text, (words[-1].bbox[0], top, x1, top + 16), 1.0, 16, True)
+    return TextEl("paragraph", [words], 16, list_level=level)
+
+
+def test_photos_beside_a_list_are_read_after_its_last_point():
+    items = [_item("Embed sustainability", 78, 164, 467), _item("Low Carbon footprint", 114, 200, 570, 1),
+             _item("Deepen engagement in catchments", 78, 247, 731), _item("Build capability", 78, 475, 733)]
+    photos = ChartEl((721, 172, 927, 505), extracted=False, labels=[], axis=[], from_image=True)
+    order = [items[0], photos] + items[1:]
+    assert layout._lists_whole(order) == items + [photos]
+    # an icon level with one point only stays where it is
+    icon = ChartEl((40, 247, 70, 270), extracted=False, labels=[], axis=[], from_image=True)
+    order = items[:2] + [icon] + items[2:]
+    assert layout._lists_whole(order) == order
+    # a picture across the list's text (a chart under a point) is no picture beside it
+    across = ChartEl((100, 210, 600, 460), extracted=False, labels=[], axis=[], from_image=True)
+    order = items[:2] + [across] + items[2:]
+    assert layout._lists_whole(order) == order
+
+
+# ---------------------------------------------------------------------------------------------
 # a title bar drawn as a picture over a text line set only a little larger
 
 def test_a_title_bar_picture_above_names_the_page_over_a_slightly_larger_column_head():
