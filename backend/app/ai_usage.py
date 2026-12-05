@@ -84,7 +84,10 @@ _ALLOWANCE = text("""
 
 
 def allowance(ctx: Context) -> dict[str, Any]:
-    """This month's use against the limit. `remaining` is None when there is no limit."""
+    """This month's use against the limit. `remaining` is None when there is no limit.
+    A paid plan month that has ended is closed first, so its allowance stops applying."""
+    from app import plans
+    plans.lapse_if_due(ctx.require_tenant())
     with db.session(ctx) as s:
         row = s.execute(_ALLOWANCE, {"tid": ctx.require_tenant()}).one()
     used = shown(float(row.used))
@@ -118,7 +121,9 @@ _TOTALS = text("""
 
 def summary(ctx: Context, *, recent: int = 20) -> dict[str, Any]:
     """This month (UTC) by feature, plus the latest requests. Counts and money only."""
+    from app import plans
     tid = ctx.require_tenant()
+    plans.lapse_if_due(tid)
     with db.session(ctx) as s:
         since = s.scalar(text("SELECT date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'"))
         rows = s.execute(_TOTALS, {"tid": tid, "since": since}).all()
@@ -268,3 +273,4 @@ def history_csv(ctx: Context, month: str | None = None) -> str:
         if page * 200 >= h["total"]:
             return out.getvalue()
         page += 1
+

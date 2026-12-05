@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit, db, domain_jobs, domains, storage
+from app import audit, db, domain_jobs, domains, plans, storage
 from app.api.deps import require
 from app.config import get_settings as get_platform_settings
 from app.models import Domain, EdgeHit, Report, ReportVersion, Tenant
@@ -130,7 +130,6 @@ def get_ai_history_csv(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|
 
 @router.get("/plan")
 def get_plan(ctx: Context = Depends(require("report.view"))) -> dict:
-    from app import plans
     return plans.state(ctx)
 
 
@@ -140,8 +139,7 @@ class PlanRequestIn(BaseModel):
 
 @router.post("/plan/request")
 def request_plan(body: PlanRequestIn, ctx: Context = Depends(require("team.manage"))) -> dict:
-    """Ask for another plan. There's no card payment yet: a PublishPDF admin assigns it."""
-    from app import plans
+    """Ask for a plan a PublishPDF admin sets up (Enterprise: "Contact us"); they assign it."""
     plans.request_upgrade(ctx, body.plan)
     return plans.state(ctx)
 

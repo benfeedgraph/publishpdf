@@ -198,6 +198,17 @@ class Settings(BaseSettings):
     # on): at most this many credits per render; cached per PDF. 0 = off (the default).
     ai_layout_max_credits: int = Field(default=0, alias="AI_LAYOUT_MAX_CREDITS")
 
+    # --- Plan payments (Razorpay Standard Checkout) ------------------------------
+    # Both keys set = admins can pay for a plan on Credits & plan; unset = the page says
+    # payments aren't set up. Prices live in app/plans.py, never in the browser.
+    razorpay_key_id: str | None = Field(default=None, alias="RAZORPAY_KEY_ID")
+    razorpay_key_secret: str | None = Field(default=None, alias="RAZORPAY_KEY_SECRET")
+    # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed) pointed at
+    # /api/payments/razorpay/webhook, so a payment still counts if the browser closes first.
+    razorpay_webhook_secret: str | None = Field(default=None, alias="RAZORPAY_WEBHOOK_SECRET")
+    # Razorpay's API. Only a local test stand-in changes this; production always uses Razorpay's.
+    razorpay_api_url: str = Field(default="https://api.razorpay.com/v1", alias="RAZORPAY_API_URL")
+
     # --- Jobs -----------------------------------------------------------------
     job_max_attempts: int = Field(default=3, alias="JOB_MAX_ATTEMPTS")
     # Several jobs at once, so one long report never holds up a new upload.
