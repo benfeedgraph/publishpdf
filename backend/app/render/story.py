@@ -482,20 +482,21 @@ def _centred(bid: str, bb: list, pg: int, column: dict, boxes: dict, width: dict
 
 
 def heading_nested(schema: dict, ids: set[str]) -> set[str]:
-    """Of the heading-like lines (heading_like), those set at the text's left edge under a centred
-    one on their page ("Standalone" and "Consolidated" under the centred "Highlights" of a press
-    release): one level below it, as the PDF nests them, up to the next centred one."""
+    """Of the heading-like lines (heading_like), those set flush left under a centred one on their
+    page — not centred themselves, starting left of where it starts ("Standalone" and
+    "Consolidated" under the centred "Highlights" of a press release): one level below it, as the
+    PDF nests them, up to the next centred one."""
     column, boxes, width = _text_columns(schema)
     out: set[str] = set()
     for s in schema["sections"]:
-        top: set[int] = set()
+        top: dict[int, list] = {}
         for b in s["blocks"]:
             pg, bb = (b.get("source") or {}).get("page"), (b.get("source") or {}).get("bbox")
             if b["id"] not in ids or not bb:
                 continue
             if _centred(b["id"], bb, pg, column, boxes, width):
-                top.add(pg)
-            elif pg in top and pg in column and abs(bb[0] - column[pg][0]) <= bb[3] - bb[1]:
+                top[pg] = bb
+            elif pg in top and bb[0] < top[pg][0]:
                 out.add(b["id"])
     return out
 
