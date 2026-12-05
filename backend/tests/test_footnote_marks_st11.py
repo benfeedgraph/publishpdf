@@ -228,3 +228,30 @@ def test_a_charts_values_over_their_names_are_read_column_by_column():
     # values on one row (a table-like strip) keep reading row by row
     flat = [pc(v, 40 + 50 * k, 150, fid=f"g{k}") for k, v in enumerate(("1", "2", "3"))]
     assert [q.text for q in overlay_order([*flat, *years])] == ["1", "2", "3", "FY19", "FY20", "FY21"]
+
+
+def test_notes_numbered_one_after_another_are_an_ordered_list():
+    """"1. The unaudited …", "2. The continuing …", "3. The Group …", each number set apart from its
+    text (a hanging number), at one edge: a numbered list, its numbers kept as printed; a paragraph
+    set under item 2 at its text's edge does not end it. A lone numbered paragraph is no list."""
+    from app.render.story import nest_lists
+
+    def item(no: str, text: str, y: float) -> layout.TextEl:
+        num = Word(no, (45.0, y, 52.0, y + 7), 1.0, 7.0)
+        return layout.TextEl("paragraph", [[num] + _bold(text, 60, y, 7.0, bold=False)], 7.0)
+    a, b = item("1.", "The unaudited results were reviewed", 70), item("2.", "The continuing costs are shown", 90)
+    more = layout.TextEl("paragraph", [_bold("In accordance with the standard", 60, 110, 7.0, bold=False)], 7.0)
+    c = item("3.", "The Group acquired shares", 130)
+    alone = item("7.", "A note on its own", 300)
+    blocks = [a, b, more, c, alone]
+    layout._numbered_items(blocks)
+    assert [(x.list_level, x.numbered) for x in blocks] == [(0, True), (0, True), (None, False), (0, True), (None, False)]
+    # numbers that skip ("1, 2, 5") or start again (a second "1."): no list, the paragraphs stay
+    for nos in (("1.", "2.", "5."), ("1.", "2.", "1.")):
+        skip = [item(no, "A note of its own", 400 + 20 * k) for k, no in enumerate(nos)]
+        layout._numbered_items(skip)
+        assert all(x.list_level is None and not x.numbered for x in skip), nos
+    paras = [{"id": f"b{k}", "type": "paragraph", "runs": [{"t": "x"}], "list": 0, "numbered": True,
+              "source": {"page": 1, "bbox": [45, 70 + 20 * k, 300, 80 + 20 * k]}} for k in range(2)]
+    out = nest_lists(paras)
+    assert out[0]["list_open"].startswith("<ol") and out[-1]["list_close"].endswith("</ol>")

@@ -247,7 +247,8 @@ class Builder:
         runs = self.emphasised_runs(words, page, section_id=section_id)
         return {"id": bid, "type": "paragraph", "runs": runs,
                 "source": {"page": page, "bbox": _bbox(el.bbox)},
-                **({"list": el.list_level} if el.list_level is not None else {})}
+                **({"list": el.list_level} if el.list_level is not None else {}),
+                **({"numbered": True} if el.numbered else {})}
 
     def note_block(self, el: layout.TextEl, page: int, section_id: str, bid: str) -> dict:
         """A source line or footnote ("*Financial Year: Apr-Mar  Source: IMF WEO"): a paragraph
