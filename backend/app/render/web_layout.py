@@ -1834,14 +1834,39 @@ def ruled_cards(secs: list[dict], els: list[Element], extra: list[Element] = ())
     return _cell_cards(secs, els, extra, cell, heads, lambda ks: _cell_rows([(boxes[k], k) for k in ks]))
 
 
+def timeline_cards(secs: list[dict], els: list[Element], extra: list[Element] = ()) -> list[dict]:
+    """A timeline's periods (elements._mark_timeline) as one row of cards, left to right as the
+    bar runs: a card a period — its badge (a decade, a year) first, then the names and photos set
+    between its marker and the next (_cell_cards). Whatever the layout made of them — the decades
+    read across the rows of names, a badge shown twice — gives way."""
+    cell: dict[str, int] = {}
+    heads: dict[int, str] = {}
+    ground: set[str] = set()
+    for e in els:
+        t = e.meta.get("tline")
+        if t and t[1] == "ground":
+            ground.add(e.id)
+        elif t:
+            cell[e.id] = t[0]
+            if t[1] == "head":
+                heads[t[0]] = e.id
+    if len(heads) < 2:
+        return secs
+    # (a badge's ground — its picture with the words taken off — is shown by the badge's words)
+    secs = [x for x in (_without(s, ground) if ground & set(_section_ids(s)) else s for s in secs) if x]
+    return _cell_cards(secs, els, extra, cell, heads, lambda ks: [sorted(ks)])
+
+
 def structure(secs: list[dict], els: list[Element], extra: list[Element] = ()) -> list[dict]:
     """The page's own groups, whichever layout arranged it: tiles, stacked strips and
     side-by-side boxes as groups, pictures with their labels as one grid, a box's text kept
     together, a list cut into pieces joined again, a diagram's boxes as one unit, group by
     group, boxes joined by lines to a drawing's parts as the drawing's grid of cards, rows of a
-    label beside its box as one stack of rows, and a grid of underlined titles as its cells' cards
-    (`extra`: the picture groups the built-in layout made)."""
-    return label_row_cards(keyed_cards(diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(tile_cards(ruled_cards(secs, els, extra), els), els), els), els), els), els), els), els), els), els)
+    label beside its box as one stack of rows, a grid of underlined titles as its cells' cards, and a
+    timeline period by period (`extra`: the picture groups the built-in layout made)."""
+    return label_row_cards(keyed_cards(diagram_cards(node_cards(join_lists(box_units(pair_grid(panel_cards(band_groups(
+        tile_cards(timeline_cards(ruled_cards(secs, els, extra), els, extra), els), els), els), els), els), els), els), els),
+        els), els)
 
 
 def auto_layout(elements: list[Element], band: tuple[float, float] | None = None) -> tuple[list[dict], list[Element]]:

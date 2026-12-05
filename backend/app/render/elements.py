@@ -618,6 +618,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
              and (b.get("from_table") or (b.get("extracted") and b.get("from_image")))}
     pics = [tuple(b) for b in boxes]
     drawn_boxes: set[tuple] = set()
+    # a timeline (_timeline_bar): its bar, markers and stems are no chart drawn with shapes — its
+    # names, badges and photos are read period by period (_mark_timeline)
+    timeline = _timeline_bar(page)
     shapes = None
     logos: list = []
     for bb in chart_boxes or []:
@@ -627,6 +630,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             continue
         # (and one read round a row's label is the row's)
         if any(_overlap(tuple(bb), u) >= 0.5 * _area(bb) for u in row_boxes):
+            continue
+        if timeline is not None and _overlap(tuple(bb), timeline[0]) >= 0.5 * _area(timeline[0]):
             continue
         if tuple(bb) not in whole and not any(_overlap(tuple(bb), p) >= 0.8 * _area(bb) for p in pics):
             # A chart drawn with shapes: the region the extractor read is wide (shapes within a
@@ -1100,6 +1105,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                                           [] if labels else drawn_furniture.get(page.number, []), H),
                            meta=meta))
     _mark_tiles(out, fills)
+    if timeline is not None:
+        _mark_timeline(out, *timeline)
     # a grid of cells each headed by an underlined title (web_layout.ruled_cards)
     if len(ruled) >= RULED_MIN:
         _mark_ruled(out, [(e, None, ruled[id(e)]) for e in out if e.kind == "text" and id(e) in ruled]
@@ -4744,3 +4751,89 @@ def _mark_ruled(els: list[Element], heads: list[tuple[Element, Element | None, t
             e.meta.setdefault("ruled", (k, "item", box))
 
 
+# A timeline: a long bar with round markers set on it, each marker with its badge (a decade, a
+# year) set over or under it on a stem; what stands between one marker and the next — the names
+# set over the bar, the photos under it — belongs to the first marker's period.
+TIMELINE_SPAN = 0.5      # the bar runs at least half the page's width
+TIMELINE_THIN = 0.05     # ...and is a strip: its height at most this share of its length
+TIMELINE_MIN = 3         # three markers or more, each with its badge
+
+
+def _timeline_bar(page: pymupdf.Page) -> tuple[tuple, list[tuple]] | None:
+    """(bar, [marker boxes left to right]) of a timeline: a filled strip at least TIMELINE_SPAN of
+    the page wide and TIMELINE_THIN of its length high, with TIMELINE_MIN round marks or more (filled
+    paths of curves only, about as wide as tall, no taller than twice the bar) centred on it. Paths
+    are read one at a time through a callback, never page.get_drawings."""
+    m = pdf_mod.upright(page)
+    W = page.rect.width
+    strips: list[tuple] = []
+    rounds: list[tuple] = []
+
+    def take(d: dict) -> None:
+        if d.get("fill") is None:
+            return
+        r = pymupdf.Rect(d["rect"]) if m is None else pymupdf.Rect(d["rect"]) * m
+        items = d.get("items") or []
+        if r.width >= TIMELINE_SPAN * W and 0 < r.height <= TIMELINE_THIN * r.width:
+            strips.append((r.x0, r.y0, r.x1, r.y1))
+        elif items and all(it[0] == "c" for it in items) and r.width > 0 and abs(r.width - r.height) <= 0.2 * max(r.width, r.height):
+            rounds.append((r.x0, r.y0, r.x1, r.y1))
+    try:
+        page.get_cdrawings(callback=take)
+    except Exception:  # noqa: BLE001 - no timeline found is a safe answer
+        return None
+    for bar in strips:
+        h = bar[3] - bar[1]
+        cy = (bar[1] + bar[3]) / 2
+        marks = sorted({tuple(round(v, 1) for v in r) for r in rounds if abs((r[1] + r[3]) / 2 - cy) <= 0.5 * h
+                        and r[3] - r[1] <= 2 * h and bar[0] <= (r[0] + r[2]) / 2 <= bar[2]}, key=lambda r: r[0])
+        # (one mark a place: rings drawn over each other at one spot are one marker)
+        kept: list[tuple] = []
+        for r in marks:
+            if kept and (r[0] + r[2]) / 2 - (kept[-1][0] + kept[-1][2]) / 2 < (r[2] - r[0]):
+                continue
+            kept.append(r)
+        if len(kept) >= TIMELINE_MIN:
+            return bar, kept
+    return None
+
+
+def _mark_timeline(els: list[Element], bar: tuple, marks: list[tuple]) -> None:
+    """Tag a timeline's periods meta["tline"] = (period, "head"|"item"|"ground"): each marker's badge
+    — the picture or short text centred over its marker, above or below the bar, nearest it — heads
+    the period running from that marker to the next (the first from the bar's start); a picture left
+    on the badge's disc once its words are off is its ground; every other text and picture set
+    between the topmost and bottommost badge's disc, its middle in that run, is the period's. Only
+    when every marker has its badge: TIMELINE_MIN periods or more."""
+    cy = (bar[1] + bar[3]) / 2
+    badges: list[Element] = []
+    for r in marks:
+        mx = (r[0] + r[2]) / 2
+        cand = [e for e in els if e.bbox[0] <= mx <= e.bbox[2] and (e.bbox[3] <= bar[1] + 1 or e.bbox[1] >= bar[3] - 1)
+                and (e.kind == "picture" and e.meta.get("labels") or e.kind == "text" and len(e.text.split()) <= 3)
+                and (e.bbox[2] - e.bbox[0]) <= 4 * (r[2] - r[0])]
+        if not cand:
+            return
+        badges.append(min(cand, key=lambda e: min(abs(e.bbox[3] - cy), abs(e.bbox[1] - cy))))
+    if len({id(b) for b in badges}) < len(badges):
+        return
+    # (a badge's disc: the shape its words are set on, else its own box)
+    discs = [tuple(b.meta.get("bg_box") or b.bbox) for b in badges]
+    top, bottom = min(d[1] for d in discs), max(d[3] for d in discs)
+    cuts = [(r[0] + r[2]) / 2 for r in marks]
+    for k, b in enumerate(badges):
+        b.meta["tline"] = (k, "head")
+        # what is left of a picture set on the badge's disc once its words are taken off (its
+        # ground: within a few points of the disc) is the badge, shown by its words
+        pad = 0.25 * (discs[k][2] - discs[k][0])
+        for e in els:
+            if e is not b and e.kind == "picture" and not e.meta.get("labels") and _inside(e.bbox, discs[k], pad=pad):
+                e.meta["tline"] = (k, "ground")
+    for e in els:
+        if e.meta.get("tline") or e.meta.get("furniture"):
+            continue
+        cx, ey = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+        if not (top <= ey <= bottom and bar[0] - (marks[0][2] - marks[0][0]) <= cx <= bar[2] + (marks[-1][2] - marks[-1][0])):
+            continue
+        k = max(0, sum(1 for x in cuts if cx >= x) - 1)
+        e.meta["tline"] = (k, "item")
