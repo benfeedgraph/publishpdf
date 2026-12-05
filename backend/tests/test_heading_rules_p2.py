@@ -94,13 +94,14 @@ def test_a_block_in_two_sizes_is_a_label_never_a_heading():
 
 
 def test_a_cards_bars_stay_alike_and_sit_a_level_under_its_title():
-    bar = dict(bg="#002060")
-    els = [_t("c", "DIGITAL", (639, 99, 704, 119), size=20, **bar),
-           _t("a", "Crop Advisory & Forums", (665, 145, 846, 163), size=18, **bar),
+    def bar(box):
+        return dict(bg="#002060", bg_box=box)
+    els = [_t("c", "DIGITAL", (639, 99, 704, 119), size=20, **bar((484, 95, 859, 120))),
+           _t("a", "Crop Advisory & Forums", (665, 145, 846, 163), size=18, **bar((616, 136, 854, 168))),
            _t("a1", "Digital catalogue of live weather updates and success stories", (625, 173, 849, 201), size=13, bold=False),
-           _t("b", "Platform: Inputs", (722, 232, 844, 250), size=18, **bar),
+           _t("b", "Platform: Inputs", (722, 232, 844, 250), size=18, **bar((679, 224, 853, 256))),
            _t("b1", "On-demand service marketplace", (661, 263, 850, 277), size=14),
-           _t("d", "Market Linkages", (719, 320, 842, 338), size=18, **bar),
+           _t("d", "Market Linkages", (719, 320, 842, 338), size=18, **bar((678, 311, 851, 343))),
            _t("d1", "Online marketplace for buyers", (669, 347, 844, 378), size=14)]
     flow = [{"type": "heading", "level": 3, "ids": ["a"]}, {"type": "paragraph", "ids": ["a1"]},
             {"type": "heading", "level": 3, "ids": ["b"]}, {"type": "heading", "level": 3, "ids": ["b1"]},
@@ -113,6 +114,15 @@ def test_a_cards_bars_stay_alike_and_sit_a_level_under_its_title():
                      ("heading", "d"), ("paragraph", "d1")]
     html = ai_layout.render(got, els, crop_url=lambda e, *a, **k: "/x.webp", W=960, H=540)
     assert html.count("<h4") == 1 and html.count("<h5") == 3      # the card's title heads its bars
+    # a tile's title over a smaller line inside its own box (no bar it stands on) is counted as
+    # before: three such on a page are a graphic's labels, all text
+    tiles = [_t("x", "Consistently in the Top League", (249, 172, 349, 210), size=20),
+             _t("x1", "Profits | Market Cap", (249, 204, 340, 216), size=14),
+             _t("y", "World-class Talent", (254, 262, 317, 293), size=20),
+             _t("y1", "Global footprint", (254, 296, 317, 306), size=14)]
+    flat = [{"type": "heading", "level": 3, "ids": ["x"]}, {"type": "heading", "level": 3, "ids": ["x1"]},
+            {"type": "heading", "level": 3, "ids": ["y"]}, {"type": "heading", "level": 3, "ids": ["y1"]}]
+    assert [s["type"] for s in web_layout.checked_headings(flat, tiles)] == ["paragraph"] * 4
 
 
 def test_a_label_on_a_band_tucked_under_its_photos_foot_is_the_photos_text():
@@ -149,9 +159,32 @@ def test_a_spread_is_read_left_page_first_across_its_fold():
     assert fold and abs((fold[0] + fold[2]) / 2 - 595.5) < 0.1
     els = [layout.TextEl("heading", [left_title], 22), layout.TextEl("heading", [right_head], 10),
            layout.TextEl("paragraph", [left_sub], 14)]
-    got = layout._order(els, [fold], [])
+    got = layout.spread_order(els, fold, [], [])
     assert [" ".join(w.text for w in e.words)[:8] for e in got] == ["ITC's Co", "Anchored", "Executiv"]
     # one page number, or two that don't follow each other, make no spread
     assert layout.spread_fold(p, {id(folios[0])}) is None
     p2 = PageData(1, 1191, 842, "text_layer", [folios[0], Word("33", (1140, 800, 1152, 810), 1.0, 9.0)], "")
     assert layout.spread_fold(p2, {id(w) for w in p2.words}) is None
+
+
+def test_a_heading_set_as_its_peers_is_no_subheading_of_the_title_over_it():
+    import pymupdf
+    from app.extraction.schema_builder import extract
+    doc = pymupdf.open()
+    page = doc.new_page(width=595, height=842)
+    page.insert_text((40, 70), "About this Report", fontname="hebo", fontsize=28)
+    y = 120
+    for head in ("Reporting Framework", "Reporting Boundary", "Contact Point"):
+        page.insert_text((40, y), head, fontname="hebo", fontsize=14)
+        y += 22
+        for k in range(5):
+            page.insert_text((40, y), f"The report covers the period and the businesses of the company, line {k + 1}.",
+                             fontname="helv", fontsize=10)
+            y += 14
+        y += 20
+    meta = {"company_name": "ITC Limited", "report_type": "sustainability_report", "fiscal_year": 2026, "period": "fy",
+            "currency": "INR", "reporting_unit": "crore", "fiscal_year_label": "FY26", "filename": "r.pdf"}
+    schema, _ = extract(doc.tobytes(), meta)
+    heads = [s["heading_text"] for s in schema["sections"]]
+    subs = [s.get("subheading_text") for s in schema["sections"]]
+    assert "Reporting Framework" in heads and "Reporting Framework" not in subs
