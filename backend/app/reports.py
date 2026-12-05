@@ -170,9 +170,8 @@ def pdf_design_key(sha: str) -> str:
 
 
 def pdf_design_proposal(ctx: Context, sha: str, pdf: bytes | None = None) -> dict:
-    """The design read from a source PDF itself (analyze.analyze_pdf): the same answer as
-    uploading that PDF to /theme/analyze-references. Kept beside the PDF (by its SHA-256), so
-    asking again is a storage read. Raises analyze.FetchError for a PDF that can't be read."""
+    """The design read from a source PDF itself (analyze.analyze_pdf). Kept beside the PDF (by
+    its SHA-256), so asking again is a storage read. Raises analyze.FetchError for a PDF that can't be read."""
     from app.render import analyze
     key = pdf_design_key(sha)
     try:

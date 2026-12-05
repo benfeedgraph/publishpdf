@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { post, upload } from "../api";
-import { IconCheckCircle, IconClose, IconDesign, IconDocument, IconGlobe } from "./Icons";
+import { post } from "../api";
+import { themeKey } from "../themeKey";
+import { IconClose, IconDesign, IconDocument, IconGlobe } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 
 export interface ThemeT {
@@ -16,29 +17,28 @@ export interface ThemeT {
 export interface DesignDraft { theme: ThemeT; makeDefault: boolean; mode: string; dirty: boolean }
 /** `from`: the choice it was made for (its result line shows only under that choice). */
 interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string; same?: boolean; from?: Source }
-export type Source = "pdf" | "website" | "palette" | "file" | "current";
+export type Source = "pdf" | "website" | "palette";
 
 // In a report, "Match this report's PDF" comes first: its colours and fonts are read from the
-// PDF that was uploaded. "Keep the current design" reuses the saved look; the others change it.
+// PDF that was uploaded. Until another look is taken, the saved design is what's shown.
 // [key, full name, what it does, icon, short name for the row of choices]
 const SOURCES: [Source, string, string, ReactNode, string][] = [
   ["pdf", "Match this report's PDF", "Colours and fonts from the PDF you uploaded.", <IconDocument size={18} />, "This report's PDF"],
-  ["current", "Keep the current design", "Your workspace's saved colours, fonts and logo.", <IconCheckCircle size={18} />, "Current design"],
   ["website", "Match a website", "Paste a link — we take its colours, fonts and logo.", <IconGlobe size={18} />, "A website"],
   ["palette", "Use a colour palette", "Enter brand colours; we build a theme around them.", <IconDesign size={18} />, "Colour palette"],
-  ["file", "From a PDF or images", "Upload a brand PDF or screenshots you like.", <IconDocument size={18} />, "PDF or images"],
 ];
 const COLOUR_NAME = { primary: "Primary", secondary: "Accent", text: "Text", background: "Background" } as const;
 const FONTS = ["system", "serif", "Inter", "Roboto", "Open Sans", "Lato", "Montserrat", "Source Sans 3", "Noto Sans", "Nunito Sans", "Libre Franklin",
   "Mulish", "Raleway", "Merriweather", "Playfair Display", "Poppins", "IBM Plex Sans", "Work Sans", "DM Sans", "Manrope", "Lora", "PT Serif"];
 
-export default function DesignPicker({ tenantId, reportId, versionId, initialSource, current, onApply, applyLabel = "Use this design", busy, hideApply = false, onDraftChange }: {
+export default function DesignPicker({ tenantId, reportId, versionId, keepOwnDesign = false, current, onApply, applyLabel = "Use this design", busy, hideApply = false, onDraftChange }: {
   tenantId: string;
   reportId?: string;
   /** The report version whose own PDF "Match this report's PDF" reads (that source is offered only with it). */
   versionId?: string;
-  /** The source picked when the picker opens (no unsaved draft to resume). */
-  initialSource?: Source;
+  /** The report has a design of its own that wasn't read from its PDF: the picker opens showing
+   *  it, and reads the PDF only when asked (so nothing changes unless something is picked). */
+  keepOwnDesign?: boolean;
   current: ThemeT;
   onApply: (theme: ThemeT, opts: { makeDefault: boolean; mode: string }) => void;
   applyLabel?: string;
@@ -50,14 +50,19 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   // An unsaved design survives leaving the step (or the page) and coming back: it's kept for
   // this browser tab until it's applied — or until the saved design it started from changes.
   const draftKey = `ppdf-design-draft:${tenantId}:${reportId ?? "workspace"}`;
-  const baseline = JSON.stringify(current);
-  const restored = useMemo(() => readDraft(draftKey, baseline), []); // eslint-disable-line react-hooks/exhaustive-deps
-  // The choice the page starts on gets the "Default" badge: this report's PDF when it is offered first.
-  const startSource: Source = initialSource === "pdf" && reportId && versionId ? "pdf" : "current";
-  const [source, setSource] = useState<Source>(restored?.source ?? (initialSource === "pdf" && !(reportId && versionId) ? "current" : initialSource ?? "current"));
+  const baseline = themeKey(current);
+  // The choices on offer: this report's PDF only in a report (with its version).
+  const offered = SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId));
+  // A draft is resumed only under a choice still offered (one kept before a choice was removed starts afresh).
+  const restored = useMemo(() => {
+    const d = readDraft(draftKey, baseline);
+    return d && offered.some(([k]) => k === d.source) ? d : null;
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // The page starts on the first choice; this report's PDF, when offered, gets the "Default" badge.
+  const startSource: Source = offered[0][0];
+  const [source, setSource] = useState<Source>(restored?.source ?? startSource);
   const [url, setUrl] = useState(restored?.url ?? "");
   const [palette, setPalette] = useState<string[]>(restored?.palette ?? ["#1F4FD1", "#0F766E", "#FFFFFF", "#111827"]);
-  const [files, setFiles] = useState<FileList | null>(null);
   // Palette colours edited since the last "Build theme" (they change nothing until it's clicked).
   const [paletteChanged, setPaletteChanged] = useState(false);
   const editPalette = (fn: (p: string[]) => string[]) => { setPalette(fn); setPaletteChanged(true); };
@@ -78,30 +83,32 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
   const prevBaseline = useRef(baseline);
   useEffect(() => {
     if (prevBaseline.current === baseline) return;
-    const untouched = JSON.stringify(theme) === prevBaseline.current;
+    const untouched = themeKey(theme) === prevBaseline.current;
     prevBaseline.current = baseline;
     if (untouched) setTheme(current);
   }, [baseline]); // eslint-disable-line react-hooks/exhaustive-deps
   const pick = (k: Source) => {
-    if (k === source) return;
+    // The PDF a report opened on without reading is read when its choice is clicked.
+    if (k === source) { if (holdPdf.current) { holdPdf.current = false; propose(); } return; }
     // Leaving a source drops what it was still reading (its button no longer spins elsewhere).
     asked.current += 1;
     setLoadingFor(null);
     if (source === "pdf" && loading === "pdf") pdfAsked.current = null;
+    holdPdf.current = false;
     setSource(k);
     setErr(null);
-    if (k !== "file") setFiles(null);
-    if (k === "current") { setTheme(current); setProposal(null); }
   };
   // The PDF needs no input: its design is read as soon as the source is chosen (once per version).
   const pdfAsked = useRef<string | null>(restored?.source === "pdf" && restored.proposal ? versionId ?? null : null);
+  // A report with a design of its own opens on its PDF without reading it ("Read the PDF again" does).
+  const holdPdf = useRef(keepOwnDesign && !restored);
   useEffect(() => {
-    if (source !== "pdf" || !versionId || pdfAsked.current === versionId) return;
+    if (source !== "pdf" || !versionId || pdfAsked.current === versionId || holdPdf.current) return;
     pdfAsked.current = versionId;
     propose();
   }, [source, versionId]); // eslint-disable-line react-hooks/exhaustive-deps
-  const mode = source === "website" ? "match_website" : source === "current" ? "custom" : source === "palette" ? "custom" : "reference";
-  const themeChanged = JSON.stringify(theme) !== baseline;
+  const mode = source === "website" ? "match_website" : source === "palette" ? "custom" : "reference";
+  const themeChanged = themeKey(theme) !== baseline;
   // Ticking "save for future reports" is itself a change to save, even with the same look.
   const dirty = themeChanged || (!!reportId && makeDefault);
   useEffect(() => {
@@ -121,18 +128,12 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
       let p: Proposal;
       if (source === "pdf") p = await post<Proposal>(`/api/tenants/${tenantId}/reports/${reportId}/versions/${versionId}/design/from-pdf`, {});
       else if (source === "website") p = await post<Proposal>(`/api/tenants/${tenantId}/theme/analyze-website`, { url });
-      else if (source === "palette") p = await post<Proposal>(`/api/tenants/${tenantId}/theme/from-palette`, { colors: palette });
-      else {
-        const f = new FormData();
-        Array.from(files ?? []).forEach((x) => f.append("images", x));
-        p = await upload<Proposal>(`/api/tenants/${tenantId}/theme/analyze-references`, f);
-      }
+      else p = await post<Proposal>(`/api/tenants/${tenantId}/theme/from-palette`, { colors: palette });
       if (!still()) return;
       // A proposal brings colours and fonts; the logo, header and footer choices (e.g.
       // "Powered by PublishPDF") stay as they were set here.
       const next = (t: ThemeT): ThemeT => ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer });
-      const names = from === "file" ? Array.from(files ?? []).map((x) => x.name).join(", ") : "";
-      setProposal({ ...p, source: names || p.source, same: JSON.stringify(next(theme)) === JSON.stringify(theme), from });
+      setProposal({ ...p, same: themeKey(next(theme)) === themeKey(theme), from });
       if (from === "palette") setPaletteChanged(false);
       setTheme(next);
     } catch (e) {
@@ -152,12 +153,12 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
         <section className="design-part" aria-labelledby="design-part-1">
           <h3 className="design-part-head" id="design-part-1"><span className="design-part-n" aria-hidden>1</span>Choose where the look comes from</h3>
           <div className="source-options" role="radiogroup" aria-labelledby="design-part-1">
-            {SOURCES.filter(([k]) => k !== "pdf" || (reportId && versionId)).map(([k, title, , icon, short]) => (
+            {offered.map(([k, title, , icon, short]) => (
               <button key={k} type="button" role="radio" aria-checked={source === k} aria-label={title}
                 className={`source-card source-option ${source === k ? "active" : ""}`} onClick={() => pick(k)}>
                 <span className="source-icon" aria-hidden>{icon}</span>
                 <span className="source-name">{short}</span>
-                {k === startSource && <span className="badge info">Default</span>}
+                {k === "pdf" && <span className="badge info">Default</span>}
               </button>
             ))}
           </div>
@@ -193,28 +194,6 @@ export default function DesignPicker({ tenantId, reportId, versionId, initialSou
                   {!paletteBuilt && loading !== "palette" && <span className="hint">Click Build theme to use these colours.</span>}
                 </div>
               </form>
-            )}
-            {source === "file" && (
-              <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
-                <label className="field"><span className="label">Brand PDF, or up to 5 images (PNG/JPEG)</span>
-                  <input type="file" multiple accept="application/pdf,image/png,image/jpeg" onChange={(e) => setFiles(e.target.files)} /></label>
-                <div className="source-action">
-                  <Button className="secondary" disabled={!files?.length} busy={loading === "file"} busyLabel="Analysing your files">Get design</Button>
-                  {!result && loading !== "file" && <span className="hint">{files?.length ? "Click Get design to use this file." : "Choose a file, then click Get design."}</span>}
-                </div>
-              </form>
-            )}
-            {source === "current" && (
-              <div className="current-summary">
-                <div className="current-swatches">
-                  {(["primary", "secondary", "text", "background"] as const).map((c) => (
-                    <span key={c}><i style={{ background: current.colors[c] }} /><span className="small">{COLOUR_NAME[c]}</span><code>{current.colors[c]}</code></span>
-                  ))}
-                </div>
-                <p className="small muted" style={{ margin: "8px 0 0" }}>
-                  Headings in <strong>{current.typography.heading_font}</strong>, body in <strong>{current.typography.body_font}</strong> · {current.header.style} header{current.logo ? " · logo included" : ""}.
-                </p>
-              </div>
             )}
             {err && <p className="error" role="alert" style={{ margin: "8px 0 0" }}>{err}</p>}
             {result && <p className="small ok-text" role="status" style={{ margin: "8px 0 0" }}>Design taken from {result.source}{result.fonts_seen?.length ? ` · fonts seen: ${result.fonts_seen.slice(0, 3).join(", ")}` : ""}.{result.same ? " It has the same colours and fonts as the design shown now." : " It's in the preview."}</p>}
@@ -279,7 +258,7 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
   // The footer (the "Powered by" credit) is at the very bottom of the preview: when a footer
   // setting changes, the updated preview opens at the footer, so the change is in view.
   const frame = useRef<HTMLIFrameElement>(null);
-  const footerKey = JSON.stringify(theme.footer ?? {});
+  const footerKey = themeKey(theme.footer ?? {});
   const lastFooter = useRef(footerKey);
   const showFooter = useRef(false);
   if (footerKey !== lastFooter.current) { lastFooter.current = footerKey; showFooter.current = true; }
