@@ -4111,12 +4111,20 @@ def _drawn_into(nodes: list[tuple], pictures: list[tuple], texts: list[tuple[tup
 
 
 def _discs(page: pymupdf.Page) -> list[tuple]:
-    """Filled shapes drawn round: an outline of curves only (a disc, an ellipse), as boxes."""
+    """Filled shapes drawn round: an outline of curves only (a disc, an ellipse), as boxes.
+    (Paths are read one at a time through a callback, never page.get_drawings: a page of vector
+    artwork can hold tens of thousands of paths — see extraction.pdf.vector_paths.)"""
+    out: list[tuple] = []
+
+    def take(d: dict) -> None:
+        items = d.get("items") or ()
+        if d.get("fill") is not None and len(items) >= 4 and all(it[0] == "c" for it in items):
+            out.append(tuple(d["rect"]))
     try:
-        return [tuple(d["rect"]) for d in page.get_drawings() if d.get("fill") is not None and len(d.get("items") or ()) >= 4
-                and all(it[0] == "c" for it in d["items"])]
+        page.get_cdrawings(callback=take)
     except Exception:  # noqa: BLE001 - nothing found is a safe answer
         return []
+    return out
 
 
 def _round_models(discs: list[tuple], nodes: list[tuple], pictures: list[tuple]) -> list[tuple]:
