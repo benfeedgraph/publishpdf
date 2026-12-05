@@ -545,8 +545,10 @@ def heading_like(schema: dict) -> set[str]:
             nxt, before = bl[i + 1], (bl[i - 1] if i else None)
             bb, nb = (b.get("source") or {}).get("bbox"), (nxt.get("source") or {}).get("bbox")
             pb = (before.get("source") or {}).get("bbox") if before and (before.get("source") or {}).get("page") == pg else None
-            # (a picture beside the line, sharing none of its width — a logo by the heading — is not over it)
-            if pb and before["type"] != "paragraph" and bb and (pb[2] <= bb[0] or pb[0] >= bb[2]):
+            # (a picture set up beside the line, sharing none of its width and ending where the line
+            # starts — a logo over and to the side of the heading — is not over it; a picture running
+            # on down beside the line is a column of its own, the line no title standing alone)
+            if pb and before["type"] != "paragraph" and bb and (pb[2] <= bb[0] or pb[0] >= bb[2]) and pb[3] <= bb[1] + 1:
                 pb = None
             text_all = "".join(r.get("t", "") for r in b.get("runs") or [])
             # (standing alone: space above it — half its own height at least — and running text after
