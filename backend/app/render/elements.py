@@ -1752,11 +1752,13 @@ def _panels(fills: list[tuple], text_blocks: list[dict], W: float, H: float) -> 
     """(id, bbox, colour) for the colour panels behind grouped content, smallest first so the
     most specific panel wins when they nest (an inner card inside an outer section)."""
     cand = []
-    for f, colour in fills:
+    for z, (f, colour) in enumerate(fills):
         area = (f[2] - f[0]) * (f[3] - f[1])
         if not (PANEL_MIN_SHARE * W * H <= area <= PANEL_MAX_SHARE * W * H):
             continue
         if _lum(colour) > 0.95:                     # no colour worth painting
+            continue
+        if _cut_to_tile(f, colour, fills[:z]):
             continue
         inside = sum(1 for t in text_blocks if _inside(t["bbox"], f, pad=2.0))
         if inside >= 2 or (inside >= 1 and area >= 0.05 * W * H):
@@ -1770,6 +1772,28 @@ def _panels(fills: list[tuple], text_blocks: list[dict], W: float, H: float) -> 
         kept.append((f, colour))
     kept = _seen_parts(kept, [f for f, _c in fills])
     return [(i, f, colour) for i, (f, colour) in enumerate(kept)]
+
+
+TILE_OVERLAP = 0.25      # a shape over this share of a same-coloured fill painted before it, past both its sides: its decoration
+
+
+def _cut_to_tile(f: tuple, colour: str, before: list[tuple]) -> bool:
+    """A shape painted over a fill of its own colour drawn before it — over a good part of that
+    fill (TILE_OVERLAP of it or more) but sticking out past both its sides, neither holding the
+    other (a big circle laid on a photo's coloured tile) — is that tile's decoration, cut to the
+    tile: the box it reports runs far past what the page shows of it, so it frames no text as a
+    panel."""
+    for g, c in before:
+        if c.lower() != colour.lower() or _inside(g, f, pad=1.0) or _inside(f, g, pad=1.0):
+            continue
+        # (past the tile on both sides, across or down: a shape bigger than its tile — stripes of
+        # a table, set to the same edges, are no such thing)
+        if not (f[0] < g[0] - SPAN_PAD and f[2] > g[2] + SPAN_PAD) and not (f[1] < g[1] - SPAN_PAD and f[3] > g[3] + SPAN_PAD):
+            continue
+        ga = (g[2] - g[0]) * (g[3] - g[1])
+        if ga > 0 and _overlap(f, g) >= TILE_OVERLAP * ga:
+            return True
+    return False
 
 
 SPAN_PAD = 2.0           # pt: a panel painted over another reaches across it when within this of both its sides

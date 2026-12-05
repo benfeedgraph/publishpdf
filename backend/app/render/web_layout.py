@@ -391,10 +391,30 @@ def _grid_rows(rows: list[list[Element]]) -> list[list[Element]]:
     return out
 
 
+def _panel_across_rows(rows: list[list[Element]]) -> bool:
+    """Texts of two rows or more in one coloured box that holds none of the rows' pictures: a panel
+    set beside the pictures, running down past one row (a slide's side panel beside its photo
+    wall) — one unit, never dealt out row by row."""
+    pics = [e for r in rows for e in r if e.kind == "picture"]
+    seen: dict[tuple, set[int]] = {}
+    for k, r in enumerate(rows):
+        for e in r:
+            if e.kind == "text" and e.meta.get("panel_box"):
+                seen.setdefault(tuple(e.meta["panel_box"]), set()).add(k)
+    return any(len(ks) >= 2 and not any(b[0] <= (p.bbox[0] + p.bbox[2]) / 2 <= b[2] and b[1] <= (p.bbox[1] + p.bbox[3]) / 2 <= b[3]
+                                        for p in pics) for b, ks in seen.items())
+
+
 def _grid_cols(els: list[Element], rows: list[list[Element]] | None = None) -> list[list[Element]] | None:
-    """A grid's columns: elements split down the gutters the rows share."""
+    """A grid's columns: elements split down the gutters the rows share. Not rows that each hold
+    one picture with text beside it (a photo and its description, an icon and its label): those
+    are read row by row, each picture with its own text — never every picture first (unless the
+    texts are one panel running down past one row: _panel_across_rows)."""
     rows = rows or _spans(els, 1, ROW_GAP)
     if len(rows) < 2:
+        return None
+    if all(sum(1 for e in r if e.kind == "picture") == 1 and any(e.kind != "picture" for e in r) for r in rows) \
+            and not _panel_across_rows(rows):
         return None
     bands = _bands(rows[0])
     if not all(_aligned(bands, _bands(r)) for r in rows[1:]):
@@ -999,8 +1019,11 @@ class _Builder:
                 if k < len(cols) and not multi[k]:
                     run.append(k)
                     continue
+                # (a column alone between them is read as its cut reads it — unless it holds one
+                # picture, which makes it a card: a column of two pictures or more, a spread's page,
+                # is never one card with one picture pulled to its end)
                 if run:
-                    out += (self.node(nodes[run[0]]) if len(run) == 1 and not any(e.kind == "picture" for e in cols[run[0]])
+                    out += (self.node(nodes[run[0]]) if len(run) == 1 and sum(1 for e in cols[run[0]] if e.kind == "picture") != 1
                             else self.columns([cols[i] for i in run], [nodes[i] for i in run]))
                     run = []
                 if k < len(cols):
