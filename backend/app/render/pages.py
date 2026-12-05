@@ -760,6 +760,8 @@ def _inline(p: "Piece", figures: dict) -> str:
             return f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>'
         out = f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
         # (a note's reference number the PDF sets raised, "ARR" + "2": a superscript, as printed)
+        if f.get("sub"):                  # (digits set lowered into a word, "tCO" + "2": lowered, as printed)
+            return f"<sub>{out}</sub>"
         return f'<sup class="fn-ref">{out}</sup>' if f.get("sup") else out
     return html.escape(p.text)
 

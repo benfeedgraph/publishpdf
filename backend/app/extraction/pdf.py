@@ -35,6 +35,8 @@ class Word:
     # characters set raised as a note's reference number (raised_digits): (start, end, their box)
     # of the text ("ARR2": (3, 4, box of the "2")); () when none
     sup: tuple = ()
+    # those characters are set lowered into the word instead (lowered_digits: the "2" of "tCO2e")
+    sub: bool = False
 
     @property
     def source_bbox(self) -> tuple[float, float, float, float]:
@@ -511,6 +513,38 @@ def raised_digits(spans: list[dict]) -> dict[int, float]:
     return out
 
 
+SUB_DROP = (0.08, 0.5)   # a lowered mark's baseline sits this share of its word's type size below that word's
+
+
+def lowered_digits(spans: list[dict]) -> dict[int, float]:
+    """The spans of a line that are digits set lowered into the word before them: the "2" of
+    "tCO2e", of "CO2" — a count inside a unit or a formula, not a number of its own. A span of
+    digits only (SUP_DIGITS at most), set smaller than the word it follows (SUP_SMALLER), its
+    baseline dropped below that word's (SUB_DROP) and set against it (SUP_TOUCH), the word ending
+    in a letter. Flattened to the line it would read as part of a number or a word ("tCO2e"), so
+    the word records it (Word.sup with Word.sub) and the web page sets it lowered (<sub>), its
+    digit kept as printed. {span index: the type size of the word it is set against}."""
+    def ink(s: dict) -> list[dict]:
+        return [c for c in s["chars"] if not c["c"].isspace()]
+
+    out: dict[int, float] = {}
+    shown = [k for k, s in enumerate(spans) if ink(s)]
+    for i, k in enumerate(shown):
+        if not i:
+            continue
+        s, ref = spans[k], spans[shown[i - 1]]
+        t = "".join(c["c"] for c in ink(s))
+        if not (t.isascii() and t.isdigit()) or len(t) > SUP_DIGITS or not ink(ref)[-1]["c"].isalpha():
+            continue
+        size = ref["size"]
+        gap = ink(s)[0]["bbox"][0] - ink(ref)[-1]["bbox"][2]
+        drop = ink(s)[0]["origin"][1] - ink(ref)[-1]["origin"][1]
+        if size and s["size"] <= SUP_SMALLER * size and SUB_DROP[0] * size <= drop <= SUB_DROP[1] * size \
+                and -0.1 * size <= gap <= SUP_TOUCH * size:
+            out[k] = size
+    return out
+
+
 def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple[list[Word], int, int]:
     """Words from the text layer, built from characters so every word has an exact bbox.
     Microscopic text (under MIN_VISIBLE_PT, e.g. chart labels hidden behind a chart
@@ -567,6 +601,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             cur_unseen = True
             cur_gone = True
             raised_at: list[int] = []            # where in `cur` a raised note number's characters are
+            lowered_at: set[int] = set()         # ...of those, the ones set lowered (lowered_digits)
 
             def flush() -> None:
                 nonlocal cur, cur_unseen, cur_gone
@@ -591,7 +626,8 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         sup = (k0 - lead, k1 - lead, (min(b[0] for b in sb), min(b[1] for b in sb),
                                                      max(b[2] for b in sb), max(b[3] for b in sb)))
                     w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
-                             style=style, turned=turned, seq=painted[0], sup=sup)
+                             style=style, turned=turned, seq=painted[0], sup=sup,
+                             sub=bool(sup) and raised_at[0] in lowered_at)
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
                             hidden.append(w)
@@ -602,9 +638,14 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                 cur_gone = True
                 cur_styles.clear()
                 raised_at.clear()
+                lowered_at.clear()
 
             # a note's number set raised against a word ("ARR" + raised "2") is recorded on its word (raised_digits)
             up_marks = raised_digits(line["spans"]) if not turned and abs(line["dir"][1]) <= 0.1 else {}
+            # (and digits set lowered into the word before them, "tCO" + lowered "2" + "e", likewise)
+            down_marks = lowered_digits(line["spans"]) if not turned and abs(line["dir"][1]) <= 0.1 else {}
+            up_only = set(up_marks)
+            up_marks = {**down_marks, **up_marks}
             for si, span in enumerate(line["spans"]):
                 raised = si in up_marks
                 # weight and slant from the font itself (span flags, then its descriptor), never its name
@@ -639,6 +680,8 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                                            int(span.get("color") or 0)))
                     if raised:
                         raised_at.append(len(cur))
+                        if si in down_marks and si not in up_only:
+                            lowered_at.add(len(cur))
                     cur_unseen = cur_unseen and unseen
                     cur_gone = cur_gone and bool(gone) and origin_unseen(ch.get("origin"), gone)
                     # a mark set against the word after it ("▪Sharp", "▲16%") is a word of its own,

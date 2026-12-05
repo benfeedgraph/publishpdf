@@ -94,7 +94,8 @@ class Builder:
             "status": "active",
             "review": None,
             # a note's reference number set raised in the PDF ("ARR" + "2"): the page sets it raised
-            **({"sup": True} if tok.raised else {}),
+            # (digits set lowered into a word, "tCO" + "2" + "e": the page sets them lowered)
+            **({"sub": True} if tok.lowered else {"sup": True} if tok.raised else {}),
         }
         p = tok.parsed
         if isinstance(p, ParsedNumber):

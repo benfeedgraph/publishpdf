@@ -39,6 +39,7 @@ class Token:
     unit_hint: str | None = None
     currency_hint: str | None = None
     raised: bool = False                  # a note's reference number set raised ("ARR" + "2"): Word.sup
+    lowered: bool = False                 # ...or digits set lowered into a word ("tCO" + "2" + "e"): Word.sub
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -150,7 +151,7 @@ def _unraised(words: list[Word]) -> tuple[list[Word], set[int]]:
                 continue
             if not first:
                 glued.add(len(out))
-            out.append(replace(w, text=text, bbox=bb, src=None, sup=sup))
+            out.append(replace(w, text=text, bbox=bb, src=None, sup=sup, sub=w.sub and bool(sup)))
             first = False
     return out, glued
 
@@ -176,7 +177,7 @@ def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = Fals
         w = words[i]
         sep = " " if i > 0 and i not in glued else ""
         if w.sup:
-            tok = Token("identifier", w.text, [w], None, raised=True)
+            tok = Token("identifier", w.text, [w], None, raised=True, lowered=w.sub)
             out.add_text(sep)
             out.runs.append(Run(token=tok))
             i += 1
