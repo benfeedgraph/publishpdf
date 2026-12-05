@@ -1746,11 +1746,13 @@ def _panels(fills: list[tuple], text_blocks: list[dict], W: float, H: float) -> 
     """(id, bbox, colour) for the colour panels behind grouped content, smallest first so the
     most specific panel wins when they nest (an inner card inside an outer section)."""
     cand = []
-    for f, colour in fills:
+    for z, (f, colour) in enumerate(fills):
         area = (f[2] - f[0]) * (f[3] - f[1])
         if not (PANEL_MIN_SHARE * W * H <= area <= PANEL_MAX_SHARE * W * H):
             continue
         if _lum(colour) > 0.95:                     # no colour worth painting
+            continue
+        if _cut_to_tile(f, colour, fills[:z]):
             continue
         inside = sum(1 for t in text_blocks if _inside(t["bbox"], f, pad=2.0))
         if inside >= 2 or (inside >= 1 and area >= 0.05 * W * H):
@@ -1762,16 +1764,86 @@ def _panels(fills: list[tuple], text_blocks: list[dict], W: float, H: float) -> 
         if any(_overlap(f, g) >= 0.85 * area for g, _ in kept):
             continue                                # a near-duplicate of a panel already kept
         kept.append((f, colour))
+    kept = _seen_parts(kept, [f for f, _c in fills])
     return [(i, f, colour) for i, (f, colour) in enumerate(kept)]
 
 
+TILE_OVERLAP = 0.25      # a shape over this share of a same-coloured fill painted before it, past both its sides: its decoration
+
+
+def _cut_to_tile(f: tuple, colour: str, before: list[tuple]) -> bool:
+    """A shape painted over a fill of its own colour drawn before it — over a good part of that
+    fill (TILE_OVERLAP of it or more) but sticking out past both its sides, neither holding the
+    other (a big circle laid on a photo's coloured tile) — is that tile's decoration, cut to the
+    tile: the box it reports runs far past what the page shows of it, so it frames no text as a
+    panel."""
+    for g, c in before:
+        if c.lower() != colour.lower() or _inside(g, f, pad=1.0) or _inside(f, g, pad=1.0):
+            continue
+        # (past the tile on both sides, across or down: a shape bigger than its tile — stripes of
+        # a table, set to the same edges, are no such thing)
+        if not (f[0] < g[0] - SPAN_PAD and f[2] > g[2] + SPAN_PAD) and not (f[1] < g[1] - SPAN_PAD and f[3] > g[3] + SPAN_PAD):
+            continue
+        ga = (g[2] - g[0]) * (g[3] - g[1])
+        if ga > 0 and _overlap(f, g) >= TILE_OVERLAP * ga:
+            return True
+    return False
+
+
+SPAN_PAD = 2.0           # pt: a panel painted over another reaches across it when within this of both its sides
+SEEN_MIN = 0.5           # a panel cut back by the band painted over its edge keeps at least this share of its height
+
+
+def _seen_parts(kept: list[tuple], order: list[tuple]) -> list[tuple]:
+    """Each panel cut back to the part of it the page shows: coloured bands stacked down a page
+    and laid one over the next (an "Inputs" band whose foot the "Business Activities" band is
+    painted over, which in turn is painted over the "Outcomes" band's head) each show only up to
+    the edge of the band painted over them, so a line in the overlap is in the band drawn there,
+    never in the one hidden under it. Only a panel painted later (`order`: the page's fills in the
+    order the PDF paints them) in another colour (one of the same colour shows no edge over it),
+    set to the same margin (its left or its right edge on the other's, within SPAN_PAD: bands of
+    one column, not a shape cut to a photo's tile), that reaches across the other's whole width and
+    runs past its top or its foot cuts it: a card or header strip drawn inside a panel, or a panel
+    beside it, cuts nothing; nor does one painted over most of it (less than SEEN_MIN of it left
+    to see). Sorted smallest first again."""
+    def z(f: tuple) -> int:
+        return next((i for i, g in enumerate(order) if g == f), -1)
+    out = []
+    for f, colour in kept:
+        x0, y0, x1, y1 = f
+        for g, c in kept:
+            if g is f or c.lower() == colour.lower() or z(g) <= z(f) or g[0] > x0 + SPAN_PAD or g[2] < x1 - SPAN_PAD \
+                    or (abs(g[0] - x0) > SPAN_PAD and abs(g[2] - x1) > SPAN_PAD):
+                continue
+            # (a band laid over the other's edge lies mostly beyond it: more of it past that edge
+            # than over the other — a stripe set a little lower than the one under it is a layer)
+            if y0 < g[1] < y1 < g[3] and g[3] - f[3] > f[3] - g[1]:    # over its foot: it shows down to g's top
+                y1 = min(y1, g[1])
+            elif g[1] < y0 < g[3] < y1 and f[1] - g[1] > g[3] - f[1]:  # over its head: it shows from g's foot
+                y0 = max(y0, g[3])
+        # (a band laid over another's edge hides an edge strip of it: one painted over most of it —
+        # a table's row stripes drawn as two shapes, a column's header over its body — is a layer of
+        # one drawing, not a band over the next one)
+        out.append(((x0, y0, x1, y1) if y1 - y0 >= SEEN_MIN * (f[3] - f[1]) else f, colour))
+    out.sort(key=lambda fc: (fc[0][2] - fc[0][0]) * (fc[0][3] - fc[0][1]))
+    return out
+
+
 def _panel_at(bbox: tuple, panels: list[tuple]) -> tuple | None:
-    """The (id, colour) of the smallest panel whose box contains this element's centre."""
+    """The (id, colour) of the smallest panel whose box contains this element's centre. A label
+    centred on the edge two stacked panels share (a band's tab set on its top border) is the one
+    below's: it heads the band it opens, never closes the one above."""
     cx, cy = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
-    for pid, f, colour in panels:                   # smallest first: the first hit is the tightest
-        if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2:
-            return (pid, colour)
-    return None
+    hits = [(pid, f, colour) for pid, f, colour in panels  # smallest first: the first hit is the tightest
+            if f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2]
+    if not hits:
+        return None
+    pid, f, colour = hits[0]
+    if abs(cy - f[3]) <= 2:
+        below = next((h for h in hits[1:] if abs(cy - h[1][1]) <= 2 and abs(h[1][1] - f[3]) <= 2), None)
+        if below is not None:
+            pid, f, colour = below
+    return (pid, colour)
 
 
 def _lum(colour: str) -> float:
@@ -2083,7 +2155,10 @@ def _gutter_between(left: list[dict], right: list[dict], b: dict, fills, around)
     rb = (min(l["bbox"][0] for l in right), min(l["bbox"][1] for l in right),
           max(l["bbox"][2] for l in right), max(l["bbox"][3] for l in right))
     if min(lb[3], rb[3]) <= max(lb[1], rb[1]):
-        return False                                       # one above the other, not side by side
+        # one above the other, not side by side — but a line set up to the right of the other,
+        # a gap apart, is no wrap of it (a wrapped line starts back at the left, below): a value's
+        # note in the next column ("ITC*") read into the block of "2018-19" beside and under it
+        return rb[3] <= lb[1]
     size = min(_text_size(l) for l in left + right)
     few, many = sorted((left, right), key=len)
 
@@ -2524,6 +2599,16 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
     for k in list(out):
         t = out[k][0]
         if over(t) and any(u is not t and alike(u, t) and over(u) and not under_any(u) for u in texts):
+            del out[k]
+    # (two titles set level side by side under one picture, set alike — "Foundation" | "Management
+    # System" over the two boxes under a photo — head those boxes: neither is the picture's caption)
+    every = all_texts if all_texts is not None else texts
+    for k in list(out):
+        t, p = out[k][0], pictures[k]
+        if any(u is not t and u.kind == "text" and abs(u.bbox[1] - t.bbox[1]) <= 0.3 * lh(t)
+               and abs(u.size - t.size) < 0.5 and u.bold == t.bold and u.color == t.color
+               and (u.bbox[2] <= t.bbox[0] or t.bbox[2] <= u.bbox[0])
+               and p[0] - 2 <= u.bbox[0] and u.bbox[2] <= p[2] + 2 for u in every):
             del out[k]
     # captions of a row sit on one line: a text level with the caption of another picture of the
     # row (its top within half a line of that caption's), under a picture of the row that has none

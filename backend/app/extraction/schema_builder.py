@@ -487,8 +487,11 @@ class Builder:
             return not any(a.bbox[0] >= w.bbox[2] - 1 and a.bbox[1] < w.yc < a.bbox[3] for a in el.title + el.axis + el.labels)
 
         rows = layout.group_lines(el.labels)
+        # (a value set a word space after the words before it carries their line on — "Sustainability
+        # 2.0", "monitor Scope 3" in a column of text — no bar runs between a name and it)
         across = len(rows) >= 2 and all(len(r) == 1 for r in rows) and \
-            all(beside(w) and ends_row(w) for w in el.labels) and not all(under(w) for w in el.labels)
+            all(beside(w) and ends_row(w) and w.bbox[0] - beside(w)[0].bbox[2] > 0.5 * w.h for w in el.labels) \
+            and not all(under(w) for w in el.labels)
         # ...and the names of bars that run across are set in one column, flush against the bars
         # (their right ends within a line's height of each other, as layout._bar_names reads
         # them): names scattered left of the values are the page's words, naming nothing
