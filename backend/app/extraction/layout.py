@@ -1634,6 +1634,20 @@ _URLISH = re.compile(r"https?:|www\.|/|\.(pdf|html?|aspx)\b", re.I)
 _QMARK = re.compile(r"^(Q\s?\d{1,3}[.:)]|\([a-z]\)(\s|$))")
 
 
+PICKED_OUT = 1.1    # a number set a tenth larger than the plainest words of its line is picked out (the step
+                    # _is_heading takes for a bold line to stand out from body text)
+
+
+def picked_figure(words: list[Word]) -> bool:
+    """A line holding a number set in larger type than the line's words of letters (a figure
+    called out: "250+ factories including", "support 90 lakh sustainable livelihoods" with the
+    figure and its unit set larger). Type sizes of the text layer only: an OCR word's size is its
+    glyphs' height, which differs between digits and letters of one size."""
+    sized = [w for w in words if w.size and w.font]
+    plain = [w.size for w in sized if not any(ch.isdigit() for ch in w.text) and _letters(w.text)]
+    return bool(plain) and any(w.size >= PICKED_OUT * min(plain) for w in sized if any(ch.isdigit() for ch in w.text))
+
+
 def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bool:
     text = seg.text.strip()
     bold = all(w.bold for w in seg.words)
