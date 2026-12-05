@@ -78,6 +78,17 @@ def title_element(els: list, body: float, page_height: float, top_share: float =
     if not cands:
         return None
     big = max(e.size for e in cands)
+    # the page's top row of title-sized type (a slide's title bar) holds its title even when a
+    # panel's name lower down is set a little larger ("ESG KEY FOCUS AREAS" at 23 pt over column
+    # heads "Environment", "Social", "Governance" at 24 pt); only a line set clearly larger (by
+    # the step that makes a title, TITLE_SIZE) names the page instead — as for a title printed on
+    # a picture (title_on_picture). One line alone is its own top row.
+    first = min(e.bbox[1] for e in cands)
+    row = [e for e in cands if e.bbox[1] <= first + statistics.median(w.h for w in e.words)]
+    top = max(e.size for e in row)
+    if big < TITLE_SIZE * top:
+        big = top
+        cands = row
     return on_top(min((e for e in cands if e.size >= big - 0.5), key=lambda e: (e.bbox[1], e.bbox[0])), els)
 
 
@@ -344,6 +355,28 @@ def picture_title_beside(els: list, body: float, page_height: float, title: Text
         if (x0 >= tx1 or x1 <= tx0) and y0 < ty1 and y1 > ty0 and max(w.size for w in t) > tsize + 0.5:
             return t
     return None
+
+
+def picture_title_above(els: list, body: float, page_height: float, title: TextEl,
+                        running: set | frozenset = frozenset()) -> list | None:
+    """A title bar drawn as a picture, its title printed on it, set in a row above the page's text
+    title, which is not set clearly larger than it (by TITLE_SIZE): the line on the picture is the
+    page's title and the text one a panel's name under it ("ESG KEY FOCUS AREAS" on the bar's
+    picture at 23 pt over the column heads "Environment", "Social", "Governance" set as text at
+    24 pt) — the top-row rule of `title_element` and `title_on_picture`, across the two kinds of
+    line. The report's running titles left out. The picture's line, or None."""
+    ty0 = title.bbox[1]
+    tsize = max(w.size for w in title.words)
+    th = statistics.median(w.h for w in title.words)
+    best = None
+    for t in _picture_candidates(els, body, page_height):
+        if _placed(t) in running:
+            continue
+        y0 = min(w.bbox[1] for w in t)
+        size = max(w.size for w in t)
+        if y0 < ty0 - th and tsize < TITLE_SIZE * size and (best is None or y0 < min(w.bbox[1] for w in best)):
+            best = t
+    return best
 
 
 def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:

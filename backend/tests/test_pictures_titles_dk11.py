@@ -97,3 +97,44 @@ def test_an_image_its_clip_hides_entirely_is_not_on_the_page():
     assert shown[0] is not None and abs(shown[0][0] - 304) < 1
 
 
+# ---------------------------------------------------------------------------------------------
+# the page's title: its top row, unless a line is set clearly larger
+
+def _phrase(text: str, x: float, top: float, size: float) -> list[Word]:
+    out = []
+    for t in text.split():
+        w = 0.5 * size * len(t)
+        out.append(Word(t, (x, top, x + w, top + size), 1.0, size, True))
+        x += w + 0.3 * size
+    return out
+
+
+def _el(text: str, x: float, top: float, size: float, kind: str = "heading") -> TextEl:
+    return TextEl(kind, [_phrase(text, x, top, size)], size)
+
+
+def test_the_title_bar_names_the_page_over_column_heads_set_a_little_larger():
+    title = _el("ESG KEY FOCUS AREAS", 355, 39, 23)
+    heads = [_el("Environment", 94, 121, 24), _el("Social", 450, 121, 24), _el("Governance", 732, 125, 24)]
+    body = [_el("Climate Resilience and more words here", 57, 186, 15.6, "paragraph")]
+    assert page_titles.title_element([title] + heads + body, 15.0, 540) is title
+    # a line set clearly larger (the title step) still names the page
+    big = _el("A Much Larger Banner Line", 100, 150, 30)
+    assert page_titles.title_element([title, big] + body, 15.0, 540) is big
+
+
+# ---------------------------------------------------------------------------------------------
+# a title bar drawn as a picture over a text line set only a little larger
+
+def test_a_title_bar_picture_above_names_the_page_over_a_slightly_larger_column_head():
+    on_bar = _phrase("ESG KEY FOCUS AREAS", 355, 39, 23)
+    bar = ChartEl((0, 20, 960, 99), extracted=False, labels=[], axis=on_bar)
+    head = _el("Environment", 94, 121, 24)
+    body = [_el("Climate Resilience and more words here", 57, 186, 15.6, "paragraph")]
+    got = page_titles.picture_title_above([bar, head] + body, 15.0, 540, head)
+    assert got is not None and " ".join(w.text for w in got) == "ESG KEY FOCUS AREAS"
+    # a text title set clearly larger than the bar's line keeps the page
+    big = _el("A Much Larger Banner Line", 100, 121, 30)
+    assert page_titles.picture_title_above([bar, big] + body, 15.0, 540, big) is None
+
+
