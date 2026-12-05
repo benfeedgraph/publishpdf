@@ -112,6 +112,14 @@ def test_under_the_covers_own_title_the_hero_shows_no_period_or_kind_the_cover_d
     assert site._cover_title(secs, {"n": 1}, meta)["kind_shown"] is True          # no PDF: as before
 
 
+def test_the_hero_names_the_report_by_its_entered_period_and_kind_only_where_page_one_prints_them():
+    meta = {"company": "ITC Limited", "period_label": "Q1 FY27", "report_type": "quarterly_results"}
+    # a press release: "Financial Results for the Quarter ended 30th June, 2026" — no "Q1 FY27"
+    assert site.label_printed(meta, "itc limited media statement financial results for the quarter ended 30th june 2026") is False
+    assert site.label_printed(meta, "itc limited q1 fy27 results") is True
+    assert site.label_printed(meta, None) is True                                  # no PDF: as before
+
+
 def _head(sid: str, text: str, box, blocks: list, **kw) -> dict:
     return {"id": sid, "heading": [{"t": text, "b": True}], "heading_text": text, "source": {"page": 22, "bbox": list(box)},
             "blocks": blocks, **kw}

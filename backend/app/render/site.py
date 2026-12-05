@@ -1089,10 +1089,18 @@ def _cover_title(sections: list[dict], cover: dict | None, m: dict, sizes: dict[
     text = key(sec.get("heading_text") or "")
     if not text or text == key(m.get("company") or ""):
         return None
-    kind = key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}")
-    said = set(kind.split())
-    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split())
-            and (printed is None or said <= set(printed.split()))}
+    said = set(key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}").split())
+    return {"runs": sec["heading"], "kind_shown": not said <= set(text.split()) and label_printed(m, printed)}
+
+
+def label_printed(m: dict, printed: str | None) -> bool:
+    """The report's period and kind as entered for it ("Q1 FY27" "Results") are words its first
+    page prints, given that page's text (`printed_text`): only then are they on the web page's
+    body, as text; otherwise they name the report in the document's title, description and
+    structured data only, never set among the PDF's words. No PDF text to compare: as before."""
+    from app.extraction.page_titles import key
+    said = set(key(f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}").split())
+    return printed is None or said <= set(printed.split())
 
 
 def page1_is_cover(schema: dict) -> bool:
@@ -2940,6 +2948,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 pdf_bytes, [x for x in sections if cover and x.get("heading")
                             and (x.get("source") or {}).get("page") == cover["n"]])[0],
                 printed=printed_text(pdf_bytes, cover["n"]) if cover else None),
+            # (and with no title of its own on the cover, the hero names the report by its period
+            # and kind only where its first page prints them: label_printed)
+            label_shown=label_printed(m, printed_text(pdf_bytes, cover["n"] if cover else 1)),
             ai_pages=ai_pages, pictures=pictures, anchors=page_anchors, og_cover=og, picture_anchors=picture_anchors,
             inline_anchors=set(inline),
             # a page shown as a picture carries its small charts' combined values under it
