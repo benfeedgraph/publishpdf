@@ -1268,8 +1268,11 @@ def reading_order(els: list[Element]) -> list[Element]:
         j = below[i][0]
         if len(above[j]) != 1:
             continue
-        if alike(i, j) and any((c := beside(i, side)) is not None and (d := beside(j, side)) is not None
-                               and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
+        # (but bullet points stacked in columns — a box's brands three across, two deep — are a
+        # list set in columns: each column read down, as a list is, never across its rows)
+        if alike(i, j) and not (is_bullet(els[i]) and is_bullet(els[j])) and any(
+                (c := beside(i, side)) is not None and (d := beside(j, side)) is not None
+                and c != j and d != i and d in below.get(c, []) for side in (1, -1)):
             continue                                   # a grid's rows: read across
         # a line alone on its row over one picture of a row of pictures ("FMCG" over Foods,
         # Personal Care, Education) heads the row: read before the row, not as that one picture's

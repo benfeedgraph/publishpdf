@@ -233,3 +233,20 @@ def test_a_cut_across_the_page_never_runs_through_a_framed_column():
     assert len(_panels_whole([[a2, c], [b2, d]])) == 2
 
 
+# ---------------------------------------------------------------------------------------------
+# bullet points set in columns are read down each column
+
+def test_bullet_points_in_columns_read_down_each_column_and_a_grid_of_figures_across():
+    from app.render.elements import Element, reading_order
+
+    def t(eid, text, box):
+        return Element(eid, "text", box, text=text, size=14.0, bold=True)
+    pts = [t("a", "▪ Gold Flake", (454, 148, 529, 164)), t("b", "▪ Bristol", (608, 148, 661, 164)),
+           t("c", "▪ Scissors", (763, 148, 823, 164)), t("d", "▪ Classic", (454, 166, 507, 182)),
+           t("e", "▪ Players & Wave", (608, 166, 713, 182)), t("f", "▪ Flake Special", (763, 166, 852, 182))]
+    assert [e.id for e in reading_order(pts)] == ["a", "d", "b", "e", "c", "f"]
+    # the same grid of figures (no marks) is a table's rows: read across, as before
+    cells = [t(e.id, e.text[2:], e.bbox) for e in pts]
+    assert [e.id for e in reading_order(cells)] == ["a", "b", "c", "d", "e", "f"]
+
+
