@@ -799,7 +799,10 @@ def web_page_check(shown: dict, files: dict[str, bytes]) -> tuple[list, list]:
 
 
 _SKIP = {"runs", "marker", "model_runs", "heading", "repeats", "page_start", "breaks"}
-_LEFT_OUT_CLASSES = ("chart-data", "v2-data", "doc-note", "web-actions", "web-eyebrow", "web-hero-kind")
+# (and table header rows: <thead> and the rows a later page's part repeats them on, like the
+# document's header rows, which this check leaves out; text only screen readers get)
+_LEFT_OUT_CLASSES = ("chart-data", "v2-data", "doc-note", "web-actions", "web-eyebrow", "web-hero-kind",
+                     "v2-rep-head", "sr-only", "cap-sr")
 
 
 def _words(text: str) -> list[str]:
@@ -885,7 +888,7 @@ def site_text(files: dict[str, bytes]) -> str:
                 return
             a = dict(attrs)
             cls = (a.get("class") or "").split()
-            out = (tag in ("script", "style", "title", "desc", "nav", "template") or "data-nocheck" in a
+            out = (tag in ("script", "style", "title", "desc", "nav", "template", "thead", "head") or "data-nocheck" in a
                    or any(c in cls for c in _LEFT_OUT_CLASSES))
             self.stack.append(out or bool(self.stack and self.stack[-1]))
             if tag == "article":
@@ -951,8 +954,10 @@ def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
     # doubled: on its own web page (blocking), or only across the site's pages (a note: a heading a
     # contents page also lists, a statement's signatures on each statement)
     site = " ".join(flat[f] for f in sorted(flat))
-    counts = Counter(" " + " ".join(ws) + " " for _, _, ws, sid in doc if sid in where and len(ws) >= 5)
-    per_file = Counter((where[sid], " " + " ".join(ws) + " ") for _, _, ws, sid in doc if sid in where and len(ws) >= 5)
+    # how often the PDF prints these words: as an element, or inside a longer element ("On behalf
+    # of the Board" inside each statement's signature block)
+    printed = {f: " ".join(" " + " ".join(ws) + " " for _, _, ws, sid in doc if where.get(sid) == f) for f in flat}
+    every = " ".join(printed[f] for f in sorted(printed))
     seen: set[str] = set()
     for page, text, ws, sid in doc:
         if sid not in where or len(ws) < 5:
@@ -962,8 +967,8 @@ def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
             continue
         seen.add(key)
         f = where[sid]
-        here, want_here = flat[f].count(key), per_file[(f, key)]
-        got, want = site.count(key), counts[key]
+        here, want_here = flat[f].count(key), printed[f].count(key)
+        got, want = site.count(key), every.count(key)
         if here > want_here:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {page}: “{text.strip()[:80]}” is on its web page {here} times, "

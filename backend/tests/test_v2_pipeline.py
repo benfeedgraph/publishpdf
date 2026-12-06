@@ -597,6 +597,12 @@ def test_nothing_lost_nothing_doubled_on_the_built_page():
     found = v2build.page_text_check(doc, {base: lost.encode()})
     assert [(i.severity, i.page) for i in found] == [("blocking", 2)] and "3 of its" in found[0].message
     assert "overall" in found[0].message
+    # header rows (repeated over each page's part, by design) and screen-reader-only text don't count;
+    # words printed inside a longer element of the PDF aren't doubled by it
+    reps = page.replace("<tr><td>Sales</td></tr>",
+                        "<tr class='v2-rep-head'><th>For the year ended</th></tr><tr><td>Sales</td></tr>"
+                        "<caption class='cap-sr'><span class='sr-only'>Results</span></caption>")
+    assert v2build.page_text_check(doc, {base: reps.encode()}) == []
     # an element shown twice on its page: blocking
     twice = page.replace("</article>", "<p>Revenue grew strongly across every single segment this quarter</p></article>")
     found = v2build.page_text_check(doc, {base: twice.encode()})
