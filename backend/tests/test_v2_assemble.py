@@ -263,6 +263,27 @@ def test_a_figures_text_far_from_it_is_listed_for_review():
     assert _blocks(doc, "chart")[0]["crop_bbox"] == [100.0, 100.0, 300.0, 710.0]
 
 
+def test_a_title_parted_from_its_chart_by_another_chart_is_listed_for_review():
+    pieces, labels, _ = _doc([_page(1, "Two charts", [])])
+    pieces[0]["pieces"] += [{"id": "p1-t5", "text": "Inflation rising", "bbox": [50, 80, 150, 92]},
+                            {"id": "p1-i1", "bbox": [50, 100, 300, 180]}, {"id": "p1-i2", "bbox": [50, 200, 300, 280]}]
+    labels[0]["blocks"] += [{"type": "chart", "chart_kind": "line", "ids": ["p1-i1"], "points": []},
+                            {"type": "chart", "chart_kind": "line", "title_ids": ["p1-t5"], "ids": ["p1-i2"], "points": []}]
+    doc = assemble(pieces, labels, META)
+    fig = _check(verify(doc, pieces, labels), "figure_text")
+    assert fig["pass"] and any("parted from its area by another figure" in w for w in fig["warnings"])
+
+
+def test_a_frame_around_other_blocks_is_not_part_of_a_charts_crop():
+    pieces, labels, _ = _doc([_page(1, "Panel", ["A list item beside the chart."])])
+    pieces[0]["pieces"] += [{"id": "p1-d1", "bbox": [20, 60, 580, 400]}, {"id": "p1-i1", "bbox": [300, 120, 560, 300]}]
+    labels[0]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-i1", "p1-d1"], "points": []})
+    doc = assemble(pieces, labels, META)
+    chart = _blocks(doc, "chart")[0]
+    assert chart["crop_bbox"] == [300.0, 120.0, 560.0, 300.0] and chart["source"]["bbox"] == [300.0, 120.0, 560.0, 300.0]
+    assert "p1-d1" in chart["ids"]                         # still its own piece, used once
+
+
 def test_a_heading_shown_out_of_its_pages_order_fails_verify(demo):
     pieces, labels, doc = demo
     bad = copy.deepcopy(doc)
@@ -580,3 +601,67 @@ def test_figure_checks_run_on_the_table(demo):
     bad["figures"][total].update(raw="2,500", value="2500")
     fig = _check(verify(bad, pieces, labels), "figures")
     assert not fig["pass"] and fig["by_check"]["arithmetic"]["blocking"] == 1
+
+
+# ------------------------------------------------------------------ odd input never stops the build
+
+
+def test_odd_pages_never_stop_the_build():
+    empty = ({"page": 2, "width": 600, "height": 800, "pieces": []}, {"page": 2, "page_title": None, "title_ids": [], "blocks": []})
+    images = ({"page": 3, "width": 600, "height": 800, "pieces": [{"id": "p3-i1", "bbox": [0, 0, 600, 800], "file": "a.png"}]},
+              {"page": 3, "page_title": "", "title_ids": [], "blocks": [{"type": "image", "image_kind": "photo", "ids": ["p3-i1"]}]})
+    unlabelled = _page(4, None, ["Words with no labels.", "Two lines, 2026."])
+    japanese = _page(5, "売上高の推移", ["売上高は前年比12%増の1,234億円となりました。"])
+    german = _page(6, "Umsatzentwicklung", ["Der Umsatz stieg um 7,5 % auf 2.345 Mio. €."])
+    pieces, labels, _ = _doc([_page(1, "Overview", ["One."]), empty, images, unlabelled, japanese, german])
+    labels = [lb for lb in labels if lb["page"] != 4]                    # page 4 has no labelled page
+    doc = assemble(pieces, labels, META)
+    assert [p["page"] for p in doc["pages"]] == [1, 2, 3, 4, 5, 6]
+    assert doc["pages"][3]["label_problems"]["unlabelled_page"] is True
+    kept = [b for s in doc["sections"] for b in s["blocks"] if b.get("role") == "unlabelled"]
+    assert [b["ids"] for b in kept] == [["p4-t1", "p4-t2"]]               # its words kept, in order
+    assert [s["heading_text"] for s in doc["sections"]][-2:] == ["売上高の推移", "Umsatzentwicklung"]
+    report = verify(doc, pieces, labels)
+    assert {c["key"]: c["pass"] for c in report["checks"]}["words"] is True
+    assert not _check(report, "pages")["pass"] and any("no labelled page" in p for p in _check(report, "pages")["problems"])
+    assert any("no usable labels" in p for row in report["per_page"] if row["page"] == 4 for p in row["problems"])
+
+
+def test_odd_labels_never_stop_the_build():
+    pg = _page(1, "Odd labels", ["Alpha.", "Beta 12.", "Gamma.", "Delta."])
+    pg[1]["title_ids"] = "p1-t1"                                           # one id, not a list
+    pg[1]["blocks"] = [
+        {"type": "heading", "level": "h2", "ids": ["p1-t1"]},
+        {"type": "table", "header_rows": "nonsense", "rows": [[["p1-t2"], {"ids": ["p1-t3"], "colspan": "x"}]]},
+        {"type": "chart", "chart_kind": None, "ids": ["p1-t4"], "points": [{"label": None, "value": None, "value_id": 7}],
+         "series": [None]},
+        {"type": "mystery_block", "description": "a thing", "ids": ["p1-t5"]},
+        "not a block",
+        {"type": "list", "ordered": True, "start": "five", "items": [["p1-t9"], None]},
+    ]
+    pieces, labels, doc = _doc([pg])
+    assert doc["sections"][0]["heading_text"] == "Odd labels"
+    shown = [i for b in doc["sections"][0]["blocks"] for i in b.get("ids") or []]
+    assert sorted(shown) == ["p1-t2", "p1-t3", "p1-t4", "p1-t5"]
+    report = verify(doc, pieces, labels)
+    assert _check(report, "words")["pass"], _check(report, "words")["problems"]
+    assert _check(report, "ids")["pass"] is False                                    # p1-t9 is no piece
+
+
+def test_an_unfinished_line_before_a_capital_on_the_next_page_is_not_joined():
+    # the page 17 / 18 case: "Revenue growth at 14 Quarter High" then, under the same title, "Segment PBIT up 28% YoY"
+    p1 = _page(1, "Others", ["Revenue growth at 14 Quarter High"])
+    p2 = _page(2, "Others", ["Segment PBIT up 28% YoY"])
+    pieces, labels, doc = _doc([p1, p2])
+    paras = _blocks(doc, "paragraph")
+    assert [p["ids"] for p in paras] == [["p1-t2"], ["p2-t2"]]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_a_joined_paragraph_under_a_repeated_title_keeps_the_title_with_its_marker():
+    p1 = _page(1, "Others", ["Revenue grew in the"])
+    p2 = _page(2, "Others", ["second half."])
+    pieces, labels, doc = _doc([p1, p2])
+    para = _blocks(doc, "paragraph")[0]
+    assert para["ids"] == ["p1-t2", "p2-t2"] and para["breaks"][0]["title"]["ids"] == ["p2-t1"]
+    assert verify(doc, pieces, labels)["pass"]
