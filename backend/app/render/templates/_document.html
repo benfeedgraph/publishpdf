@@ -1,7 +1,7 @@
 {#- "Same as the PDF" layout: blocks in the PDF's order, visuals at their PDF size and
     side, restyled for reading. Text is real HTML throughout (search and answer engines
     read it); figures still render only through fig(). -#}
-{%- from "_macros.html" import fig, runs, table, meta with context -%}
+{%- from "_macros.html" import fig, runs, table, meta, v2_table, v2_pics with context -%}
 
 {%- macro index_table(b, figures, links) -%}
 <div class="table-wrap toc-wrap" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
@@ -164,5 +164,123 @@
     <li><a href="{{ it.href }}"><span class="wc-n" aria-hidden="true"></span><span class="wc-t">{{ it.title }}</span><span class="wc-arr" aria-hidden="true">→</span></a></li>
   {%- endfor %}
   </ol>
+</section>
+{%- endmacro -%}
+
+{#- ---- v2: the report document's typed blocks (site_v2), drawn as web content ---- -#}
+
+{#- a page's start: a quiet "Page N" marker carrying the #pN anchor (none where the page already
+    started in the section before), with the page's title where the PDF prints it again ("contd.").
+    Site chrome, not the PDF's text: data-nocheck. -#}
+{%- macro v2_marker(n, anchor=true, title=none) -%}<p class="v2-pm"{% if anchor %} id="p{{ n }}"{% endif %} data-nocheck="page">Page {{ n }}{% if title %} <span class="v2-pm-t">{{ runs(title, figures) }}</span>{% endif %}</p>{%- endmacro -%}
+
+{#- a list: numbered by the browser from `start`, or — where the PDF prints its own marks ("5.",
+    "(b)", "•") — with those marks, as printed -#}
+{%- macro v2_items(nodes, figures, ordered, start=1, marked=false) -%}
+<{{ 'ol' if ordered else 'ul' }} class="v2-list{% if marked %} v2-marked{% endif %}"{% if ordered and start != 1 and not marked %} start="{{ start }}"{% endif %}>
+{%- for n in nodes %}
+<li>{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{% if marked %}<span class="v2-li-m">{{ runs(n.marker, figures) }}</span>{% endif %}{{ v2_pics(n.pics) }}{{ runs(n.runs, figures) }}{% if n.children %}{{ v2_items(n.children, figures, n.ordered, 1, marked) }}{% endif %}</li>
+{%- endfor %}
+</{{ 'ol' if ordered else 'ul' }}>
+{%- endmacro -%}
+
+{%- macro v2_node(n, figures) -%}
+<div class="v2-node">{{ v2_pics(n.pics) }}{% if n.title %}<span class="v2-node-t">{{ runs(n.title, figures) }}</span>{% endif %}{% if n.runs %}<p>{{ runs(n.runs, figures) }}</p>{% endif %}{% if n['items'] %}<ul>{% for i in n['items'] %}<li>{{ runs(i, figures) }}</li>{% endfor %}</ul>{% endif %}</div>
+{%- endmacro -%}
+
+{%- macro v2_tree(nodes, figures) -%}
+<ul class="v2-tree">{% for n in nodes %}<li>{{ runs(n.runs, figures) }}{% if n.children %}{{ v2_tree(n.children, figures) }}{% endif %}</li>{% endfor %}</ul>
+{%- endmacro -%}
+
+{#- steps (a process, a flow, a timeline, a value chain, a cycle) in order; any other diagram as
+    boxes in reading order — never laid over a picture -#}
+{%- macro v2_diagram(b, figures) -%}
+<figure class="v2-diagram v2-d-{{ b.diagram_kind or 'other_diagram' }}" id="{{ b.id }}">
+{%- if b.title %}<figcaption class="v2-d-title">{{ runs(b.title, figures) }}</figcaption>{% endif %}
+{%- if b.layout == 'steps' %}
+<ol class="v2-steps{% if b.diagram_kind == 'cycle' %} v2-cycle{% endif %}">{% for n in b.nodes %}<li class="v2-step">{{ v2_node(n, figures) }}</li>{% endfor %}</ol>
+{%- elif b.layout == 'tree' %}{{ v2_tree(b.tree, figures) }}
+{%- else %}
+{%- set d = [b.nodes|length - 1, 1]|max %}
+<ul class="v2-boxes">{% for n in b.nodes %}<li class="v2-box{% if loop.first and b.diagram_kind == 'hub_and_spoke' %} v2-hub{% endif %}"{% if b.diagram_kind == 'pyramid' %} style="--i:{{ loop.index0 }};--d:{{ d }}"{% endif %}>{{ v2_node(n, figures) }}</li>{% endfor %}</ul>
+{%- endif %}
+{%- if b.edge_list %}
+<ul class="v2-edges">{% for e in b.edge_list %}<li>{{ runs(e['from'], figures) }} → {{ runs(e['to'], figures) }}{% if e.label %}: {{ runs(e.label, figures) }}{% endif %}</li>{% endfor %}</ul>
+{%- endif %}
+{%- if b.texts %}<p class="v2-d-texts">{% for t in b.texts %}<span>{{ runs(t, figures) }}</span>{% endfor %}</p>{% endif %}
+</figure>
+{%- endmacro -%}
+
+{#- a chart drawn from its data (charts_svg): legend, the SVG, then its title, unit and notes, and its
+    values as a table (folded under the chart; open where the chart couldn't be drawn), with the
+    other words printed on the chart (its axis, a callout). A value read from the chart's picture,
+    not printed as text in the PDF, is marked. -#}
+{%- macro v2_chart(b, figures) -%}
+{%- set cv = chart_view(b, figures) -%}
+{%- set vt = cv.table -%}
+<figure class="v2-chart{% if not cv.svg %} v2-chart-pic{% endif %}" id="{{ b.id }}" data-kind="{{ b.chart_kind }}">
+{%- if cv.legend %}
+<ul class="v2c-legend" aria-hidden="true">{% for l in cv.legend %}<li><i class="sw s{{ l.slot }}{% if l.line %} ln{% endif %}"></i>{{ runs(l.runs, figures) }}</li>{% endfor %}</ul>
+{%- endif %}
+{%- if cv.svg %}<div class="v2c-plot">{{ cv.svg }}</div>
+{%- elif b.image %}<img class="v2c-img" src="{{ base_path }}{{ b.image }}" alt="" loading="lazy" decoding="async">{% endif %}
+{%- if b.title or b.notes or (b.unit and b.unit_shown) %}
+<figcaption>{% if b.title or (b.unit and b.unit_shown) %}<span class="v2c-title">{{ runs(b.title, figures) }}{% if b.unit and b.unit_shown %} <span class="v2c-unit">({{ runs(b.unit, figures) }})</span>{% endif %}</span>{% endif %}
+{%- if b.notes %}<span class="v2c-notes">{% for n in b.notes %}<span class="v2c-note">{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{{ runs(n.runs, figures) }}</span>{% endfor %}</span>{% endif %}</figcaption>
+{%- endif %}
+<details class="v2-data"{% if not cv.svg %} open{% endif %}><summary>Chart values</summary>
+<div class="table-wrap" role="region" aria-labelledby="{{ b.id }}-vcap" tabindex="0"><table id="{{ b.id }}-values" class="v2-values">
+<caption id="{{ b.id }}-vcap" class="cap-sr"><span class="sr-only">{% if b.title %}{{ runs(b.title, figures) }}: {% endif %}values</span></caption>
+<thead><tr><th scope="col" class="corner"></th>{% if vt.multi %}{% for c in vt.columns %}<th scope="col">{{ runs(c, figures) }}</th>{% endfor %}{% else %}<th scope="col">{% if vt.columns and vt.columns[0] %}{{ runs(vt.columns[0], figures) }}{% else %}Value{% endif %}</th>{% endif %}</tr></thead>
+<tbody>{% for r in vt.rows %}<tr><th scope="row">{{ runs(r.label, figures) }}</th>{% for c in r.cells %}<td>{{ runs(c.runs, figures) }}{% if c.picture %}<span class="pic-mark" title="Read from the chart image">†</span>{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{%- if vt.picture %}<p class="v2-pic-note">† Read from the chart image: this value is not printed as text in the PDF.</p>{% endif %}
+{%- if b.texts %}<p class="v2c-texts">{% for t in b.texts %}<span>{{ runs(t, figures) }}</span>{% endfor %}</p>{% endif %}
+</details>
+</figure>
+{%- endmacro -%}
+
+{%- macro v2_image(b, figures) -%}
+<figure class="v2-img v2-img-{{ b.image_kind or 'other_image' }}{% if b.files|length > 1 %} v2-img-many{% endif %}" id="{{ b.id }}">
+{%- for im in b.files %}<img src="{{ base_path }}{{ im.file }}" alt="{{ b.alt or '' }}"{% if b.width and b.height and b.files|length == 1 %} width="{{ b.width }}" height="{{ b.height }}"{% endif %} loading="lazy" decoding="async">{% endfor %}
+{%- if b.caption or b.overlay %}<figcaption>{% if b.caption %}{{ runs(b.caption, figures) }}{% endif %}{% for o in b.overlay %}<span class="v2-img-o">{{ runs(o, figures) }}</span>{% endfor %}</figcaption>{% endif %}
+</figure>
+{%- endmacro -%}
+
+{%- macro v2_kpis(b, figures) -%}
+<ul class="v2-kpis" id="{{ b.id }}">{% for t in b.tiles %}<li class="v2-kpi">{{ v2_pics(t.pics) }}{% if t.value %}<span class="v2-kpi-v">{{ runs(t.value, figures) }}</span>{% endif %}{% if t.label %}<span class="v2-kpi-l">{{ runs(t.label, figures) }}</span>{% endif %}{% if t.change %}<span class="v2-kpi-c">{{ runs(t.change, figures) }}</span>{% endif %}</li>{% endfor %}</ul>
+{%- endmacro -%}
+
+{#- `hbase`: the level of the section's own heading (1 on a section's own web page, 2 on a page of
+    several sections); a heading block of level 2 is one below it, level 3 two below. -#}
+{%- macro v2_block(b, figures, section, hbase=2) -%}
+{%- if b.type == 'heading' -%}{% set hn = [[hbase + b.level - 1, 2]|max, 6]|min %}<h{{ hn }} class="v2-h" id="{{ b.id }}">{{ runs(b.runs, figures) }}</h{{ hn }}>
+{%- elif b.type == 'paragraph' and b.role == 'quote' -%}<blockquote class="v2-quote"><p>{{ v2_pics(b.pics) }}{{ runs(b.runs, figures) }}</p></blockquote>
+{%- elif b.type == 'paragraph' -%}<p{% if b.role != 'paragraph' %} class="v2-{{ b.role }}"{% endif %}>{{ v2_pics(b.pics) }}{{ runs(b.runs, figures) }}</p>
+{%- elif b.type == 'list' -%}{{ v2_items(b.tree, figures, b.ordered, b.start, b.marked) }}
+{%- elif b.type == 'table' -%}{{ v2_table(b, figures, section) }}
+{%- elif b.type == 'chart' -%}{{ v2_chart(b, figures) }}
+{%- elif b.type == 'diagram' -%}{{ v2_diagram(b, figures) }}
+{%- elif b.type == 'image' -%}{{ v2_image(b, figures) }}
+{%- elif b.type == 'kpi_tiles' -%}{{ v2_kpis(b, figures) }}
+{%- endif -%}
+{%- endmacro -%}
+
+{#- One topic: its page markers, its heading (unless the web page's <h1> already shows it), and its
+    blocks in the PDF's order. -#}
+{%- macro v2_section(s, figures, hlevel='h2', show_heading=true, hbase=2, first_marker=true) -%}
+<section id="{{ s.slug }}" class="v2-sec" data-section="{{ s.id }}" data-pages="{{ s.pages|join(' ') }}"{% if show_heading and s.heading %} aria-labelledby="{{ s.slug }}-h"{% endif %}>
+{%- if first_marker and s.head_marker %}{{ v2_marker(s.head_marker.page, s.head_marker.anchor, s.head_marker.title) }}{% endif %}
+{%- if show_heading and s.heading %}
+<{{ hlevel }} id="{{ s.slug }}-h" class="v2-sec-h">{{ runs(s.heading, figures) }}</{{ hlevel }}>
+{%- endif %}
+{%- for it in s.plan %}
+{%- if it.marker %}{{ v2_marker(it.marker, it.anchor, it.title) }}{% endif %}
+{%- if it.gallery %}
+<div class="v2-gallery v2-g-{{ it.gallery[0].image_kind }}">{% for g in it.gallery %}{{ v2_image(g, figures) }}{% endfor %}</div>
+{%- elif it.b %}
+{{ v2_block(it.b, figures, s, hbase) }}
+{%- endif %}
+{%- endfor %}
 </section>
 {%- endmacro -%}
