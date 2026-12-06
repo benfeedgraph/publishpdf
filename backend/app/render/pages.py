@@ -550,14 +550,44 @@ def _columns(ps: list[Piece]) -> tuple[list[list[Piece]], float] | None:
         return None
     for (a, ra), (b, rb) in zip(zip(cols, rows), zip(cols[1:], rows[1:])):
         few, many = (ra, rb) if len(ra) <= len(rb) else (rb, ra)
-        tol = 0.5 * min(q.size for q in a + b)
+        size = min(q.size for q in a + b)
+        tol = 0.5 * size
+
         if all(any(abs(y - z) < tol for z in many) for y in few) and \
                 (abs(few[0] - many[0]) < tol or abs(few[-1] - many[-1]) < tol) and (_cells(a, ra) or _cells(b, rb)):
             return None
+        # A column of page numbers beside the entries they number (a contents list: numerals, each
+        # one level with an entry — or, beside an entry set on two lines,
+        # centred between those two lines, "12" beside "Report on Corporate Governance" /
+        # "(including Shareholder Information)" — the first or last of them level with an entry's
+        # line) is a table's column however the entries start and end: the list opens under its
+        # title and ends with entries that have no number.
+        nums = a if _numerals(a) else b if _numerals(b) else None
+        if nums is not None:
+            cells = ra if nums is a else rb
+            lines = rb if nums is a else ra
+
+            def level(y: float) -> bool:
+                return any(abs(y - z) < tol for z in lines)
+
+            def centred(y: float) -> bool:
+                return any(abs(y - (z1 + z2) / 2) < tol and z2 - z1 <= ENTRY_LINES * size for z1, z2 in zip(lines, lines[1:]))
+            if all(level(y) or centred(y) for y in cells) and (level(cells[0]) or level(cells[-1])):
+                return None
     return cols, widest
 
 
 CELL_WORDS = 3      # a table's cell: a figure, a page number, a name or a role — a few words at most
+ENTRY_LINES = 1.5   # type sizes: an entry's two lines are set at most this far apart (one line's spacing)
+
+
+def _numerals(ps: list[Piece]) -> bool:
+    """Every piece of the column is a numeral — digits, or a roman numeral's letters (i, v, x, l, c,
+    d, m), a range of them with a dash ("i-xxiv"): a column of page numbers or figures."""
+    def numeral(t: str) -> bool:
+        core = t.strip().replace("-", "").replace("–", "")
+        return bool(core) and (core.isdigit() or set(core.lower()) <= set("ivxlcdm"))
+    return bool(ps) and all(numeral(q.text) for q in ps)
 
 
 def _cells(ps: list[Piece], rows: list[float]) -> bool:
