@@ -1177,3 +1177,66 @@ def test_a_chart_areas_readings_that_differ_only_by_a_piece_are_joined():
     got = lb.union_chart_pieces(a, b, {"p1-i1", "p1-i2"})
     assert got["charts"][0]["piece_ids"] == ["p1-i1", "p1-i2"] and got["not_chart_ids"] == []
     assert lb.union_chart_pieces(b, a, {"p1-i1", "p1-i2"})["charts"][0]["piece_ids"] == ["p1-i1", "p1-i2"]
+
+
+def test_word_boxes_in_a_row_become_one_diagram_of_boxes():
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    page = {"page": 1, "width": 960, "height": 540,
+            "text": [t(1, "Navigating", [40, 20, 400, 40])] + [x for n in range(3) for x in (
+                t(2 + 2 * n, f"Step {n}", [40 + 300 * n, 200, 200 + 300 * n, 212]),
+                t(3 + 2 * n, f"what step {n} does", [40 + 300 * n, 220, 240 + 300 * n, 232]))],
+            "images": [{"id": "p1-i1", "bbox": [60, 160, 90, 190], "xref": 5, "pixels": [9, 9], "format": "png", "name": "a.png"}],
+            "drawings": [{"id": f"p1-d{n + 1}", "bbox": [25 + 300 * n, 150, 265 + 300 * n, 300], "fill": "#e8ebf3",
+                          "stroke": None, "paths": 1} for n in range(3)]
+                        + [{"id": "p1-d4", "bbox": [25, 150, 265, 300], "fill": None, "stroke": "#000000", "paths": 1}]}
+    blocks = [{"type": "heading", "level": 1, "ids": ["p1-t1"]}]
+    for n in range(3):
+        blocks += [{"type": "heading", "level": 2, "ids": [f"p1-t{2 + 2 * n}"]}, {"type": "paragraph", "ids": [f"p1-t{3 + 2 * n}"]}]
+    blocks += [{"type": "image", "image_kind": "icon", "ids": ["p1-i1"], "caption_ids": []},
+               {"type": "decoration", "ids": ["p1-d1", "p1-d2", "p1-d3", "p1-d4"]}]
+    labelled = {"page": 1, "title_ids": ["p1-t1"], "blocks": blocks}
+    assert lb.cards_to_diagram(page, labelled) == 3
+    d = next(b for b in labelled["blocks"] if b["type"] == "diagram")
+    assert d["nodes"] == [["p1-i1", "p1-t2", "p1-t3"], ["p1-t4", "p1-t5"], ["p1-t6", "p1-t7"]]
+    assert sorted(d["ids"]) == ["p1-d1", "p1-d2", "p1-d3", "p1-d4"]          # (the box drawn twice: one card)
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "diagram"]
+
+
+def test_a_running_header_is_one_template_line_a_topic_title_may_grow():
+    pages = []
+    for n, size in ((1, 22.0), (2, 18.0), (3, 18.0), (4, 18.0)):
+        pg = _page(n)
+        pg["text"][0].update(text="Portfolios for the Future", size=size)
+        pages.append(pg)
+    assert not lb.same_size_everywhere(pages, pages[1], ["p2-t1"])
+    for pg in pages:
+        pg["text"][0]["size"] = 16.0
+    assert lb.same_size_everywhere(pages, pages[1], ["p2-t1"])
+    assert lb.in_top_band(pages[1], ["p2-t1"]) and not lb.in_top_band(pages[1], ["p2-t2"])
+
+
+def test_charts_take_the_picture_printed_under_their_own_title():
+    t = lambda k, text, box: {"id": f"p5-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p5-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 5, "width": 960, "height": 540,
+            "text": [t(1, "Brent", [657, 84, 914, 97]), t(2, "US 10Y", [39, 303, 239, 318]), t(3, "India 10Y", [352, 305, 510, 318])],
+            "images": [im(3, [652, 101, 935, 271]), im(4, [33, 324, 317, 494]), im(5, [345, 324, 629, 494])], "drawings": []}
+    chart = lambda title, pic: {"type": "chart", "chart_kind": "line", "title_ids": [title], "ids": [pic], "points": []}  # noqa: E731
+    labelled = {"page": 5, "title_ids": [], "blocks": [chart("p5-t1", "p5-i4"), chart("p5-t2", "p5-i5"), chart("p5-t3", "p5-i3")]}
+    assert lb.pair_by_position(page, labelled) == 3
+    assert [b["ids"] for b in labelled["blocks"]] == [["p5-i3"], ["p5-i4"], ["p5-i5"]]
+    assert lb.pairing_faults(page, labelled) == []
+
+
+def test_a_pages_charts_are_read_row_by_row():
+    im = lambda k, box: {"id": f"p5-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 5, "width": 960, "height": 540, "text": [],
+            "images": [im(1, [30, 100, 300, 270]), im(2, [330, 100, 600, 270]), im(3, [30, 320, 300, 490]), im(4, [650, 100, 930, 270])],
+            "drawings": []}
+    chart = lambda pic: {"type": "chart", "chart_kind": "line", "title_ids": [], "ids": [pic], "points": []}  # noqa: E731
+    labelled = {"page": 5, "title_ids": [], "blocks": [chart("p5-i1"), chart("p5-i2"), chart("p5-i3"), {"type": "paragraph", "ids": []},
+                                                       chart("p5-i4")]}
+    assert lb.charts_in_rows(page, labelled) == 2
+    assert [b["ids"] for b in labelled["blocks"]] == [["p5-i1"], ["p5-i2"], ["p5-i4"], [], ["p5-i3"]]

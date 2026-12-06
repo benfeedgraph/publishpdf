@@ -33,6 +33,8 @@ MIN_IMAGE_PT = 1.0
 # A picture is looked at on a grid of this many points a side to tell whether the opaque pictures
 # drawn after it cover it whole (stacked copies of a logo): then nobody sees it.
 COVER_GRID = 5
+# The same picture drawn again over this share of its area (or of the copy's) is a stacked copy.
+SAME_COPY = 0.5
 # A picture whose pixels change at a steady rate (the change from one pixel to the next differs from
 # the next change by less than this on average, of 255, on a small copy of it, across and down) shows
 # one flat colour or a smooth gradient: a backdrop, a fade or a glow, not a picture of anything.
@@ -387,6 +389,18 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         if order:
             over += [r for seq, r in fills if seq > order[at] and r.intersects(shown)]
         hidden = bool(over) and _covered(shown, over)
+        # the same picture drawn again over itself, shifted a little (a stacked copy): only the copy
+        # drawn last shows; this one is hidden
+        same = int(info.get("xref") or 0)
+        if not hidden and same:
+            a = shown.width * shown.height
+            for j in range(at + 1, len(infos)):
+                o = shown_all[j]
+                if int(infos[j].get("xref") or 0) == same and not o.is_empty and a > 0:
+                    inter = shown & o
+                    if not inter.is_empty and inter.width * inter.height >= SAME_COPY * min(a, o.width * o.height):
+                        hidden = True
+                        break
         xref = int(info.get("xref") or 0)
         k = len(out) + 1
         if xref:

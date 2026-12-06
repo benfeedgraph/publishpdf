@@ -235,3 +235,13 @@ def test_a_symbol_fonts_bullet_glued_to_its_word_is_read_as_a_bullet():
         tw.write_text(p)
     texts = [t["text"] for t in pc.pieces(doc.tobytes())[0]["text"]]
     assert texts == ["\u2022 Build capacity", "\u2022 Create value", "\u2022 Grow together"]
+
+
+def test_a_picture_drawn_again_over_itself_a_little_shifted_shows_once():
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    x = p.insert_image(pymupdf.Rect(40, 40, 120, 100), stream=_png((200, 30, 30), (20, 20)))
+    p.insert_image(pymupdf.Rect(56, 38, 136, 98), xref=x)                    # the same picture, shifted, over it
+    p.insert_image(pymupdf.Rect(300, 40, 380, 100), xref=x)                  # ...and once more, apart
+    ims = pc.pieces(doc.tobytes())[0]["images"]
+    assert [im.get("hidden", False) for im in ims] == [True, False, False]
