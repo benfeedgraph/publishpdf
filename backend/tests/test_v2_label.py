@@ -114,7 +114,8 @@ def test_whatever_the_repair_leaves_wrong_is_settled_by_code_never_lost():
     assert cov["assigned_once"] == 4 and cov["missing"] == 0 and cov["doubled"] == 0
     left = [b for b in out["blocks"] if b["type"] == "unassigned"]
     assert left == [{"type": "unassigned", "ids": ["p1-i1", "p1-d1"]}]
-    assert out["blocks"][1]["ids"] == ["p1-t2", "p1-t3", "p1-t4"] and all(b["type"] != "header_footer" for b in out["blocks"])
+    assert next(b for b in out["blocks"] if b["type"] == "paragraph")["ids"] == ["p1-t2", "p1-t3", "p1-t4"]
+    assert all(b["type"] != "header_footer" for b in out["blocks"])
 
 
 def test_a_failed_repair_call_still_settles_the_page(monkeypatch):
@@ -126,7 +127,7 @@ def test_a_failed_repair_call_still_settles_the_page(monkeypatch):
         return _resp({**GOOD, "blocks": GOOD["blocks"][:2]})
     out = lb.finish(_label(call), _page())
     assert out["meta"]["coverage"]["repair"] == {"error": "gmi: HTTP 500 / gmi: HTTP 500"}   # (tried twice; no fallback key)
-    assert out["blocks"][-1] == {"type": "unassigned", "ids": ["p1-t4", "p1-i1", "p1-d1"]}
+    assert next(b for b in out["blocks"] if b["type"] == "unassigned") == {"type": "unassigned", "ids": ["p1-t4", "p1-i1", "p1-d1"]}
 
 
 def test_tables_and_diagrams_come_out_in_the_specs_shape():
@@ -674,15 +675,17 @@ def test_a_title_that_is_a_running_header_is_asked_again():
         n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
         if schema is lb.TITLE_SCHEMA:
             asked.append(n)
-            return _resp({"title_ids": [f"p{n}-t2"] if n != 3 else []})
+            assert "ALSO AT THE SAME PLACE ON PAGES:" in parts[1]["text"]
+            return _resp({"running_header": n != 2, "title_ids": [f"p{n}-t2"] if n == 1 else []})
         if schema is lb.REPAIR_SCHEMA:
             return _resp({"assign": []})
         return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
     assert sorted(asked) == [1, 2, 3]
-    assert [g["page_title"] for g in got] == ["9. Investments", "10. Investments", ""]
+    assert [g["page_title"] for g in got] == ["9. Investments", "Notes to the Statements", ""]   # (p2: its own, kept)
     assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
     assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
+    assert got[1]["meta"]["title_repeats"].startswith("kept") and "title_was_running_header" not in got[1]["meta"]
 
 
 def test_a_new_block_goes_where_its_lines_are_printed_not_where_the_stream_has_them():
