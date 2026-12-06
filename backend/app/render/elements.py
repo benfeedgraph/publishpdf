@@ -1304,6 +1304,83 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             if held:
                 e.meta["in_box"] = min(held, key=_area)
     assert len([e for e in out if e.kind == "text"]) == n_text
+    return _picture_panels(out, fills, W, H)
+
+
+PANEL_FILLED = 0.5    # pictures covering more than this share of a panel fill it: the panel is their ground
+
+
+def _covered(f: tuple, boxes: list[tuple], step: float = 4.0) -> float:
+    """The share of box `f` that the boxes cover (their union, sampled every `step` points)."""
+    nx, ny = max(1, int((f[2] - f[0]) / step)), max(1, int((f[3] - f[1]) / step))
+    hit = 0
+    for i in range(nx):
+        x = f[0] + (i + 0.5) * (f[2] - f[0]) / nx
+        for j in range(ny):
+            y = f[1] + (j + 0.5) * (f[3] - f[1]) / ny
+            hit += any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in boxes)
+    return hit / (nx * ny)
+
+
+def _meets(a: tuple, b: tuple, gap: float = 2.0) -> bool:
+    """Boxes `a` and `b` overlap or meet, within `gap` points (a crop pulled back a point from a
+    word set on it: _trim)."""
+    return a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]
+
+
+def _picture_panels(out: list[Element], fills: list[tuple], W: float, H: float) -> list[Element]:
+    """A coloured panel the PDF fills behind a composed spread of pictures — photos with cut-outs
+    and badges set over their edges, their names on ribbons laid on them (an annual report's
+    "Certified crops like coffee" panel) — is ONE picture: the panel as printed, its names laid
+    on it as text (its labels). Cut into its pieces the web page deals them out as separate
+    cards, a badge apart from its photo, a ribbon apart from the photo it names.
+    Such a panel (a fill of colour, PANEL_MIN_SHARE to PANEL_MAX_SHARE of the page) holds pictures
+    that are composed on it — COLLAGE_MIN or more with two of them laid over each other, or a band:
+    two or more side by side in one row (none over another) filling most of it (PANEL_FILLED) under one name at most (a
+    brand's logo on its tint beside its photos, "Premium North Indian" under the logo) — spread over
+    at least half of the panel each way; and
+    every text in it is a short name set on one of them (meeting its box: a crop is pulled back
+    from a word on it, _trim) or a caption of one of them. A panel holding a passage, a figure's
+    title or a chart, or a few pictures set apart on its ground, is not one."""
+    for f, colour in sorted(fills, key=lambda fc: -_area(fc[0])):
+        if _lum(colour) > 0.95 or not (PANEL_MIN_SHARE * W * H <= _area(f) <= PANEL_MAX_SHARE * W * H):
+            continue
+
+        def inside(e: Element) -> bool:
+            cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+            return f[0] - 2 <= cx <= f[2] + 2 and f[1] - 2 <= cy <= f[3] + 2
+        pics = [e for e in out if e.kind == "picture" and inside(e)]
+        # (a chart's words stay with the chart and its "Chart values" table: no chart is merged)
+        if len(pics) < 2 or any(e.meta.get(k) for e in pics for k in ("backdrop", "pair", "title", "lrow")) \
+                or any(lb.meta.get("in_chart") for e in pics for lb in e.meta.get("labels") or []):
+            continue
+        # (a composed spread: pictures laid over each other — or pictures filling most of the panel,
+        # a band of a logo on its tint beside its photos; never a few items set apart on a ground)
+        laid_over = len(pics) >= COLLAGE_MIN and any(_overlap(a.bbox, b.bbox) > 0 for i, a in enumerate(pics)
+                                                     for b in pics[i + 1:])
+        # (a band: its pictures side by side in one row, each level with the others over half the
+        # shorter one's height, under one name — the band's own; a row of products each under its
+        # own name, or pictures stacked in rows, are items, not a band)
+        named = [c for e in pics for c in (e.meta.get("caption") or [])]
+        band = len(named) <= 1 and all(
+            min(a.bbox[3], b.bbox[3]) - max(a.bbox[1], b.bbox[1]) >= 0.5 * min(a.bbox[3] - a.bbox[1], b.bbox[3] - b.bbox[1])
+            and (a.bbox[2] <= b.bbox[0] or b.bbox[2] <= a.bbox[0])
+            for i, a in enumerate(pics) for b in pics[i + 1:])
+        if not laid_over and not (band and _covered(f, [e.bbox for e in pics]) > PANEL_FILLED):
+            continue
+        u = (min(e.bbox[0] for e in pics), min(e.bbox[1] for e in pics), max(e.bbox[2] for e in pics), max(e.bbox[3] for e in pics))
+        if u[2] - u[0] < 0.5 * (f[2] - f[0]) or u[3] - u[1] < 0.5 * (f[3] - f[1]):
+            continue
+        texts = [e for e in out if e.kind == "text" and inside(e)]
+        if any(t.lines > CAPTION_MAX_LINES or not any(_meets(tuple(t.meta.get("bg_box") or t.bbox), p.bbox) for p in pics)
+               for t in texts):
+            continue
+        labels = [lb for e in pics for lb in (e.meta.get("labels") or []) + (e.meta.get("caption") or [])] + texts
+        box = (min(f[0], u[0]), min(f[1], u[1]), max(f[2], u[2]), max(f[3], u[3]))
+        whole = Element(pics[0].id, "picture", box, meta={"labels": reading_order(labels)} if labels else {})
+        at = out.index(pics[0])
+        gone = {id(e) for e in pics + texts}
+        out = [e for e in out[:at] if id(e) not in gone] + [whole] + [e for e in out[at:] if id(e) not in gone]
     return out
 
 
