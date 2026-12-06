@@ -32,7 +32,8 @@ SHRINK = 0.6            # points a removed text line's box is drawn in, so a nei
 INSIDE = 2.0            # points of slack when testing that a shape lies inside the cut
 PICTURE_SHARE = 0.8     # one picture covering this much of the cut, nothing else: a picture chart
 BACKGROUND_SHARE = 0.95 # a light fill covering this much of the cut is the page's ground, not the chart's
-LIGHT = 0.92            # luminance (0-1) of a fill that counts as light ground
+LIGHT = 0.96            # luminance (0-1) of a fill that counts as the page's white ground
+TINT = 0.04             # a fill whose channels differ more than this is a colour (a band's tint), kept
 MAX_SCALE = 1.6         # a cut is never shown larger than this many CSS px per PDF point
 
 
@@ -107,15 +108,53 @@ def area_of(own: list[Piece], page_rect) -> tuple | None:
             min(page_rect[2], u[2] + MARGIN), min(page_rect[3], u[3] + MARGIN))
 
 
-def unit_of(own: list[Piece], blocks: dict[str, list[Piece]], page_rect) -> tuple[tuple | None, list[str]]:
-    """(the cut, the other blocks taken into it): another block whose every piece on the page lies
-    inside the cut (the words set in a diagram's boxes, a chart's callout) is part of the graphic,
-    shown in it as the PDF prints it; any other block's pieces in the area are removed from it."""
-    clip = area_of(own, page_rect)
-    if not clip:
-        return None, []
-    taken = [bid for bid, ps in blocks.items() if ps and all(_inside(p.bbox, clip) for p in ps)]
-    return clip, taken
+def _centre_in(p: Piece, box) -> bool:
+    cx, cy = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
+    return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
+
+
+def unit_of(own: list[Piece], blocks: dict[str, list[Piece]], page_rect, loose: list[Piece] = (),
+            content: dict[str, str] | None = None, boxes: dict[str, Piece] | None = None
+            ) -> tuple[tuple | None, list[str], list[Piece]]:
+    """(the cut, the other blocks taken into it, the frames taken into it).
+
+    Another block whose every piece on the page lies inside the cut (the words set in a diagram's
+    boxes, a chart's callout) is part of the graphic, shown in it as the PDF prints it. A frame,
+    a filled shape or a plain picture that is no block's content (`loose`: the page's decoration
+    and unclaimed shapes, never its whole ground) and encloses some of the unit's pieces and no
+    other block's (`content`: piece id -> its block) is the unit's own look — its panel, its band,
+    its border — and is cut with it, the cut growing to hold it. Any other block's pieces left in
+    the area are removed from the cut."""
+    own = list(own)
+    frames: list[Piece] = []
+    taken: list[str] = []
+    content = content or {}
+    boxes = boxes or {}
+    page_area = _area(page_rect)
+    for _ in range(4):
+        clip = area_of(own, page_rect)
+        if not clip:
+            return None, [], []
+        taken = [bid for bid, ps in blocks.items() if ps and all(_inside(p.bbox, clip) for p in ps)]
+        mine = {p.id for p in own} | {p.id for t in taken for p in blocks[t]}
+        added = False
+        for f in loose:
+            if f.id in mine or any(f is g for g in frames) or _area(f.bbox) >= GROUND_SHARE * page_area:
+                continue
+            if _area(_inter(f.bbox, clip)) <= 0:
+                continue
+            held = [pid for pid, bid in content.items() if pid not in mine and pid != f.id and bid is not None
+                    and pid in boxes and _centre_in(boxes[pid], f.bbox)]
+            if held:
+                continue
+            if any(_centre_in(p, f.bbox) for p in own if p.kind in ("text", "image")):
+                frames.append(f)
+                own.append(f)
+                added = True
+        if not added:
+            break
+    return area_of(own, page_rect), taken, frames
+
 
 
 def picture_of(own: list[Piece], clip) -> Piece | None:
@@ -188,6 +227,17 @@ def _lum(hex_: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
+def _tinted(hex_: str) -> bool:
+    h = hex_.lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    try:
+        ch = [int(h[i:i + 2], 16) / 255 for i in (0, 2, 4)]
+    except ValueError:
+        return True
+    return max(ch) - min(ch) > TINT
+
+
 def _path_box(tag: str) -> tuple | None:
     """The box of a <path> made only of straight segments (a rectangle), in the SVG's units."""
     d = (_ATTR("d").search(tag) or [None, ""])[1]
@@ -226,7 +276,7 @@ def drop_ground(svg: str, w: float, h: float) -> str:
     def keep(m) -> str:
         tag = m.group(0)
         fill = (_ATTR("fill").search(tag) or [None, ""])[1]
-        if not fill.startswith("#") or _lum(fill) < LIGHT:
+        if not fill.startswith("#") or _lum(fill) < LIGHT or _tinted(fill):
             return tag
         box = _path_box(tag)
         if box and _area(_inter(box, (0, 0, w, h))) >= BACKGROUND_SHARE * w * h:
@@ -378,6 +428,27 @@ def web_svg(svg: str, uid: str, w: float, h: float, title: str, desc: str, pictu
     return svg, files
 
 
+LAYER_FILL = 0.8          # a layer word's type size, at most this share of its piece's box height
+LAYER_GAP = 0.6           # points kept between two layer words side by side
+
+
+def _apart(texts: list[Piece]) -> list[Piece]:
+    """The pieces' boxes with any two on one line trimmed apart (a piece's box may run over its
+    neighbour's by a space), so no two words of the text layer lie over each other."""
+    out = [Piece(p.id, p.kind, tuple(p.bbox), p.data) for p in texts]
+    for a in out:
+        for b in out:
+            if a is b or b.bbox[0] <= a.bbox[0]:
+                continue
+            ya, yb = a.bbox, b.bbox
+            shared = min(ya[3], yb[3]) - max(ya[1], yb[1])
+            if shared <= 0.3 * min(ya[3] - ya[1], yb[3] - yb[1]):
+                continue
+            if a.bbox[2] > b.bbox[0] - LAYER_GAP:
+                a.bbox = (a.bbox[0], a.bbox[1], max(a.bbox[0] + 0.5, b.bbox[0] - LAYER_GAP), a.bbox[3])
+    return out
+
+
 def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) -> tuple[str, int]:
     """The cut's words as an invisible text layer over its outlines (the PDF-to-HTML text layer):
     each of its text pieces once, as <text> at the piece's own place and size, fitted to its printed
@@ -386,14 +457,17 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
     <tspan data-fig> holding exactly its figure's printed string: the page's figures lying in the
     piece, in reading order. Returns (the layer's markup, numbers that found no figure)."""
     out, missed = [], 0
-    for p in sorted(texts, key=lambda q: (q.bbox[1], q.bbox[0])):
+    boxes = _apart([p for p in texts if " ".join(str(p.data.get("text") or "").split())])
+    for p in sorted(boxes, key=lambda q: (q.bbox[1], q.bbox[0])):
         text = " ".join(str(p.data.get("text") or "").split())
-        if not text:
-            continue
         x0, y0, x1, y1 = p.bbox
         w, h = x1 - x0, y1 - y0
+        if w <= 0 or h <= 0:
+            continue
         upright = h > 1.2 * w and len(text) > 1
-        size = float(p.data.get("size") or (w if upright else h) / 1.2 or 10)
+        # (the layer's words stay inside their piece's box: their type no taller than it allows,
+        # so a layer word never reaches into the line above or below)
+        size = min(float(p.data.get("size") or 10), (w if upright else h) * LAYER_FILL)
         inside = sorted([f for f in figures if _inside(f[2], p.bbox, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
         # the piece's figures in reading order, each found in its text from where the last ended (a
         # figure may be several words: "Q2 FY25")
