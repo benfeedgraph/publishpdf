@@ -1154,7 +1154,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     open_blocks: list[TextEl] = []
     leading = _leading(rows, used) if p.method == "text_layer" else None
     refs = page_reference_marks(words)
-    measures = _measures(rows, used)
+    measures = _measures(rows, used, p.boxes, [tuple(e.bbox) for e in elements])
     # each line's gap to the line set right under it, alike (same left edge, same size)
     under_gap: dict[int, float] = {}
     for i in range(len(rows) - 1):
@@ -1331,11 +1331,13 @@ def ends_short(rights: list[float], nxt: list[Word], size: float, last_text: str
                       " ".join(w.text for w in ws), size, last_text)
 
 
-def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
+def _measures(rows: list[Row], used: list[bool], boxes: list | tuple = (), taken: list | tuple = ()) -> dict[int, float]:
     """{id(segment): how far right its text block reaches}: the lines set one under the other at
     one left edge (their text's start) in one type size, each within one and a half lines of the
     one above, are one block, and the widest of them is the block's measure — how far any of its
-    lines could run before it must wrap."""
+    lines could run before it must wrap. A block set under a title bar of its own (_bar_reach:
+    "Executive Directors" over the names of the directors, one a line) could run as far as the
+    bar does: the bar marks out the column its block is set in."""
     segs = sorted(((sg, statistics.median(w.size or w.h for w in sg.words)) for i, r in enumerate(rows) if not used[i]
                    for sg in r.segments), key=lambda t: t[0].y0)
     runs: list[list] = []
@@ -1348,7 +1350,44 @@ def _measures(rows: list[Row], used: list[bool]) -> dict[int, float]:
             runs.append(run)
         run[2], run[3] = sg.y1, max(run[3], sg.x1)
         run[4].append(sg)
+    if boxes:
+        for k, reach in _bar_reach(runs, boxes, [sg for sg, _ in segs], taken).items():
+            runs[k][3] = max(runs[k][3], reach)
     return {id(sg): r[3] for r in runs for sg in r[4]}
+
+
+def _bar_reach(runs: list[list], boxes: list | tuple, segs: list[Segment], taken: list | tuple) -> dict[int, float]:
+    """{index of a block (a _measures run: its text's left edge, type size, bottom, measure,
+    lines): the right edge of the title bar it is set under}. A title bar: a drawn box that holds
+    one line of text (the title) and nothing else, with one block of two or more lines right under
+    it (its top within one and a half of its lines below the bar's foot, as a heading sits over its
+    text), set within its span and starting where the title starts (within a type size), with
+    nothing else set beside the block before the bar's right edge. The bar marks out the block's
+    column: its lines could run that far. Not when the block already fills its bar (it reaches
+    within a word space, SHORT_ROOM, of the bar's edge: prose set to the bar's width measures
+    itself). Two blocks side by side under one bar (a list of names in two columns) are left as
+    they are: read one a line, the columns' lines, level with each other, would be read across
+    the rows, as a table's, and the columns' order lost."""
+    out: dict[int, float] = {}
+    for b in boxes:
+        inside = [sg for sg in segs if b[0] <= (sg.x0 + sg.x1) / 2 <= b[2] and b[1] <= (sg.y0 + sg.y1) / 2 <= b[3]]
+        if len(inside) != 1:
+            continue
+        hx = _text_x(inside[0].words)
+        under = [k for k, r in enumerate(runs) if len(r[4]) >= 2 and b[0] <= r[0] and r[3] <= b[2]
+                 and r[0] >= hx - r[1] and 0 <= min(sg.y0 for sg in r[4]) - b[3] <= 1.5 * r[1]]
+        if len(under) != 1:
+            continue
+        x, size, bottom, right, lines = runs[under[0]]
+        if abs(x - hx) > size or b[2] - right <= SHORT_ROOM * size:
+            continue
+        top = min(sg.y0 for sg in lines)
+        own = {id(sg) for sg in lines}
+        if any(id(sg) not in own and sg.y0 < bottom and sg.y1 > top and x < sg.x1 and sg.x0 < b[2] for sg in segs) \
+                or any(t[1] < bottom and t[3] > top and x < t[2] and t[0] < b[2] for t in taken):
+            continue
+        out[under[0]] = b[2]
+    return out
 
 
 _ENUMERATOR = re.compile(r"^\(?(\d{1,2}|[a-z]|[ivx]{1,4})[.)]$")
