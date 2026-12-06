@@ -164,6 +164,7 @@ def unit_of(own: list[Piece], blocks: dict[str, list[Piece]], page_rect, loose: 
     taken: list[str] = []
     content = content or {}
     boxes = boxes or {}
+    loose_ids = {f.id for f in loose}
     page_area = _area(page_rect)
     for _ in range(4):
         clip = area_of(own, page_rect)
@@ -179,6 +180,9 @@ def unit_of(own: list[Piece], blocks: dict[str, list[Piece]], page_rect, loose: 
                 continue
             held = [pid for pid, bid in content.items() if pid not in mine and pid != f.id and bid is not None
                     and pid in boxes and _centre_in(boxes[pid], f.bbox)]
+            # (nor the page's header or footer: a band holding the page number is the page's, not the unit's)
+            held += [pid for pid, q in boxes.items() if pid not in mine and pid != f.id and pid not in content
+                     and pid not in loose_ids and q.kind == "text" and _centre_in(q, f.bbox)]
             if held:
                 continue
             if any(_centre_in(p, f.bbox) for p in own if p.kind in ("text", "image")):
