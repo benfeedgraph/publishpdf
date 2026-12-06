@@ -51,6 +51,7 @@ from app.extraction.pdf import PageData, Word
 from app.extraction.schema_builder import (
     Builder,
     _bbox,
+    _numbered_title_words,
     _change_kind,
     _dedupe_slugs,
     _period_from_label,
@@ -1847,7 +1848,13 @@ class Assembler:
                 ids_all += cell["ids"]
                 pieces += texts + others
                 cells.append(cell)
-            rows.append({"cells": cells, "label_text": label_text})
+            name_words = [w for p in self._texts_of(r[0][0], n) for w in p.words] if r else []
+            rows.append({"cells": cells, "label_text": label_text,
+                         **({"title": True} if name_words and _numbered_title_words(name_words) else {})})
+        # (rows mostly named by numbered titles are a numbered list of items, not notes titled in one table)
+        if 2 * sum(1 for row in rows if row.get("title")) > len(rows):
+            for row in rows:
+                row.pop("title", None)
         # pieces of the block in no cell (its rules, fills, a stray word): decoration, or a note under the table
         rest = [i for i in block_ids(b) if i not in ids_all and i not in self.used]
         texts, others = self.take_all(rest, n, bid)

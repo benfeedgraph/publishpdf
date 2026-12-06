@@ -1011,3 +1011,29 @@ def test_a_total_carried_over_and_brought_forward_joins_and_its_split_fails_veri
     sec = bad["sections"][0]["blocks"]
     sec.insert(sec.index(t) + 1, second)
     assert not _check(verify(bad, pieces, labels), "tables")["pass"]
+
+
+def test_a_note_line_inside_a_statement_table_starts_its_own_sum():
+    pieces, labels, _ = _doc([_page(1, "Notes to the Accounts", [])])
+    ps, rows, k = pieces[0]["pieces"], [], 20
+    grid = [("3E. Other Intangibles", None, True), ("Trademarks", "10", False), ("Software", "5", False), ("TOTAL", "15", False),
+            ("3F. Assets under development", "7", True), ("3G. Right-of-use assets", None, True),
+            ("Land", "3", False), ("Buildings", "4", False), ("TOTAL", "7", False)]
+    for y, (name, val, bold) in enumerate(grid):
+        k += 1
+        ps.append({"id": f"p1-t{k}", "text": name, "bbox": [50, 100 + 14 * y, 200, 110 + 14 * y], "bold": bold})
+        row = [[f"p1-t{k}"]]
+        if val:
+            k += 1
+            ps.append({"id": f"p1-t{k}", "text": val, "bbox": [300, 100 + 14 * y, 320, 110 + 14 * y]})
+            row.append([f"p1-t{k}"])
+        else:
+            row.append([])
+        rows.append(row)
+    ps.append({"id": "p1-t90", "text": "Net Book Value", "bbox": [280, 80, 360, 90]})
+    labels[0]["blocks"].append({"type": "table", "header_rows": [[[], ["p1-t90"]]], "rows": rows})
+    doc = assemble(pieces, labels, META)
+    t = _blocks(doc, "table")[0]
+    assert [r.get("title", False) for r in t["page_groups"][0]["rows"]] == [g[2] for g in grid]
+    fig = _check(verify(doc, pieces, labels), "figures")
+    assert fig["pass"] and "arithmetic" in fig["ran"], fig["problems"]
