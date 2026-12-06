@@ -171,6 +171,9 @@ Use each listed id at most once, and only ids from the lists."""
 PAIR_SCHEMA = _obj({"charts": _arr(_obj({"block": _INT, "title_ids": _IDS, "piece_ids": _IDS}))})
 PAIR_PROMPT = """You labelled the pieces of ONE page of a PDF. Its charts (listed below by block index, with their current title) were paired wrongly with their pictures. Look at the page picture and pair them again BY POSITION: a chart's title is printed directly above (or beside) its own picture, in the same column, with no other chart between them; its legend sits right under or beside it. For EACH listed chart give: block (its index), title_ids (its own title lines, from the listed lines) and piece_ids (the pictures and shapes that draw it: its bars or lines, its legend). Use every picture of bars, lines or numbers for some chart; a picture is never left out because it was in decoration. Use each id at most once."""
 
+TITLE_SCHEMA = _obj({"title_ids": _IDS})
+TITLE_PROMPT = """You labelled ONE page of a PDF. The line you gave as its title is printed at the same place on other pages of the document (listed below, with how many): it is a running header, not this page's own title. Which lines are this page's own title: the first top-level heading that starts on this page (a note's or section's number and name, a topic's title)? Give title_ids from the listed lines, in reading order; [] if no new topic starts on this page (it carries on the previous page's topic)."""
+
 FOOTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). The lines listed under LINES were put in a header_footer block, but they appear on no other page of the document at that place, so they are not running headers or footers. For EACH listed line, give the ONE block it belongs to: block = the index of an existing block it is part of (a footnote, a heading, a paragraph, a caption, a chart's notes...), or -1 for a new block of type new_type (footnote for a source or a note, heading for a tagline or subtitle by the title, paragraph, caption, label...). Answer for every listed line, once each."""
 
 
@@ -1528,6 +1531,28 @@ def apply_captions(labelled: dict, answer: dict | None, pics: list[int], caps: s
         blocks[k]["caption_ids"] = new.get(k, []) + keep
 
 
+def apply_title(labelled: dict, page: dict, answer: dict, running: list[str]) -> None:
+    """A page whose title was a running header: the running line becomes header_footer, and the
+    page's own title is the lines the answer names ("" when no new topic starts on the page)."""
+    text = {t["id"]: t["text"] for t in page["text"]}
+    own = [i for i in answer.get("title_ids") or () if i in text and i not in running]
+    blocks = labelled["blocks"]
+    gone = set(running)
+    for b in blocks:
+        _drop(b, gone)
+    foot = next((b for b in blocks if b["type"] == "header_footer"), None)
+    if foot is None:
+        blocks.insert(0, {"type": "header_footer", "ids": []})
+        foot = blocks[0]
+    foot["ids"] = list(running) + foot["ids"]
+    labelled["title_ids"] = own
+    labelled["page_title"] = " ".join(text[i] for i in own)
+    for b in blocks:                              # (its own title's heading is the page's top heading)
+        if b["type"] == "heading" and own and set(own) & set(b["ids"]):
+            b["level"] = 1
+    labelled["blocks"] = [b for b in blocks if _kept(b)]
+
+
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
           cache_dir: str | None = None, call=call_model, progress=None, all_pieces: list[dict] | None = None,
           on_page=None) -> list[dict]:
@@ -1627,6 +1652,48 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 apply_captions(pages[k], answer, pics, caps)
                 meta = pages[k]["meta"]
                 meta["captions"] = {"faults_before": len(cap_faults[k]), "faults_after": len(caption_faults(pieces[k], pages[k]))}
+                for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                    meta[key] += usage[u]
+        # a title that is a running header (the same line at the same place on other pages): the page's
+        # own title asked for, one call per page
+        def run_title(k: int) -> list[str]:
+            ids = pages[k].get("title_ids") or []
+            return ids if ids and all(i in running for i in ids) else []
+        retitle = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+                   for got in [run_title(k)] if got}
+
+        def ask_title(k: int):
+            page = pieces[k]
+            w, h = page["width"], page["height"]
+            box = _boxes(page)
+            text = {t["id"]: t["text"] for t in page["text"]}
+            others = sum(1 for pg in (all_pieces or pieces) if pg["page"] != page["page"]
+                         and any(_line_key(t) == _line_key({"text": " ".join(text[i] for i in retitle[k])}) for t in pg["text"]))
+            rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.",
+                    f"THE RUNNING HEADER: {' '.join(text[i] for i in retitle[k])} (at the same place on {max(others, 1)} other pages)",
+                    "", "LINES (id | box | type size | style | text):"]
+            for t in page["text"]:
+                if t["id"] in retitle[k]:
+                    continue
+                style = " ".join(x for x in ("bold" if t["bold"] else "", t["colour"]) if x)
+                rows.append(f"{t['id']} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+            body = "\n".join(rows)
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            try:
+                resp, _c, _p = _call_chain(cache_dir, (sha, page["page"], "title", TITLE_PROMPT + body),
+                                           [{"text": TITLE_PROMPT}, {"text": body}, img], TITLE_SCHEMA,
+                                           provider=provider, call=call)
+                return k, _answer(resp), _usage(resp)
+            except LabelError:
+                return k, None, {"in": 0, "out": 0, "thinking": 0}
+
+        with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+            for k, answer, usage in ex.map(ask_title, sorted(retitle)):
+                if answer is None:
+                    continue
+                apply_title(pages[k], pieces[k], answer, retitle[k])
+                meta = pages[k]["meta"]
+                meta["title_was_running_header"] = True
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
         jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
