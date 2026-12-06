@@ -2798,6 +2798,16 @@ def kpi_line(text: str) -> bool:
         and sum(ch.isalpha() for ch in " ".join(toks[:-1])) >= 3
 
 
+def lead_figure_line(text: str) -> bool:
+    """A highlight line set the other way round: its number, then what it counts ("400+
+    scientists", "16 pilot plants for product development") — at most six words, the first holding
+    a digit and none after it. Not a numbered item: a number closed by a full stop or a bracket
+    ("1." | "2)") numbers a list."""
+    toks = text.split()
+    return 2 <= len(toks) <= 6 and bool(_DIGIT.search(toks[0])) and toks[0][-1] not in ".)" \
+        and not any(_DIGIT.search(t) for t in toks[1:]) and sum(ch.isalpha() for ch in " ".join(toks[1:])) >= 3
+
+
 def _line_text(ln: dict) -> str:
     return " ".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln["spans"]).strip()
 

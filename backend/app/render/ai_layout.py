@@ -22,7 +22,7 @@ from typing import Any
 
 from app.extraction.numbers import has_digit
 from app.extraction.pdf import lead_list_mark
-from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, kpi_line, stray
+from app.render.elements import TITLE_MAX_WORDS, Element, is_bullet, kpi_line, lead_figure_line, stray
 
 
 
@@ -794,9 +794,11 @@ def render(sections: list[dict], elements: list[Element], *, crop_url, W: float,
         return "words", out
 
     def kpis(ids: list[str]) -> str | None:
-        """Two or more highlight lines (elements.kpi_line) as tiles: each label with its figure."""
+        """Two or more highlight lines (elements.kpi_line, or with the figure first:
+        elements.lead_figure_line) as tiles: each label with its figure."""
         es = [by_id[i] for i in ids if i in by_id]
-        if len(es) < 2 or not all(e.kind == "text" and e.safe and kpi_line(e.text) for e in es):
+        if len(es) < 2 or not all(e.kind == "text" and e.safe and (kpi_line(e.text) or lead_figure_line(e.text))
+                                  for e in es):
             return None
         return '<div class="ai-stats">' + "".join(f'<div class="ai-stat">{e.html}</div>' for e in es) + "</div>"
 
