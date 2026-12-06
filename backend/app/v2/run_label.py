@@ -73,8 +73,8 @@ def page_record(labelled: dict, page: dict) -> dict:
         "points_picture": sum(1 for p in points if not p.get("value_id") and (p.get("value") or "").strip()),
         "points_no_value": sum(1 for p in points if not (p.get("value") or "").strip()),
         "points_confirmed": sum(1 for p in points if p.get("confirmed_by_second_read")),
-        "points_review": sum(1 for p in points if not p.get("value_id") and (p.get("value") or "").strip()
-                             and not p.get("confirmed_by_second_read")),
+        "points_review": sum(1 for p in points if p.get("review") or (not p.get("value_id") and (p.get("value") or "").strip()
+                             and not p.get("confirmed_by_second_read"))),
         "charts_zero_points": sum(1 for b in charts if not b.get("points")),
         "charts_flagged": sum(1 for b in charts if not (b.get("check") or {}).get("ok", True)),
         "chart_calls": (m.get("charts") or {}).get("calls", 0),
