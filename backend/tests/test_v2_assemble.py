@@ -256,7 +256,7 @@ def test_a_header_printed_in_other_rows_is_the_same_header():
 def test_charts_keep_the_area_they_are_cut_from(demo):
     _, _, doc = demo
     chart = _blocks(doc, "chart")[0]
-    assert chart["crop_bbox"][0] <= 100 and chart["crop_bbox"][2] >= 500 and chart["crop_bbox"][1] <= 280   # drawing, labels, title
+    assert chart["crop_bbox"] == [100.0, 300.0, 500.0, 517.0] and chart["cut"] is True   # its drawing and the words on it
 
 
 def test_a_title_repeated_at_the_same_place_is_flagged():
@@ -285,7 +285,7 @@ def test_a_figures_text_far_from_it_is_listed_for_review():
     doc = assemble(pieces, labels, META)
     fig = _check(verify(doc, pieces, labels), "figure_text")
     assert fig["pass"] and fig["review"] == 1 and "away from its area" in fig["warnings"][0]
-    assert _blocks(doc, "chart")[0]["crop_bbox"] == [100.0, 100.0, 300.0, 710.0]
+    assert _blocks(doc, "chart")[0]["crop_bbox"] == [100.0, 100.0, 300.0, 200.0]      # a far note doesn't stretch it
 
 
 def test_a_title_labelled_with_the_chart_below_the_next_goes_over_its_own():
@@ -950,3 +950,16 @@ def test_the_labels_continues_previous_joins_the_page_and_the_block():
     para = _blocks(doc, "paragraph")[0]
     assert para["ids"] == ["p1-t2", "p2-t2"] and para["breaks"][0]["title"]["ids"] == ["p2-t1"]
     assert verify(doc, pieces, labels)["pass"]
+
+
+def test_a_figure_whose_area_holds_other_blocks_is_not_cut():
+    pieces, labels, _ = _doc([_page(1, "Two photos and a story", [])])
+    pieces[0]["pieces"] += [{"id": "p1-i1", "bbox": [50, 100, 200, 250]}, {"id": "p1-i2", "bbox": [400, 100, 550, 250]},
+                            {"id": "p1-t9", "text": "A story set between the two pictures, in a block of its own.",
+                             "bbox": [210, 110, 390, 240], "size": 10}]
+    labels[0]["blocks"] += [{"type": "diagram", "diagram_kind": "other_diagram", "ids": ["p1-i1", "p1-i2"], "nodes": []},
+                            {"type": "paragraph", "ids": ["p1-t9"]}]
+    doc = assemble(pieces, labels, META)
+    diagram = _blocks(doc, "diagram")[0]
+    assert diagram["cut"] is False
+    assert any("not cut" in w for w in _check(verify(doc, pieces, labels), "figure_text")["warnings"])
