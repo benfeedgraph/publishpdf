@@ -288,15 +288,17 @@ def test_a_figures_text_far_from_it_is_listed_for_review():
     assert _blocks(doc, "chart")[0]["crop_bbox"] == [100.0, 100.0, 300.0, 710.0]
 
 
-def test_a_title_parted_from_its_chart_by_another_chart_is_listed_for_review():
+def test_a_title_labelled_with_the_chart_below_the_next_goes_over_its_own():
     pieces, labels, _ = _doc([_page(1, "Two charts", [])])
     pieces[0]["pieces"] += [{"id": "p1-t5", "text": "Inflation rising", "bbox": [50, 80, 150, 92]},
                             {"id": "p1-i1", "bbox": [50, 100, 300, 180]}, {"id": "p1-i2", "bbox": [50, 200, 300, 280]}]
     labels[0]["blocks"] += [{"type": "chart", "chart_kind": "line", "ids": ["p1-i1"], "points": []},
                             {"type": "chart", "chart_kind": "line", "title_ids": ["p1-t5"], "ids": ["p1-i2"], "points": []}]
     doc = assemble(pieces, labels, META)
+    first, second = _blocks(doc, "chart")
+    assert first["title"]["ids"] == ["p1-t5"] and "title" not in second     # the title goes over its own picture
     fig = _check(verify(doc, pieces, labels), "figure_text")
-    assert fig["pass"] and any("parted from its area by another figure" in w for w in fig["warnings"])
+    assert fig["pass"] and any("chart title moved" in w for w in fig["warnings"])
 
 
 def test_a_frame_around_other_blocks_is_not_part_of_a_charts_crop():
@@ -309,15 +311,36 @@ def test_a_frame_around_other_blocks_is_not_part_of_a_charts_crop():
     assert "p1-d1" in chart["ids"]                         # still its own piece, used once
 
 
-def test_text_hidden_without_reason_fails_verify(demo):
+def test_text_labelled_running_but_not_repeated_is_shown_in_its_place(demo):
     pieces, labels, doc = demo
     hidden = _check(verify(doc, pieces, labels), "hidden_text")
-    assert hidden["pass"] and hidden["total"] == 8            # the demo's page numbers, at the foot of each page
+    assert hidden["pass"] and hidden["total"] == 8 and hidden["review"] == 0    # the demo's page numbers, at each foot
     labels = copy.deepcopy(labels)
     labels[0]["blocks"][2]["type"] = "header_footer"         # p1's paragraph labelled a running line
+    labels[3]["blocks"][1]["type"] = "header_footer"         # p4's last paragraph too
     doc = assemble(pieces, labels, META)
-    hidden = _check(verify(doc, pieces, labels), "hidden_text")
-    assert not hidden["pass"] and "text hidden: “Revenue for the year rose" in hidden["problems"][0]
+    shown = [b for s in doc["sections"] for b in s["blocks"] if b.get("unhidden")]
+    assert [(b["ids"], b["type"], b.get("role")) for b in shown] == \
+        [(["p1-t2", "p1-t3", "p2-t1"], "paragraph", "paragraph"), (["p4-t2"], "paragraph", "paragraph")]
+    assert doc["sections"][0]["blocks"][1]["ids"][0] == "p1-t2"          # in its place, right after the page marker
+    report = verify(doc, pieces, labels)
+    hidden = _check(report, "hidden_text")
+    assert report["pass"] and hidden["review"] == 2 and "shown although labelled header_footer" in hidden["warnings"][0]
+    bad = copy.deepcopy(doc)                                 # hidden after all: fails
+    bad["pages"][0]["header_footer_ids"] += ["p1-t2"]
+    para = next(b for b in bad["sections"][0]["blocks"] if b.get("unhidden"))
+    para["ids"].remove("p1-t2")
+    assert not _check(verify(bad, pieces, labels), "hidden_text")["pass"]
+
+
+def test_a_note_at_the_foot_labelled_running_is_shown_as_a_footnote():
+    p1 = _page(1, "Topic", ["Body text."])
+    p1[0]["pieces"].append({"id": "p1-t9", "text": "^ A note on the figures above.", "bbox": [50, 740, 250, 750], "size": 8})
+    p1[1]["blocks"].append({"type": "header_footer", "ids": ["p1-t9"]})
+    pieces, labels, doc = _doc([p1, _page(2, "Other", ["More."])])
+    note = [b for b in doc["sections"][0]["blocks"] if b.get("unhidden")]
+    assert [(b["ids"], b["role"]) for b in note] == [(["p1-t9"], "footnote")]
+    assert verify(doc, pieces, labels)["pass"]
 
 
 def test_a_running_line_may_be_hidden():
@@ -770,3 +793,81 @@ def test_a_scanned_page_never_joins_the_page_before():
     doc = assemble(pieces, labels, META)
     assert [s["pages"] for s in doc["sections"]] == [[1, 2]]
     assert verify(doc, pieces, labels)["pass"]
+
+
+# ------------------------------------------------------------------ charts paired with their titles by geometry
+
+
+def _two_by_three(labels_for: str) -> tuple[list, list, dict]:
+    """A page of six charts in two rows of three, each a picture with its title just over it; the
+    middle top chart also has a dashed box drawn inside its picture. `labels_for` picks the labels:
+    "right" pairs each title with its own picture; "crossed" gives the middle top title to the
+    middle bottom picture (with the dashed box), the middle top picture no title, and the middle
+    bottom title a chart of its own with no picture."""
+    pieces, labels, _ = _doc([_page(1, "Six charts", [])])
+    ps = pieces[0]["pieces"]
+    xs, ys = [30, 345, 655], [(84, 101, 271), (305, 324, 494)]
+    k = 0
+    title, pic = {}, {}
+    for r, (ty, y0, y1) in enumerate(ys):
+        for c, x in enumerate(xs):
+            k += 1
+            title[(r, c)], pic[(r, c)] = f"p1-t{10 + k}", f"p1-i{k}"
+            ps.append({"id": title[(r, c)], "text": f"Series {k} rising", "bbox": [x + 5, ty, x + 200, ty + 13], "size": 13})
+            ps.append({"id": pic[(r, c)], "bbox": [x, y0, x + 280, y1]})
+    ps.append({"id": "p1-d1", "bbox": [460, 115, 520, 247]})            # a dashed box inside the middle top picture
+    blocks = labels[0]["blocks"]
+    if labels_for == "right":
+        for key in title:
+            blocks.append({"type": "chart", "chart_kind": "line", "title_ids": [title[key]],
+                           "ids": [pic[key]] + (["p1-d1"] if key == (0, 1) else []), "points": []})
+    else:
+        for key in title:
+            if key == (0, 1):
+                blocks.append({"type": "chart", "chart_kind": "line", "title_ids": [], "ids": [pic[key]], "points": []})
+            elif key == (1, 1):
+                blocks.append({"type": "chart", "chart_kind": "line", "title_ids": [title[(0, 1)]],
+                               "ids": [pic[key], "p1-d1"], "points": [{"label": "A", "value": "5", "value_id": None}]})
+                blocks.append({"type": "chart", "chart_kind": "line", "ids": [title[key]], "points": []})
+            else:
+                blocks.append({"type": "chart", "chart_kind": "line", "title_ids": [title[key]], "ids": [pic[key]], "points": []})
+    return pieces, labels, {"title": title, "pic": pic}
+
+
+def test_chart_titles_crossed_by_the_labels_are_paired_by_geometry():
+    pieces, labels, ref = _two_by_three("crossed")
+    doc = assemble(pieces, labels, META)
+    charts = _blocks(doc, "chart")
+    got = {tuple(i for i in c["ids"] if i.startswith("p1-i")): (c.get("title") or {}).get("ids") for c in charts}
+    for key, t in ref["title"].items():
+        assert got[(ref["pic"][key],)] == [t], key                       # each picture under its own title
+    middle = next(c for c in charts if ref["pic"][(0, 1)] in c["ids"])
+    assert "p1-d1" in middle["ids"]                                      # the dashed box with the picture it sits in
+    bottom = next(c for c in charts if ref["pic"][(1, 1)] in c["ids"])
+    assert len(bottom["points"]) == 1                                    # the data stays with its picture
+    report = verify(doc, pieces, labels)
+    fig = _check(report, "figure_text")
+    assert fig["pass"], fig["problems"]
+    assert any("chart title moved" in w for w in fig["warnings"])
+
+
+def test_a_chart_title_not_over_its_graphic_fails_verify():
+    pieces, labels, ref = _two_by_three("right")
+    doc = assemble(pieces, labels, META)
+    assert _check(verify(doc, pieces, labels), "figure_text")["pass"]
+    bad = copy.deepcopy(doc)
+    a, b = _blocks(bad, "chart")[:2]
+    a["title"], b["title"] = b["title"], a["title"]                      # two titles swapped after the fact
+    fig = _check(verify(bad, pieces, labels), "figure_text")
+    assert not fig["pass"] and any("not directly over its graphic" in p for p in fig["problems"])
+
+
+def test_a_title_over_two_graphics_alike_is_left_for_review_and_fails():
+    pieces, labels, _ = _doc([_page(1, "Two charts", [])])
+    ps = pieces[0]["pieces"]
+    ps += [{"id": "p1-t9", "text": "Both series", "bbox": [100, 80, 500, 93], "size": 13},
+           {"id": "p1-i1", "bbox": [100, 100, 290, 260]}, {"id": "p1-i2", "bbox": [310, 100, 500, 260]}]
+    labels[0]["blocks"] += [{"type": "chart", "chart_kind": "line", "title_ids": ["p1-t9"], "ids": ["p1-i1"], "points": []},
+                            {"type": "chart", "chart_kind": "line", "ids": ["p1-i2"], "points": []}]
+    doc = assemble(pieces, labels, META)
+    assert not _check(verify(doc, pieces, labels), "figure_text")["pass"]
