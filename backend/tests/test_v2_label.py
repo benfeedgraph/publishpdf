@@ -677,14 +677,9 @@ def test_a_title_that_is_a_running_header_is_asked_again():
         pg["page"] = n
         pg["text"][0]["text"] = "Notes to the Statements"                    # the same top line on every page
         pg["text"][1]["text"] = f"{n + 8}. Investments"
-    asked = []
 
     def call(parts, schema, *, provider):
         n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
-        if schema is lb.TITLE_SCHEMA:
-            asked.append(n)
-            assert "ALSO AT THE SAME PLACE ON PAGES:" in parts[1]["text"]
-            return _resp({"running_header": n != 2, "title_ids": [f"p{n}-t2"] if n in (1, 4) else []})
         if schema is lb.REPAIR_SCHEMA:
             return _resp({"assign": []})
         if schema is lb.OWN_TITLE_SCHEMA:                                    # (the pages whose title was the header)
@@ -694,13 +689,36 @@ def test_a_title_that_is_a_running_header_is_asked_again():
         return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
     owned = []
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
-    assert sorted(asked) == [1, 2, 3, 4] and sorted(owned) == [1, 3, 4]
+    # (the repeated line is printed in each page's top band: a running header, decided by code)
+    assert sorted(owned) == [1, 2, 3, 4]
+    assert [g["page_title"] for g in got] == ["9. Investments", "", "", "12. Investments"]
     assert [g["continues_previous"] for g in got] == [False, False, True, False]
-    assert [g["page_title"] for g in got] == ["9. Investments", "Notes to the Statements", "", "12. Investments"]   # (p2 kept)
     assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
-    assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
-    assert got[1]["meta"]["title_repeats"].startswith("kept") and "title_was_running_header" not in got[1]["meta"]
+    assert all(g["meta"]["coverage"]["assigned_once"] == 6 and g["meta"]["title_was_running_header"] for g in got)
 
+
+def test_a_topic_title_repeated_below_the_running_header_stays_the_title(tmp_path):
+    doc = pymupdf.open()
+    for _ in range(4):
+        doc.new_page(width=600, height=400)
+    pdf = doc.tobytes()
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3, 4)]
+    for n, pg in enumerate(pages, 1):
+        pg["page"] = n
+        pg["text"][0].update(text="Report 2026", bbox=[40, 5, 200, 13])      # the running header, in the top band
+        pg["text"][1].update(text="Approach to Value Creation", bbox=[40, 40, 400, 60], size=20)   # the topic's title
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
+        if schema is lb.REPAIR_SCHEMA:
+            return _resp({"assign": []})
+        assert schema is lb.PAGE_SCHEMA
+        return _resp(json.loads(json.dumps({**GOOD, "title_ids": ["p1-t2"], "page_title": "x", "blocks": [
+            {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}, {"type": "heading", "level": 1, "ids": ["p1-t2"]},
+            {"type": "paragraph", "ids": ["p1-t3"]}, GOOD["blocks"][2], GOOD["blocks"][4]]}).replace('"p1-', f'"p{n}-')))
+    got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
+    assert [g["page_title"] for g in got] == ["Approach to Value Creation"] * 4
+    assert all(g["meta"]["title_repeats"].startswith("kept") for g in got)
 
 def test_a_new_block_goes_where_its_lines_are_printed_not_where_the_stream_has_them():
     page = _page()
@@ -725,7 +743,7 @@ def test_a_title_carried_over_three_slides_is_never_asked_about():
 
     def call(parts, schema, *, provider):
         n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
-        if schema is lb.TITLE_SCHEMA:
+        if schema is lb.OWN_TITLE_SCHEMA:
             asked.append(n)
         if schema is lb.REPAIR_SCHEMA:
             return _resp({"assign": []})
@@ -1042,3 +1060,57 @@ def test_a_chart_found_twice_is_one_and_plots_keep_their_own_legends():
                    "India*": ["p4-i5", "p4-i6", "p4-i7", "p4-i8"],
                    "FY27": ["p4-i2", "p4-i9", "p4-t11"]}
     assert lb.regroup_charts(page, labelled) is None                         # (settled: nothing more to do)
+
+
+def test_an_own_title_is_one_heading_never_two_columns_headings():
+    page = _note_page()
+    page["text"].append({**page["text"][2], "id": "p1-t7", "text": "Investments", "bbox": [40, 111, 300, 121]})
+    page["text"].append({**page["text"][2], "id": "p1-t8", "text": "10. Loans", "bbox": [320, 100, 560, 110]})
+    labelled = lb.normalise({"page_title": "", "title_ids": [], "page_role": "statement", "continues_previous": False,
+                             "blocks": [{"type": "header_footer", "ids": ["p1-t1", "p1-t6"]},
+                                        {"type": "paragraph", "ids": ["p1-t2", "p1-t3", "p1-t7", "p1-t8", "p1-t4", "p1-t5"]}]}, page)
+    got = lb.apply_own_title(labelled, page, {"title_ids": ["p1-t3", "p1-t7", "p1-t8"], "continues_previous": False}, {"p1-t1"})
+    assert got["title"] == "9. Current Investments Investments" and labelled["title_ids"] == ["p1-t3", "p1-t7"]
+
+
+def test_a_frame_touching_another_charts_plot_goes_to_that_chart():
+    im = lambda k, box: {"id": f"p5-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 5, "width": 960, "height": 540, "text": [],
+            "images": [im(6, [32, 101, 316, 271]), im(7, [348, 105, 626, 272])],
+            "drawings": [{"id": "p5-d5", "bbox": [344, 102, 628, 273], "fill": None, "stroke": "#cccccc", "paths": 4}]}
+    labelled = {"page": 5, "title_ids": [], "blocks": [
+        {"type": "chart", "title": "A", "title_ids": [], "ids": ["p5-i6", "p5-d5"], "points": []},
+        {"type": "chart", "title": "B", "title_ids": [], "ids": ["p5-i7"], "points": []}]}
+    assert lb.regroup_charts(page, labelled) == {"pieces_moved": 1}
+    assert [b["ids"] for b in labelled["blocks"]] == [["p5-i6"], ["p5-i7", "p5-d5"]]
+
+
+def test_a_footer_line_on_only_two_pages_is_asked_about():
+    page = _note_page()
+    labelled = lb.normalise({"page_title": "", "title_ids": [], "page_role": "statement", "continues_previous": False,
+                             "blocks": [{"type": "header_footer", "ids": ["p1-t1", "p1-t5", "p1-t6"]},
+                                        {"type": "paragraph", "ids": ["p1-t2", "p1-t3", "p1-t4"]}]}, page)
+    running = {"p1-t1", "p1-t5", "p1-t6"}
+    counts = {lb._line_key(t): 9 for t in page["text"]}
+    assert lb.lone_footers(page, labelled, running, counts) == []           # (in the margin, on every page)
+    counts[lb._line_key(page["text"][4])] = 2                                # ("Standalone Financials" on two pages)
+    assert lb.lone_footers(page, labelled, running, counts) == ["p1-t5"]
+    assert lb.page_counts([page, page])[lb._line_key(page["text"][0])] == 2
+
+
+def test_two_overlapping_diagrams_are_one_composition():
+    page = _two_chart_page()
+    page["images"][1]["bbox"] = [60, 120, 260, 280]                          # (a collage set into the grid)
+    labelled = lb.normalise({**TWO_CHARTS, "blocks": [
+        TWO_CHARTS["blocks"][0],
+        {"type": "diagram", "diagram_kind": "other_diagram", "title_ids": ["p1-t2"], "nodes": [{"ids": ["p1-i1", "p1-t4"]}],
+         "edges": [], "note_ids": [], "ids": []},
+        {"type": "paragraph", "ids": ["p1-t5"]},
+        {"type": "diagram", "diagram_kind": "other_diagram", "title_ids": ["p1-t3"], "nodes": [{"ids": ["p1-i2", "p1-t6"]}, {"ids": ["p1-t7"]}],
+         "edges": [{"from": 0, "to": 1}], "note_ids": [], "ids": []},
+        {"type": "decoration", "ids": ["p1-d1"]}]}, page)
+    assert lb.merge_overlapping_diagrams(page, labelled) == 1
+    d = [b for b in labelled["blocks"] if b["type"] == "diagram"]
+    assert len(d) == 1 and d[0]["nodes"] == [["p1-i1", "p1-t4"], ["p1-i2", "p1-t6"], ["p1-t7"]]
+    assert d[0]["title_ids"] == ["p1-t2", "p1-t3"] and d[0]["edges"] == [{"from": 1, "to": 2}]
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "diagram", "paragraph", "decoration"]
