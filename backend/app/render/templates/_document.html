@@ -205,7 +205,9 @@
 <ul class="v2-boxes">{% for n in b.nodes %}<li class="v2-box{% if loop.first and b.diagram_kind == 'hub_and_spoke' %} v2-hub{% endif %}"{% if b.diagram_kind == 'pyramid' %} style="--i:{{ loop.index0 }};--d:{{ d }}"{% endif %}>{{ v2_node(n, figures) }}</li>{% endfor %}</ul>
 {%- endif %}
 {%- if b.edge_list %}
-<ul class="v2-edges">{% for e in b.edge_list %}<li>{{ runs(e['from'], figures) }} → {{ runs(e['to'], figures) }}{% if e.label %}: {{ runs(e.label, figures) }}{% endif %}</li>{% endfor %}</ul>
+{#- (the boxes above already show every node's words: a link names its two ends for screen readers
+    and crawlers only, so no words show twice; a link's own label is shown) -#}
+<ul class="v2-edges{% if not (b.edge_list|selectattr('label')|list) %} sr-only{% endif %}">{% for e in b.edge_list %}<li{% if not e.label %} class="sr-only"{% endif %}><span class="sr-only">{{ runs(e['from'], figures) }} → {{ runs(e['to'], figures) }}{% if e.label %}: {% endif %}</span>{% if e.label %}{{ runs(e.label, figures) }}{% endif %}</li>{% endfor %}</ul>
 {%- endif %}
 {%- if b.texts %}<p class="v2-d-texts">{% for t in b.texts %}<span>{{ runs(t, figures) }}</span>{% endfor %}</p>{% endif %}
 </figure>
