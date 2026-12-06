@@ -320,3 +320,15 @@ def test_a_number_whose_box_meets_its_neighbour_keeps_its_figure_in_the_text_lay
     b = P("p1-t6", "text", (303.0, 160.0, 360.0, 189.0), {"text": "Hotels", "size": 12})   # its box starts inside the number's
     layer, missed = cutouts.text_layer([a, b], (0, 0, 600, 400), [("f2", "275", (271.1, 157.0, 303.9, 189.9))])
     assert '<tspan data-fig="f2">275</tspan>' in layer and missed == 0
+
+
+def test_a_tiles_arrow_given_to_the_chart_below_does_not_stretch_its_cut():
+    chart = [P("p1-t1", "text", (40, 330, 80, 345), {"text": "VAAP"}), P("p1-t2", "text", (40, 470, 90, 480), {"text": "Q2 FY22"}),
+             P("p1-d8", "drawing", (45, 380, 75, 465), {"fill": "#b4c7e7"}), P("p1-d9", "drawing", (95, 360, 125, 465), {"fill": "#002060"})]
+    arrow = P("p1-d6", "drawing", (140, 150, 152, 162), {"fill": "#00b050"})          # the tile's ▲, labelled to the chart
+    tile = [P("p1-t10", "text", (30, 145, 135, 170), {"text": "4452 cr."}), P("p1-t11", "text", (153, 150, 190, 162), {"text": "12.0%"})]
+    away = cutouts.marks_elsewhere(chart + [arrow], chart + [arrow] + tile, {"p1-t10", "p1-t11"})
+    assert [p.id for p in away] == ["p1-d6"]
+    clip, taken, frames = cutouts.unit_of(chart + [arrow], {}, (0, 0, 960, 540), [], {"p1-t10": "b2", "p1-t11": "b2"},
+                                          {p.id: p for p in chart + [arrow] + tile})
+    assert clip[1] > 300                                                               # the cut stays on the chart

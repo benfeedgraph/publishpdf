@@ -142,6 +142,33 @@ def trim(own: list[Piece], crop) -> tuple[list[Piece], list[Piece]]:
     return (kept, strays) if kept else (list(own), [])
 
 
+def _gap(a, b) -> float:
+    dx = max(0.0, max(a[0], b[0]) - min(a[2], b[2]))
+    dy = max(0.0, max(a[1], b[1]) - min(a[3], b[3]))
+    return (dx * dx + dy * dy) ** 0.5
+
+
+def marks_elsewhere(own: list[Piece], page: list[Piece], content) -> list[Piece]:
+    """The unit's own shapes and pictures that sit with another block's words, not with the unit:
+    outside the span of the unit's own words and nearer a word of another block (`content`: their
+    ids) than any other piece of the unit — a KPI tile's ▲ arrow the label gave to the chart below
+    it. They don't stretch the unit's cut over that block."""
+    texts = [p for p in own if p.kind == "text"]
+    others = [q for q in page if q.id in content and q.kind == "text"]
+    if not texts or not others:
+        return []
+    span = _union([p.bbox for p in texts])
+    out: list[Piece] = []
+    for p in own:
+        if p.kind == "text" or _area(_inter(p.bbox, span)) > 0:
+            continue
+        near_other = min(_gap(p.bbox, q.bbox) for q in others)
+        near_own = min((_gap(p.bbox, q.bbox) for q in own if q is not p and not any(q is o for o in out)), default=float("inf"))
+        if near_other < near_own:
+            out.append(p)
+    return out
+
+
 def _centre_in(p: Piece, box) -> bool:
     cx, cy = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
     return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
@@ -159,11 +186,12 @@ def unit_of(own: list[Piece], blocks: dict[str, list[Piece]], page_rect, loose: 
     other block's (`content`: piece id -> its block) is the unit's own look — its panel, its band,
     its border — and is cut with it, the cut growing to hold it. Any other block's pieces left in
     the area are removed from the cut."""
-    own = list(own)
-    frames: list[Piece] = []
-    taken: list[str] = []
     content = content or {}
     boxes = boxes or {}
+    away = {p.id for p in marks_elsewhere(list(own), list(boxes.values()), content)}
+    own = [p for p in own if p.id not in away]
+    frames: list[Piece] = []
+    taken: list[str] = []
     loose_ids = {f.id for f in loose}
     page_area = _area(page_rect)
     for _ in range(4):
@@ -1113,6 +1141,9 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     `alts`: {picture piece id: its alt text} for the pictures shown in the cut (a photo of a collage
     taken into it), each named in the SVG by its own words."""
     page_rect = tuple(src[pno - 1].rect)
+    if page is not None:
+        away = {p.id for p in marks_elsewhere(own, page, set(content) if content is not None else {p.id for p in others})}
+        own = [p for p in own if p.id not in away]
     clip = area_of(own, page_rect)
     if not clip or _area(clip) <= 0:
         return None
