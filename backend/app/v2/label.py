@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-20"
+PROMPT_VERSION = "label-21"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -140,7 +140,7 @@ Block types:
 - paragraph, note, footnote, caption, quote (a pull quote: a line from the text set again large, in a box or in colour), disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
 - kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
-- chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. Its data is read in a later step.
+- chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. A picture of bars, lines or numbers is a chart's picture, never decoration. Its data is read in a later step.
 - table (figures set in rows and columns, even a small grid without rules, such as two columns of growth figures under two headings): title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per printed column (under each year, for example, both its "Number" and its "Amount" columns); never put two figures of different columns in one cell. Each printed line that has its own values, and each sub-heading line (a group's name such as "Quoted" or a lender's name), is its own row: a sub-heading row has empty cells in the value columns. A label wrapped onto two lines is one row.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). A model or framework drawn as connected boxes or shapes with their words (inputs feeding activities feeding outcomes, stages joined by arrows or lines, a central idea with its parts around it) is ONE diagram block with its nodes in reading order, even when its boxes hold numbers, short lists or figures: never split into KPI tiles, lists and paragraphs. Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
 - image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A caption belongs to the picture it touches or sits directly under or beside (the nearest picture edge, in the same column or row), never to a picture in another row, column or panel: on a page of many captioned pictures, pair each caption with its own picture by position. A logo is a block of its own (logo), not part of a photo strip beside it. A picture of a shape with words set on it (a chevron, banner, ribbon, arrow or coloured box drawn as a picture) is ONE unit with those words: put the picture's id in the same block or diagram node as its words (a node, a label, a heading or a KPI tile), never in decoration or an image block of its own. Product packs and packshots are product_photo.
@@ -167,6 +167,9 @@ The area may hold MORE THAN ONE chart (charts side by side or stacked, or a smal
 Also give not_chart_ids: the listed pictures and shapes that are part of NO chart: a frame or box round other content (bullet points, text panels), the page's background. [] if none.
 Use each listed id at most once, and only ids from the lists."""
 
+
+PAIR_SCHEMA = _obj({"charts": _arr(_obj({"block": _INT, "title_ids": _IDS, "piece_ids": _IDS}))})
+PAIR_PROMPT = """You labelled the pieces of ONE page of a PDF. Its charts (listed below by block index, with their current title) were paired wrongly with their pictures. Look at the page picture and pair them again BY POSITION: a chart's title is printed directly above (or beside) its own picture, in the same column, with no other chart between them; its legend sits right under or beside it. For EACH listed chart give: block (its index), title_ids (its own title lines, from the listed lines) and piece_ids (the pictures and shapes that draw it: its bars or lines, its legend). Use every picture of bars, lines or numbers for some chart; a picture is never left out because it was in decoration. Use each id at most once."""
 
 FOOTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). The lines listed under LINES were put in a header_footer block, but they appear on no other page of the document at that place, so they are not running headers or footers. For EACH listed line, give the ONE block it belongs to: block = the index of an existing block it is part of (a footnote, a heading, a paragraph, a caption, a chart's notes...), or -1 for a new block of type new_type (footnote for a source or a note, heading for a tagline or subtitle by the title, paragraph, caption, label...). Answer for every listed line, once each."""
 
@@ -1332,6 +1335,86 @@ def apply_footers(labelled: dict, page: dict, answer: dict | None, lone: list[st
     return moved
 
 
+def pairing_faults(page: dict, labelled: dict) -> list[int]:
+    """Chart blocks paired wrongly with their pictures: one with no picture or shape at all, or whose
+    title lies away from its own picture (beyond the chart crop's margin) or nearer to another
+    chart's picture than to its own."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    charts = [k for k, b in enumerate(blocks) if b["type"] == "chart" and b.get("source") != "picture"]
+    if not charts:
+        return []
+    art = {k: _union([box[i] for i in block_ids(blocks[k]) if i in box and not _is_text(i)
+                      and not (_framer(page, blocks[k], blocks))(box[i])]) for k in charts}
+    m = CHART_MARGIN * min(page["width"], page["height"])
+    bad = []
+    for k in charts:
+        if art[k] is None:
+            bad.append(k)
+            continue
+        title = _union([box[i] for i in blocks[k].get("title_ids") or () if i in box])
+        if title is None:
+            continue
+        mine = _gap(title, art[k])
+        if mine > m or any(art[j] is not None and _gap(title, art[j]) < mine for j in charts if j != k):
+            bad.append(k)
+    return bad
+
+
+def pair_text(page: dict, labelled: dict, charts: list[int]) -> str:
+    blocks = labelled["blocks"]
+    text = {t["id"]: t for t in page["text"]}
+    w, h = page["width"], page["height"]
+    owner = _owner(blocks)
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "", "CHARTS (block | title now):"]
+    for k in charts:
+        b = blocks[k]
+        rows.append(f"{k} | {b.get('title') or ' '.join(text[i]['text'] for i in b.get('title_ids') or () if i in text) or '(none)'}")
+    rows += ["", "PICTURES AND SHAPES (id | box | what | in block):"]
+    for kind in ("images", "drawings"):
+        for p in page[kind]:
+            if p.get("hidden") or p.get("plain"):
+                continue
+            o = owner.get(p["id"])
+            if o is None or blocks[o]["type"] not in ("chart", "decoration", "image"):
+                continue
+            rows.append(f"{p['id']} | {_scale(p['bbox'], w, h)} | {_what(p)} | {o} {blocks[o]['type']}")
+    rows += ["", "TEXT LINES THAT MAY BE TITLES (id | box | text | in block):"]
+    for t in page["text"]:
+        o = owner.get(t["id"])
+        if o is not None and (blocks[o]["type"] == "chart" or blocks[o]["type"] in CLAIMABLE):
+            rows.append(f"{t['id']} | {_scale(t['bbox'], w, h)} | {t['text']} | {o} {blocks[o]['type']}")
+    return "\n".join(rows)
+
+
+def apply_pairing(labelled: dict, page: dict, answer: dict | None, charts: list[int]) -> None:
+    """Give each chart the title lines and pictures the pairing answer names (pictures only from
+    charts, decoration or image blocks; lines only from charts' titles or plain text blocks)."""
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    used: set[str] = set()
+    plan = []
+    for a in (answer or {}).get("charts") or ():
+        k = a.get("block")
+        if k not in charts:
+            continue
+        pcs = [i for i in a.get("piece_ids") or () if i not in used and not _is_text(i) and i in owner
+               and blocks[owner[i]]["type"] in ("chart", "decoration", "image")]
+        tit = [i for i in a.get("title_ids") or () if i not in used and _is_text(i) and i in owner
+               and (i in (blocks[owner[i]].get("title_ids") or ()) or blocks[owner[i]]["type"] in CLAIMABLE)
+               and i not in (labelled.get("title_ids") or ())]
+        used |= set(pcs) | set(tit)
+        plan.append((k, pcs, tit))
+    if not plan:
+        return
+    for b in blocks:
+        _drop(b, used)
+    for k, pcs, tit in plan:
+        blocks[k]["ids"] = list(blocks[k].get("ids") or []) + pcs
+        blocks[k]["title_ids"] = tit + list(blocks[k].get("title_ids") or [])
+    labelled["blocks"] = [b for b in blocks if _kept(b) or b["type"] == "chart"]
+
+
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
           cache_dir: str | None = None, call=call_model, progress=None, all_pieces: list[dict] | None = None) -> list[dict]:
     """Label every page (pieces from pieces.pieces, or some of its pages: `n_pages` is then the
@@ -1376,6 +1459,29 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             for k, answer, usage in ex.map(refoot, sorted(lone)):
                 meta = pages[k]["meta"]
                 meta["footers"] = {"lone": len(lone[k]), "moved": apply_footers(pages[k], pieces[k], answer, lone[k])}
+                for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                    meta[key] += usage[u]
+        # charts paired wrongly with their pictures: one pairing repair call per page
+        faults = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+                  for bad in [pairing_faults(pieces[k], lp)] if bad}
+
+        def repair_pairs(k: int):
+            charts = [i for i, b in enumerate(pages[k]["blocks"]) if b["type"] == "chart"]
+            text = pair_text(pieces[k], pages[k], charts)
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            try:
+                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], "pairs", PAIR_PROMPT + text),
+                                           [{"text": PAIR_PROMPT}, {"text": text}, img], PAIR_SCHEMA,
+                                           provider=provider, call=call)
+                return k, charts, _answer(resp), _usage(resp)
+            except LabelError:
+                return k, charts, None, {"in": 0, "out": 0, "thinking": 0}
+
+        with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+            for k, charts, answer, usage in ex.map(repair_pairs, sorted(faults)):
+                apply_pairing(pages[k], pieces[k], answer, charts)
+                meta = pages[k]["meta"]
+                meta["pairing"] = {"faults_before": len(faults[k]), "faults_after": len(pairing_faults(pieces[k], pages[k]))}
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
         jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")

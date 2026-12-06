@@ -543,3 +543,38 @@ def test_a_footer_line_found_on_no_other_page_goes_back_for_relabelling(tmp_path
     assert next(b for b in blocks if b["type"] == "header_footer")["ids"] == ["p1-t4", "p1-t6"]
     assert got[0]["meta"]["footers"] == {"lone": 1, "moved": 1} and "footers" not in got[1]["meta"]
     assert got[0]["meta"]["coverage"]["assigned_once"] == 8
+
+
+def test_charts_paired_wrongly_with_their_pictures_go_back_for_pairing(tmp_path):
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=400)
+    page = _two_charts_page()
+    page["text"].append({"id": "p1-t5", "text": "Margin (%)", "bbox": [330, 60, 450, 72], "size": 10, "bold": False,
+                         "italic": False, "colour": "#000000", "font": "F"})
+    swapped = {**TWO, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": ["p1-t2"], "ids": ["p1-i2"]},
+        {"type": "paragraph", "ids": ["p1-t3"]},
+        {"type": "chart", "chart_kind": "line", "description": "", "title_ids": ["p1-t5"], "ids": []},
+        {"type": "footnote", "ids": ["p1-t4"]},
+        {"type": "decoration", "ids": ["p1-i1"]}]}
+    labelled = _label(Fake(swapped), page=page)
+    assert lb.pairing_faults(page, labelled) == [1, 3]
+    seen = []
+
+    def call(parts, schema, *, provider):
+        if schema is lb.PAGE_SCHEMA:
+            return _resp(swapped)
+        if schema is lb.PAIR_SCHEMA:
+            seen.append(parts[1]["text"])
+            return _resp({"charts": [{"block": 1, "title_ids": ["p1-t2"], "piece_ids": ["p1-i1"]},
+                                     {"block": 3, "title_ids": ["p1-t5"], "piece_ids": ["p1-i2"]}]})
+        if schema is lb.CHART_SCHEMA:
+            return _resp({"not_chart_ids": [], "charts": []})
+        return _resp({"assign": []})
+    got = lb.label(doc.tobytes(), [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
+    assert len(seen) == 1 and "p1-i1 |" in seen[0]
+    a, b = [blk for blk in got["blocks"] if blk["type"] == "chart"]
+    assert "p1-i1" in a["ids"] and "p1-i2" not in a["ids"] and "p1-i2" in b["ids"]
+    assert got["meta"]["pairing"] == {"faults_before": 2, "faults_after": 0}
+    assert got["meta"]["coverage"]["assigned_once"] == 7
