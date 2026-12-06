@@ -385,6 +385,30 @@ def _blank_image(doc: pymupdf.Document, xref: int) -> None:
     doc.update_stream(xref, b" ", compress=False)
 
 
+def _shape_rects(shown: list[Piece], gone: list[Piece], clip) -> list[tuple]:
+    """The boxes of the removed shapes in the cut (each a little wider than its piece), except where
+    a shown shape lies partly among one (its paths could not be told apart)."""
+    shown_draws = [p.bbox for p in shown if p.kind == "drawing"]
+    out = []
+    for p in gone:
+        if p.kind != "drawing" or _area(_inter(p.bbox, clip)) <= 0:
+            continue
+        r = (p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)
+        if not any(_area(_inter(s, r)) > 0 and not _inside(r, s, 0.0) for s in shown_draws):
+            out.append(r)
+    return out
+
+
+def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
+    """drop_shape(box) for prune_svg: a shape lying within a removed shape's box is left out (as
+    MuPDF's covered-path redaction would, but exactly: that redaction skips paths when several of
+    its boxes overlap)."""
+    rects = [(r[0] - clip[0], r[1] - clip[1], r[2] - clip[0], r[3] - clip[1]) for r in _shape_rects(shown, gone, clip)]
+    if not rects:
+        return None
+    return lambda b: any(_inside(b, r, 0.0) for r in rects)
+
+
 def cleaned_page(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone: list[Piece], *,
                  text_as_path: bool = True, words: bool = True, page_pieces: list[Piece] | None = None) -> pymupdf.Document:
     """A one-page copy of page `pno` (1-based) holding what the cut shows: the removed pieces lying
@@ -439,17 +463,16 @@ def cleaned_page(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone
     if words:
         _redact(page, [_middle(p) for p in near if p.kind == "text" and p.bbox[2] - p.bbox[0] > 2 * SHRINK
                        and p.bbox[3] - p.bbox[1] > 2 * SHRINK], text=True)
-    # the removed shapes, where no shown shape lies partly among them (it would lose its paths)
-    shown_draws = [p.bbox for p in shown if p.kind == "drawing"]
-    rects = []
-    for p in near:
-        if p.kind != "drawing":
-            continue
-        r = (p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)
-        if any(_area(_inter(s, r)) > 0 and not _inside(r, s, 0.0) for s in shown_draws):
-            continue
-        rects.append(r)
-    _redact(page, rects, graphics=True)
+    # the removed shapes (as outlines: left out of the SVG by prune_svg instead, exactly), where no
+    # shown shape lies partly among them; one box at a time where boxes overlap (MuPDF skips a
+    # covered path when several overlapping boxes are applied together)
+    if words:
+        rects = _shape_rects(shown, near, clip)
+        free = [r for r in rects if not any(q is not r and _area(_inter(q, r)) > 0 for q in rects)]
+        _redact(page, free, graphics=True)
+        for r in rects:
+            if not any(r is f for f in free):
+                _redact(page, [r], graphics=True)
     return tmp
 
 
@@ -643,14 +666,17 @@ def _apply(m: tuple, box: tuple) -> tuple:
     return (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
 
 
-def prune_svg(svg: str, w: float, h: float, drop_glyph=None) -> str:
+def prune_svg(svg: str, w: float, h: float, drop_glyph=None, drop_shape=None, label_image=None) -> str:
     """The cut's SVG (as MuPDF writes it) holding only what the cut shows: every shape, glyph and
     picture lying wholly outside its area left out, then every definition nothing uses any more
     (the glyphs, clips and masks of what was left out); its coordinates rounded to a hundredth of a
     point (a glyph's to a thousandth of its em), far below what the eye can see. A glyph's
     `data-text` copy of its letter goes too: the cut's words are its text layer. `drop_glyph(x, y)`:
     whether the glyph set at (x, y) on its baseline (in the SVG's units) is left out — a letter of
-    a line taken out of the cut, found letter by letter, so no neighbour loses one."""
+    a line taken out of the cut, found letter by letter, so no neighbour loses one. `drop_shape(box)`:
+    whether a shape with that box (in the SVG's units) is left out — a shape of a block taken out.
+    `label_image(box)`: the words naming a picture with that box (its alt text), set on it as its
+    <title> and aria-label, so a photo shown in a cut is named like any picture of the page."""
     import xml.etree.ElementTree as ET
 
     ET.register_namespace("", _SVG)
@@ -718,7 +744,17 @@ def prune_svg(svg: str, w: float, h: float, drop_glyph=None) -> str:
         else:
             return True
         bb = _apply(m, b)
-        return bb[2] >= view[0] and bb[0] <= view[2] and bb[3] >= view[1] and bb[1] <= view[3]
+        if drop_shape is not None and tag in ("path", "rect") and drop_shape(bb):
+            return False
+        inside = bb[2] >= view[0] and bb[0] <= view[2] and bb[3] >= view[1] and bb[1] <= view[3]
+        if inside and tag == "image" and label_image is not None:
+            name = label_image(bb)
+            if name:
+                el.set("role", "img")
+                el.set("aria-label", name)
+                t = ET.SubElement(el, f"{{{_SVG}}}title")
+                t.text = name
+        return inside
 
     for el in list(root):
         if el.tag == f"{{{_SVG}}}defs":
@@ -990,7 +1026,8 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
             + "".join(out) + "</g>"), missed
 
 
-def _vector(tmp: pymupdf.Document, clip, w: float, h: float, text_as_path: bool, drop_glyph=None) -> str:
+def _vector(tmp: pymupdf.Document, clip, w: float, h: float, text_as_path: bool, drop_glyph=None, drop_shape=None,
+            label_image=None) -> str:
     page = tmp[0]
     svg = None
     if not page.rotation and tuple(page.mediabox)[:2] == (0.0, 0.0) and _same(tuple(page.cropbox), tuple(page.mediabox), 0.01):
@@ -1006,7 +1043,7 @@ def _vector(tmp: pymupdf.Document, clip, w: float, h: float, text_as_path: bool,
         op.show_pdf_page(op.rect, tmp, 0, clip=pymupdf.Rect(clip))
         svg = op.get_svg_image(text_as_path=1 if text_as_path else 0)
         out.close()
-    return prune_svg(svg, w, h, drop_glyph)
+    return prune_svg(svg, w, h, drop_glyph, drop_shape, label_image)
 
 
 def _picture(tmp: pymupdf.Document, clip, w: float, h: float) -> str:
@@ -1027,7 +1064,8 @@ def _picture(tmp: pymupdf.Document, clip, w: float, h: float) -> str:
 
 def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], *, uid: str, title: str, desc: str,
         text_as_path: bool = True, pictures_at: str = "cuts/", figures: list | None = None,
-        page: list[Piece] | None = None, content=None, hidden=None, used: set | None = None) -> Cut | None:
+        page: list[Piece] | None = None, content=None, hidden=None, used: set | None = None,
+        alts: dict[str, str] | None = None) -> Cut | None:
     """The block cut from its own page (see the module's docstring), or None: nothing to cut, or the
     cut would be a shell or show a light word on nothing — then the unit's pieces show as they are.
 
@@ -1035,7 +1073,9 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     the other blocks' pieces (`content`) and of the page's header, footer and heading (`hidden`),
     the cut works out what it shows itself (split; `others` is then not needed): it grows so it
     slices nothing it shows, takes out the frames left empty, and `Cut.shown` lists every piece it
-    shows; `used` (the pictures and loose frames earlier cuts show) gains those this one shows."""
+    shows; `used` (the pictures and loose frames earlier cuts show) gains those this one shows.
+    `alts`: {picture piece id: its alt text} for the pictures shown in the cut (a photo of a collage
+    taken into it), each named in the SVG by its own words."""
     page_rect = tuple(src[pno - 1].rect)
     clip = area_of(own, page_rect)
     if not clip or _area(clip) <= 0:
@@ -1058,8 +1098,11 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     tmp = cleaned_page(src, pno, clip, shown, gone, text_as_path=text_as_path, words=not text_as_path, page_pieces=page)
     try:
         drop = glyph_dropper(shown, gone, clip) if text_as_path else None
-        svg, files = web_svg(_vector(tmp, clip, w, h, text_as_path, drop), uid, w, h, title, desc, pictures_at, clip=clip,
-                             figures=None if text_as_path else figures)
+        named = [((p.bbox[0] - clip[0], p.bbox[1] - clip[1], p.bbox[2] - clip[0], p.bbox[3] - clip[1]), alts[p.id])
+                 for p in shown if p.kind == "image" and alts and alts.get(p.id)]
+        label = (lambda b: next((a for r, a in named if _same(b, r, 1.5)), None)) if named else None
+        svg, files = web_svg(_vector(tmp, clip, w, h, text_as_path, drop, shape_dropper(shown, gone, clip), label),
+                             uid, w, h, title, desc, pictures_at, clip=clip, figures=None if text_as_path else figures)
         drawn = "vector"
     finally:
         tmp.close()

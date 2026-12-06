@@ -281,3 +281,16 @@ def test_vector_art_too_heavy_for_a_page_is_drawn_as_a_picture_under_the_same_te
     assert c.drawn == "picture" and "<image" in c.svg and "{base}cuts/" in c.svg
     assert any(k.endswith((".png", ".jpg")) for k in files_seen)
     assert 'class="v2-text-layer"' in c.svg and "Inputs" in c.svg
+
+
+def test_a_removed_shape_is_left_out_exactly_and_a_picture_shown_is_named():
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="200" height="100" viewBox="0 0 200 100">'
+           '<path d="M10 10H60V40H10Z" fill="#6a317f"/><path d="M12 12H58V38H12Z" fill="#ffffff"/>'
+           '<path d="M100 10H150V40H100Z" fill="#00a361"/>'
+           '<g transform="matrix(.5,0,0,.5,100,50)"><image width="100" height="80" xlink:href="data:image/png;base64,AAAA"/></g></svg>')
+    gone = [P("p1-d1", "drawing", (10, 10, 60, 40), {"fill": "#6a317f"})]
+    shown = [P("p1-d2", "drawing", (100, 10, 150, 40), {"fill": "#00a361"}), P("p1-i1", "image", (100, 50, 150, 90), {})]
+    drop = cutouts.shape_dropper(shown, gone, (0, 0, 200, 100))
+    out = cutouts.prune_svg(svg, 200, 100, drop_shape=drop, label_image=lambda b: "Farmers in a wheat field" if cutouts._same(b, (100, 50, 150, 90), 1.5) else None)
+    assert "#6a317f" not in out and "#ffffff" not in out and "#00a361" in out      # the other block's box and what lay in it
+    assert 'aria-label="Farmers in a wheat field"' in out and "<title>Farmers in a wheat field</title>" in out
