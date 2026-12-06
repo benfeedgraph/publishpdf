@@ -209,8 +209,14 @@ def _flat(tree: list[dict]):
 
 def _cell(c) -> dict:
     if isinstance(c, dict):
-        return {"runs": _runs(c.get("runs")), "colspan": int(c.get("colspan") or 1), "pics": _pics(c)}
-    return {"runs": _runs(c), "colspan": 1, "pics": []}
+        out = {"runs": _runs(c.get("runs")), "colspan": int(c.get("colspan") or 1), "pics": _pics(c)}
+    else:
+        out = {"runs": _runs(c), "colspan": 1, "pics": []}
+    # a cell of words (no figure, or a phrase around one) is set as text: left, wrapping in its
+    # column, never one long line pushing the table past the page
+    words = " ".join(r.get("t", "") for r in out["runs"] if "t" in r).split()
+    out["tl"] = not any("f" in r for r in out["runs"]) and bool(words) or len(words) > 2
+    return out
 
 
 def _table(b: dict) -> dict:
@@ -927,7 +933,8 @@ V2_CSS = """
 .table-wrap.v2-table{box-shadow:none;border-radius:10px}
 .table-wrap table tbody tr.v2-rep-head>th{position:static;background:var(--c-primary-deep);color:var(--c-on-primary-deep);text-align:right;font-weight:700;font-size:.86em;white-space:pre-line}
 .table-wrap table tbody tr.v2-rep-head>th:first-child{position:sticky;left:0;text-align:left}
-.v2-table td.tl{text-align:left;white-space:normal}
+.v2-table td.tl{text-align:left;white-space:normal;min-width:8em}
+.v2-table td.tl,.v2-table tbody th{overflow-wrap:anywhere}
 /* charts: drawn from the data, in the theme's colours */
 .v2-chart{margin:1.6em 0 1.9em;display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"cap" "legend" "plot" "notes" "data"}
 .v2-chart>figcaption{display:contents}
