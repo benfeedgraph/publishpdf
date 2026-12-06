@@ -580,7 +580,11 @@ def heading_like(schema: dict) -> set[str]:
                     len("".join(r.get("t", "") for r in before.get("runs") or []).split()) <= LABEL_MAX_WORDS and \
                     abs(pb[0] - bb[0]) <= 2 and bb[1] - pb[3] <= 1.5 * (bb[3] - bb[1]):
                 bold = False
-            if nxt["type"] not in ("table", "chart") and not bold:
+            # (a title over a table or chart is set apart from the running text, in bold; a line in
+            # the running text's own plain type under the last chart of its page — a colour key,
+            # "Environment / Social Governance" — names none of them)
+            over = nxt["type"] in ("table", "chart") and (all_bold(b) or not (bb and nb and nb[3] <= bb[1] + 1))
+            if not over and not bold:
                 continue
             # (a short line before a table or chart titles it only when set over it — sharing some of
             # its width, the table or chart running on below the line: one set beside a picture, a
