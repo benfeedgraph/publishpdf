@@ -20,9 +20,9 @@ OWNER = {"title": "read", "order": "read", "present": "assemble", "misplaced": "
 
 def figure_owner(item: dict) -> str:
     """A chart/diagram that lost its area (split, partial, missing, inside a bigger picture) is a
-    crop-area question (assemble); one whose numbers or words stopped being readable, or show
-    twice, is the page's drawing (render)."""
-    return "assemble" if not item["a"]["pass"] else "render"
+    cut / crop question (cuts); one whose numbers or words stopped being readable, or show twice,
+    is the page's drawing (render)."""
+    return "cuts" if not item["a"]["pass"] else "render"
 
 
 def load(d: Path | None):
@@ -88,7 +88,7 @@ def main():
     lines = [f"## {now['pdf']} — {d.parent.name}" + (f" on {a.commit}" if a.commit else "") + f" ({time.strftime('%H:%M')})", ""]
     if not found:
         lines.append("No regressions.")
-    for o in ("read", "assemble", "render", "integration"):
+    for o in ("read", "assemble", "cuts", "render", "integration"):
         if o in by:
             lines.append(f"**{o}** ({len(by[o])}):")
             lines += [f"- {t}" for t in by[o]]
