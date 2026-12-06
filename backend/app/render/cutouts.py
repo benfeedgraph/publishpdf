@@ -125,6 +125,23 @@ def area_of(own: list[Piece], page_rect) -> tuple | None:
             min(page_rect[2], u[2] + MARGIN), min(page_rect[3], u[3] + MARGIN))
 
 
+def trim(own: list[Piece], crop) -> tuple[list[Piece], list[Piece]]:
+    """(kept, strays): a unit's own shapes and pictures lying mostly outside its graphic's area
+    (`crop`: assemble's crop_bbox, the graphic and the words touching it) are strays — a frame or
+    a picture the label gave it from elsewhere on the page — and don't stretch its cut over the
+    page. Its words always stay its own. Without a crop, every piece is kept."""
+    if not crop or _area(crop) <= 0:
+        return list(own), []
+    crop = tuple(crop)
+    kept, strays = [], []
+    for p in own:
+        if p.kind != "text" and _area(_inter(p.bbox, crop)) < 0.5 * max(_area(p.bbox), 1e-9):
+            strays.append(p)
+        else:
+            kept.append(p)
+    return (kept, strays) if kept else (list(own), [])
+
+
 def _centre_in(p: Piece, box) -> bool:
     cx, cy = (p.bbox[0] + p.bbox[2]) / 2, (p.bbox[1] + p.bbox[3]) / 2
     return box[0] <= cx <= box[2] and box[1] <= cy <= box[3]
@@ -274,12 +291,14 @@ def split(page: list[Piece], own: list[Piece], clip, content, hidden=(), used=()
             if p.kind in ("image", "drawing") and p.id in used and not backdrop:
                 gone[p.id] = p              # (each loose picture or frame shows in one cut only)
                 continue
-            if _inside(p.bbox, clip, 0.0) or backdrop or p.kind == "drawing":
-                continue                    # (a line or shape reaching past the edge is clipped there)
+            if _inside(p.bbox, clip, 0.0) or backdrop:
+                continue
             if _area(_inter(p.bbox, clip)) >= 0.5 * _area(p.bbox):
-                grown = _union([grown, p.bbox])     # a word or picture mostly in: held whole
+                if p.kind != "drawing":
+                    grown = _union([grown, p.bbox])     # a word or picture mostly in: held whole
+                # (a line or shape mostly in, reaching past the edge, is clipped there)
             else:
-                gone[p.id] = p                      # mostly out: taken out whole, never sliced
+                gone[p.id] = p      # mostly out (a neighbour's panel, a word): taken out whole, never sliced
         if grown == clip:
             break
         clip = grown

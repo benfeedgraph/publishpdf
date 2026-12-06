@@ -1185,6 +1185,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             continue
         on_page = {p.id: p for p in pp[n]}
         own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+        # (a shape or picture the label gave the unit from elsewhere on the page doesn't stretch its cut)
+        own, _strays = cutouts.trim(own, b.get("crop_bbox"))
         if not own:
             continue
         page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
