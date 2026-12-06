@@ -1008,6 +1008,7 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
     <tspan data-fig> holding exactly its figure's printed string: the page's figures lying in the
     piece, in reading order. Returns (the layer's markup, numbers that found no figure)."""
     out, missed = [], 0
+    printed = {p.id: tuple(p.bbox) for p in texts}       # (figures are found in a piece's own box)
     boxes = _apart([p for p in texts if " ".join(str(p.data.get("text") or "").split())])
     for p in sorted(boxes, key=lambda q: (q.bbox[1], q.bbox[0])):
         text = " ".join(str(p.data.get("text") or "").split())
@@ -1019,7 +1020,8 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
         # (the layer's words stay inside their piece's box: their type no taller than it allows,
         # so a layer word never reaches into the line above or below)
         size = min(float(p.data.get("size") or 10), (w if upright else h) * LAYER_FILL)
-        inside = sorted([f for f in figures if _inside(f[2], p.bbox, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
+        own_box = printed.get(p.id, p.bbox)
+        inside = sorted([f for f in figures if _inside(f[2], own_box, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
         # the piece's figures in reading order, each found in its text from where the last ended (a
         # figure may be several words: "Q2 FY25")
         parts, at, spans = [], 0, []

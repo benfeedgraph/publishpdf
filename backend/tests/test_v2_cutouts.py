@@ -311,3 +311,10 @@ def test_a_loose_shape_mostly_outside_the_cut_is_taken_out_not_sliced():
     line = P("p1-d2", "drawing", (296, 105, 420, 106), {"fill": None})           # a rule mostly inside: clipped, kept
     shown, gone, _ = cutouts.split(own + [neighbour, line], own, clip, set())
     assert [p.id for p in gone] == ["p1-d1"] and "p1-d2" in {p.id for p in shown}
+
+
+def test_a_number_whose_box_meets_its_neighbour_keeps_its_figure_in_the_text_layer():
+    a = P("p1-t5", "text", (271.1, 157.0, 303.9, 189.9), {"text": "275", "size": 24})
+    b = P("p1-t6", "text", (303.0, 160.0, 360.0, 189.0), {"text": "Hotels", "size": 12})   # its box starts inside the number's
+    layer, missed = cutouts.text_layer([a, b], (0, 0, 600, 400), [("f2", "275", (271.1, 157.0, 303.9, 189.9))])
+    assert '<tspan data-fig="f2">275</tspan>' in layer and missed == 0
