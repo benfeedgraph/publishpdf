@@ -72,6 +72,12 @@ def page_record(labelled: dict, page: dict) -> dict:
         "charts_zero_points": sum(1 for b in charts if not b.get("points")),
         "charts_flagged": sum(1 for b in charts if not (b.get("check") or {}).get("ok", True)),
         "chart_calls": (m.get("charts") or {}).get("calls", 0),
+        "tables": sum(1 for b in blocks if b["type"] == "table"),
+        "diagrams": sum(1 for b in blocks if b["type"] == "diagram"),
+        "figure_text_far": (m.get("figures") or {}).get("text_far", 0),
+        "figure_text_in_other": (m.get("figures") or {}).get("text_in_other_figure", 0),
+        "table_cells_over_bands_before": (m.get("tables") or {}).get("cells_over_bands_before", 0),
+        "table_cells_over_bands_after": (m.get("tables") or {}).get("cells_over_bands_after", 0),
         "images_in_pdf": len(page["images"]),
         "image_blocks": sum(1 for b in blocks if b["type"] == "image"),
         "images_as_image": sum(1 for t in where.values() if t == "image"),
@@ -84,6 +90,8 @@ def page_record(labelled: dict, page: dict) -> dict:
 def totals(records: list[dict]) -> dict:
     keys = ["pieces", "assigned_once", "unassigned", "tokens_in", "tokens_out", "tokens_thinking", "charts", "points",
             "points_value_id", "points_picture", "points_no_value", "charts_zero_points", "charts_flagged", "chart_calls",
+            "tables", "table_cells_over_bands_before", "table_cells_over_bands_after", "diagrams",
+            "figure_text_far", "figure_text_in_other",
             "images_in_pdf", "image_blocks", "images_as_image",
             "images_in_figures", "images_decoration", "images_other"]
     out = {k: sum(r.get(k) or 0 for r in records) for k in keys}
@@ -150,7 +158,9 @@ def run(pdf_path: str, out_dir: str, cache_dir: str | None, pages: str | None = 
           f"{t['charts_flagged']}) points {t['points']} (value_id {t['points_value_id']}, "
           f"picture {t['points_picture']}, no value {t['points_no_value']}) | images in pdf {t['images_in_pdf']}, "
           f"as image {t['images_as_image']}, in figures {t['images_in_figures']}, decoration {t['images_decoration']} | "
-          f"read {read_s:.1f}s label {label_s:.1f}s | tokens {t['tokens_in']}/{t['tokens_out']} thinking {t['tokens_thinking']}",
+          f"tables {t['tables']} (cells over two columns: {t['table_cells_over_bands_before']} -> "
+          f"{t['table_cells_over_bands_after']}) | figure text far {t['figure_text_far']}, in another figure "
+          f"{t['figure_text_in_other']} | read {read_s:.1f}s label {label_s:.1f}s | tokens {t['tokens_in']}/{t['tokens_out']} thinking {t['tokens_thinking']}",
           flush=True)
     return summary
 

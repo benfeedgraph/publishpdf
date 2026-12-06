@@ -296,3 +296,49 @@ def test_the_provider_is_a_setting(monkeypatch):
     assert "k1" not in repr(p)
     monkeypatch.setenv("V2_PROVIDER", "gemini")
     assert lb.provider_from_env().in_flight == 4
+
+
+def _two_charts_page() -> dict:
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10, "bold": False,  # noqa: E731
+                              "italic": False, "colour": "#000000", "font": "F"}
+    return {"page": 1, "width": 600, "height": 400,
+            "text": [t(1, "Results", [40, 10, 200, 22]),
+                     t(2, "Revenue (Rs cr)", [40, 60, 200, 72]),            # chart A's title
+                     t(3, "CAGR 12%", [330, 60, 420, 72]),                 # a callout over chart B
+                     t(4, "Source: annual report", [40, 300, 220, 310])],  # chart A's source
+            "images": [{"id": "p1-i1", "bbox": [40, 80, 280, 280], "xref": 5, "pixels": [10, 10], "format": "png", "name": "a.png"},
+                       {"id": "p1-i2", "bbox": [320, 80, 560, 280], "xref": 6, "pixels": [10, 10], "format": "png", "name": "b.png"}],
+            "drawings": []}
+
+
+TWO = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+    {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+    {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": ["p1-t2"], "ids": ["p1-i1"]},
+    {"type": "paragraph", "ids": ["p1-t3"]},
+    {"type": "chart", "chart_kind": "line", "description": "", "title_ids": [], "ids": ["p1-i2"]},
+    {"type": "footnote", "ids": ["p1-t4"]}]}
+
+
+def test_a_chart_may_take_only_the_lines_it_stands_nearest_to():
+    page = _two_charts_page()
+    labelled = _label(Fake(TWO), page=page)
+    region = pymupdf.Rect(0, 0, 600, 400)                                  # (a crop reaching over both charts)
+    a = [t["id"] for t in lb.chart_lines(page, labelled, 1, region)]
+    b = [t["id"] for t in lb.chart_lines(page, labelled, 3, region)]
+    assert a == ["p1-t2", "p1-t4"] and b == ["p1-t3"]                     # B's callout never goes to A; never the page title
+
+
+def test_a_figures_text_must_lie_by_it_and_never_in_another_figure():
+    page = _two_charts_page()
+    labelled = _label(Fake({**TWO, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": ["p1-t2"],
+         "ids": ["p1-i1", "p1-t3"]},                                         # B's callout given to A
+        {"type": "chart", "chart_kind": "line", "description": "", "title_ids": [], "ids": ["p1-i2"]},
+        {"type": "footnote", "ids": ["p1-t4"]}]}), page=page)
+    page["images"][1]["bbox"] = [320, 50, 560, 280]                         # (B's plot reaches over its callout)
+    lb.finish(labelled, page)
+    a, b = [blk for blk in labelled["blocks"] if blk["type"] == "chart"]
+    assert a["text_check"] == {"ok": False, "far": ["p1-t3"], "in_other_figure": ["p1-t3"]}
+    assert b["text_check"] == {"ok": True}
+    assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1}
