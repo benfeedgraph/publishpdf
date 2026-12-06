@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-23"
+PROMPT_VERSION = "label-24"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -160,7 +160,7 @@ The area may hold MORE THAN ONE chart (charts side by side or stacked, or a smal
 - chart_kind: {", ".join(CHART_KINDS)}; description: "" unless other_chart.
 - unit: as printed ("%", "Rs cr", ...), "" if none. series: the legend's names in order ([] for a single series).
 - values_printed: true if the chart prints its values as data labels (numbers on or next to its bars, markers, slices or segments; axis ticks don't count).
-- points: first fix the chart's slots: its categories (the category labels as printed: when they are listed text lines, copy those lines exactly) and its series (the legend's names exactly as printed). Then give one point per slot that has a value PRINTED on the chart as a data label (a number on or next to a bar, a marker, a slice or a segment), in order (category by category, each category's series in legend order): label, series, value exactly as printed (sign, decimals, % as printed). Bind each value to its slot BY POSITION: the category whose label is under it, beside it or on its row, and the series by its colour or its place in the legend order. If a listed text line prints that value, value_id is that line's id (the line at that slot's place, whose text is exactly the value); if the value is printed only inside the picture, read it there and set value_id to null. A slot whose printed value you can't read: value "" (never guess). NEVER estimate a value from a bar's length or a line's height, and never list a point that has no printed value: a line or area chart whose line carries no printed values (a daily or monthly series) has NO points (values_printed false); its axis ticks are not values.
+- points: first fix the chart's slots: its categories (the category labels as printed: when they are listed text lines, copy those lines exactly) and its series (the legend's names exactly as printed). Then give one point per slot that has a value PRINTED on the chart as a data label (a number on or next to a bar, a marker, a slice or a segment), in order (category by category, each category's series in legend order): label, series, value exactly as printed (sign, decimals, % as printed). Bind each value to its slot BY POSITION: the category whose label is under it, beside it or on its row, and the series by its colour or its place in the legend order. If a listed text line prints that value, value_id is that line's id (the line at that slot's place, whose text is exactly the value) and the value is that line's text: a value printed as a listed line is NEVER read from the picture. Only a value printed inside the picture and in no listed line is read there, with value_id null. A slot whose printed value you can't read: value "" (never guess). NEVER estimate a value from a bar's length or a line's height, and never list a point that has no printed value: a line or area chart whose line carries no printed values (a daily or monthly series) has NO points (values_printed false); its axis ticks are not values.
 - label_ids: the chart's other text lines (category labels, axis ticks, legend entries, unit).
 - note_ids: the chart's notes, source line, and the callouts or annotations printed on or beside it (a growth figure, "~3.2x", an arrow's text). Only this chart's own text: a line that explains another chart in the area is not this chart's.
 - piece_ids: the listed pictures and shapes (ids ending -i# or -d#) that draw THIS chart: the picture directly under its title, its bars, lines, axes and legend. Leave out a picture that sits under another chart's title.
@@ -562,6 +562,25 @@ def _drop(b: dict, gone: set[str], first_kept: bool = False) -> None:
             p["value_id_dropped"] = True
 
 
+def _title_lines(title: str, page: dict) -> list[str]:
+    """The page's own lines that print a title the model gave without naming its lines: one line,
+    or a run of lines one after another in the PDF's order, whose text (white space aside) is the
+    title. [] when no such lines are found (a title printed only in a picture)."""
+    want = "".join(title.split()).lower()
+    if not want:
+        return []
+    lines = page["text"]
+    for a in range(len(lines)):
+        got = ""
+        for b in range(a, min(len(lines), a + 6)):
+            got += "".join(lines[b]["text"].split()).lower()
+            if got == want:
+                return [t["id"] for t in lines[a:b + 1]]
+            if not want.startswith(got):
+                break
+    return []
+
+
 def normalise(answer: dict, page: dict) -> dict:
     """The model's answer in the spec's labelled-page shape: rows as lists of cells (lists of ids),
     nodes as lists of ids; ids not on the page dropped; an id a block names twice kept once (a value
@@ -590,7 +609,7 @@ def normalise(answer: dict, page: dict) -> dict:
         if not block_ids(b):
             continue
         blocks.append(b)
-    title_ids = [i for i in answer.get("title_ids") or () if i in known]
+    title_ids = [i for i in answer.get("title_ids") or () if i in known] or _title_lines(answer.get("page_title") or "", page)
     # (the page's title is its title lines' own text, never the model's retyping: a number "Q7." or a
     # separator "|" it leaves out would make it differ from the PDF)
     text = {t["id"]: t["text"] for t in page["text"]}
@@ -1559,12 +1578,12 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         faults = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                   for bad in [pairing_faults(pieces[k], lp)] if bad}
 
-        def repair_pairs(k: int):
+        def repair_pairs(k: int, kind: str = "pairs"):
             charts = [i for i, b in enumerate(pages[k]["blocks"]) if b["type"] == "chart"]
             text = pair_text(pieces[k], pages[k], charts)
             img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
             try:
-                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], "pairs", PAIR_PROMPT + text),
+                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], kind, PAIR_PROMPT + text),
                                            [{"text": PAIR_PROMPT}, {"text": text}, img], PAIR_SCHEMA,
                                            provider=provider, call=call)
                 return k, charts, _answer(resp), _usage(resp)
@@ -1629,6 +1648,18 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             pages[k]["blocks"][job["k"]]["chart_pass_error"] = ans["error"]
         else:
             merge_chart(pages[k], job["k"], ans["answer"], job["allowed"])
+    # the charts as the close reading cut them (one block may have held several): paired again where
+    # a chart's title or legend lies nearer another chart's picture than its own
+    after = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+             for bad in [pairing_faults(pieces[k], lp)] if bad}
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, charts, answer, usage in ex.map(lambda k: repair_pairs(k, "pairs-after"), sorted(after)):
+            apply_pairing(pages[k], pieces[k], answer, charts)
+            meta = pages[k]["meta"]
+            meta["pairing_after_charts"] = {"faults_before": len(after[k]),
+                                            "faults_after": len(pairing_faults(pieces[k], pages[k]))}
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
     # a second, independent read of every value read only from a chart's picture
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:

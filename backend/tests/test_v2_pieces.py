@@ -222,3 +222,16 @@ def test_a_picture_under_an_opaque_panel_or_its_own_copy_is_hidden():
     p.draw_rect(pymupdf.Rect(290, 30, 390, 130), color=None, fill=(1, 1, 1))  # an opaque panel painted over it
     ims = pc.pieces(doc.tobytes())[0]["images"]
     assert [im.get("hidden", False) for im in ims] == [True, False, True]
+
+
+def test_a_symbol_fonts_bullet_glued_to_its_word_is_read_as_a_bullet():
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    for k, item in enumerate(["Build capacity", "Create value", "Grow together"]):
+        y = 60 + 20 * k
+        tw = pymupdf.TextWriter(p.rect)
+        tw.append((40, y), "z", font=pymupdf.Font("zadb"), fontsize=8)       # the mark, set right against...
+        tw.append((46, y), item, font=pymupdf.Font("helv"), fontsize=10)    # ...its item's first word
+        tw.write_text(p)
+    texts = [t["text"] for t in pc.pieces(doc.tobytes())[0]["text"]]
+    assert texts == ["\u2022 Build capacity", "\u2022 Create value", "\u2022 Grow together"]
