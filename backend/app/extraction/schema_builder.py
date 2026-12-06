@@ -156,7 +156,7 @@ class Builder:
     # ------------------------------------------------------------------ blocks
 
     def emphasised_runs(self, words: list[Word], page: int, *, tok: dict | None = None, emphasis: bool = True,
-                        **kw) -> list[dict]:
+                        colour: bool | None = None, **kw) -> list[dict]:
         """Runs of a passage, each word group set apart as the PDF sets it: "b" for bold and "i"
         for italic against the passage or the document's running text (a bold phrase in a plain
         sentence; a bold point on a page of plain points), "em" for a colour of its own against the
@@ -164,8 +164,11 @@ class Builder:
         cut where the type changes. A direction mark (▲ ▼ →) printed in a colour of its own keeps
         that colour ("c", as #rrggbb): green up, red down, as the PDF says it; so do words set in a
         colour of their own against the document's running text ("em" with "c"). `emphasis=False`
-        marks only those (table cells); `tok` is passed on to the tokeniser."""
+        marks only the PDF's bold and direction marks (headings, tiles, table cells); `colour=True`
+        marks the words in a colour of their own as well (a table's cells: a statement's current-year
+        column set in blue); `tok` is passed on to the tokeniser."""
         tok = tok or {}
+        colour = emphasis if colour is None else colour
 
         def weight(attr) -> dict:
             out: dict = {}
@@ -200,6 +203,10 @@ class Builder:
             # shows the PDF's weight and never one of its own
             m = {"b": True} if bold else {}
             if not emphasis:
+                # (a table cell: only a colour of its own against the running text, which the site
+                # shows in a readable shade of it; never one the cell merely differs from its row in)
+                if colour and own_colour(color):
+                    m.update({"em": True, "c": f"#{color:06x}"})
                 return m
             if italic and not own_italic:
                 m["i"] = True
@@ -291,18 +298,18 @@ class Builder:
                 runs: list[dict] = []
                 for k, ln in enumerate(_printed_lines(cell.words)):
                     runs += ([{"t": "\n"}] if k else []) + self.emphasised_runs(
-                        ln, page, tok={"header": True}, emphasis=False, section_id=section_id, table_id=bid, role="header")
+                        ln, page, tok={"header": True}, emphasis=False, colour=True, section_id=section_id, table_id=bid, role="header")
                 cells.append({"colspan": cell.colspan, "runs": runs})
             header_rows.append(cells)
         caption = self.runs(tokenize(el.caption_words), page, section_id=section_id, table_id=bid,
                             role="caption") if el.caption_words else []
-        corner = self.emphasised_runs(el.corner_words, page, tok={"header": True}, emphasis=False, section_id=section_id, table_id=bid,
+        corner = self.emphasised_runs(el.corner_words, page, tok={"header": True}, emphasis=False, colour=True, section_id=section_id, table_id=bid,
                            role="header") if el.corner_words else []
         rows = []
         for i, (label_words, cells) in enumerate(el.rows):
             label_text = " ".join(w.text for w in label_words)
             row_unit, row_cur = _row_unit(label_text, unit, currency)
-            label_runs = self.emphasised_runs(label_words, page, emphasis=False, section_id=section_id, table_id=bid,
+            label_runs = self.emphasised_runs(label_words, page, emphasis=False, colour=True, section_id=section_id, table_id=bid,
                                    role="row_label") if label_words else []
             out_cells = []
             for c in range(ncols):
@@ -311,7 +318,7 @@ class Builder:
                     out_cells.append({"runs": []})
                     continue
                 change = _change_kind(col_labels[c])
-                runs = self.emphasised_runs(cw, page, tok={"table_cell": True}, emphasis=False,
+                runs = self.emphasised_runs(cw, page, tok={"table_cell": True}, emphasis=False, colour=True,
                                             section_id=section_id, table_id=bid,
                                             row_label=label_text, col_label=col_labels[c] or None,
                                             period=col_periods[c], unit=row_unit, currency=row_cur, role="cell")
@@ -333,7 +340,7 @@ class Builder:
         # on its first row, spans its rows; the rows under it are marked as covered
         for start, span, gw in el.row_groups:
             gtext = " ".join(w.text for w in gw)
-            rows[start]["group"] = {"runs": self.emphasised_runs(gw, page, emphasis=False, section_id=section_id, table_id=bid,
+            rows[start]["group"] = {"runs": self.emphasised_runs(gw, page, emphasis=False, colour=True, section_id=section_id, table_id=bid,
                                                        role="row_label"), "rowspan": span, "text": gtext}
             for k in range(start + 1, start + span):
                 rows[k]["in_group"] = True
@@ -351,7 +358,7 @@ class Builder:
                                                 "change": _change_kind(col_labels[c])} for c in range(ncols)],
             "header_rows": header_rows, "rows": rows, **({"corner": corner} if corner else {}),
             **({"row_groups": True} if el.row_groups else {}),
-            **({"group_corner": self.emphasised_runs(el.group_corner_words, page, tok={"header": True}, emphasis=False,
+            **({"group_corner": self.emphasised_runs(el.group_corner_words, page, tok={"header": True}, emphasis=False, colour=True,
                                                      section_id=section_id, table_id=bid, role="header")}
                if el.group_corner_words else {}),
             **({"text": True} if el.text_cells else {}),
