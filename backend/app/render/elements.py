@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import re
+import unicodedata
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -986,7 +987,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                     "text", bx, text=text, html=html_, size=size, bold=bold,
                     color=_hex(color), safe=safe, lines=len(blk["lines"]),
                     meta={k: v for k, v in (("bullet", bullet), ("bg", label), ("mixed", mixed), ("sized", sized),
-                                            ("after_break", blk.get("_after_break")),
+                                            ("after_break", blk.get("_after_break")), ("item", blk.get("_item")),
                                             ("pitch", _pitch(blk["lines"])),
                                             ("unseen", all(unseen_span(s) for s in spans)),
                                             ("bg_box", tuple(panel[0]) if panel else None),
@@ -1365,6 +1366,15 @@ def reading_order(els: list[Element]) -> list[Element]:
                 and all((c := beside(j, side)) is not None and alike(j, c) and _DIGIT.search(els[c].text) for side in (1, -1)):
             continue
         nxt[i] = j
+    # a column of items set one a line (each next item starting after a break the PDF made, meta
+    # "after_break", _item_after) is read together, item under item, as pieces stacked tight are
+    items: dict[int, int] = {}
+    for i in sorted(range(n), key=lambda i: boxes[i][1]):
+        if i in nxt or els[i].kind != "text":
+            continue
+        j = _item_after(els[i], els)
+        if j is not None and j not in set(nxt.values()):
+            nxt[i] = items[i] = j
     heads = sorted((i for i in range(n) if i not in set(nxt.values())), key=lambda i: (boxes[i][1], boxes[i][0]))
 
     def line(i: int) -> float:
@@ -1380,8 +1390,16 @@ def reading_order(els: list[Element]) -> list[Element]:
     # ...or whose middles lie within a quarter of the shorter's height of each other: tiles of one
     # row set centred on a line ("12 / Future-ready Businesses" a little higher than "69,446 cr. /
     # FY24 Gross Revenue" beside it, as its icon is taller) are one row, read left to right
+    # (the first item of a column of items set one a line stands where the whole column stands)
+    def stack(i: int) -> tuple:
+        b, k = list(boxes[i]), items.get(i)
+        while k is not None:
+            b = [min(b[0], boxes[k][0]), min(b[1], boxes[k][1]), max(b[2], boxes[k][2]), max(b[3], boxes[k][3])]
+            k = items.get(k)
+        return tuple(b)
+
     def centred(i: int, j: int) -> bool:
-        a, b = boxes[i], boxes[j]
+        a, b = stack(i), stack(j)
         return abs((a[1] + a[3]) - (b[1] + b[3])) / 2 <= ROW_CENTRE * min(a[3] - a[1], b[3] - b[1])
     rows: list[list[int]] = []
     for i in heads:
@@ -1545,6 +1563,11 @@ def _join_wrapped(texts: list[Element], short: bool = True) -> list[Element]:
     # (a line the PDF ended short starts a line of its own: _ends_short; a picture's own labels,
     # broken to fit their place on it, are joined whole however their lines end)
     reach = _reaches(items) if short else None
+    # (the next item of a column set one a line, _reaches, starts after a break the PDF made, as a
+    # piece of a block split by _split_short does: never joined back on to anything above it)
+    for b in items:
+        if reach and reach.get((id(b), "item")):
+            b.meta["after_break"] = b.meta["item"] = True
     # a label set beside a figure larger than it, on the figure's row ("2X" | "Large scale
     # Programme on Doubling Farm Income"), is that figure's label: never the wrapped line of the
     # text above it ("Baareh Mahine Hariyali")
@@ -1585,6 +1608,17 @@ def _reaches(texts: list[Element]) -> dict[int, float]:
             runs.append(run)
         run[2], run[3] = e.bbox[3], max(run[3], e.bbox[2] - e.bbox[0])
         run[4].append(e)
+    # the page's own pitch for a paragraph's wrapped lines, by type size (as _wrap_pitches, on the
+    # pieces: the tightest step from one piece's foot to the next's, in a block, or a piece's own)
+    pitches: dict[int, float] = {}
+    for r in runs:
+        for a, b in zip(r[4], r[4][1:]):
+            step = b.bbox[3] - a.bbox[3] if b.lines == 1 else None
+            if step is not None and step >= 0.7 * (b.size or 10.0):
+                pitches[round(r[1])] = min(pitches.get(round(r[1]), step), step)
+        for e in r[4]:
+            if e.lines >= 2 and e.meta.get("pitch"):
+                pitches[round(r[1])] = min(pitches.get(round(r[1]), e.meta["pitch"]), e.meta["pitch"])
     # (a block of one or two lines — a box's label broken to fit it — is no list of lines: never split)
     out = {}
     for r in runs:
@@ -1595,6 +1629,15 @@ def _reaches(texts: list[Element]) -> dict[int, float]:
         for e in r[4]:
             out[id(e)] = r[3]
             out[(id(e), "gap")] = min(gaps) if gaps else None
+        # a column of items set one a line, each line its own piece (_item_breaks; the first
+        # word's width taken as its share of the line's characters)
+        if all(e.lines == 1 for e in r[4]):
+            rows = [(e.bbox, e.text, e.size or 10.0,
+                     (e.bbox[2] - e.bbox[0]) * len(e.text.split()[0]) / len(e.text) if e.text.split() else 0.0, e.bbox[3])
+                    for e in r[4]]
+            for b, cut in zip(r[4][1:], _item_breaks(rows, pitches.get(round(r[1]))) or ()):
+                if cut:
+                    out[(id(b), "item")] = True
     return out
 
 
@@ -2017,8 +2060,9 @@ def _split_columns(blocks: list[dict], *, fills: list[tuple] = (), pictures: lis
     out = []
     around = [(tuple(ln["bbox"]), id(b)) for b in blocks for ln in b.get("lines", [])] + \
         [(tuple(p), None) for p in pictures]
-    blocks = [nb for b in blocks for sb in _side_by_side(b, fills=fills, around=around) for pb in _split_bullets(sb)
-              for nb in _split_short(pb)]
+    blocks = [sb for b in blocks for sb in _side_by_side(b, fills=fills, around=around)]
+    pitches = _wrap_pitches(blocks)
+    blocks = [nb for sb in blocks for pb in _split_bullets(sb) for nb in _split_short(pb, pitches)]
     for b in blocks:
         if len(b["lines"]) != 1:
             out.append(_with_text(b))
@@ -2156,7 +2200,7 @@ def _drawn_mark_cuts(blocks: list[dict], marks: list[tuple]) -> list[dict]:
     return out
 
 
-def _split_short(b: dict) -> list[dict]:
+def _split_short(b: dict, pitches: dict | None = None) -> list[dict]:
     """A block whose lines the PDF broke on purpose holds one line each: a line that ends short
     (layout.short_line: the next line's first word would have fitted on it, within the block's
     width) is the last of its piece, and the next line, at the same left edge, starts a piece of
@@ -2177,25 +2221,9 @@ def _split_short(b: dict) -> list[dict]:
             parts.append([ln])
             continue
         size = _text_size(ln) or 10.0
-        words = _line_text(ln).split()
-        chars = [c for sp in ln["spans"] for c in sp.get("chars", []) if not c["c"].isspace()]
-        first_w = 0.0
-        if words and chars:
-            # the width of the first two words, from their characters (up to the second space:
-            # a layout program balancing a paragraph may carry one word over, never two)
-            k, x1, spaces = 0, chars[0]["bbox"][2], 0
-            allc = [c for sp in ln["spans"] for c in sp.get("chars", [])]
-            for c in allc:
-                if c["c"].isspace() and k:
-                    spaces += 1
-                    if spaces == 2:
-                        break
-                    k = 0
-                    continue
-                if not c["c"].isspace():
-                    k += 1
-                    x1 = c["bbox"][2]
-            first_w = x1 - chars[0]["bbox"][0]
+        # the width of the first two words (a layout program balancing a paragraph may carry one
+        # word over, never two)
+        first_w = _lead_width(ln, 2)
         # (in widths: lines at one left edge or centred on one axis)
         if first_w and (abs(ln["bbox"][0] - prev["bbox"][0]) <= 0.5 * size
                         or abs((ln["bbox"][0] + ln["bbox"][2]) - (prev["bbox"][0] + prev["bbox"][2])) / 2 <= 0.5 * size) and \
@@ -2204,9 +2232,26 @@ def _split_short(b: dict) -> list[dict]:
             parts.append([ln])
         else:
             parts[-1].append(ln)
+    if len(parts) < len(lines):
+        # (a column of items set one a line, judged as a whole: _item_breaks)
+        size = _text_size(lines[0]) or 10.0
+        cuts = _item_breaks([(ln["bbox"], _line_text(ln), _text_size(ln) or 10.0, _lead_width(ln, 1), _baseline(ln)) for ln in lines],
+                            (pitches or {}).get(round(size)))
+        column = cuts is not None
+        if column:
+            starts = {id(p[0]) for p in parts} | {id(ln) for ln, cut in zip(lines[1:], cuts) if cut}
+            parts = []
+            for ln in lines:
+                if id(ln) in starts or not parts:
+                    parts.append([ln])
+                else:
+                    parts[-1].append(ln)
+    else:
+        column = False
     if len(parts) == 1:
         return [b]
-    # (each piece after the first starts after a break the PDF made: never joined back on, _wraps)
+    # (each piece after the first starts after a break the PDF made: never joined back on, _wraps;
+    # the pieces of a column of items are marked so, "_item": read together, _item_after)
     # (a piece starts no higher than the one above ends: lines opening with a figure set large
     # have boxes that reach into the line above, and the pieces must still read one under another)
     out, floor = [], None
@@ -2215,10 +2260,119 @@ def _split_short(b: dict) -> list[dict]:
         bottom = max(l["bbox"][3] for l in pl)
         if floor is not None and top < floor < bottom:
             top = floor
-        out.append({**b, "lines": pl, **({"_after_break": True} if k else {}),
+        out.append({**b, "lines": pl, **({"_after_break": True} if k else {}), **({"_item": True} if column else {}),
                     "bbox": (min(l["bbox"][0] for l in pl), top, max(l["bbox"][2] for l in pl), bottom)})
         floor = bottom
     return out
+
+
+def _lead_width(ln: dict, n: int) -> float:
+    """The width of a line's first `n` words, from their characters (up to the n-th space after
+    a word); 0 when the line has no characters."""
+    allc = [c for sp in ln["spans"] for c in sp.get("chars", [])]
+    chars = [c for c in allc if not c["c"].isspace()]
+    if not chars:
+        return 0.0
+    run, x1, spaces = 0, chars[0]["bbox"][2], 0
+    for c in allc:
+        if c["c"].isspace():
+            if run:
+                spaces += 1
+                if spaces == n:
+                    break
+                run = 0
+            continue
+        run += 1
+        x1 = c["bbox"][2]
+    return x1 - chars[0]["bbox"][0]
+
+
+ITEM_ROOM_PROOFS = 2   # breaks with room for the next line's first word, in a column of items set one a line
+
+
+def _sentence_case(text: str) -> bool | None:
+    """The line is set in sentence case: after its first word, more of its words open in lower
+    case than in capitals ("Sales operations enablement"; not "Procurement of Raw", "Mother Brands
+    in FMCG", whose words open in capitals but for the small ones). None for a line of one word."""
+    rest = [w for w in text.split()[1:] if any(ch.isalpha() for ch in w)]
+    if not rest:
+        return None
+    low = sum(1 for w in rest if next(ch for ch in w if ch.isalpha()).islower())
+    return low > len(rest) - low
+
+
+def _wrap_pitches(blocks: list[dict]) -> dict[int, float]:
+    """{type size (rounded): the page's own wrap pitch for it}: the tightest step from one baseline
+    to the next between two lines of one block set alike (one type size, at one left edge or on one
+    axis) — how close the page sets a paragraph's wrapped lines."""
+    out: dict[int, float] = {}
+    for b in blocks:
+        lines = b.get("lines") or []
+        for a, c in zip(lines, lines[1:]):
+            sa, sc = _text_size(a) or 10.0, _text_size(c) or 10.0
+            if abs(sa - sc) > 0.5 or not (abs(a["bbox"][0] - c["bbox"][0]) <= 0.5 * sc
+                                          or abs((a["bbox"][0] + a["bbox"][2]) - (c["bbox"][0] + c["bbox"][2])) / 2 <= 0.5 * sc):
+                continue
+            step = _baseline(c) - _baseline(a)
+            if step >= 0.7 * sc:      # (lines one under the other, not two set over each other)
+                k = round(sc)
+                out[k] = min(out.get(k, step), step)
+    return out
+
+
+def _item_breaks(rows: list[tuple], wrap_pitch: float | None = None) -> list[bool] | None:
+    """A column of items set one a line ("Consumer insights" / "Brand campaigns" / "Sales
+    operations enablement" / "E-commerce"; "WH Guntur (2021)" / "ITC Narmada (2022)"), judged as
+    a whole where the line-by-line test (`_split_short`, `_ends_short`: the next line's first two
+    words would have fitted) finds no break. `rows` are the lines one under the other, each (box,
+    text, type size, width of its first word, baseline); `wrap_pitch` is the page's own pitch for a
+    paragraph's wrapped lines in this type size (_wrap_pitches), when known. A column:
+      - three lines or more at one left edge or on one axis, none after the first going on in
+        lower case (a paragraph's lines do);
+      - its lines' openings tell: the lines after the first set in sentence case, so a capital at
+        a line's head starts something (in Title Case or capitals every word opens so, and a label
+        wrapped over lines looks the same — "Spend on Indigenous" / "Procurement of Raw"); or
+        every line a name with its note in brackets, closing at the line's end; or the lines set
+        further apart than the page sets a paragraph's wrapped lines in this type size (by
+        PARA_GAP of a line), but where an item broken over two lines keeps the wrap's pitch;
+      - and the PDF's own breaks show in the widths: one line followed by a line longer than it
+        by more than that line's first word and a space (moving the word up would leave the two
+        lines more even, so neither a filling nor a balancing layout broke there), or
+        ITEM_ROOM_PROOFS lines ending short of the column's widest by more than the next line's
+        first word (it would have fitted; a balancing layout carries a word over now and then).
+    Then the lines part at every break but after a line left unfinished (a connector, comma, colon
+    or joining sign: "Brand campaigns &", "Renewable Sources |") or before one opening with a
+    joining sign ("& Margin Expansion"): an item broken over two lines (one bool per break, True =
+    a new item starts). None for any other block."""
+    if len(rows) < SHORT_MIN_LINES:
+        return None
+    texts = [r[1].strip() for r in rows]
+    cases = [_sentence_case(t) for t in texts[1:]]
+    sentence = any(cases) and False not in cases
+    notes = all(t.endswith(")") and "(" in t for t in texts)
+    widest = max(r[0][2] - r[0][0] for r in rows)
+    cuts, room, uneven, wide = [], 0, 0, []
+    for (pb, last, _ps, _pw, base0), (bb, text, size, lead_w, base1) in zip(rows, rows[1:]):
+        if not (abs(bb[0] - pb[0]) <= 0.5 * size or abs((bb[0] + bb[2]) - (pb[0] + pb[2])) / 2 <= 0.5 * size):
+            return None
+        t, end = text.lstrip(), last.rstrip()
+        if not t or layout._continues(t):
+            return None
+        if unicodedata.category(t[0]) in ("Po", "Pd", "Sm") or layout.unfinished(last) or end.endswith(":") \
+                or not any(ch.isalnum() for ch in last) or unicodedata.category(end[-1]) in ("Pd", "Sm"):
+            cuts.append(False)
+            continue
+        cuts.append(True)
+        wide.append(wrap_pitch is not None and base1 - base0 >= wrap_pitch + PARA_GAP * size)
+        w, need = pb[2] - pb[0], lead_w + layout.SHORT_ROOM * size
+        if lead_w and (bb[2] - bb[0]) - w > need:
+            uneven += 1
+        if lead_w and widest - w > need:
+            room += 1
+    spaced = bool(wide) and all(wide)
+    if not (sentence or notes or spaced):
+        return None
+    return cuts if any(cuts) and (uneven or room >= ITEM_ROOM_PROOFS) else None
 
 
 FIGURE_LEAD = 1.0   # points: a line's opening figure set this much larger than its words leads the line
@@ -2732,6 +2886,10 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         # heading, read with it, however near a picture over the row of boxes)
         if t.meta.get("bg_box") and _heads_text(t.meta["bg_box"], [b for b in boxes if b != t.bbox]):
             continue
+        # (nor the first item of a column set one a line, under a bar over the column: "Water
+        # Stewardship" over "Afforestation" over …, each next item starting after a break the PDF made)
+        if _heads_items(t, all_texts if all_texts is not None else texts):
+            continue
         for k, p in enumerate(pictures):
             if k in skip or not fits(t, k, p[3]) or not short(t, p):
                 continue
@@ -2833,6 +2991,27 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         if below and min(below) <= 0.5 * lh(cs[-1]) and up > lh(cs[0]) and min(below) < up:
             del out[k]
     return out
+
+
+def _item_after(t: Element, texts: list[Element]) -> int | None:
+    """The index in `texts` of the next item under `t` in a column set one a line: a text set alike
+    (its type size and ink) at one left edge or on one axis with it, starting within a line and a
+    half under it, an item of a column set one a line starting after a break the PDF made (meta
+    "item" and "after_break": _split_short, _item_breaks)."""
+    size = t.size or 10.0
+    cands = [k for k, u in enumerate(texts) if u is not t and u.kind == "text" and u.meta.get("item") and u.meta.get("after_break")
+             and abs(u.size - t.size) <= 0.5 and u.color == t.color and _aligned(t, u)
+             and 0 <= u.bbox[1] - t.bbox[3] <= 1.5 * size]
+    return min(cands, key=lambda k: texts[k].bbox[1], default=None)
+
+
+def _heads_items(t: Element, texts: list[Element]) -> bool:
+    """`t` heads a column of items set one a line: SHORT_MIN_LINES - 1 items or more follow it down
+    the column, one after another (_item_after)."""
+    cur, n = t, 0
+    while (k := _item_after(cur, texts)) is not None:
+        cur, n = texts[k], n + 1
+    return n >= SHORT_MIN_LINES - 1
 
 
 BESIDE_GAP = 1.0        # a caption set beside its picture starts within a line of its right edge
