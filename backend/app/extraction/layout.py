@@ -2803,6 +2803,7 @@ def _order(elements: list[Element], dividers: list | None = None, boxes: list | 
     heads = {id(h) for b in shared for h in [_head_over(b, elements, set(), shared)] if h is not None}
     captions = {i: c for i, c in captions.items() if i not in heads}
     titles = {i: c for i, c in titles.items() if i not in heads}
+    captions.update(_beside_captions(elements, captions, set(titles) | heads | {i for i in keys if keys[i][2] == 1}, boxes))
     order = _panels_first(elements, _tabbed_cards(boxes or [], elements), lambda es, extra=(): _read_order(es, dividers, keys, key, extra),
                           keys, key)
     return _lists_whole(_tiles_in_turn(_titles_before(_captions_after(order, captions), titles)))
@@ -3594,6 +3595,37 @@ def _caption_under(e: "TextEl", charts: list) -> "ChartEl | None":
     h = max(w.h for w in e.words)
     under = [c for c in charts if c.bbox[0] <= (x0 + x1) / 2 <= c.bbox[2] and c.bbox[3] - h <= y0 <= c.bbox[3] + h]
     return min(under, key=lambda c: abs(y0 - c.bbox[3]), default=None)
+
+
+def _beside_captions(elements: list, captions: dict, taken: set, boxes: list | None) -> dict:
+    """{id(text): picture} for the text set beside a picture's caption (_caption_under) on the bar
+    drawn under that picture: a drawn box whose top lies within a line of the picture's foot, as
+    wide as the picture at most, holding the caption and that text and no other text, the two side
+    by side (neither over the other's width), their tops within a line of each other. A tile's name
+    and its number on the bar under its photo ("Social" / "Stewardship" | "136-237") are one
+    caption, however many lines the name runs to: read with the picture, never left for the page's
+    rows to put after the text beside the tiles. Captions not set on such a bar (two pictures'
+    captions in a row, a caption over two lines under one photo) keep their order.
+    `taken`: ids already read elsewhere (a title, an axis)."""
+    by_id = {id(e): e for e in elements}
+    texts = [e for e in elements if isinstance(e, TextEl) and e.words]
+    out: dict = {}
+    for i, c in captions.items():
+        cap = by_id.get(i)
+        if cap is None or not cap.words:
+            continue
+        h = max(w.h for w in cap.words)
+        for b in boxes or []:
+            if not (c.bbox[3] - h <= b[1] <= c.bbox[3] + h and b[0] >= c.bbox[0] - 2 and b[2] <= c.bbox[2] + 2) \
+                    or not _inside_box(cap.bbox, b, 2.0):
+                continue
+            on = [e for e in texts if e is not cap and _inside_box(e.bbox, b, 2.0)]
+            if not on or any(id(e) in captions or id(e) in taken for e in on):
+                continue
+            if all(abs(e.bbox[1] - cap.bbox[1]) <= h and (e.bbox[2] <= cap.bbox[0] or e.bbox[0] >= cap.bbox[2]) for e in on):
+                out.update({id(e): c for e in on})
+                break
+    return out
 
 
 def _axis_under(e: "TextEl", charts: list) -> "ChartEl | None":
