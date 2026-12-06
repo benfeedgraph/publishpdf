@@ -924,12 +924,14 @@ def contents_page(page: pymupdf.Page) -> bool:
 def _inline(p: "Piece", figures: dict) -> str:
     if p.fid:
         f = figures[p.fid]
+        # (digits set lowered into a word, "tCO" + "2": lowered, as printed; the <sub> is the figure
+        # itself, so the word reads whole, "tCO2e", never a word and a number)
+        if f.get("sub"):
+            return f'<sub data-fig="{f["id"]}">{html.escape(f["raw"])}</sub>'
         if f["kind"] in ("number", "percent", "bps", "multiple") and f.get("value") not in (None, ""):  # a nil dash is text
             return f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>'
         out = f'<span data-fig="{f["id"]}">{html.escape(f["raw"])}</span>'
         # (a note's reference number the PDF sets raised, "ARR" + "2": a superscript, as printed)
-        if f.get("sub"):                  # (digits set lowered into a word, "tCO" + "2": lowered, as printed)
-            return f"<sub>{out}</sub>"
         return f'<sup class="fn-ref">{out}</sup>' if f.get("sup") else out
     return html.escape(p.text)
 

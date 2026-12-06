@@ -1,8 +1,11 @@
 {#- Figures render as their exact PDF string. value/datetime attributes carry the
     normalised form for machines. Nothing here may format or compute a number. -#}
 {%- macro fig(f) -%}
+{#- digits set lowered into a word ("CO" + "2") are the word's own subscript: the figure is the <sub>
+    itself, no element inside it, so the word reads whole ("CO2"), never a word and a number -#}
+{%- if f.sub -%}<sub data-fig="{{ f.id }}" class="k-{{ f.kind }}">{{ f.raw }}</sub>{%- else -%}
 {#- a note's reference number the PDF sets raised ("ARR" + "2") is a superscript, its digit as printed -#}
-{%- if f.sub %}<sub>{% elif f.sup %}<sup class="fn-ref">{% endif -%}
+{%- if f.sup %}<sup class="fn-ref">{% endif -%}
 {#- a dash or blank set for "nil" has no value: it is text, never an empty <data> -#}
 {%- if f.kind in ('number', 'percent', 'bps', 'multiple') and f.value is not none and f.value != '' -%}
 <data value="{{ f.value or '' }}" data-fig="{{ f.id }}"{% if f.status != 'active' %} class="nf"{% elif f.negative %} class="neg"{% endif %}>{{ f.raw }}</data>
@@ -11,7 +14,8 @@
 {%- else -%}
 <span data-fig="{{ f.id }}" class="k-{{ f.kind }}">{{ f.raw }}</span>
 {%- endif -%}
-{%- if f.sub %}</sub>{% elif f.sup %}</sup>{% endif -%}
+{%- if f.sup %}</sup>{% endif -%}
+{%- endif -%}
 {%- endmacro -%}
 
 {%- macro plain_runs(rs, figures) -%}
