@@ -205,6 +205,14 @@ async function pass(width, want) {
     await page.goto(`${run.api}${root}/${p.path}`, { waitUntil: "load", timeout: 90000 }).catch(() => {});
     await loadAll(page);
     const info = await page.evaluate(extract);
+    // the site's fixed / sticky bars (header, back-to-top) would cover the top of each clipped region
+    await page.evaluate(() => {
+      const main = document.querySelector("main") || document.body;
+      for (const el of document.querySelectorAll("body *")) {
+        const pos = getComputedStyle(el).position;
+        if ((pos === "fixed" || pos === "sticky") && (!main.contains(el) || el.matches("header, nav, [data-nocheck], .to-top"))) el.style.visibility = "hidden";
+      }
+    });
     if (width === 1440) out.htmlPages.push({ path: p.path, title: info.title, pageBg: info.pageBg, pageWhite: info.pageWhite, height: info.height,
       anchors: info.regions.map((r) => r.page) });
     for (const R of info.regions) {

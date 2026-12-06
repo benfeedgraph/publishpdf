@@ -271,6 +271,8 @@ def check_order(lines: list[dict], hay: str) -> dict:
         if best is None or (score or 0) > (best["score"] or 0):
             best = r
     best["pass"] = best["score"] is None or best["lines_found"] < 3 or best["score"] >= 0.9
+    best["why"] = "" if best["pass"] else (f"{best['score']:.0%} of {best['lines_found']} lines in PDF order; out of order: "
+                                           + " / ".join(x[:40] for x in best["out_of_order"][:3]))
     return best
 
 
@@ -563,7 +565,9 @@ def main():
     region_toks = {n: region_marks(R.get("text", "")) for n, R in regions.items()}
     # every web region's text together, and every PDF line, for the doubled check
     web_all = " " + " ".join(" ".join(toks(regions[n].get("text", ""))) + " \u0000" for n in sorted(regions)) + " "
-    pdf_line_counts = Counter(" ".join(toks(l["text"])) for P in pdf.values() for l in P["lines"])
+    # how often the PDF prints a line's words in a row, wherever its lines break
+    pdf_all = " " + " ".join(" ".join(toks(P["text"])) + " \u0000" for _, P in sorted(pdf.items())) + " "
+    pdf_line_counts = {}
 
     # presence and order of pages across the site
     seen_order = []
@@ -632,7 +636,10 @@ def main():
         for l in P["lines"]:
             t = toks(l["text"])
             if len(t) >= 4:
-                c_web, c_pdf = count_seq(web_all, t), pdf_line_counts[" ".join(t)]
+                key = " ".join(t)
+                if key not in pdf_line_counts:
+                    pdf_line_counts[key] = count_seq(pdf_all, t)
+                c_web, c_pdf = count_seq(web_all, t), pdf_line_counts[key]
                 if c_web > c_pdf:
                     dbl.append(f"{l['text'][:60]} (x{c_web}, PDF x{c_pdf})")
         row["doubled"] = {"pass": not dbl, "lines": dbl[:6], "why": "; ".join(dbl[:3])}
