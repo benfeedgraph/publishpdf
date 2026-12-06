@@ -741,11 +741,29 @@ def _v1_tables(b: dict, keep) -> list[dict]:
     groups = b.get("page_groups") or []
     keys = {tuple((p or {}).get("key") for p in (g.get("periods") or b.get("periods") or [])) for g in groups}
     if len(keys) <= 1:
-        return [_v1_table(b, keep, groups)]
-    return [_v1_table({**b, "id": f"{b['id']}g{k}", "col_labels": g.get("col_labels") or b.get("col_labels"),
-                       "periods": g.get("periods") or b.get("periods"), "changes": g.get("changes") or b.get("changes"),
-                       "source": g.get("source") or b["source"]}, keep, [g])
-            for k, g in enumerate(groups)]
+        tables = [_v1_table(b, keep, groups)]
+    else:
+        tables = [_v1_table({**b, "id": f"{b['id']}g{k}", "col_labels": g.get("col_labels") or b.get("col_labels"),
+                             "periods": g.get("periods") or b.get("periods"), "changes": g.get("changes") or b.get("changes"),
+                             "source": g.get("source") or b["source"]}, keep, [g])
+                  for k, g in enumerate(groups)]
+    return [part for t in tables for part in _split_at_titles(t)]
+
+
+def _split_at_titles(t: dict) -> list[dict]:
+    """Notes of a statement set in one table ("3A. Property, …" … TOTAL, "3F. Intangible assets under
+    development", "3G. Right-of-use assets" … TOTAL): each numbered note's title row starts a part of
+    its own, so no total adds up another note's rows."""
+    rows = t["rows"]
+    cuts = [k for k, r in enumerate(rows) if r.get("title") and k > 0]
+    if not cuts:
+        return [t]
+    out, start = [], 0
+    for k in cuts + [len(rows)]:
+        if k > start:
+            out.append({**t, "id": f"{t['id']}n{len(out)}", "rows": rows[start:k]})
+        start = k
+    return out
 
 
 def _v1_table(b: dict, keep, groups: list[dict]) -> dict:
@@ -761,7 +779,7 @@ def _v1_table(b: dict, keep, groups: list[dict]) -> dict:
             vals = [{"runs": keep(c.get("runs"))} for c in cells[1:ncols]]
             vals += [{"runs": []}] * (ncols - 1 - len(vals))
             rows.append({"label": keep(cells[0].get("runs")) if cells else [], "label_text": r.get("label_text") or "",
-                         "cells": vals})
+                         "cells": vals, **({"title": True} if r.get("title") else {})})
     first = groups[0] if groups else {}
     header = [[{"colspan": c.get("colspan", 1), "runs": keep(c.get("runs"))} for c in r] for r in first.get("header_rows") or []]
     return {"id": b["id"], "type": "table", "unit": b.get("unit") or "", "unit_source": b.get("unit_source") or "report_metadata",
