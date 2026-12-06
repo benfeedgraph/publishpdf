@@ -462,7 +462,77 @@ _NO_SPACE_BEFORE = tuple(",.;:!?%)]}\u2019\u201d")
 AXIS_MIN = 3        # a chart's category row names at least this many columns
 
 
+_FIGURE = re.compile(r"[~≈<>+\-−–]?[₹$€£]?\d[\d,.]*\+?\s?%?")    # a figure as printed: "04", "150+", "23.53%"
+
+
+def _figure_tiles(band: list[Piece]) -> list[Piece] | None:
+    """A row of tiles, each a figure over its label, set side by side in one band of the cut-out
+    ("04" over "Executive Directors / including Chairman & / Managing Director", "09" over
+    "Non-Executive / Independent / Directors", …): the band split at every clear gutter
+    (GUTTER_EM type sizes or more of empty space running top to bottom through it) into two
+    columns or more, each of two rows or more, its top row a value (a figure: a number as printed,
+    never a period's name such as "Q1" or "FY20"), words under it (a word of three letters or more:
+    a period's name under a bar, "FY20", is no label), the columns' top rows level. Read tile by tile, each down: the
+    words in that order, or None."""
+    if len(band) < 4:
+        return None
+    em = sorted(q.size for q in band)[len(band) // 2]
+    cols: list[list[Piece]] = []
+    end = None
+    for q in sorted(band, key=lambda q: q.x0):
+        if end is None or q.x0 - end >= GUTTER_EM * em:
+            cols.append([])
+            end = q.x1
+        cols[-1].append(q)
+        end = max(end, q.x1)
+    if len(cols) < 2:
+        return None
+    tops = []
+    for c in cols:
+        rows = _baseline_rows(c)
+        tol = 0.5 * min(q.size for q in c)
+        first = [q for q in c if abs(q.baseline - rows[0]) < tol]
+        if len(rows) < 2 or not all(q.fid or _FIGURE.fullmatch(q.text.strip()) for q in first) \
+                or not any(sum(ch.isalpha() for ch in q.text) >= 3 for q in c if q not in first):
+            return None
+        tops.append((rows[0], tol))
+    if any(abs(a[0] - b[0]) >= min(a[1], b[1]) for a, b in zip(tops, tops[1:])):
+        return None
+    return [q for c in cols for q in _row_order(c)]
+
+
 def overlay_order(ps: list[Piece]) -> list[Piece]:
+    """The words laid over a cut-out picture in the order they are read, as _overlay_order reads
+    them, except that a row of tiles each a figure over its label (_figure_tiles) is read tile by
+    tile, in the places its words take: never a line of one tile, then the line of the next. The
+    tiles' block: a row of figures and the rows set close under it (each within a line and a half
+    of the one above)."""
+    order = _overlay_order(ps)
+    rows: list[list[Piece]] = []
+    for q in sorted(ps, key=lambda q: (q.baseline, q.x0)):
+        if rows and abs(rows[-1][0].baseline - q.baseline) < 0.5 * min(q.size, rows[-1][0].size):
+            rows[-1].append(q)
+        else:
+            rows.append([q])
+    k = 0
+    while k < len(rows):
+        block, j = list(rows[k]), k + 1
+        while j < len(rows) and rows[j][0].baseline - rows[j - 1][0].baseline <= 1.5 * max(q.size for q in rows[j - 1] + rows[j]):
+            block += rows[j]
+            j += 1
+        tiles = _figure_tiles(block)
+        if tiles:
+            ids = {id(q) for q in block}
+            at = [i for i, q in enumerate(order) if id(q) in ids]
+            for i, q in zip(at, tiles):
+                order[i] = q
+            k = j
+        else:
+            k += 1
+    return order
+
+
+def _overlay_order(ps: list[Piece]) -> list[Piece]:
     """The words laid over a cut-out picture in the order they are read: row by row, except a
     plain bar chart — one value over each name of a row of category names, set at heights of
     their own ("14728" high over "FY21", "3642" low over "FY10"), and no other word: each column
