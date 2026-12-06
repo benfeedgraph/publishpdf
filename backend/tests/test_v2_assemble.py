@@ -163,6 +163,115 @@ def test_a_top_line_set_like_the_titles_is_the_page_title():
     assert verify(doc, pieces, labels)["pass"]
 
 
+def test_a_small_top_line_above_a_large_title_is_not_the_title():
+    pages = [_page(n, f"Topic {chr(64 + n)}", ["Body."]) for n in range(1, 4)]
+    p4 = _page(4, "A large headline", ["Body."])
+    p4[0]["pieces"][0].update(bbox=[50, 300, 400, 340], size=36)       # the labelled title: large, mid-page
+    p4[0]["pieces"].append({"id": "p4-t9", "text": "Running label", "bbox": [50, 40, 113, 60], "size": 18, "bold": True})
+    p4[1]["blocks"].insert(0, {"type": "label", "ids": ["p4-t9"]})
+    for pg in pages:
+        for p in pg[0]["pieces"]:
+            p.setdefault("bold", p.get("size") == 18)
+    p4[0]["pieces"][0]["bold"] = True
+    _, _, doc = _doc(pages + [p4])
+    assert doc["sections"][3]["heading_text"] == "A large headline"
+    assert doc["pages"][3]["title_source"] == "model"
+
+
+def test_a_line_set_apart_from_the_title_is_its_own_heading():
+    pg = _page(1, "Global growth moderating", ["Body."])
+    pg[0]["pieces"][0].update(size=24, bold=True)
+    pg[0]["pieces"].append({"id": "p1-t9", "text": "Home market resilient", "bbox": [500, 42, 640, 60], "size": 20, "bold": True})
+    pg[1]["title_ids"] = ["p1-t1", "p1-t9"]
+    pg[1]["page_title"] = "Global growth moderating Home market resilient"
+    pg[1]["blocks"][0]["ids"] = ["p1-t1", "p1-t9"]
+    pieces, labels, doc = _doc([pg])
+    assert doc["sections"][0]["heading_text"] == "Global growth moderating"
+    assert doc["pages"][0]["title_source"] == "trimmed"
+    assert [b["ids"] for b in doc["sections"][0]["blocks"] if b["type"] == "heading"] == [["p1-t9"]]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def _note_table_page(n: int, header: list[tuple[str, float]], rows: list[list[list[tuple[str, float]]]]) -> tuple[dict, dict]:
+    pieces, labels = _page(n, "Notes to accounts", [])
+    k, cells = 10, []
+    for y, line in [(100, [[h] for h in header])] + [(120 + 16 * i, r) for i, r in enumerate(rows)]:
+        out = []
+        for cell in line:
+            ids = []
+            for txt, x in cell:
+                k += 1
+                pieces["pieces"].append({"id": f"p{n}-t{k}", "text": txt, "bbox": [x, y, x + 5 * len(txt), y + 10]})
+                ids.append(f"p{n}-t{k}")
+            out.append(ids)
+        cells.append(out)
+    labels["blocks"].append({"type": "table", "header_rows": [cells[0]], "rows": cells[1:]})
+    return pieces, labels
+
+
+def test_a_table_whose_next_page_cuts_its_cells_otherwise_is_still_one_table():
+    # page 1 prints the note's name over the name column; page 2 leaves that header out, sits 17pt to the
+    # right (a facing page), and its label runs the face value into the next column's cell
+    p1 = _note_table_page(1, [("9. Investments", 40), ("Face Value", 275), ("As at 31st March 2026", 340),
+                              ("As at 31st March 2025", 450)],
+                          [[[("Bond A", 40)], [("100", 280)], [("38.93", 400)], [("37.10", 510)]]])
+    p2 = _note_table_page(2, [("Face Value", 292), ("As at 31st March 2026", 357), ("As at 31st March 2025", 467)],
+                          [[[("Bond B", 57)], [("1,00,000", 297), ("250.00", 417)], [("240.00", 527)]]])
+    pieces, labels, doc = _doc([p1, p2])
+    tables = _blocks(doc, "table")
+    assert len(tables) == 1 and [g["page"] for g in tables[0]["page_groups"]] == [1, 2]
+    row = tables[0]["page_groups"][1]["rows"][0]["cells"]
+    assert [_text(doc, c["runs"]) for c in row] == ["Bond B", "1,00,000", "250.00", "240.00"]
+    head = tables[0]["page_groups"][1]["header_rows"][0]
+    assert [(c["colspan"], _text(doc, c["runs"])) for c in head] == \
+        [(1, ""), (1, "Face Value"), (1, "As at 31st March 2026"), (1, "As at 31st March 2025")]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_charts_keep_the_area_they_are_cut_from(demo):
+    _, _, doc = demo
+    chart = _blocks(doc, "chart")[0]
+    assert chart["crop_bbox"][0] <= 100 and chart["crop_bbox"][2] >= 500 and chart["crop_bbox"][1] <= 280   # drawing, labels, title
+
+
+def test_a_title_repeated_at_the_same_place_is_flagged():
+    pages = [_page(n, "Notes to accounts", ["Body."]) for n in range(1, 5)]
+    pieces, labels, doc = _doc(pages)
+    report = verify(doc, pieces, labels)
+    assert report["pass"]                                    # a warning, not a failure
+    assert "pages 1-4" in _check(report, "pages")["warnings"][0]
+
+
+def test_a_figures_text_from_another_page_fails_verify(demo):
+    pieces, labels, doc = demo
+    report = verify(doc, pieces, labels)
+    assert _check(report, "figure_text")["pass"] and _check(report, "figure_text")["review"] == 0
+    bad = copy.deepcopy(doc)
+    chart = _blocks(bad, "chart")[0]
+    para = bad["sections"][0]["blocks"][-1]                # page 4's paragraph, not a marked continuation
+    chart["texts"] = [{"runs": para["runs"], "ids": para["ids"]}]
+    assert not _check(verify(bad, pieces, labels), "figure_text")["pass"]
+
+
+def test_a_figures_text_far_from_it_is_listed_for_review():
+    pieces, labels, _ = _doc([_page(1, "Sales", [])])
+    pieces[0]["pieces"] += [{"id": "p1-d1", "bbox": [100, 100, 300, 200]}, {"id": "p1-t5", "text": "Source: filings", "bbox": [100, 700, 180, 710]}]
+    labels[0]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1"], "note_ids": ["p1-t5"], "points": []})
+    doc = assemble(pieces, labels, META)
+    fig = _check(verify(doc, pieces, labels), "figure_text")
+    assert fig["pass"] and fig["review"] == 1 and "away from its area" in fig["warnings"][0]
+    assert _blocks(doc, "chart")[0]["crop_bbox"] == [100.0, 100.0, 300.0, 710.0]
+
+
+def test_a_heading_shown_out_of_its_pages_order_fails_verify(demo):
+    pieces, labels, doc = demo
+    bad = copy.deepcopy(doc)
+    blocks = bad["sections"][2]["blocks"]                  # page 8: marker, paragraph, image, paragraph, tiles
+    blocks.insert(1, blocks.pop(3))
+    words = _check(verify(bad, pieces, labels), "words")
+    assert not words["pass"] and any("though the page sets it before" in p for p in words["problems"])
+
+
 def test_page_content_under_another_pages_title_fails_verify(demo):
     pieces, labels, doc = demo
     assert _check(verify(doc, pieces, labels), "own_title")["pass"]
@@ -317,7 +426,8 @@ def test_the_demo_passes_every_check(demo):
     pieces, labels, doc = demo
     report = verify(doc, pieces, labels)
     assert report["pass"], [c["problems"] for c in report["checks"] if not c["pass"]]
-    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures", "own_title"]
+    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures", "own_title",
+                                                    "figure_text"]
     assert report["picture_values"] == [{"page": 3, "chart": _blocks(doc, "chart")[0]["id"], "label": "Q2", "series": None,
                                          "value": "345", "figure": _blocks(doc, "chart")[0]["points"][1]["figure"]}]
     assert _check(report, "tables")["total"] == 21
