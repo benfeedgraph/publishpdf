@@ -179,3 +179,103 @@ def test_the_text_layer_marks_a_figure_of_several_words_whole_and_leaves_out_num
     assert 'fill-opacity="0"' in layer
     layer, missed = cutouts.text_layer([cutouts.Piece("p1-t2", "text", (10, 30, 80, 42), {"text": "page 12 of"})], (0, 0, 100, 100), [])
     assert "12" not in layer and missed == 1
+
+
+# ------------------------------------------------------------------ what a cut shows and leaves out
+
+P = cutouts.Piece
+
+
+def test_a_loose_word_at_the_edge_is_held_whole_or_taken_out_whole():
+    own = [P("p1-t1", "text", (100, 100, 200, 112), {"text": "Own words"})]
+    clip = cutouts.area_of(own, (0, 0, 600, 400))
+    mostly_in = P("p1-t2", "text", (150, 104, 210, 113), {"text": "Fiama"})       # mostly inside: the cut grows
+    mostly_out = P("p1-t3", "text", (195, 92, 320, 104), {"text": "Elsewhere words"})  # mostly outside: taken out
+    shown, gone, grown = cutouts.split(own + [mostly_in, mostly_out], own, clip, set())
+    assert [p.id for p in gone] == ["p1-t3"]
+    assert {p.id for p in shown} == {"p1-t1", "p1-t2"}
+    assert cutouts._inside(mostly_in.bbox, grown, 0.0)
+
+
+def test_a_frame_holding_only_removed_words_goes_with_them_and_a_backdrop_stays():
+    own = [P("p1-t1", "text", (100, 100, 200, 112), {"text": "Own words"})]
+    other = P("p1-t2", "text", (120, 140, 180, 150), {"text": "Other block"})
+    other_frame = P("p1-d1", "drawing", (110, 135, 190, 155), {"fill": "#5a2d82"})   # the other block's panel
+    backdrop = P("p1-d2", "drawing", (80, 90, 400, 170), {"fill": "#0b6e4f"})        # the unit's own panel, past the edge
+    page = own + [other, other_frame, backdrop]
+    clip = cutouts.area_of(own + [other_frame], (0, 0, 600, 400))
+    shown, gone, _ = cutouts.split(page, own, clip, {"p1-t2"})
+    assert {p.id for p in gone} == {"p1-t2", "p1-d1"}
+    assert "p1-d2" in {p.id for p in shown}
+
+
+def test_a_shell_is_not_worth_cutting():
+    own = [P("p1-t1", "text", (100, 100, 160, 110), {"text": "Label"}), P("p1-d1", "drawing", (90, 90, 400, 300), {"fill": "#eeeeee"})]
+    clip = cutouts.area_of(own, (0, 0, 600, 400))
+    para = [P(f"p1-t{k}", "text", (120, 120 + 14 * k, 390, 132 + 14 * k), {"text": "words of another block"}) for k in range(2, 12)]
+    assert not cutouts.worth_cutting(own, clip, para)
+    assert cutouts.worth_cutting(own, clip, [P("p1-t20", "text", (300, 250, 330, 258), {"text": "note"})])
+    assert not cutouts.worth_cutting([own[1]], clip, [])        # no word or picture of its own: nothing to show
+
+
+def test_a_light_word_needs_its_backdrop_in_the_cut():
+    white = P("p1-t1", "text", (100, 100, 160, 110), {"text": "WATER", "colour": "#ffffff"})
+    assert cutouts.unreadable([white]) == ["p1-t1"]
+    pill = P("p1-d1", "drawing", (95, 96, 170, 114), {"fill": "#1f3a93"})
+    assert cutouts.unreadable([white, pill]) == []
+    assert cutouts.unreadable([P("p1-t2", "text", (100, 100, 160, 110), {"text": "dark", "colour": "#222222"})]) == []
+
+
+def test_the_svg_keeps_only_what_lies_in_the_cut_its_numbers_rounded():
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="100" height="50" viewBox="0 0 100 50">'
+           '<defs><path id="font_1_1" d="M.10000001 .20000003L.5123456 .7Z"/><path id="font_1_2" d="M0 0L1 1Z"/>'
+           '<clipPath id="clip_9"><path d="M0 0H5V5Z"/></clipPath></defs>'
+           '<g><path transform="matrix(1,0,0,-1,-20,561.891234)" d="M30.123456 520.98765L40 530Z" fill="#123456"/>'
+           '<path d="M500 500L600 600Z" fill="#000000"/>'
+           '<use data-text="A" xlink:href="#font_1_1" transform="matrix(11,0,0,-11,10.123456,20.98765)"/>'
+           '<use data-text="B" xlink:href="#font_1_2" transform="matrix(11,0,0,-11,900,20)"/>'
+           '<g clip-path="url(#clip_9)"><path d="M700 10L800 20Z"/></g></g></svg>')
+    out = cutouts.prune_svg(svg, 100, 50)
+    assert "M500" not in out and "M700" not in out and "font_1_2" not in out and "clip_9" not in out
+    assert 'id="font_1_1"' in out and "xlink:href=\"#font_1_1\"" in out and "data-text" not in out
+    assert "M30.12 520.98L40 530Z" in out and "561.8912)" in out and "10.1234,20.9876)" in out and ".100 .200L.512 .7Z" in out
+
+
+def _two_lines_page():
+    d = pymupdf.open()
+    pg = d.new_page(width=400, height=200)
+    pg.draw_rect(pymupdf.Rect(40, 40, 260, 90), color=None, fill=(0.1, 0.2, 0.5))     # the unit's panel
+    pg.insert_text((50, 60), "Inputs", fontsize=14, color=(1, 1, 1))                   # the unit's white word on it
+    pg.insert_text((50, 82), "Capital", fontsize=14, color=(1, 1, 1))
+    pg.insert_text((50, 72), "OVERLAPPING", fontsize=9)                                # another block's line between
+    return d
+
+
+def test_a_removed_line_never_takes_a_neighbours_letters_and_shown_lists_what_the_cut_shows():
+    d = _two_lines_page()
+    lines = _lines(d[0])
+    pieces = [P(f"p1-t{k}", "text", tuple(ln["bbox"]), {"text": ln["text"], "colour": "#ffffff" if ln["text"] != "OVERLAPPING" else "#000000"})
+              for k, ln in enumerate(lines, 1)]
+    panel = P("p1-d1", "drawing", (40, 40, 260, 90), {"fill": "#1a3380"})
+    own = [p for p in pieces if p.data["text"] in ("Inputs", "Capital")]
+    other = [p for p in pieces if p.data["text"] == "OVERLAPPING"]
+    page = pieces + [panel]
+    c = cutouts.cut(d, 1, own, [], uid="u", title="t", desc="", page=page, content={other[0].id})
+    assert c is not None and c.drawn == "vector"
+    assert c.shown == {p.id for p in own} | {"p1-d1"}
+    uses = c.svg.count("<use")
+    assert len("InputsCapital") <= uses <= len("Inputs Capital") + 1, uses     # every letter of the unit's own words, none of the other's
+    assert "Inputs" in c.svg and "Capital" in c.svg and "OVERLAPPING" not in c.svg
+
+
+def test_vector_art_too_heavy_for_a_page_is_drawn_as_a_picture_under_the_same_text_layer(monkeypatch):
+    d = _two_lines_page()
+    lines = _lines(d[0])
+    own = [P(f"p1-t{k}", "text", tuple(ln["bbox"]), {"text": ln["text"]}) for k, ln in enumerate(lines, 1) if ln["text"] != "OVERLAPPING"]
+    monkeypatch.setattr(cutouts, "VECTOR_BUDGET", 10)
+    files_seen = {}
+    c = cutouts.cut(d, 1, own, [], uid="u", title="t", desc="")
+    files_seen.update(c.files)
+    assert c.drawn == "picture" and "<image" in c.svg and "{base}cuts/" in c.svg
+    assert any(k.endswith((".png", ".jpg")) for k in files_seen)
+    assert 'class="v2-text-layer"' in c.svg and "Inputs" in c.svg
