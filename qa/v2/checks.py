@@ -221,9 +221,9 @@ def strip_chrome(regions: dict, dom: dict, pdf: dict) -> list[str]:
     return sorted(chrome)
 
 
-def xycut(lines: list[dict]) -> list[dict]:
-    """Reading order by recursive cuts at the widest blank band (columns before rows when the gap
-    between columns is the wider one)."""
+def xycut(lines: list[dict], prefer: str = "wide") -> list[dict]:
+    """Reading order by recursive cuts at a blank band: the widest one ("wide"), or always a
+    column gap first when there is one ("cols"), or always a row gap first ("rows")."""
     if len(lines) <= 1:
         return list(lines)
 
@@ -238,7 +238,8 @@ def xycut(lines: list[dict]) -> list[dict]:
         return best
 
     gx, gy = gaps("x"), gaps("y")
-    if gx[0] >= 6 and gx[0] >= gy[0]:
+    use_x = gx[0] >= 6 and (gx[0] >= gy[0] if prefer == "wide" else prefer == "cols" or gy[0] < 1)
+    if use_x:
         cut = gx[1]
         a = [l for l in lines if (l["bbox"][0] + l["bbox"][2]) / 2 < cut]
         b = [l for l in lines if (l["bbox"][0] + l["bbox"][2]) / 2 >= cut]
@@ -250,15 +251,33 @@ def xycut(lines: list[dict]) -> list[dict]:
         return sorted(lines, key=lambda l: (l["bbox"][1], l["bbox"][0]))
     if not a or not b:
         return sorted(lines, key=lambda l: (l["bbox"][1], l["bbox"][0]))
-    return xycut(a) + xycut(b)
+    return xycut(a, prefer) + xycut(b, prefer)
+
+
+def unit_orders(lines: list[dict]) -> dict[str, list[dict]]:
+    """Candidate reading orders of a page: line by line (content stream, top-to-bottom, and three
+    kinds of cuts), and unit by unit: each text block of the PDF read whole, blocks ordered by the
+    same cuts (so a page of self-contained cards or titled tables read column by column counts)."""
+    out = {"order": sorted(lines, key=lambda l: l["order"]), "gorder": sorted(lines, key=lambda l: l["gorder"])}
+    for pref in ("wide", "cols", "rows"):
+        out[f"xycut-{pref}"] = xycut(lines, pref)
+    blocks = {}
+    for l in lines:
+        blocks.setdefault(l.get("block"), []).append(l)
+    units = []
+    for k, ls in blocks.items():
+        ls = sorted(ls, key=lambda l: l["order"])
+        units.append({"bbox": [min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
+                               max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls)], "lines": ls})
+    for pref in ("wide", "cols", "rows"):
+        out[f"units-{pref}"] = [l for u in xycut(units, pref) for l in u["lines"]]
+    return out
 
 
 # ------------------------------------------------------------------ checks
 def check_order(lines: list[dict], hay: str) -> dict:
     best = None
-    xy = {id(l): i for i, l in enumerate(xycut(lines))}
-    for key in ("order", "gorder", "xycut"):
-        seq = sorted(lines, key=lambda l: xy[id(l)] if key == "xycut" else l[key])
+    for key, seq in unit_orders(lines).items():
         pos, used, last = [], [], -1
         for l in seq:
             t = toks(l["text"])
