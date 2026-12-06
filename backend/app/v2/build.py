@@ -26,6 +26,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import threading
 import time
 from typing import Any, Callable
@@ -273,7 +274,6 @@ def page_map(schema: dict) -> list[dict]:
 
 
 def _page_of_id(pid: str) -> int | None:
-    import re
     m = re.match(r"^p(\d+)-", str(pid))
     return int(m.group(1)) if m else None
 
@@ -332,7 +332,10 @@ def review_items(schema: dict, artifact: dict | None) -> list:
                                     fid, f["source"]["page"], f.get("section_id") or s.get("id"),
                                     f["source"].get("bbox"), actual=f.get("raw")))
 
-    # A page with a title of its own whose content sits under another page's title.
+    # A page with a title of its own whose content sits under another page's title: from the
+    # sections (a page joined to a section whose heading isn't its title) and from verify's
+    # own-title check (a block of the page under another page's title); one item per page.
+    under: dict[int, dict] = {}
     for n, secs in sorted(held.items()):
         p = info.get(n) or {}
         title = (p.get("title") or "").strip()
@@ -343,13 +346,25 @@ def review_items(schema: dict, artifact: dict | None) -> list:
         for s in secs:
             if (s.get("pages") or [None])[0] == n or same_title(title, s.get("heading_text") or ""):
                 continue
-            first = (s.get("pages") or [None])[0]
-            issues.append(Issue("completeness", "blocking",
-                                f"Page {n}'s content (“{title}”) is under “{s.get('heading_text') or ''}” "
-                                f"from page {first} on the web page, not under its own title. Compare it with the PDF.",
-                                None, n, s.get("id")))
-
+            under.setdefault(n, s)
     rep = ((artifact or {}).get("v2") or {}).get("verify") or {}
+    for row in rep.get("per_page") or []:
+        for x in row.get("problems") or []:
+            m = re.match(r"^content under page (\d+)'s title$", x)
+            if m and row["page"] not in under:
+                tp = int(m.group(1))
+                s = next((s for s in held.get(row["page"], []) if (s.get("pages") or [None])[0] == tp),
+                         next(iter(held.get(tp, [])), None))
+                if s is not None:
+                    under[row["page"]] = s
+    for n, s in sorted(under.items()):
+        title = ((info.get(n) or {}).get("title") or "").strip()
+        first = (s.get("pages") or [None])[0]
+        named = f" (“{title}”)" if title else ""
+        issues.append(Issue("completeness", "blocking",
+                            f"Page {n}'s content{named} is under “{s.get('heading_text') or ''}” from page {first} "
+                            "on the web page, not under its own title. Compare it with the PDF.", None, n, s.get("id")))
+
     for row in rep.get("per_page") or []:
         n = row["page"]
         sid = (row.get("section_ids") or [None])[0]
