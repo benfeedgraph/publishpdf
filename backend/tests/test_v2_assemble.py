@@ -1077,3 +1077,18 @@ def test_a_repeated_line_inside_the_content_is_shown_a_repeated_footer_is_hidden
     shown = {i for s in doc["sections"] for b in s["blocks"] for i in b.get("ids") or []}
     assert "p2-t8" in shown                                                    # the note: shown
     assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
+
+
+def test_a_chart_note_at_the_foot_of_its_panel_is_inside_the_content():
+    # page 1: the note is the lowest line on the page, but it sits inside the chart's panel (a drawn
+    # shape of the chart block); page 2 prints the same words at its foot, labelled a footer: its
+    # only twin is inside page 1's content, so page 2's line is shown
+    p1, p2 = _page(1, "Revenue", ["Sales grew."]), _page(2, "Margins", ["Margins held."])
+    p1[0]["pieces"] += [{"id": "p1-d1", "bbox": [40, 500, 400, 770]},
+                        {"id": "p1-t8", "text": "Standalone figures", "bbox": [50, 750, 140, 760], "size": 8}]
+    p1[1]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1", "p1-t8"], "points": []})
+    p2[0]["pieces"].append({"id": "p2-t8", "text": "Standalone figures", "bbox": [50, 775, 140, 785], "size": 8})
+    p2[1]["blocks"].append({"type": "header_footer", "ids": ["p2-t8"]})
+    pieces, labels, doc = _doc([p1, p2])
+    assert "p2-t8" not in doc["pages"][1]["header_footer_ids"]
+    assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]

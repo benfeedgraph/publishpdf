@@ -85,6 +85,7 @@ TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this 
 REPEAT_AT = 0.03              # share of the page's width and height: "a like place" for a running line
 EDGE = 0.12                   # the page's margins: its outer 12% on any side (a page number at the top or foot)
 PAGE_NO_LEN = 6               # a page's number, in any numbering, is a lone token at most this long
+GROUND_SHARE = 0.5            # a picture or shape covering this share of the page is its ground, not its content
 HEADING_SIZE = 1.2            # a shown line this many times the page's usual type size is a heading
 OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
 
@@ -399,8 +400,11 @@ class RunningLines:
                     self.where.setdefault(_running_key(q.text), []).append((n, q.center[0] / w, q.center[1] / h, q))
                     if self._token(q, w, h):
                         self.tokens.append((n, q.center[0] / w, q.center[1] / h, q))
-                    if self.shown is not None and pid not in hidden.get(n, ()):
-                        self.shown.setdefault(n, []).append(q)
+                # (the content area: the shown blocks' words and their graphics — a chart's panel, a
+                # photo — but not a picture or shape that is the page's whole ground)
+                if self.shown is not None and pid not in hidden.get(n, ()) and (q.text.strip() if q.is_text else True) \
+                        and (q.is_text or (q.bbox[2] - q.bbox[0]) * (q.bbox[3] - q.bbox[1]) < GROUND_SHARE * w * h):
+                    self.shown.setdefault(n, []).append(q)
 
     @staticmethod
     def _token(q: "Piece", w: float, h: float) -> bool:
@@ -409,7 +413,8 @@ class RunningLines:
         return len(t) <= PAGE_NO_LEN and not any(ch.isspace() for ch in t) and min(cx, 1 - cx, cy, 1 - cy) <= EDGE
 
     def outside(self, q: "Piece") -> bool:
-        """The line lies above, below or beside all its page's other shown text."""
+        """The line lies above, below or beside all its page's other shown content (words and the
+        shown blocks' graphics)."""
         if self.shown is None:
             return True
         others = [o.bbox for o in self.shown.get(q.page, ()) if o.id != q.id]
