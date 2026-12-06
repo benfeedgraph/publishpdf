@@ -403,6 +403,12 @@ class Builder:
             return {"id": bid, "type": "chart", "extracted": False, "backdrop": True,
                     "note": "a photo behind a passage of the page's text",
                     "source": {"page": page, "bbox": _bbox(el.bbox)}}
+        if isinstance(el, layout.DrawingEl):
+            # (its words are the page's text blocks, read in the page's order; the web page lays
+            # them over its cut-out where they are printed)
+            return {"id": bid, "type": "chart", "extracted": False, "drawing": True,
+                    "note": "a drawing whose words are the page's text, laid over it",
+                    "source": {"page": page, "bbox": _bbox(el.bbox)}}
         if isinstance(el, _LogoEl):
             return {"id": bid, "type": "chart", "extracted": False, "pictures": True,
                     "note": "small pictures set together (logos, badges)",
