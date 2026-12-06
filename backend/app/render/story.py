@@ -547,6 +547,16 @@ def heading_like(schema: dict) -> set[str]:
     def all_bold(x: dict) -> bool:
         return all(r.get("b") for r in x.get("runs") or [] if (r.get("t") or "").strip() or "f" in r)
 
+    # the sections whose heading is set inside their page, under a section that opened it first (a
+    # column's label on a colour bar below the slide's title)
+    opened: set = set()
+    inner: set[str] = set()
+    for s in schema["sections"]:
+        sp = (s.get("source") or {}).get("page")
+        if sp is not None and sp in opened and s.get("heading"):
+            inner.add(s["id"])
+        opened.add(sp)
+
     ids = set()
     for s in schema["sections"]:
         bl = s["blocks"]
@@ -579,8 +589,9 @@ def heading_like(schema: dict) -> set[str]:
             # mark between them: it leads that section's text, and made a heading too, the two
             # would stand stacked over one body, "1. Material Accounting Policies" over "Statement
             # of Compliance", or a label inside the panel its section heads)
-            if bold and s.get("heading") and all(x["type"] == "paragraph" and not any(
-                    ch.isalpha() for r in x.get("runs") or [] for ch in (r.get("t") or "")) for x in bl[:i]):
+            leads = bool(s.get("heading")) and all(x["type"] == "paragraph" and not any(
+                ch.isalpha() for r in x.get("runs") or [] for ch in (r.get("t") or "")) for x in bl[:i])
+            if bold and leads:
                 bold = False
             # (nor one line of a run of bold labels set one under another at one left edge, line
             # after line — "Diversity, Equity and Inclusion / Human Rights / Learning and
@@ -593,6 +604,14 @@ def heading_like(schema: dict) -> set[str]:
             # the running text's own plain type under the last chart of its page — a colour key,
             # "Environment / Social Governance" — names none of them)
             over = nxt["type"] in ("table", "chart") and (all_bold(b) or not (bb and nb and nb[3] <= bb[1] + 1))
+            # (nor a chart's or table's title set first under a heading set inside its page — a
+            # column's label on its bar, "Immense headroom for Growth", with the column's chart and
+            # its title "Per capita consumption (in Kgs)" under it: the label heads that column, the
+            # title is a label inside it, and made a heading too the two would stand stacked over the
+            # one chart, as above. Under the heading that opens its page — the slide's own title —
+            # a chart's title stays the first heading of the page's body)
+            if over and leads and s["id"] in inner:
+                over = False
             if not over and not bold:
                 continue
             # (a short line before a table or chart titles it only when set over it — sharing some of
