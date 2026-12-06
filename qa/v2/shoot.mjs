@@ -1,0 +1,210 @@
+// Look at the built site as the app shows it (Step 3 Review preview, JavaScript on, one Chrome).
+//   node qa/v2/shoot.mjs <run-dir> [--mobile 1,4,9] [--site preview|published]
+// For every PDF page: the web region holding it (from its anchor #pN to the next page's anchor),
+// screenshotted at 1440 px (web/w1440-pNN.jpg) and, for the --mobile sample, at 390 px
+// (web/w390-pNN.jpg). Writes <run-dir>/dom.json: per page the region's visible text in DOM order,
+// its text boxes (for the overlap check), pictures, SVGs (charts), tables, headings, white boxes.
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { chromium } from "/Users/diyavirmani/Desktop/pp/apply19-qa/browser/node_modules/playwright-core/index.mjs";
+
+const args = process.argv.slice(2);
+const dir = args[0];
+const opt = (k, d) => { const i = args.indexOf(k); return i > 0 ? args[i + 1] : d; };
+const siteKind = opt("--site", "preview");
+const run = JSON.parse(readFileSync(`${dir}/run.json`, "utf8"));
+const facts = JSON.parse(readFileSync(`${dir}/pdf/facts.json`, "utf8"));
+const nPages = facts.pages.length;
+const mobile = new Set((opt("--mobile", "") || "").split(",").filter(Boolean).map(Number));
+if (!mobile.size) for (let n = 1; n <= nPages; n += 6) mobile.add(n);
+const root = siteKind === "published" ? run.published_root : run.preview_root;
+const pages = (siteKind === "published" ? run.published_pages : run.preview_pages).filter((p) => p.file);
+mkdirSync(`${dir}/web`, { recursive: true });
+
+// Runs in the page: everything the checks need about each PDF page's web region.
+function extract() {
+  const ANCH = /^p(\d+)$/;
+  const main = document.querySelector("main") || document.body;
+  const SKIP = "script,style,noscript,template,nav,[data-nocheck],.to-top";
+  const near = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(",").map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
+  const white = (c) => c && c.a >= 0.9 && c.r >= 242 && c.g >= 242 && c.b >= 242;
+  const effBg = (el) => { for (let e = el; e; e = e.parentElement) { const c = near(getComputedStyle(e).backgroundColor); if (c && c.a > 0.05) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
+  const box = (r) => ({ x: Math.round(r.left), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) });
+  const regions = new Map();   // page -> region
+  const blank = () => ({ text: [], hidden: [], rects: [], imgs: [], svgs: [], tables: [], headings: [], whiteBoxes: [], dupAnchor: false });
+  // content before the first anchor (the web page's own title) belongs to the first page on it
+  let pre = blank(), cur = pre, order = 0;
+  const reg = (n, el) => {
+    if (regions.has(n)) { regions.get(n).dupAnchor = true; return regions.get(n); }
+    const R = pre || blank(); pre = null;
+    Object.assign(R, { page: n, order: order++, anchorY: visible(el) ? Math.round(el.getBoundingClientRect().top + scrollY) : null,
+      section: (el.closest("[data-section]") || el.nextElementSibling?.closest?.("[data-section]") || el.nextElementSibling?.querySelector?.("[data-section]"))?.getAttribute("data-section") || null,
+      anchorTag: el.tagName, anchorInTable: !!el.closest("table") });
+    regions.set(n, R); return R;
+  };
+  // shown to a reader: not display:none / hidden / transparent, and not the screen-reader-only
+  // pattern (a 1 px box with its overflow clipped), which only assistive tech and crawlers read
+  const srOnly = (el, s) => (el.offsetWidth <= 2 || el.offsetHeight <= 2) &&
+    (s.overflow === "hidden" || s.overflowX === "hidden" || (s.clip && s.clip !== "auto") || /inset\(50%/.test(s.clipPath || ""));
+  const visible = (el) => {
+    const s = getComputedStyle(el);
+    if (s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity || "1") <= 0.02) return false;
+    return !srOnly(el, s);
+  };
+  const tw = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => {
+      if (n.nodeType !== 1 || ANCH.test(n.id || "")) return NodeFilter.FILTER_ACCEPT;
+      if (n.matches(SKIP)) return NodeFilter.FILTER_REJECT;
+      if (visible(n)) return NodeFilter.FILTER_ACCEPT;
+      const s = getComputedStyle(n);   // screen-reader-only text: kept apart (in the HTML, not shown as text)
+      if (s.display !== "none" && srOnly(n, s) && n.textContent.trim()) cur.hidden.push(n.textContent.replace(/\s+/g, " ").trim());
+      return NodeFilter.FILTER_REJECT;
+    },
+  });
+  const pageBg = effBg(main);
+  const pageWhite = white(pageBg);
+  let tid = 0;
+  for (let node = tw.nextNode(); node; node = tw.nextNode()) {
+    if (node.nodeType === 1) {
+      const el = node;
+      const m = el.id && el.id.match(ANCH);
+      if (m) { cur = reg(+m[1], el); continue; }
+      const tag = el.tagName;
+      const r = el.getBoundingClientRect();
+      if (tag === "IMG" && r.width >= 40 && r.height >= 30) {
+        cur.imgs.push({ src: (el.getAttribute("src") || "").split("/").pop(), alt: el.getAttribute("alt"), nw: el.naturalWidth, nh: el.naturalHeight,
+          box: box(r), cls: [el.className, el.parentElement?.className, el.parentElement?.parentElement?.className].filter(Boolean).join(" ").slice(0, 120),
+          chartCls: !!el.closest('[class*="chart"]'), el });
+      } else if (tag === "svg" && r.width >= 120 && r.height >= 80) {
+        const q = (s) => el.querySelectorAll(s).length;
+        const fig = el.closest("figure");
+        let tbl = fig ? fig.querySelector("table") : null;
+        if (!tbl) { let s = el.nextElementSibling || el.parentElement?.nextElementSibling; for (let k = 0; s && k < 3 && !tbl; k++, s = s.nextElementSibling) tbl = s.matches("table") ? s : s.querySelector?.("table"); }
+        const num = (t) => /\d/.test(t);
+        let tinfo = null;
+        if (tbl) {
+          const rows = [...tbl.rows];
+          const head = tbl.tHead ? tbl.tHead.rows.length : 0;
+          const body = rows.slice(head);
+          tinfo = { rows: body.length, cols: rows[0] ? rows[0].cells.length : 0,
+            numeric: body.reduce((a, rw) => a + [...rw.cells].slice(1).filter((c) => num(c.textContent)).length, 0),
+            text: tbl.textContent.replace(/\s+/g, " ").trim().slice(0, 3000) };
+          tbl.dataset.v2harnessValues = "1";
+        }
+        cur.svgs.push({ box: box(r), title: el.querySelector("title")?.textContent?.trim() || "", desc: el.querySelector("desc")?.textContent?.trim() || "",
+          role: el.getAttribute("role"), ariaHidden: el.getAttribute("aria-hidden"),
+          marks: { rect: q("rect"), circle: q("circle"), path: q("path"), line: q("line"), poly: q("polyline,polygon"), text: q("text") },
+          text: el.textContent.replace(/\s+/g, " ").trim().slice(0, 2000), table: tinfo,
+          attrs: Object.fromEntries([...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => [a.name, a.value.slice(0, 200)])),
+          figAttrs: fig ? Object.fromEntries([...fig.attributes].filter((a) => a.name.startsWith("data-") || a.name === "class").map((a) => [a.name, a.value.slice(0, 200)])) : null });
+      } else if (tag === "TABLE") {
+        const rows = [...el.rows];
+        cur.tables.push({ box: box(r), rows: rows.length, head: el.tHead ? el.tHead.rows.length : 0, tbodies: el.tBodies.length,
+          cols: Math.max(0, ...rows.map((x) => x.cells.length)), caption: el.caption?.textContent?.trim() || "",
+          cells: rows.slice(0, 400).map((x) => [...x.cells].map((c) => c.textContent.replace(/\s+/g, " ").trim())), el });
+      } else if (/^H[1-6]$/.test(tag)) {
+        cur.headings.push({ level: +tag[1], text: el.textContent.replace(/\s+/g, " ").trim() });
+      }
+      if (!pageWhite && r.width >= 120 && r.height >= 60 && tag !== "IMG") {
+        const c = near(getComputedStyle(el).backgroundColor);
+        if (white(c) && !white(effBg(el.parentElement))) cur.whiteBoxes.push({ kind: "element", tag, cls: String(el.className).slice(0, 80), box: box(r) });
+      }
+    } else {
+      const t = node.textContent;
+      if (!t.trim()) continue;
+      const rg = document.createRange(); rg.selectNodeContents(node);
+      const rs = [...rg.getClientRects()].filter((x) => x.width > 1 && x.height > 1);
+      if (!rs.length) continue;
+      const id = tid++;
+      cur.text.push(t.replace(/\s+/g, " "));
+      for (const x of rs) cur.rects.push({ id, ...box(x), t: t.trim().slice(0, 40) });
+    }
+  }
+  // pictures with a white border on a non-white page = a white cut-out box
+  const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true });
+  for (const R of regions.values()) {
+    for (const im of R.imgs) {
+      if (!pageWhite) {
+        try {
+          cx.clearRect(0, 0, 48, 48); cx.drawImage(im.el, 0, 0, 48, 48);
+          const d = cx.getImageData(0, 0, 48, 48).data; let edge = 0, wh = 0;
+          for (let y = 0; y < 48; y++) for (let x = 0; x < 48; x++) { if (x > 1 && x < 46 && y > 1 && y < 46) continue; const i = (y * 48 + x) * 4; edge++; if (d[i + 3] > 230 && d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) wh++; }
+          im.whiteEdge = Math.round((wh / edge) * 100) / 100;
+          if (im.whiteEdge >= 0.85 && im.box.w >= 120 && im.box.h >= 60) R.whiteBoxes.push({ kind: "picture", src: im.src, box: im.box });
+        } catch (e) { im.whiteEdge = null; }
+      }
+      delete im.el;
+    }
+    for (const t of R.tables) { t.isValues = t.el.dataset.v2harnessValues === "1"; delete t.el; }
+    // text overlapping text (different text nodes)
+    const rs = R.rects.slice().sort((a, b) => a.y - b.y); const ov = [];
+    for (let i = 0; i < rs.length && ov.length < 50; i++) for (let j = i + 1; j < rs.length && rs[j].y < rs[i].y + rs[i].h; j++) {
+      const a = rs[i], b = rs[j]; if (a.id === b.id) continue;
+      const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      if (w >= 3 && h >= 3 && w * h >= 0.2 * Math.min(a.w * a.h, b.w * b.h)) ov.push([a.t, b.t, a.x, a.y]);
+    }
+    R.overlaps = ov;
+    const xs = R.rects.concat(R.imgs.map((i) => i.box), R.svgs.map((s) => s.box), R.tables.map((t) => t.box));
+    const ys = xs.map((b) => b.y).concat(R.anchorY == null ? [] : [R.anchorY]);
+    R.top = ys.length ? Math.min(...ys) : 0; R.bottom = Math.max(R.top + 1, ...xs.map((b) => b.y + b.h));
+    R.left = xs.length ? Math.max(0, Math.min(...xs.map((b) => b.x))) : 0; R.right = xs.length ? Math.max(...xs.map((b) => b.x + b.w)) : innerWidth;
+    R.nRects = R.rects.length; delete R.rects;
+    R.chunks = R.text.map((t) => t.trim()).filter(Boolean);
+    R.hidden = R.hidden.join(" ");
+    R.text = R.text.join(" ").replace(/\s+/g, " ").trim();
+  }
+  return { title: document.title, pageBg, pageWhite, height: document.documentElement.scrollHeight, regions: [...regions.values()] };
+}
+
+async function loadAll(page) {
+  await page.evaluate(async () => {
+    document.querySelectorAll("img").forEach((i) => { i.loading = "eager"; i.decoding = "sync"; });
+    for (let y = 0; y < document.documentElement.scrollHeight; y += 700) { window.scrollTo(0, y); await new Promise((r) => setTimeout(r, 30)); }
+    await Promise.all([...document.images].map((i) => i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; setTimeout(r, 5000); })));
+    await document.fonts?.ready;
+    window.scrollTo(0, 0);
+  });
+}
+
+const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" });
+const out = { site: siteKind, root, width: 1440, pages: {}, htmlPages: [] };
+async function pass(width, want) {
+  const ctx = await b.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1 });
+  await ctx.addCookies([{ name: "ppdf_session", value: run.token, url: run.api }]);
+  if (siteKind === "published") {     // the published pages link their own origin, which is read via /sites/<slug>/ here
+    for (const h of run.published_hosts || []) await ctx.route(`http://${h}/**`, async (rt) => {
+      const u = new URL(rt.request().url()); const r = await ctx.request.get(`${run.api}${root}${u.pathname}${u.search}`);
+      await rt.fulfill({ response: r });
+    });
+  }
+  const page = await ctx.newPage();
+  const seen = new Set();
+  // the report's own pages first; the site root repeats the landing page
+  const ordered = pages.filter((p) => p.path !== "").concat(pages.filter((p) => p.path === ""));
+  for (const p of ordered) {
+    if (want && ![...want].some((n) => !seen.has(n))) break;
+    await page.goto(`${run.api}${root}/${p.path}`, { waitUntil: "load", timeout: 90000 }).catch(() => {});
+    await loadAll(page);
+    const info = await page.evaluate(extract);
+    if (width === 1440) out.htmlPages.push({ path: p.path, title: info.title, pageBg: info.pageBg, pageWhite: info.pageWhite, height: info.height,
+      anchors: info.regions.map((r) => r.page) });
+    for (const R of info.regions) {
+      if (seen.has(R.page) || (want && !want.has(R.page))) continue;
+      seen.add(R.page);
+      const nn = String(R.page).padStart(2, "0");
+      const top = Math.max(0, R.top - 12), h = Math.min(Math.max(40, R.bottom - top + 12), 7000);
+      const file = `web/w${width}-p${nn}.jpg`;
+      const x = Math.max(0, R.left - 16), w = Math.max(200, Math.min(width - x, R.right - R.left + 32));
+      await page.screenshot({ path: `${dir}/${file}`, type: "jpeg", quality: 80, fullPage: true, clip: { x, y: top, width: w, height: h }, timeout: 120000 })
+        .catch((e) => console.log("shot failed", R.page, String(e).slice(0, 100)));
+      if (width === 1440) out.pages[R.page] = { ...R, html: p.path, shot: file, cut: R.bottom - top + 12 > 7000 };
+      else if (out.pages[R.page]) out.pages[R.page].mobile = { shot: file, overlaps: R.overlaps, whiteBoxes: R.whiteBoxes };
+    }
+  }
+  await ctx.close();
+}
+await pass(1440, null);
+await pass(390, mobile);
+await b.close();
+writeFileSync(`${dir}/dom.json`, JSON.stringify(out));
+const got = Object.keys(out.pages).length;
+console.log(`${run.pdf_name}: ${out.htmlPages.length} html pages, ${got}/${nPages} PDF pages found on the web, mobile ${[...mobile].filter((n) => out.pages[n]?.mobile).length}/${mobile.size}`);

@@ -1,0 +1,716 @@
+"""Automatic checks of a built site against its PDF.
+
+    python3 -I qa/v2/checks.py <run-dir> [--ref <reference.json|dir>]
+
+Needs <run-dir>/pdf/facts.json (pdf_facts.py), <run-dir>/dom.json (shoot.mjs) and the saved HTML
+(run_app.py). Writes <run-dir>/checks.json and <run-dir>/summary.md.
+
+Per PDF page ("region" = the web content from the page's anchor #pN to the next page's anchor):
+  present    the page has its anchor on the site, once, and the pages run 1..N in order
+  title      the page's title (reference) is a heading in its region
+  order      the page's lines appear in PDF order in its region (longest in-order run / lines found,
+             best of the PDF's content order and its top-to-bottom order) >= 0.90
+  misplaced  a word found only on PDF page N (4+ letters, or a 3+ digit number) shows under another page
+  missing    PDF words (>2% of them) or any PDF number (2+ digits) not in the page's region text
+  doubled    a PDF line (4+ words) shown more often on the site than the PDF prints it
+  charts     every reference chart is an SVG drawn from data (not a picture, not split), with at least
+             the reference's number of points, and its values present as HTML text
+  tables     a reference table is a real <table>; >=95% of web table cells trace to the page's text
+  crawl      the page's numbers (2+ digits) in the JavaScript-off HTML of its region (>= 95%)
+  visual     no text overlapping text, no white box on a non-white page (1440 px and 390 px)
+Site checks (JavaScript off): numbers %, one h1 per page and titles as headings, JSON-LD valid,
+Dataset links resolve, canonical, image alt filled.
+Charts, tables and titles use a model's reading of the PDF (reference.py), not ground truth.
+"""
+import argparse
+import json
+import re
+import sys
+import unicodedata
+import urllib.parse
+import urllib.request
+from collections import Counter, defaultdict
+from html.parser import HTMLParser
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reference  # noqa: E402
+
+ANCH = re.compile(r"^p(\d+)$")
+NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
+TOK = re.compile(r"[^\W_]+")
+
+
+# ------------------------------------------------------------------ text helpers
+def norm(s: str) -> str:
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    return s.replace("’", "'").replace("‘", "'").replace("­", "")
+
+
+def toks(s: str) -> list[str]:
+    return TOK.findall(norm(s))
+
+
+def words(s: str) -> list[str]:
+    return [t for t in toks(s) if len(t) >= 2 and not t.isdigit()]
+
+
+def nums(s: str) -> list[str]:
+    out = []
+    for m in NUM.findall(norm(s)):
+        v = m.replace(",", "").rstrip(".")
+        if sum(ch.isdigit() for ch in v) >= 2:
+            out.append(v)
+    return out
+
+
+def num_set(s: str) -> set[str]:
+    """Numbers as printed, plus the same number without trailing zeros after the point (7.10 -> 7.1)."""
+    out = set()
+    for v in nums(s):
+        out.add(v)
+        if "." in v:
+            out.add(v.rstrip("0").rstrip("."))
+    return out
+
+
+def lis_len(xs: list[int]) -> tuple[int, set[int]]:
+    """Length of the longest increasing subsequence and the indexes in it."""
+    import bisect
+    tails, tails_i, prev = [], [], [-1] * len(xs)
+    for i, x in enumerate(xs):
+        k = bisect.bisect_left(tails, x)
+        if k == len(tails):
+            tails.append(x); tails_i.append(i)
+        else:
+            tails[k] = x; tails_i[k] = i
+        prev[i] = tails_i[k - 1] if k else -1
+    keep, i = set(), tails_i[-1] if tails_i else -1
+    while i >= 0:
+        keep.add(i); i = prev[i]
+    return len(tails), keep
+
+
+def count_seq(hay: str, seq: list[str]) -> int:
+    s = " " + " ".join(seq) + " "
+    n, i = 0, hay.find(s)
+    while i >= 0:
+        n += 1
+        i = hay.find(s, i + 1)
+    return n
+
+
+# ------------------------------------------------------------------ the PDF side
+def pdf_pages(facts: dict) -> dict[int, dict]:
+    out = {}
+    for p in facts["pages"]:
+        fur = set(p["furniture"])
+        lines = [l for i, l in enumerate(p["lines"]) if i not in fur]
+        # a word broken at a line end ("manu-" / "facturing") is read joined, as the web reflows it
+        text_parts = []
+        for l in sorted(lines, key=lambda l: l["order"]):
+            t = l["text"]
+            if text_parts and re.search(r"[a-z]-$", text_parts[-1]) and re.match(r"[a-z]", t):
+                text_parts[-1] = text_parts[-1][:-1] + t
+            else:
+                text_parts.append(t)
+        text = "\n".join(text_parts)
+        out[p["page"]] = {"lines": lines, "text": text, "all_text": "\n".join(l["text"] for l in p["lines"]),
+                          "images": len(p.get("images") or [])}
+    return out
+
+
+# ------------------------------------------------------------------ the HTML side (JavaScript off)
+class Static(HTMLParser):
+    """One saved HTML page as a crawler reads it: text per page region, headings, JSON-LD, canonical, images."""
+    VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"}
+    HIDE = {"script", "style", "template"}
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack, self.region, self.regions = [], None, defaultdict(list)
+        self.all_text, self.headings, self.jsonld, self.canonical, self.imgs, self.ids = [], [], [], [], [], set()
+        self._h = None
+        self._script = None
+
+    def _hidden(self):
+        return any(t in self.HIDE for t in self.stack)
+
+    def _in(self, tag):
+        return tag in self.stack
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if a.get("id"):
+            self.ids.add(a["id"])
+            m = ANCH.match(a["id"])
+            if m:
+                self.region = int(m.group(1))
+        if tag == "link" and "canonical" in (a.get("rel") or "").split():
+            self.canonical.append(a.get("href"))
+        if tag == "img":
+            self.imgs.append({"src": a.get("src", ""), "alt": a.get("alt"), "role": a.get("role"), "aria_hidden": a.get("aria-hidden")})
+        if tag == "script" and (a.get("type") or "").lower() == "application/ld+json":
+            self._script = []
+        if re.fullmatch(r"h[1-6]", tag):
+            self._h = [int(tag[1]), []]
+        if tag not in self.VOID:
+            self.stack.append(tag)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in self.VOID and self.stack and self.stack[-1] == tag:
+            self.stack.pop()
+
+    def handle_endtag(self, tag):
+        if tag == "script" and self._script is not None:
+            self.jsonld.append("".join(self._script))
+            self._script = None
+        if re.fullmatch(r"h[1-6]", tag) and self._h:
+            self.headings.append({"level": self._h[0], "text": " ".join("".join(self._h[1]).split())})
+            self._h = None
+        if tag in self.stack:
+            while self.stack and self.stack.pop() != tag:
+                pass
+
+    def handle_data(self, data):
+        if self._script is not None:
+            self._script.append(data)
+            return
+        if self._hidden():
+            return
+        self.all_text.append(data)
+        if self._h:
+            self._h[1].append(data)
+        if self.region is not None and not self._in("nav"):
+            self.regions[self.region].append(data)
+
+
+def parse_static(path: Path) -> Static:
+    s = Static()
+    s.feed(path.read_text(errors="replace"))
+    s.close()
+    return s
+
+
+def strip_chrome(regions: dict, dom: dict, pdf: dict) -> list[str]:
+    """Text the site repeats on most of its web pages (a footer note, a back link) is the site's
+    chrome, not page content: dropped from the regions unless the PDF itself prints it."""
+    html_of = {n: R.get("html") for n, R in regions.items()}
+    where = defaultdict(set)
+    for n, R in regions.items():
+        for c in R.get("chunks") or []:
+            if len(c) >= 20:
+                where[" ".join(toks(c))].add(html_of[n])
+    n_html = len({h for h in html_of.values()})
+    pdf_all = " ".join(" ".join(toks(P["all_text"])) for P in pdf.values())
+    chrome = {k for k, hs in where.items() if k and len(hs) >= 3 and len(hs) >= 0.5 * n_html and k not in pdf_all}
+    if chrome:
+        for R in regions.values():
+            ch = R.get("chunks") or []
+            R["chunks"] = [c for c in ch if " ".join(toks(c)) not in chrome]
+            R["text"] = " ".join(R["chunks"])
+    return sorted(chrome)
+
+
+def xycut(lines: list[dict]) -> list[dict]:
+    """Reading order by recursive cuts at the widest blank band (columns before rows when the gap
+    between columns is the wider one)."""
+    if len(lines) <= 1:
+        return list(lines)
+
+    def gaps(axis):
+        lo, hi = (0, 2) if axis == "x" else (1, 3)
+        iv = sorted((l["bbox"][lo], l["bbox"][hi]) for l in lines)
+        best, end = (0.0, None), iv[0][1]
+        for a, b in iv[1:]:
+            if a - end > best[0]:
+                best = (a - end, (end + a) / 2)
+            end = max(end, b)
+        return best
+
+    gx, gy = gaps("x"), gaps("y")
+    if gx[0] >= 6 and gx[0] >= gy[0]:
+        cut = gx[1]
+        a = [l for l in lines if (l["bbox"][0] + l["bbox"][2]) / 2 < cut]
+        b = [l for l in lines if (l["bbox"][0] + l["bbox"][2]) / 2 >= cut]
+    elif gy[0] >= 1:
+        cut = gy[1]
+        a = [l for l in lines if (l["bbox"][1] + l["bbox"][3]) / 2 < cut]
+        b = [l for l in lines if (l["bbox"][1] + l["bbox"][3]) / 2 >= cut]
+    else:
+        return sorted(lines, key=lambda l: (l["bbox"][1], l["bbox"][0]))
+    if not a or not b:
+        return sorted(lines, key=lambda l: (l["bbox"][1], l["bbox"][0]))
+    return xycut(a) + xycut(b)
+
+
+# ------------------------------------------------------------------ checks
+def check_order(lines: list[dict], hay: str) -> dict:
+    best = None
+    xy = {id(l): i for i, l in enumerate(xycut(lines))}
+    for key in ("order", "gorder", "xycut"):
+        seq = sorted(lines, key=lambda l: xy[id(l)] if key == "xycut" else l[key])
+        pos, used, last = [], [], -1
+        for l in seq:
+            t = toks(l["text"])
+            if len(t) < 2:
+                continue
+            s = " " + " ".join(t) + " "
+            i = hay.find(s, last + 1)
+            if i < 0:
+                i = hay.find(s)
+            if i < 0:
+                continue
+            pos.append(i); used.append(l["text"]); last = i
+        n, keep = lis_len(pos)
+        score = n / len(pos) if pos else None
+        r = {"by": key, "score": None if score is None else round(score, 3), "lines_found": len(pos),
+             "out_of_order": [used[i] for i in range(len(used)) if i not in keep][:6]}
+        if best is None or (score or 0) > (best["score"] or 0):
+            best = r
+    best["pass"] = best["score"] is None or best["lines_found"] < 3 or best["score"] >= 0.9
+    return best
+
+
+def chart_values(points: list[dict]) -> list[str]:
+    out = []
+    for p in points:
+        v = norm(str(p.get("value", ""))).replace(",", "")
+        m = re.search(r"-?\d+(?:\.\d+)?", v)
+        if m:
+            out.append(m.group(0).lstrip("-"))
+    return out
+
+
+def present(v: str, numset: set[str], tokset: set[str]) -> bool:
+    if v in numset or v in tokset:
+        return True
+    if "." in v and v.rstrip("0").rstrip(".") in numset | tokset:
+        return True
+    return False
+
+
+def check_charts(ref_charts: list[dict], R: dict, static_text: str) -> dict:
+    svgs = R.get("svgs") or []
+    stat_nums, stat_toks = num_set(static_text), set(toks(static_text))
+    svg_vals = []
+    for s in svgs:
+        t = s.get("text", "") + " " + ((s.get("table") or {}).get("text") or "")
+        svg_vals.append((num_set(t), set(toks(t))))
+    used, out = set(), []
+    for k, c in enumerate(ref_charts):
+        vals = chart_values(c["points"])
+        hits = [sum(present(v, *sv) for v in vals) for sv in svg_vals]
+        cand = [i for i in range(len(svgs)) if i not in used]
+        pick = max(cand, key=lambda i: hits[i]) if cand else None
+        if pick is not None and hits[pick] == 0:
+            pick = cand[0] if cand else None          # no value overlap: take the next chart in order
+        holders = [i for i, h in enumerate(hits) if h > 0]
+        split = len(holders) >= 2 and vals and max(hits) < 0.9 * len(vals)
+        row = {"kind": c.get("kind"), "title": c.get("title", ""), "ref_points": len(c["points"])}
+        if pick is None:
+            row["drawn"] = "picture" if R.get("imgs") else "missing"
+            row["web_points"] = 0
+        else:
+            used.add(pick)
+            s = svgs[pick]
+            m = s["marks"]
+            pts = (s.get("table") or {}).get("numeric") or max(m["rect"] - 2, m["circle"], 0) or None
+            row.update(drawn="svg", web_points=pts, svg_title=s.get("title", "")[:80], has_values_table=bool(s.get("table")))
+        found = sum(present(v, stat_nums, stat_toks) for v in vals)
+        row["values_in_html"] = f"{found}/{len(vals)}"
+        row["split"] = bool(split)
+        row["pass"] = (row["drawn"] == "svg" and not row["split"] and (row["web_points"] or 0) >= len(c["points"])
+                       and (not vals or found >= 0.9 * len(vals)))
+        row["why"] = ("" if row["pass"] else
+                      "chart is only a picture" if row["drawn"] == "picture" else
+                      "chart missing" if row["drawn"] == "missing" else
+                      "split over several charts" if row["split"] else
+                      f"points {row['web_points']}/{len(c['points'])}" if (row["web_points"] or 0) < len(c["points"]) else
+                      f"values in HTML {found}/{len(vals)}")
+        out.append(row)
+    extra = len(svgs) - len(used)
+    return {"ref": len(ref_charts), "svg": len(svgs), "pictures": len(R.get("imgs") or []), "charts": out,
+            "extra_svgs": max(0, extra), "pass": all(r["pass"] for r in out), "na": not ref_charts}
+
+
+def check_tables(ref_tables: list[dict], R: dict, pdf_text: str) -> dict:
+    tables = [t for t in (R.get("tables") or []) if not t.get("isValues")]
+    pdf_t, pdf_n = set(toks(pdf_text)), num_set(pdf_text)
+    cells = [c for t in tables for row in t["cells"] for c in row if toks(c)]
+    traced = sum(1 for c in cells if all(x in pdf_t for x in toks(c)))
+    page_nums = set(nums(pdf_text))
+    in_tables = set().union(*[num_set(" ".join(" ".join(r) for r in t["cells"])) for t in tables]) if tables else set()
+    biggest = max((len(num_set(" ".join(" ".join(r) for r in t["cells"])) & page_nums) for t in tables), default=0)
+    r = {"ref": len(ref_tables), "ref_rows": [t.get("rows") for t in ref_tables], "web": len(tables),
+         "web_rows": [t["rows"] for t in tables], "tbodies": [t.get("tbodies") for t in tables],
+         "cells": len(cells), "cells_traced": traced,
+         "cells_traced_pct": round(traced / len(cells), 3) if cells else None,
+         "page_numbers_in_tables": round(len(page_nums & in_tables) / len(page_nums), 3) if page_nums else None,
+         "page_numbers_in_biggest_table": round(biggest / len(page_nums), 3) if page_nums else None,
+         "anchor_in_table": R.get("anchorInTable"),
+         "headers": [" | ".join(t["cells"][0])[:200] if t["cells"] else "" for t in tables]}
+    why = []
+    if ref_tables and not tables:
+        why.append("no real <table> (picture or loose text)")
+    if cells and traced < 0.95 * len(cells):
+        why.append(f"cells traced to the PDF {traced}/{len(cells)}")
+    r["pass"], r["why"], r["na"] = not why, "; ".join(why), not ref_tables and not tables
+    _ = pdf_n
+    return r
+
+
+def check_visual(R: dict) -> dict:
+    m = R.get("mobile") or {}
+    ov, wb = R.get("overlaps") or [], R.get("whiteBoxes") or []
+    mov, mwb = m.get("overlaps") or [], m.get("whiteBoxes") or []
+    why = []
+    if ov or mov:
+        why.append(f"text over text: {len(ov)} at 1440, {len(mov)} at 390")
+    if wb or mwb:
+        why.append(f"white boxes: {len(wb)} at 1440, {len(mwb)} at 390")
+    return {"overlaps": ov[:5], "overlaps_390": mov[:5], "white_boxes": wb[:5], "white_boxes_390": mwb[:5],
+            "pass": not why, "why": "; ".join(why)}
+
+
+def title_check(ref_title: str, R: dict | None, page_map_entry: dict | None, regions: dict) -> dict:
+    """The page's title is a heading in its region, or (a title repeated over one topic's pages)
+    the heading of the web section / web page that holds the page."""
+    if not ref_title.strip():
+        return {"pass": True, "na": True}
+    heads = [h["text"] for h in (R or {}).get("headings") or []]
+    for Rm in regions.values():
+        if Rm is not R and Rm.get("page", 1e9) < (R or {}).get("page", 0) and (
+                Rm.get("html") == (R or {}).get("html") or (Rm.get("section") and Rm.get("section") == (R or {}).get("section"))):
+            heads += [h["text"] for h in Rm.get("headings") or []]
+    t = " ".join(toks(ref_title))
+    ok = any(t and (t == " ".join(toks(h)) or (len(t) > 8 and t in " ".join(toks(h)))) for h in heads)
+    return {"pass": ok, "ref": ref_title[:120], "headings": [h[:120] for h in heads[:4]], "na": False,
+            "why": "" if ok else "the page title is not a heading in its region"}
+
+
+# ------------------------------------------------------------------ crawl (site level, JavaScript off)
+def crawl_checks(run: dict, d: Path, site: str, statics: dict[str, Static], ref: dict, pdf: dict, http) -> dict:
+    pages = [p for p in run.get(f"{site}_pages", []) if p.get("file")]
+    root = run.get(f"{site}_root")
+    hosts = set(run.get("published_hosts") or [])
+    h1_bad, ld_bad, ld_n, ds, ds_ok, ds_bad, canon_bad, imgs, alt_ok = [], [], 0, 0, 0, [], [], 0, 0
+    all_heads = []
+    for p in pages:
+        s = statics[p["path"]]
+        if sum(1 for h in s.headings if h["level"] == 1) != 1:
+            h1_bad.append(p["path"] or "/")
+        all_heads += [" ".join(toks(h["text"])) for h in s.headings]
+        for raw in s.jsonld:
+            ld_n += 1
+            try:
+                j = json.loads(raw)
+            except Exception as e:
+                ld_bad.append(f"{p['path'] or '/'}: {str(e)[:60]}")
+                continue
+            items = j if isinstance(j, list) else (j.get("@graph") or [j])
+            if not (isinstance(j, dict) and "schema.org" in str(j.get("@context", ""))) and not isinstance(j, list):
+                ld_bad.append(f"{p['path'] or '/'}: no schema.org @context")
+            for it in items:
+                if isinstance(it, dict) and "Dataset" in str(it.get("@type")):
+                    ds += 1
+                    urls = [it.get("url"), it.get("@id")] + [x.get("contentUrl") for x in (it.get("distribution") or []) if isinstance(x, dict)]
+                    urls = [u for u in urls if isinstance(u, str) and u]
+                    ok = bool(urls) and all(resolve(u, p["path"], root, hosts, statics, http) for u in urls)
+                    ds_ok += ok
+                    if not ok:
+                        ds_bad.append(f"{p['path'] or '/'}: {urls[:2]}")
+        if len(s.canonical) != 1 or not re.match(r"https?://", s.canonical[0] or ""):
+            canon_bad.append(f"{p['path'] or '/'}: {s.canonical[:2]}")
+        for im in s.imgs:
+            if im.get("aria_hidden") == "true" or im.get("role") == "presentation":
+                continue
+            imgs += 1
+            alt_ok += bool((im.get("alt") or "").strip())
+    titles = [r["title"] for r in ref.values() if r.get("title", "").strip()]
+    t_ok = sum(1 for t in titles if any(" ".join(toks(t)) in h or h == " ".join(toks(t)) for h in all_heads if h))
+    out = {
+        "html_pages": len(pages),
+        "one_h1": {"bad": h1_bad[:8], "pass": not h1_bad},
+        "titles_as_headings": {"found": t_ok, "of": len(titles), "pass": not titles or t_ok >= 0.9 * len(titles)},
+        "jsonld": {"blocks": ld_n, "bad": ld_bad[:8], "pages_without": sum(1 for p in pages if not statics[p["path"]].jsonld),
+                   "pass": ld_n > 0 and not ld_bad},
+        "datasets": {"count": ds, "resolve": ds_ok, "bad": ds_bad[:8], "pass": ds > 0 and ds_ok == ds},
+        "canonical": {"bad": canon_bad[:8], "pass": not canon_bad},
+        "image_alt": {"filled": alt_ok, "of": imgs, "pct": round(alt_ok / imgs, 3) if imgs else None,
+                      "pass": not imgs or alt_ok >= 0.95 * imgs},
+    }
+    # numbers: every 2+ digit number of the PDF (running headers/footers aside) somewhere in the site's HTML
+    site_nums = set()
+    for s in statics.values():
+        site_nums |= num_set(" ".join(s.all_text))
+    tot = found = 0
+    for n, P in pdf.items():
+        ns = set(nums(P["text"]))
+        tot += len(ns)
+        found += sum(1 for v in ns if present(v, site_nums, set()))
+    out["numbers_anywhere"] = {"found": found, "of": tot, "pct": round(found / tot, 3) if tot else None,
+                               "pass": not tot or found >= 0.95 * tot}
+    return out
+
+
+def resolve(u: str, page_path: str, root: str, hosts: set[str], statics: dict, http) -> bool:
+    """A Dataset link resolves when it lands on a saved site page (and its #anchor exists there) or the file answers 200."""
+    pu = urllib.parse.urlparse(u)
+    path, frag = pu.path, pu.fragment
+    if pu.netloc and pu.netloc not in hosts:
+        return http(u) == 200
+    if path.startswith(root + "/"):
+        rel = path[len(root) + 1:]
+    elif pu.netloc:
+        rel = path.lstrip("/")
+    elif not path:
+        rel = page_path
+    else:
+        rel = urllib.parse.urljoin("/" + page_path, path).lstrip("/")
+    if rel in statics or (rel + "/") in statics:
+        s = statics.get(rel) or statics.get(rel + "/")
+        return not frag or frag in s.ids
+    return http(f"{root}/{rel}") == 200
+
+
+# ------------------------------------------------------------------ main
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("run_dir")
+    ap.add_argument("--ref", help="reference JSON (inventory or v2 labelled pages); default: the content inventory")
+    a = ap.parse_args()
+    d = Path(a.run_dir)
+    run = json.loads((d / "run.json").read_text())
+    facts = json.loads((d / "pdf" / "facts.json").read_text())
+    dom = json.loads((d / "dom.json").read_text())
+    pmap = {p["page"]: p for p in json.loads((d / "page-map.json").read_text()).get("pages", [])} if (d / "page-map.json").exists() else {}
+    stem = Path(run["pdf_name"]).stem
+    ref_path = Path(a.ref) if a.ref else reference.default_ref(stem)
+    ref = reference.load(ref_path)
+    pdf = pdf_pages(facts)
+    N = len(pdf)
+    regions = {int(k): v for k, v in dom["pages"].items()}
+    chrome = strip_chrome(regions, dom, pdf)
+
+    # JavaScript-off HTML: the published site when there is one, else the preview
+    n_pub = sum(1 for p in run.get("published_pages", []) if p.get("file"))
+    n_pre = sum(1 for p in run.get("preview_pages", []) if p.get("file"))
+    site = "published" if n_pub and n_pub >= n_pre - 1 else "preview"
+    statics = {p["path"]: parse_static(d / "site" / site / p["file"]) for p in run.get(f"{site}_pages", []) if p.get("file")}
+    static_region = defaultdict(str)
+    for path in sorted(statics, key=lambda x: (x == "", x)):       # the report's own pages before the root copy
+        for n, parts in statics[path].regions.items():
+            if n not in static_region:
+                static_region[n] = " ".join(parts)
+
+    cookie = {"Cookie": f"ppdf_session={run.get('token')}", "x-ppdf-csrf": "1"}
+
+    def http(u: str) -> int:
+        url = u if u.startswith("http") else run["api"] + u
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=cookie, method="GET"), timeout=30) as r:
+                return r.status
+        except Exception as e:
+            return getattr(e, "code", 0)
+
+    # words found on exactly one PDF page
+    owner = defaultdict(set)
+    for n, P in pdf.items():
+        for t in set(toks(P["all_text"])):
+            if (len(t) >= 4 and not t.isdigit()) or (t.isdigit() and len(t) >= 3):
+                owner[t].add(n)
+    unique = defaultdict(set)
+    for t, ps in owner.items():
+        if len(ps) == 1:
+            unique[next(iter(ps))].add(t)
+    region_toks = {n: set(toks(R.get("text", ""))) for n, R in regions.items()}
+    # every web region's text together, and every PDF line, for the doubled check
+    web_all = " " + " ".join(" ".join(toks(regions[n].get("text", ""))) + " \u0000" for n in sorted(regions)) + " "
+    pdf_line_counts = Counter(" ".join(toks(l["text"])) for P in pdf.values() for l in P["lines"])
+
+    # presence and order of pages across the site
+    seen_order = []
+    for h in dom["htmlPages"]:
+        if h["path"] != "":
+            seen_order.append(h["anchors"])
+    flat = [n for a_ in seen_order for n in a_]
+    chunks_sorted = all(a_ == sorted(a_) for a_ in seen_order)
+    ranges = sorted((min(a_), max(a_)) for a_ in seen_order if a_)
+    no_interleave = all(ranges[i][1] < ranges[i + 1][0] for i in range(len(ranges) - 1))
+
+    pages_out = {}
+    for n in range(1, N + 1):
+        P, R, rf = pdf[n], regions.get(n), ref.get(n, {"title": "", "charts": [], "tables": [], "diagrams": []})
+        row = {"page": n}
+        row["present"] = {"pass": R is not None and flat.count(n) <= 1 and not (R or {}).get("dupAnchor"),
+                          "html": (R or {}).get("html"), "why": "" if R else "no anchor #p%d on the site" % n}
+        if R is None:
+            for k in ("title", "order", "misplaced", "missing", "doubled", "charts", "tables", "crawl", "visual"):
+                row[k] = {"pass": False, "why": "page not on the site"}
+            pages_out[n] = row
+            continue
+        hay = " " + " ".join(toks(R.get("text", ""))) + " "
+        row["title"] = title_check(rf.get("title", ""), R, pmap.get(n), regions)
+        row["order"] = check_order(P["lines"], hay)
+        mis = {}
+        for m, tk in region_toks.items():
+            if m != n:
+                hit = sorted(unique[n] & tk)
+                if hit:
+                    mis[m] = hit[:8]
+        row["misplaced"] = {"pass": not mis, "under_other_pages": mis,
+                            "why": "; ".join(f"under p{m}: {', '.join(w)}" for m, w in sorted(mis.items()))[:300]}
+        # missing words (as a multiset) and numbers
+        wc, pc = Counter(words(R.get("text", ""))), Counter(words(P["text"]))
+        rt = toks(R.get("text", ""))
+        joined = {rt[i] + rt[i + 1] for i in range(len(rt) - 1)}
+        # a title the PDF repeats on each page of one topic is shown once, as the heading of the web
+        # section (or web page) that already holds an earlier page: not missing here
+        shown_heads = {" ".join(toks(h["text"])) for m, Rm in regions.items() if m < n and (
+            Rm.get("html") == R.get("html") or (Rm.get("section") and Rm.get("section") == R.get("section")))
+            for h in Rm.get("headings") or []}
+        repeated = Counter()
+        for l in P["lines"]:
+            if " ".join(toks(l["text"])) in shown_heads:
+                repeated.update(words(l["text"]))
+        pc = pc - repeated
+        shown_w = {w: c - wc[w] for w, c in pc.items() if c > wc[w] and w not in joined}
+        hc = Counter(words(R.get("hidden", "")))      # screen-reader-only text: in the HTML, but not shown as text
+        miss_w = {w: c - hc[w] for w, c in shown_w.items() if c > hc[w]}
+        hidden_only = sum(shown_w.values()) - sum(miss_w.values())
+        miss_w_n = sum(miss_w.values())
+        tot_w = sum(pc.values())
+        web_nums, hid_nums = num_set(R.get("text", "")), num_set(R.get("hidden", ""))
+        pdf_nums = set(nums(P["text"]))
+        miss_n = sorted(v for v in pdf_nums if not present(v, web_nums | hid_nums, set()))
+        hid_n = sorted(v for v in pdf_nums if not present(v, web_nums, set()) and present(v, hid_nums, set()))
+        row["missing"] = {"words_missing": miss_w_n, "words": tot_w, "pct": round(miss_w_n / tot_w, 3) if tot_w else 0,
+                          "numbers_missing": len(miss_n), "numbers": len(pdf_nums),
+                          "hidden_only_words": hidden_only, "hidden_only_numbers": len(hid_n),
+                          "examples": sorted(miss_w, key=lambda w: -miss_w[w])[:12], "number_examples": miss_n[:12],
+                          "pass": (not tot_w or miss_w_n <= 0.02 * tot_w) and not miss_n}
+        row["missing"]["why"] = "" if row["missing"]["pass"] else (
+            f"{miss_w_n}/{tot_w} words, {len(miss_n)}/{len(pdf_nums)} numbers not in the HTML")
+        dbl = []
+        for l in P["lines"]:
+            t = toks(l["text"])
+            if len(t) >= 4:
+                c_web, c_pdf = count_seq(web_all, t), pdf_line_counts[" ".join(t)]
+                if c_web > c_pdf:
+                    dbl.append(f"{l['text'][:60]} (x{c_web}, PDF x{c_pdf})")
+        row["doubled"] = {"pass": not dbl, "lines": dbl[:6], "why": "; ".join(dbl[:3])}
+        st = static_region.get(n, "")
+        row["charts"] = check_charts(rf["charts"], R, st)
+        if not row["charts"]["pass"]:
+            row["charts"]["why"] = "; ".join(f"{c['kind']}: {c['why']}" for c in row["charts"]["charts"] if not c["pass"])
+        row["tables"] = check_tables(rf["tables"], R, P["text"])
+        sn = num_set(st)
+        cn = [v for v in pdf_nums if present(v, sn, set())]
+        row["crawl"] = {"numbers_in_static_html": f"{len(cn)}/{len(pdf_nums)}",
+                        "pct": round(len(cn) / len(pdf_nums), 3) if pdf_nums else None,
+                        "pass": not pdf_nums or len(cn) >= 0.95 * len(pdf_nums)}
+        row["crawl"]["why"] = "" if row["crawl"]["pass"] else f"numbers in JS-off HTML {len(cn)}/{len(pdf_nums)}"
+        row["visual"] = check_visual(R)
+        row["diagrams_ref"] = [f"{x['kind']} ({x['nodes']} nodes)" for x in rf.get("diagrams", [])]
+        row["shot"] = R.get("shot")
+        row["shot_390"] = (R.get("mobile") or {}).get("shot")
+        row["cut"] = R.get("cut")
+        pages_out[n] = row
+
+    PAGE_CHECKS = ["present", "title", "order", "misplaced", "missing", "doubled", "charts", "tables", "crawl", "visual"]
+    summary = {}
+    for k in PAGE_CHECKS:
+        na = sum(1 for r in pages_out.values() if r[k].get("na"))
+        ps = sum(1 for r in pages_out.values() if r[k]["pass"] and not r[k].get("na"))
+        summary[k] = {"pass": ps, "fail": N - ps - na, "na": na}
+    charts_all = [c for r in pages_out.values() for c in (r["charts"].get("charts") or [])]
+    summary["charts_detail"] = {"ref_charts": len(charts_all), "svg": sum(c["drawn"] == "svg" for c in charts_all),
+                                "picture_only": sum(c["drawn"] == "picture" for c in charts_all),
+                                "missing": sum(c["drawn"] == "missing" for c in charts_all),
+                                "split": sum(c["split"] for c in charts_all), "pass": sum(c["pass"] for c in charts_all)}
+    site_checks = crawl_checks(run, d, site, statics, ref, pdf, http)
+    site_checks["pages_in_order"] = {"pass": chunks_sorted and no_interleave and sorted(set(flat)) == list(range(1, N + 1)),
+                                     "found": len(set(flat)), "of": N, "html_pages": len(seen_order)}
+
+    cases = run_cases(Path(__file__).resolve().parent / "cases.json", run["pdf_name"], pages_out, N)
+    out = {"pdf": run["pdf_name"], "site": site, "chrome_removed": chrome[:10], "reference": str(ref_path) if ref_path else None, "pages_n": N,
+           "summary": summary, "site_checks": site_checks, "cases": cases, "pages": pages_out}
+    (d / "checks.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
+    write_summary(d, out, run)
+    print(f"{run['pdf_name']}: " + ", ".join(f"{k} {v['pass']}/{v['pass'] + v['fail']}" for k, v in summary.items() if k in PAGE_CHECKS))
+
+
+def run_cases(path: Path, pdf_name: str, pages: dict, N: int) -> list[dict]:
+    cases = json.loads(path.read_text())["cases"]
+    out = []
+    for c in cases:
+        if c["pdf"] != pdf_name:
+            continue
+        ps = list(range(1, N + 1)) if c["pages"] == "all" else c["pages"]
+        fails = []
+        for n in ps:
+            r = pages.get(n)
+            if r is None:
+                fails.append(f"p{n}: not in the PDF")
+                continue
+            for k in c["checks"]:
+                if k == "table_whole":
+                    t = r["tables"]
+                    v = t.get("page_numbers_in_biggest_table")
+                    if not t["web"] or v is None or v < 0.9:
+                        fails.append(f"p{n} table_whole: one table holds {v if v is not None else 0:.0%} of the page's numbers")
+                elif k == "table_continues":
+                    if n == ps[0]:
+                        continue
+                    prev = pages.get(n - 1)
+                    t, tp = r["tables"], prev["tables"] if prev else {}
+                    same_sec = (r["present"].get("html") == (prev or {}).get("present", {}).get("html"))
+                    joined = t.get("anchor_in_table") or (t["web"] and tp.get("web") and t["headers"][:1] == tp["headers"][-1:])
+                    if not (same_sec and joined):
+                        fails.append(f"p{n} table_continues: " + ("other web page than p%d" % (n - 1) if not same_sec else
+                                                                  "a new table, not the one from p%d" % (n - 1)))
+                elif k in r and not r[k]["pass"]:
+                    fails.append(f"p{n} {k}: {r[k].get('why') or 'fail'}"[:200])
+        out.append({"id": c["id"], "complaint": c["complaint"], "pages": c["pages"], "checks": c["checks"],
+                    "pass": not fails, "fails": fails[:12], "n_fails": len(fails)})
+    return out
+
+
+def write_summary(d: Path, out: dict, run: dict) -> None:
+    s, sc = out["summary"], out["site_checks"]
+    L = [f"# {out['pdf']}", "",
+         f"Built on {run['api']} (report {run.get('rid')}), status {run.get('status')}, build {run.get('build_s')} s. "
+         f"JavaScript-off checks read the {out['site']} site. Reference for charts/tables/titles: "
+         f"`{Path(out['reference']).name if out['reference'] else 'none'}` (a model's reading, not ground truth).", "",
+         "| Check (per PDF page) | Pass | Fail | n/a |", "|---|---|---|---|"]
+    for k, v in s.items():
+        if k == "charts_detail":
+            continue
+        L.append(f"| {k} | {v['pass']} | {v['fail']} | {v['na']} |")
+    cd = s["charts_detail"]
+    L += ["", f"Charts (reference): {cd['ref_charts']}; drawn as SVG from data {cd['svg']}, picture only {cd['picture_only']}, "
+              f"missing {cd['missing']}, split {cd['split']}; passing {cd['pass']}.", "",
+          "| Site check (JavaScript off) | Result | Pass |", "|---|---|---|"]
+    fmt = {"pages_in_order": lambda v: f"{v['found']}/{v['of']} pages over {v['html_pages']} web pages",
+           "numbers_anywhere": lambda v: f"{v['found']}/{v['of']} numbers ({v['pct']})",
+           "one_h1": lambda v: f"{len(v['bad'])} page(s) without exactly one h1",
+           "titles_as_headings": lambda v: f"{v['found']}/{v['of']} page titles",
+           "jsonld": lambda v: f"{v['blocks']} blocks, {len(v['bad'])} invalid, {v['pages_without']} page(s) without",
+           "datasets": lambda v: f"{v['count']} Dataset(s), {v['resolve']} resolve",
+           "canonical": lambda v: f"{len(v['bad'])} page(s) wrong",
+           "image_alt": lambda v: f"{v['filled']}/{v['of']} images"}
+    for k, f in fmt.items():
+        v = sc[k]
+        L.append(f"| {k} | {f(v)} | {'PASS' if v['pass'] else 'FAIL'} |")
+    if out["cases"]:
+        L += ["", "| Test case | Pages | Result |", "|---|---|---|"]
+        for c in out["cases"]:
+            L.append(f"| {c['id']}: {c['complaint']} | {c['pages']} | {'PASS' if c['pass'] else 'FAIL (' + str(c['n_fails']) + ')'} |")
+    L += ["", "Gallery: gallery.html (PDF page left, web region right, the page's checks under it)."]
+    (d / "summary.md").write_text("\n".join(L) + "\n")
+
+
+if __name__ == "__main__":
+    main()
