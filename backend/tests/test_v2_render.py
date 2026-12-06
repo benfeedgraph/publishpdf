@@ -489,6 +489,35 @@ def test_the_rendered_bundle_passes_the_sites_page_checks(name):
     assert not issues, [(i.message, i.actual) for i in issues[:8]]
 
 
+def test_a_later_page_that_prints_the_tables_caption_again_starts_its_part_with_it():
+    # "9. Investments (Contd.)" printed again over page 5's part: page 5's anchor sits on that
+    # caption row, so the page's region starts with its own caption, then its repeated header
+    doc = load("statements.json")
+    tbl = next(b for s in doc["sections"] for b in s["blocks"] if b["id"] == "s2b12")
+    tbl["page_groups"][1]["caption"] = {"runs": [{"t": "Investments (Contd.)"}], "ids": []}
+    page = html_pages(site_v2.render_report_v2(doc, theme=THEME, images=pictures()))[STMT_BASE + "index.html"]
+    body = re.findall(r"<tbody[^>]*>(.*?)</tbody>", re.search(r'<table id="s2b12".*?</table>', page, re.S).group(), re.S)[1]
+    row = re.search(r'<tr class="v2-pm-row" id="p5">(.*?)</tr>', body, re.S).group(1)
+    assert "Investments (Contd.)" in row and ">Page 5</span>" in row
+    assert '<tr class="v2-rep-head">' in body and 'v2-rep-head" id="p5"' not in body
+    assert body.count('id="p5"') == 1
+
+
+def test_a_diagram_shown_as_boxes_never_shows_its_nodes_words_twice():
+    # an org chart whose links aren't a plain chain: the links name their ends for screen readers
+    # only (the boxes already show those words); a link's own label stays visible
+    doc = load("deck.json")
+    d = next(b for s in doc["sections"] for b in s["blocks"] if b["type"] == "diagram" and b.get("diagram_kind") == "framework_boxes")
+    n = len(d["nodes"])
+    d["edges"] = [{"from": 0, "to": n - 1}, {"from": n - 1, "to": 0, "label": [{"t": "reports back"}]}]
+    page = "".join(html_pages(site_v2.render_report_v2(doc, theme=THEME, images=pictures())).values())
+    fig = re.search(rf'<figure class="v2-diagram[^"]*" id="{d["id"]}".*?</figure>', page, re.S).group()
+    edges = re.search(r'<ul class="v2-edges[^"]*">(.*?)</ul>', fig, re.S).group(1)
+    shown = re.sub(r'<(li|span) class="sr-only">.*?</\1>', "", edges, flags=re.S)
+    assert "reports back" in shown
+    assert re.sub(r"<[^>]+>|\s|:", "", shown) == "reportsback"
+
+
 def test_an_image_block_of_several_pictures_is_one_figure_laid_out_as_printed():
     """A product photo with its brand's logo badge and their caption (one image block, two pictures):
     one <figure>, the pictures in one SVG at their places relative to each other, then the caption."""

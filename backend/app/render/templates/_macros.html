@@ -106,15 +106,17 @@
 {%- if g0.header_rows %}
 <thead>{% for r in g0.header_rows %}{{ v2_head_row(r, figures) }}{% endfor %}</thead>
 {%- endif %}
-{#- (a later page's #pN anchor is on its repeated header row, the row that starts its part; on its
-    marker row only where there is no header to repeat) -#}
+{#- (a later page's #pN anchor is on the row that starts its part: its caption row when the page
+    prints the table's caption again, else its repeated header row; its marker row where there is
+    no header to repeat) -#}
 {%- for g in b.page_groups %}
 {%- set reps = (g.header_rows or g0.header_rows) if not loop.first else [] %}
+{%- set cap_row = g.caption and not loop.first %}
 <tbody{% if g.page %} data-page="{{ g.page }}"{% endif %}>
-{%- if g.marker or (g.caption and not loop.first) %}
-<tr class="v2-pm-row"{% if g.anchor and not reps %} id="p{{ g.anchor }}"{% endif %}><td colspan="{{ b.ncols }}">{% if g.marker %}<span class="v2-pm" data-nocheck="page">Page {{ g.page }}</span>{% endif %}{% if g.caption %}<span class="v2-gcap">{{ runs(g.caption, figures) }}</span>{% endif %}</td></tr>
+{%- if g.marker or cap_row %}
+<tr class="v2-pm-row"{% if g.anchor and (not reps or cap_row) %} id="p{{ g.anchor }}"{% endif %}><td colspan="{{ b.ncols }}">{% if g.marker %}<span class="v2-pm" data-nocheck="page">Page {{ g.page }}</span>{% endif %}{% if g.caption %}<span class="v2-gcap">{{ runs(g.caption, figures) }}</span>{% endif %}</td></tr>
 {%- endif %}
-{%- for r in reps %}{{ v2_head_row(r, figures, 'v2-rep-head', g.anchor if loop.first else none) }}{% endfor %}
+{%- for r in reps %}{{ v2_head_row(r, figures, 'v2-rep-head', g.anchor if loop.first and not cap_row else none) }}{% endfor %}
 {%- for row in g.rows %}
 <tr>{% if row.label is not none %}<th scope="row">{{ runs(row.label, figures) }}</th>{% endif %}{% for c in row.cells %}{% if loop.first and row.label is none and b.row_headers %}<th scope="row"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</th>{% else %}<td{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}{% if c.tl %} class="tl"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</td>{% endif %}{% endfor %}</tr>
 {%- endfor %}
