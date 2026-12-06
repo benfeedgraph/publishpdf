@@ -581,25 +581,51 @@ def _bands(ps: list[Piece]) -> list[list[Piece]]:
     return bands
 
 
-def _panels_read(ps: list[Piece]) -> tuple[list[Piece], bool]:
+def _panels_read(ps: list[Piece], strip: bool = False) -> tuple[list[Piece], bool]:
     """The pieces in reading order by cutting them up (an XY-cut), and whether any cut was one
     between side-by-side panels. Each step cuts along the widest empty space through them all: a
     clear gutter between panels (_columns: the panels then read one after another, left to right)
     or an empty strip right across them (the part above read before the part below) — so two rows
     of boxes read box by box along the first row, then the second, and a title box spanning two
     panels is read before both. Each part is cut again the same way; one that can't be is read
-    row by row."""
+    row by row. With strip (the whole cut-out), a note at its foot (_strip_off) is cut off first."""
     cut = _columns(ps)
     bands = _bands(ps)
     gaps = [min(q.baseline - q.size for q in b) - max(q.baseline for q in a) for a, b in zip(bands, bands[1:])]
-    if cut and (not gaps or cut[1] >= max(gaps)):
+    k = _strip_off(cut[0], bands, gaps) if strip and cut and gaps else None
+    if cut and k is None and (not gaps or cut[1] >= max(gaps)):
         return [q for c in cut[0] for q in _panels_read(c)[0]], True
     if not gaps:
         return _row_order(ps), False
-    k = gaps.index(max(gaps)) + 1
+    k = k or gaps.index(max(gaps)) + 1
     top, a = _panels_read([q for b in bands[:k] for q in b])
     bottom, b = _panels_read([q for b in bands[k:] for q in b])
     return top + bottom, a or b
+
+
+STRIP_EM = 3        # a note at the foot of panels: set three lines or more clear of its own panel
+
+
+def _strip_off(cols: list[list[Piece]], bands: list[list[Piece]], gaps: list[float]) -> int | None:
+    """Where to cut first across panels side by side: over their last band, when that band is a
+    note of its own at the foot of the cut-out ("* Excl. LRBD, ESPB, Sunrise" under a diagram that
+    ends far above it, beside a box that ends just above it): clear of every panel it lies in — at
+    least twice as far from the rest of that panel as the empty strip parting it from the others,
+    and STRIP_EM lines or more. A panel's own last lines are not. Such a note keeps its place after
+    the panels, never read inside one. Only at the foot of the whole cut-out (_panels_read): inside
+    it, the labels under a row of photos are as far under the words above them. (A band at the head
+    is never stripped: a row of the panels' own titles is theirs.) None: no such note."""
+    band, rest, gap = bands[-1], [q for b in bands[:-1] for q in b], gaps[-1]
+    clear = []
+    for c in cols:
+        mine = [q for q in band if q in c]
+        own = [q for q in rest if q in c]
+        if not mine or not own:
+            continue
+        g = min(q.baseline - q.size for q in mine) - max(q.baseline for q in own)
+        size = min(q.size for q in mine)
+        clear.append(g >= 2 * gap and g >= STRIP_EM * size)
+    return len(bands) - 1 if clear and all(clear) else None
 
 
 def panel_order(ps: list[Piece]) -> list[Piece] | None:
@@ -610,7 +636,7 @@ def panel_order(ps: list[Piece]) -> list[Piece] | None:
     more; None for any other cut-out (it keeps the row order)."""
     if len(ps) < 4 or _chart_axis(ps):
         return None
-    got, split = _panels_read(ps)
+    got, split = _panels_read(ps, strip=True)
     return got if split else None
 
 
