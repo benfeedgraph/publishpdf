@@ -1519,7 +1519,30 @@ def symbol_fonts(doc: pymupdf.Document) -> frozenset[str]:
     return cached
 
 
-def _symbol_fonts(doc: pymupdf.Document) -> frozenset[str]:
+def lone_glyph_fonts(doc: pymupdf.Document) -> frozenset[str]:
+    """The fonts the document sets only as lone glyphs — never a word of two letters or digits or
+    more — by their names as spans carry them: symbol fonts, and fonts set for one sign apart (a
+    bullet, a rupee font typed on the grave-accent key). A sign set in one whose glyph nobody could
+    read (glyphs.page_reads: nothing on its page to calibrate the comparison) is kept in the page's
+    artwork, never re-set as the key the text layer names (render.pages)."""
+    chars, worded, _ = _font_use(doc)
+    return frozenset(name for name, cs in chars.items() if cs and name not in worded)
+
+
+def _font_use(doc: pymupdf.Document) -> tuple[dict[str, set[str]], set[str], dict[str, set[int]]]:
+    """(characters each font sets, fonts that set a word of two letters or digits or more, each
+    font's embedded programs by font_key) over the whole document. Remembered on the document."""
+    cached = getattr(doc, "_font_use", None)
+    if cached is None:
+        cached = _read_font_use(doc)
+        try:
+            doc._font_use = cached
+        except Exception:  # noqa: BLE001 - no place to keep it: worked out each time
+            pass
+    return cached
+
+
+def _read_font_use(doc: pymupdf.Document) -> tuple[dict[str, set[str]], set[str], dict[str, set[int]]]:
     chars: dict[str, set[str]] = {}
     worded: set[str] = set()
     xrefs: dict[str, set[int]] = {}
@@ -1537,10 +1560,14 @@ def _symbol_fonts(doc: pymupdf.Document) -> frozenset[str]:
             if any(sum(c.isalnum() for c in w) >= 2 for w in shown):
                 worded.add(sp["font"])
             chars.setdefault(sp["font"], set()).update(c for w in shown for c in w)
+    return chars, worded, xrefs
+
+
+def _symbol_fonts(doc: pymupdf.Document) -> frozenset[str]:
+    chars, _, xrefs = _font_use(doc)
     out = set()
-    for name, cs in chars.items():
-        if name in worded or not cs:
-            continue
+    for name in lone_glyph_fonts(doc):
+        cs = chars[name]
         programs = [p for x in sorted(xrefs.get(glyphs.font_key(name), ())) if (p := _program(doc, x)) is not None]
         if programs:
             if all(private_use(c) or not any(has(ord(c)) for has in programs) for c in cs):

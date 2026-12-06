@@ -210,6 +210,19 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
     """{font name as the text layer reports it: {character: symbol drawn}} for a page, given the
     characters each font is used for there. A name several embedded fonts share (two subsets of
     one face) is re-read only where all of them that have the glyph draw the same symbol."""
+    out = {}
+    for name, reads in page_reads(page, used).items():
+        signs = {c: s for c, s in reads.items() if s != c}
+        if signs:
+            out[name] = signs
+    return out
+
+
+def page_reads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
+    """{font name: {character: what its glyph draws}} for the characters of a page worth a look
+    (candidate) that could be read either way: the character itself, or the symbol drawn on its
+    key (page_rereads). A character left out could not be read: its font has no glyph for it the
+    site face can be compared with, or nothing on the page calibrates the comparison."""
     want = {f: {c for c in cs if candidate(c)} for f, cs in used.items()}
     want = {f: cs for f, cs in want.items() if cs}
     if not want:
@@ -250,8 +263,8 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
         agreed = {}
         for c in chars:
             seen = {r[c] for r in reads if c in r}
-            if len(seen) == 1 and (s := seen.pop()) != c:
-                agreed[c] = s
+            if len(seen) == 1:
+                agreed[c] = seen.pop()
         if agreed:
             out[name] = agreed
     return out

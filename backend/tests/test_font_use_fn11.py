@@ -16,7 +16,7 @@ import struct
 import pymupdf
 
 from app.extraction import noise
-from app.extraction.pdf import read_pages, symbol_fonts
+from app.extraction.pdf import lone_glyph_fonts, read_pages, symbol_fonts
 from app.render import pages
 from tests.test_drawn_glyphs import ARIMO, FONTS, _sign_on_key, _with_cmap
 
@@ -160,21 +160,26 @@ def test_a_text_face_used_only_for_a_bullet_and_a_lone_digit_is_a_text_face():
     page.insert_text((40, 80), "•", fontsize=11, fontname="F1")
     page.insert_text((60, 80), "New markets entered", fontsize=11, fontname="F0")
     page.insert_text((200, 80), "3", fontsize=11, fontname="F1")
+    page.insert_text((240, 80), "+", fontsize=11, fontname="F1")
     doc = pymupdf.open("pdf", doc.tobytes())
     assert symbol_fonts(doc) == frozenset()
     pd = read_pages(doc)[0]
     assert "icon_font" not in noise.noise_words([pd])[1].values()
-    assert "•" in " ".join(_pieces(doc))
+    # (its "+", a sign set alone, is read as the very "+" it draws: set as text)
+    shown = _pieces(doc)
+    assert "•" in " ".join(shown) and "+" in shown
 
 
-def _rupee_pdf(lines: list[tuple[str, str, str]]) -> pymupdf.Document:
+def _rupee_pdf(lines: list[tuple[str, str, str]], heading: str = "Revenue from operations for the quarter") -> pymupdf.Document:
     """A page of lines (text before, the part set in the rupee font, text after): a rupee font
-    (Arimo with the rupee sign's glyph on the grave-accent key), the rest in Arimo Bold."""
+    (Arimo with the rupee sign's glyph on the grave-accent key), the rest — and the `heading` —
+    in Arimo Bold."""
     doc = pymupdf.open()
     page = doc.new_page(width=400, height=300)
     page.insert_font(fontname="F0", fontbuffer=BOLD.read_bytes())
     page.insert_font(fontname="F1", fontbuffer=_sign_on_key("₹", "`"))
-    page.insert_text((40, 40), "Revenue from operations for the quarter", fontsize=11, fontname="F0")
+    if heading:
+        page.insert_text((40, 40), heading, fontsize=11, fontname="F0")
     for i, (before, rupee, after) in enumerate(lines):
         y, x = 80 + 30 * i, 40.0
         for text, f in ((before, "F0"), (rupee, "F1"), (after, "F0")):
@@ -207,3 +212,19 @@ def test_a_unit_set_wholly_in_the_rupee_font_is_shown_as_text():
     doc = _rupee_pdf([("Net Revenue", "(` cr.)", "")])
     assert symbol_fonts(doc) == frozenset()
     assert any("(₹ cr.)" in t for t in _pieces(doc))
+
+
+def test_a_rupee_key_nobody_can_read_stays_in_the_artwork():
+    # a page holding nothing but the rupee font's "`": no letters to calibrate how its glyph
+    # compares with the site face, so it is read neither as "₹" nor as "`" — it stays in the
+    # page's artwork, never set as the grave accent the text layer names
+    doc = _rupee_pdf([("", "`", "")], heading="")
+    rupee = _font_of(doc, "`")
+    assert lone_glyph_fonts(doc) == frozenset({rupee}) and symbol_fonts(doc) == frozenset()
+    raw = pages.read_as_drawn(doc[0], doc[0].get_text("rawdict"))
+    span = next(sp for b in raw["blocks"] for ln in b.get("lines", ()) for sp in ln["spans"] if sp["font"] == rupee)
+    assert span["unread"] and not span.get("signs")
+    assert not any("`" in t or "₹" in t for t in _pieces(doc))
+    # with text on the page to calibrate the reading, the same glyph is read as the sign it draws
+    doc = _rupee_pdf([("", "`", "")])
+    assert "₹" in _pieces(doc)
