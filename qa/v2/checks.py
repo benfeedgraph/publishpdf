@@ -42,9 +42,16 @@ TOK = re.compile(r"[^\W_]+")
 
 
 # ------------------------------------------------------------------ text helpers
+HYPH = re.compile(r"(?<=[^\W\d_])[-‐‑]\s*(?=[^\W\d_])")
+
+
 def norm(s: str) -> str:
+    """Lower case, one form of quotes, and a hyphen between two letters dropped (with any line
+    break after it), the same way on the PDF and the HTML side: "large-\nscale", "large-scale"
+    and "manu-\nfacturing" / "manufacturing" each read as one word."""
     s = unicodedata.normalize("NFKC", s or "").lower()
-    return s.replace("’", "'").replace("‘", "'").replace("­", "")
+    s = s.replace("’", "'").replace("‘", "'").replace("­", "")
+    return HYPH.sub("", s)
 
 
 def toks(s: str) -> list[str]:
@@ -719,7 +726,18 @@ def main():
         row["missing"]["why"] = "" if row["missing"]["pass"] else (
             f"{miss_w_n}/{tot_w} words, {len(miss_n)}/{len(pdf_nums)} numbers not in the HTML")
         dbl = []
-        for l in P["lines"]:
+        # a line ending in a hyphen is read together with the next one (the PDF broke a word there)
+        logical, carry = [], ""
+        for l in sorted(P["lines"], key=lambda l: l["order"]):
+            txt = (carry + l["text"]) if carry else l["text"]
+            if re.search(r"[^\W\d_][-‐‑]$", txt.strip()):
+                carry = txt.strip()
+                continue
+            carry = ""
+            logical.append({"text": txt})
+        if carry:
+            logical.append({"text": carry})
+        for l in logical:
             t = toks(l["text"])
             if len(t) >= 4:
                 key = " ".join(t)
