@@ -601,6 +601,53 @@ def _bars_head_below(groups: list[list[Element]]) -> list[list[Element]]:
     return out
 
 
+PANE_MATCH = 0.1        # panes of one grid: each side within this share of the largest pane's, edges lined up as close
+PANE_SEAM = 2.0         # points: panes may overlap by a seam
+
+
+def _picture_grid_rows(els: list[Element]) -> list[list[Element]] | None:
+    """A regular grid of pictures — two rows or more of two or more panes, every pane the same size
+    (PANE_MATCH), the rows' tops and the columns' left edges lined up, the gutters between rows and
+    between columns alike (no two differing by more than PANE_MATCH of a pane's side) — is read row by row, left to right, as the page reads it
+    (four charts in a 2x2 grid), never column by column because one gutter is a few points wider.
+    Every other piece must lie on a pane (a chart's legend), and goes with its pane's row. Columns
+    that are separate stories (panes of unequal size, a column under a heading of its own) are
+    left to the cut."""
+    pics = sorted((e for e in els if e.kind == "picture"), key=lambda e: (e.bbox[1], e.bbox[0]))
+    if len(pics) < 4:
+        return None
+    w = max(e.bbox[2] - e.bbox[0] for e in pics)
+    h = max(e.bbox[3] - e.bbox[1] for e in pics)
+    if any(e.bbox[2] - e.bbox[0] < (1 - PANE_MATCH) * w or e.bbox[3] - e.bbox[1] < (1 - PANE_MATCH) * h for e in pics):
+        return None
+    rows: list[list[Element]] = []
+    for e in pics:
+        if rows and abs(e.bbox[1] - rows[-1][0].bbox[1]) <= PANE_MATCH * h:
+            rows[-1].append(e)
+        else:
+            rows.append([e])
+    if len(rows) < 2 or len({len(r) for r in rows}) != 1 or len(rows[0]) < 2:
+        return None
+    rows = [sorted(r, key=lambda e: e.bbox[0]) for r in rows]
+    if any(abs(r[j].bbox[0] - rows[0][j].bbox[0]) > PANE_MATCH * w for r in rows for j in range(len(r))):
+        return None
+    gaps = [b.bbox[0] - a.bbox[2] for r in rows for a, b in zip(r, r[1:])] + \
+        [min(e.bbox[1] for e in b) - max(e.bbox[3] for e in a) for a, b in zip(rows, rows[1:])]
+    if min(gaps) < -PANE_SEAM or max(gaps) - min(gaps) > PANE_MATCH * min(w, h):
+        return None
+    out: list[list[Element]] = [list(r) for r in rows]
+    for e in els:
+        if e.kind == "picture":
+            continue
+        cx, cy = (e.bbox[0] + e.bbox[2]) / 2, (e.bbox[1] + e.bbox[3]) / 2
+        k = next((k for k, r in enumerate(rows) if any(p.bbox[0] <= cx <= p.bbox[2] and p.bbox[1] <= cy <= p.bbox[3]
+                                                     for p in r)), None)
+        if k is None:
+            return None
+        out[k].append(e)
+    return out
+
+
 def xy_cut(els: list[Element], depth: int = 0) -> dict:
     """{"rows": [...]} | {"cols": [...]} | {"leaf": [elements]} — rows first, the way a
     page is read; a leaf is one column of elements top to bottom."""
@@ -612,6 +659,9 @@ def xy_cut(els: list[Element], depth: int = 0) -> dict:
     framed = _frame_cols(els)
     if framed:
         return framed
+    panes = _picture_grid_rows(els)
+    if panes:
+        return {"rows": [xy_cut(r, depth + 1) for r in panes]}
     grid = _grid_cols(els)
     if grid:
         return {"cols": [xy_cut(c, depth + 1) for c in grid]}
