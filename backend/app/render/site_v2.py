@@ -147,6 +147,25 @@ def running_pictures(doc: dict) -> set[str]:
     return {f for f, ps in pages.items() if len(ps) >= RUNNING_PICTURE_PAGES}
 
 
+PLAIN_PICTURE = 4.0       # a picture whose shades vary less than this (0-255, standard deviation) is a plain shape
+
+
+def plain_picture(data: bytes) -> bool:
+    """A picture of one flat colour (a grey box, a coloured band): a shape, no picture to show on
+    its own."""
+    try:
+        from PIL import Image, ImageStat
+        with Image.open(io.BytesIO(data)) as im:
+            im = im.convert("RGBA")
+            im.thumbnail((32, 32))
+            alpha = im.getchannel("A")
+            grey = im.convert("L")
+            stat = ImageStat.Stat(grey, mask=alpha.point(lambda a: 255 if a > 128 else 0))
+            return bool(stat.count and stat.count[0] > 0 and stat.stddev[0] < PLAIN_PICTURE)
+    except Exception:  # noqa: BLE001 - an unreadable picture is shown as it is
+        return False
+
+
 def light_picture(data: bytes) -> bool:
     """A picture drawn in light colours on a see-through ground (a white logo made for a dark
     band): invisible on a light page, so it is shown on a dark ground."""
@@ -1027,8 +1046,8 @@ def _picture_table(b: dict) -> bool:
 
 
 def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
-    """{block id: {"page", "own", "others"}} for every chart, diagram and picture table cut from its
-    page (cutouts): its own pieces on its page — its title, callouts and notes printed there
+    """{block id: {"page", "own", "others"}} for every chart, diagram and picture table — and every
+    picture with words laid on it — cut from its page (cutouts): its own pieces on its page — its title, callouts and notes printed there
     included — plus every other block lying wholly inside it (marked `taken_into`, shown in the cut
     and nowhere else); "others" are the page's pieces to remove from the cut (another block's, the
     page's header and footer, the section's heading), never its decoration."""
@@ -1037,7 +1056,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     units: dict[str, dict] = {}
     for b in blocks:
         n = _page_of(b)
-        if not n or n not in pp or not (b.get("type") in UNIT_TYPES or _picture_table(b)):
+        picture = b.get("type") == "image"
+        if not n or n not in pp or not (b.get("type") in UNIT_TYPES or _picture_table(b) or picture):
             continue
         on_page = {p.id: p for p in pp[n]}
         own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
@@ -1056,6 +1076,10 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
                 cand[o["id"]] = [on_page[i] for i in ids if i in on_page]
         clip, taken = cutouts.unit_of(own, cand, page_rect)
         if not clip:
+            continue
+        # a picture becomes a cut only with words laid on it (a banner, a chevron, a box with its
+        # label): picture and words together, as printed; a picture alone stays the PDF's own file
+        if picture and not any(p.kind == "text" for p in own) and not any(any(p.kind == "text" for p in cand[t]) for t in taken):
             continue
         for o in blocks:
             if o["id"] in taken:
@@ -1158,6 +1182,14 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         front=front, cover_title=front["heading"] if front else None, inline_anchors=inline,
         sections_by_id={s["id"]: s for s in sections},
     )
+    # a picture of one flat colour alone (a box or band whose words are elsewhere) isn't shown
+    if images:
+        for s_ in doc["sections"]:
+            for b in s_["blocks"]:
+                if b["type"] == "image" and not b.get("cut"):
+                    b["files"] = [im for im in b["files"]
+                                  if not plain_picture(images.get(im["key"]) or images.get(im["file"]) or b"\x00")]
+                    b["hide"] = not b["files"] and not b["caption"] and not b["overlay"]
     # light pictures on see-through grounds get the dark ground they were drawn for
     light = {path for key, path in picture_files(doc) if images and light_picture(images.get(key) or images.get(path) or b"")}
     _mark_light(doc, light)

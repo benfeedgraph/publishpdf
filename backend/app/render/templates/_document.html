@@ -288,7 +288,7 @@
 {%- elif b.type == 'table' -%}{{ v2_table(b, figures, section) }}
 {%- elif b.type == 'chart' -%}{{ v2_chart(b, figures) }}
 {%- elif b.type == 'diagram' -%}{{ v2_diagram(b, figures) }}
-{%- elif b.type == 'image' -%}{{ v2_image(b, figures) }}
+{%- elif b.type == 'image' and not b.hide -%}{{ v2_image(b, figures) }}
 {%- elif b.type == 'kpi_tiles' -%}{{ v2_kpis(b, figures) }}
 {%- endif -%}
 {%- endmacro -%}
@@ -304,7 +304,7 @@
 {%- for it in s.plan %}
 {%- if it.marker %}{{ v2_marker(it.marker, it.anchor, it.title) }}{% endif %}
 {%- if it.gallery %}
-<div class="v2-gallery v2-g-{{ it.gallery[0].image_kind }}">{% for g in it.gallery %}{{ v2_image(g, figures) }}{% endfor %}</div>
+<div class="v2-gallery v2-g-{{ it.gallery[0].image_kind }}">{% for g in it.gallery %}{% if g.cut %}{{ v2_unit(g, figures) }}{% elif not g.hide %}{{ v2_image(g, figures) }}{% endif %}{% endfor %}</div>
 {%- elif it.b %}
 {{ v2_block(it.b, figures, s, hbase) }}
 {%- endif %}
