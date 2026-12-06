@@ -1003,7 +1003,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             fonts[(sp["font"], sp["flags"])] = fonts.get((sp["font"], sp["flags"]), 0) + len(sp["text"])
         fname, fflags = max(fonts.items(), key=lambda kv: kv[1])[0]
         fam, fw, fit, _ = pages_mod.face_for(fname, fflags)
-        mine = [p for p in pieces if bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1]
+        mine = [p for p in pieces if _piece_in(p, bx)]
         # (on one of the block's own lines: a block whose box reaches round the label set beside its
         # last line — "33" beside "Platinum Rated Buildings" — never takes that label's words too)
         lines_at = [ln["bbox"] for ln in blk.get("lines", ())]
@@ -2051,6 +2051,17 @@ def _drawn(page: pymupdf.Page) -> tuple[list[tuple], list[tuple]]:
     except Exception:  # noqa: BLE001 - nothing found is a safe answer
         pass
     return marks, fills
+
+
+def _piece_in(p, bx: tuple) -> bool:
+    """A piece of text (pages.page_pieces) is set in block box `bx`: its middle across within the
+    box, its body (a little above its baseline) within the box's height — and its baseline too: a
+    piece whose baseline lies below the box belongs to a line under it (a title set large reaches
+    down to its descent, and the first line of a passage set tight under it has its middle inside
+    that box — "To create future-forward categories, …" taken into "Agri Business: Expanding to
+    New Horizons" as a tiny second line)."""
+    return bx[0] - 1 <= (p.x0 + p.x1) / 2 <= bx[2] + 1 and bx[1] - 1 <= p.baseline - p.size * 0.3 <= bx[3] + 1 \
+        and p.baseline <= bx[3] + 1
 
 
 def _mark_for(bx: tuple, first_line: tuple, marks: list[tuple]) -> str | None:
