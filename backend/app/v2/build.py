@@ -23,6 +23,8 @@ publishing until a person decides them.
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import hashlib
 import json
 import logging
@@ -226,9 +228,11 @@ def metadata(meta: dict, pdf_sha: str, page_count: int) -> dict:
 
 
 def _for_assemble(page: dict) -> dict:
-    """A page's pieces without the image bytes, each image naming its file as the bundle does."""
+    """A page's pieces without the image bytes, each image naming its file as the bundle does (its
+    own copies of the text pieces: attach_words gives them their words, the labeller never sees those)."""
     from app.v2.pieces import without_data
     shown = without_data(page)
+    shown["text"] = [dict(t) for t in shown["text"]]
     for im in shown["images"]:
         im["file"] = f"images/{im['name']}" if im.get("name") else None
     return shown
@@ -240,6 +244,29 @@ def _stored_page(lp: dict, page: dict) -> dict:
             "pieces": {k: [{kk: vv for kk, vv in p.items() if kk != "words"} for p in page[k]]
                        for k in ("text", "images", "drawings")},
             "meta": lp.get("meta", {})}
+
+
+@contextlib.contextmanager
+def words_once():
+    """While one PDF is read: each page's text-layer words (extraction.pdf.text_layer_words, the
+    slowest part of reading a page) are worked out once and handed out as fresh copies, so reading
+    the pieces and giving them their words' boxes (run_assemble.attach_words) don't both read them.
+    The words are exactly what a fresh read gives. One PDF at a time in this process."""
+    from app.extraction import pdf as px
+    original = px.text_layer_words
+    memo: dict[int, tuple] = {}
+
+    def once(page, *, hidden: list | None = None):
+        if hidden is not None:
+            return original(page, hidden=hidden)
+        if page.number not in memo:
+            memo[page.number] = original(page)
+        return copy.deepcopy(memo[page.number])
+    px.text_layer_words = once
+    try:
+        yield
+    finally:
+        px.text_layer_words = original
 
 
 def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None] | None = None, *,
@@ -273,7 +300,14 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
 
     timing: dict[str, float] = {}
     t0 = time.monotonic()
-    pages = pc.pieces(pdf_bytes)
+    with words_once():
+        pages = pc.pieces(pdf_bytes)
+        shown = [_for_assemble(pg) for pg in pages]
+        try:
+            worded, n_text = attach_words(pdf_bytes, shown)
+        except Exception as e:  # noqa: BLE001 - a build the current way beats no build
+            log.exception("v2: word boxes failed")
+            raise V2Unavailable(f"the pages' word boxes couldn't be read ({type(e).__name__}: {str(e)[:150]})") from e
     no_text = [pg["page"] for pg in pages if not pg["text"]]
     if pages and len(no_text) == len(pages):
         raise V2Scanned("the PDF has no text layer (a scanned PDF): read with OCR instead")
@@ -322,10 +356,8 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
         raise V2Unavailable(f"the model read none of the {len(labelled)} pages: {err[:200]}")
 
     t2 = time.monotonic()
-    shown = [_for_assemble(pg) for pg in pages]
     labels = [{k: v for k, v in lp.items() if k != "meta"} for lp in labelled]
     try:
-        worded, n_text = attach_words(pdf_bytes, shown)
         schema = assemble(shown, labels, metadata(meta, sha, page_count))
     except Exception as e:  # noqa: BLE001 - a build the current way beats no build
         log.exception("v2: assembling failed")
