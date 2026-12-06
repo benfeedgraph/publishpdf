@@ -55,3 +55,17 @@ def test_a_stack_of_short_lines_only_is_no_column():
     left, _right = _card()
     short = [_el(297, 230, "Ongoing", size=9), _el(297, 300, "Need-based", size=9)]
     assert layout._stack_gutter(left + short) == []
+
+
+def test_a_card_header_row_over_the_left_stack_still_parts_the_stacks():
+    # the Media card (p15): the right stack starts a line above the card's header row
+    # ("Frequency of Engagement | Ongoing"), the left stack's points under it
+    left = [_el(48, 539, "Frequency of Engagement"), _el(231, 538, "Ongoing"),
+            _el(50, 566, "Consultation Mechanism", size=9), _el(50, 583, "• Leadership Interviews"),
+            _el(50, 598, "• Press briefings by Senior Leadership"), _el(50, 686, "Key Issues", size=9),
+            _el(50, 703, "• Transparent and accurate disclosure to", "stakeholders")]
+    right = [_el(298, 515, "Select Stakeholder Engagements", size=9), _el(298, 527, "Conducted during FY 2025-26", size=9),
+             _el(298, 544, "• Chairman, Executive Directors, Members of the", "Corporate Management Committee, Business",
+                 "Heads and some heads of Corporate Functions")]
+    g = layout._stack_gutter(left + right)
+    assert len(g) == 1 and g[0][2] == 298
