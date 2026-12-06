@@ -6,7 +6,7 @@ placeholders the operator must confirm.
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Hosts that exist on a laptop or inside Railway, and nowhere Vercel can dial.
@@ -200,7 +200,7 @@ class Settings(BaseSettings):
 
     # --- Plan payments (Razorpay Standard Checkout) ------------------------------
     # Both keys set = admins can pay for a plan on Credits & plan; unset = the page says
-    # payments aren't set up. Prices live in app/plans.py, never in the browser.
+    # payments aren't set up. Prices are the PLAN_PRICE_INR_* settings below, never the browser's.
     razorpay_key_id: str | None = Field(default=None, alias="RAZORPAY_KEY_ID")
     razorpay_key_secret: str | None = Field(default=None, alias="RAZORPAY_KEY_SECRET")
     # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed) pointed at
@@ -208,6 +208,22 @@ class Settings(BaseSettings):
     razorpay_webhook_secret: str | None = Field(default=None, alias="RAZORPAY_WEBHOOK_SECRET")
     # Razorpay's API. Only a local test stand-in changes this; production always uses Razorpay's.
     razorpay_api_url: str = Field(default="https://api.razorpay.com/v1", alias="RAZORPAY_API_URL")
+    # What one month of Starter and of Pro costs, in whole rupees. No default: they are set with
+    # the Razorpay keys. A plan whose price isn't set shows no price and can't be paid for yet.
+    plan_price_inr_starter: int | None = Field(default=None, alias="PLAN_PRICE_INR_STARTER")
+    plan_price_inr_pro: int | None = Field(default=None, alias="PLAN_PRICE_INR_PRO")
+
+    @field_validator("plan_price_inr_starter", "plan_price_inr_pro", mode="before")
+    @classmethod
+    def _whole_rupees(cls, v: object) -> int | None:
+        """Empty = not set. Anything but a whole number of rupees above 0 (no commas, decimals
+        or currency signs) stops the settings from loading, so a typo can't charge a wrong price."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        text = str(v).strip()
+        if isinstance(v, bool) or not (text.isascii() and text.isdigit()) or int(text) <= 0:
+            raise ValueError("must be a whole number of rupees above 0, like 1500")
+        return int(text)
 
     # --- Jobs -----------------------------------------------------------------
     job_max_attempts: int = Field(default=3, alias="JOB_MAX_ATTEMPTS")

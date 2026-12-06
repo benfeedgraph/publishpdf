@@ -239,13 +239,14 @@ def get_payments(ctx: Context = Depends(require("report.view"))) -> dict:
 
 
 class CheckoutIn(BaseModel):
-    # Only plans the plan table prices can be bought (not Free, not Enterprise).
+    # Only plans sold through Razorpay can be bought (not Free, not Enterprise); one whose price
+    # isn't set yet is refused by payments.create_order.
     plan: str = Field(pattern="^(" + "|".join(p["key"] for p in plans.PLANS if plans.payable(p["key"])) + ")$")
 
 
 @router.post("/plan/checkout")
 def start_checkout(body: CheckoutIn, request: Request, ctx: Context = Depends(require("team.manage"))) -> dict:
-    """Open a Razorpay order for one month of a plan. The price comes from the plan table."""
+    """Open a Razorpay order for one month of a plan. The price comes from the server's settings."""
     from app import payments
     auth = getattr(request.state, "auth", None)
     try:

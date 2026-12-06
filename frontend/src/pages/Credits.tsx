@@ -228,8 +228,9 @@ function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: P
                 {canPick && <input type="radio" name="plan-choice" checked={on} disabled={busy} onChange={() => setSelected(p.key)} />}
                 {p.name}{isCurrent && <span className="badge info">Current</span>}
               </div>
-              <div className="plan-price">{p.price_inr_month === null ? "Talk to us"
-                : <>{inr(p.price_inr_month)}<span className="muted small"> / month</span></>}</div>
+              {p.price_inr_month !== null
+                ? <div className="plan-price">{inr(p.price_inr_month)}<span className="muted small"> / month</span></div>
+                : !p.payable && <div className="plan-price">Talk to us</div>}
               <div className="plan-credits">{p.credits === null ? "Custom AI credits" : `${p.credits.toLocaleString()} AI credits a month`}</div>
               {p.builds !== null && (
                 <div className="muted small plan-unit">
@@ -263,7 +264,7 @@ function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: P
           <div className="pay-actions">
             <button type="button" className="secondary lg" disabled={busy} onClick={() => { setSelected(null); setNotice(null); }}>Cancel</button>
             <Button className="primary lg" busy={busy} busyLabel="Opening Razorpay checkout" onClick={() => { void pay(); }}>
-              Pay {inr(chosen.price_inr_month ?? 0)}
+              Pay{chosen.price_inr_month !== null && ` ${inr(chosen.price_inr_month)}`}
             </Button>
           </div>
         </div>

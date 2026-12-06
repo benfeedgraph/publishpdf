@@ -2,8 +2,10 @@
 
 A plan sets the monthly credit allowance (copied into tenants.ai_monthly_credit_limit, still
 the value every AI feature is checked against). A workspace admin pays for a month of a
-plan through Razorpay (app.payments), which charges the INR price below — the server's
-price, never one sent by the browser. A platform admin can also assign a plan, and
+plan through Razorpay (app.payments), which charges the plan's INR price from the server's
+settings (PLAN_PRICE_INR_STARTER, PLAN_PRICE_INR_PRO), never one sent by the browser. They
+have no default: until a plan's price is set, its card shows no price and it can't be paid
+for. A platform admin can also assign a plan, and
 Enterprise is still a request. Building pages without AI and all nine checks are free on
 every plan. A paid month ends at tenants.plan_paid_through; the workspace then goes back
 to the default plan.
@@ -19,10 +21,10 @@ PLANS: list[dict[str, Any]] = [
     {"key": "free", "name": "Free", "price_inr_month": 0, "credits": 50,
      "blurb": "Try AI layout on a few reports a month.",
      "features": ["Unlimited reports built without AI", "All nine figure checks", "50 AI credits a month"]},
-    {"key": "starter", "name": "Starter", "price_inr_month": 2465, "credits": 500,
+    {"key": "starter", "name": "Starter", "credits": 500,
      "blurb": "A company publishing its quarterly results.",
      "features": ["Everything in Free", "500 AI credits a month", "AI layout on every quarterly report"]},
-    {"key": "pro", "name": "Pro", "price_inr_month": 8415, "credits": 2000,
+    {"key": "pro", "name": "Pro", "credits": 2000,
      "blurb": "Annual reports and investor decks, with AI on throughout.",
      "features": ["Everything in Starter", "2,000 AI credits a month", "Full AI on 100+ page annual reports"]},
     {"key": "enterprise", "name": "Enterprise", "price_inr_month": None, "credits": None,
@@ -30,21 +32,39 @@ PLANS: list[dict[str, Any]] = [
      "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact"]},
 ]
 BY_KEY = {p["key"]: p for p in PLANS}
+# The plans bought through Razorpay, and the setting that holds each one's monthly price.
+_PRICE_SETTING = {"starter": "plan_price_inr_starter", "pro": "plan_price_inr_pro"}
 # "What a credit buys" is told as AI layout builds of a report this many pages long.
 REFERENCE_PAGES = 30
 
 
 def payable(key: str) -> bool:
-    """A plan a workspace can buy a month of: it has a price above zero and set credits."""
+    """A plan a workspace buys a month of through Razorpay (Starter, Pro), price set or not."""
     plan = BY_KEY.get(key)
-    return bool(plan and plan["price_inr_month"] and plan["credits"])
+    return bool(plan and key in _PRICE_SETTING and plan["credits"])
+
+
+def price_inr(key: str) -> int | None:
+    """One month of a plan in whole rupees: Free is 0, Starter and Pro are their settings
+    (None until set), Enterprise has none."""
+    if key in _PRICE_SETTING:
+        from app.config import get_settings
+        return getattr(get_settings(), _PRICE_SETTING[key])
+    plan = BY_KEY.get(key)
+    return plan.get("price_inr_month") if plan else None
 
 
 def price_paise(key: str) -> int:
     """What one month of a plan costs, in paise (Razorpay's unit for INR)."""
-    if not payable(key):
+    price = price_inr(key) if payable(key) else None
+    if not price:
         raise ValueError("This plan can't be bought.")
-    return int(BY_KEY[key]["price_inr_month"]) * 100
+    return int(price) * 100
+
+
+def rows() -> list[dict[str, Any]]:
+    """The plan table with each plan's current price."""
+    return [{**p, "price_inr_month": price_inr(p["key"])} for p in PLANS]
 
 
 def get(key: str | None) -> dict[str, Any] | None:
@@ -76,7 +96,9 @@ def state(ctx) -> dict[str, Any]:
     month_start = row.month_start
     renews = month_start.replace(year=month_start.year + (month_start.month == 12),
                                  month=1 if month_start.month == 12 else month_start.month + 1)
-    return {"plan": row.plan, "plan_info": get(row.plan), "requested": row.plan_requested,
+    table = rows()
+    return {"plan": row.plan, "plan_info": next((p for p in table if p["key"] == row.plan), None),
+            "requested": row.plan_requested,
             "requested_at": row.plan_requested_at.isoformat() if row.plan_requested_at else None,
             "paid_through": row.plan_paid_through.isoformat() if row.plan_paid_through else None,
             "month_start": month_start.isoformat(), "renews_on": renews.isoformat(),
@@ -84,8 +106,11 @@ def state(ctx) -> dict[str, Any]:
             "reference_pages": REFERENCE_PAGES, "build_credits": build,
             "payments_ready": bool(cfg.razorpay_key_id and cfg.razorpay_key_secret),
             "plans": [{**p, "payable": payable(p["key"]),
-                       "per_credit_inr": round(p["price_inr_month"] / p["credits"], 2) if payable(p["key"]) else None,
-                       "builds": p["credits"] // build if p["credits"] and build else None} for p in PLANS]}
+                       # Both come from the price, so a plan with no price set shows neither.
+                       "per_credit_inr": round(p["price_inr_month"] / p["credits"], 2)
+                       if p["price_inr_month"] and p["credits"] else None,
+                       "builds": p["credits"] // build
+                       if p["credits"] and build and p["price_inr_month"] is not None else None} for p in table]}
 
 
 def lapse_if_due(tenant_id) -> None:

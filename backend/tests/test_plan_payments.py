@@ -17,14 +17,17 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import text
 
 from app import db, payments, plans
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.tenancy import Role, system_context
 from tests.conftest import add_member, make_tenant, make_user, sign_in
 
 KEY_ID, KEY_SECRET, HOOK_SECRET = "rzp_test_StandInKey01", "stand-in-secret-not-real", "stand-in-webhook-secret"
+# Stand-in monthly prices (whole rupees), set the way a deploy sets PLAN_PRICE_INR_*.
+STARTER_INR, PRO_INR = 1234, 5678
 ORDERS_URL = "https://api.razorpay.com/v1/orders"
 
 
@@ -64,6 +67,8 @@ def razorpay(monkeypatch):
     monkeypatch.setattr(cfg, "razorpay_key_secret", KEY_SECRET)
     monkeypatch.setattr(cfg, "razorpay_webhook_secret", None)
     monkeypatch.setattr(cfg, "razorpay_api_url", "https://api.razorpay.com/v1")
+    monkeypatch.setattr(cfg, "plan_price_inr_starter", STARTER_INR)
+    monkeypatch.setattr(cfg, "plan_price_inr_pro", PRO_INR)
     yield fake
     real_client.close()
 
@@ -96,12 +101,14 @@ def _pay(client, t, plan="pro"):
     return r.json()
 
 
-def test_the_plan_table_is_in_rupees_and_says_what_a_credit_buys(client):
+def test_the_plan_table_is_in_rupees_and_says_what_a_credit_buys(client, razorpay):
     t = _admin(client)
     st = client.get(f"/api/tenants/{t.id}/plan").json()
     by = {p["key"]: p for p in st["plans"]}
     assert [p["key"] for p in st["plans"]] == ["free", "starter", "pro", "enterprise"]
-    assert by["starter"]["price_inr_month"] == plans.BY_KEY["starter"]["price_inr_month"]
+    assert by["starter"]["price_inr_month"] == STARTER_INR and by["pro"]["price_inr_month"] == PRO_INR
+    assert by["free"]["price_inr_month"] == 0 and by["enterprise"]["price_inr_month"] is None
+    assert [p["credits"] for p in st["plans"]] == [50, 500, 2000, None]
     assert by["starter"]["payable"] and by["pro"]["payable"] and not by["free"]["payable"] and not by["enterprise"]["payable"]
     assert by["pro"]["per_credit_inr"] == round(by["pro"]["price_inr_month"] / by["pro"]["credits"], 2)
     assert st["reference_pages"] == plans.REFERENCE_PAGES and st["build_credits"] > 0
@@ -122,6 +129,62 @@ def test_without_keys_the_page_works_and_pay_says_payments_are_not_set_up(client
     r = client.post(f"/api/tenants/{t.id}/plan/checkout/verify", json={
         "razorpay_order_id": "order_abc", "razorpay_payment_id": "pay_abc", "razorpay_signature": "0" * 64})
     assert r.status_code == 400 and "set up" in r.json()["detail"]
+
+
+def test_with_no_price_set_a_plan_shows_none_and_checkout_is_refused(client, razorpay, monkeypatch):
+    """No PLAN_PRICE_INR_* (the default): the card has no price, no per-credit price and no
+    builds-per-price line, and checkout is refused before Razorpay is asked, so nothing is charged."""
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "plan_price_inr_starter", None)
+    monkeypatch.setattr(cfg, "plan_price_inr_pro", None)
+    t = _admin(client)
+    st = client.get(f"/api/tenants/{t.id}/plan").json()
+    by = {p["key"]: p for p in st["plans"]}
+    for k in ("starter", "pro"):
+        assert by[k]["price_inr_month"] is None and by[k]["per_credit_inr"] is None and by[k]["builds"] is None
+        assert by[k]["payable"] and by[k]["credits"] == plans.BY_KEY[k]["credits"]
+    assert by["free"]["price_inr_month"] == 0 and by["free"]["builds"] is not None
+    assert by["enterprise"]["price_inr_month"] is None and not by["enterprise"]["payable"]
+    for k in ("starter", "pro"):
+        r = client.post(f"/api/tenants/{t.id}/plan/checkout", json={"plan": k})
+        assert r.status_code == 400 and r.json()["detail"] == payments.NOT_SET_UP
+        with pytest.raises(ValueError):
+            plans.price_paise(k)
+    assert razorpay.calls == []
+    with db.session(system_context()) as s:
+        assert s.scalar(text("SELECT count(*) FROM payments WHERE tenant_id = :t"), {"t": t.id}) == 0
+    assert _tenant_row(t).plan is None
+    # one plan priced, the other not: only the priced one opens an order
+    monkeypatch.setattr(cfg, "plan_price_inr_pro", PRO_INR)
+    assert client.post(f"/api/tenants/{t.id}/plan/checkout", json={"plan": "starter"}).status_code == 400
+    assert _pay(client, t, "pro")["amount"] == PRO_INR * 100 and len(razorpay.calls) == 1
+
+
+def test_the_configured_price_is_the_order_amount_in_paise(client, razorpay, monkeypatch):
+    t = _admin(client)
+    monkeypatch.setattr(get_settings(), "plan_price_inr_starter", 2999)
+    st = client.get(f"/api/tenants/{t.id}/plan").json()
+    starter = next(p for p in st["plans"] if p["key"] == "starter")
+    assert starter["price_inr_month"] == 2999 and starter["per_credit_inr"] == round(2999 / starter["credits"], 2)
+    assert starter["builds"] == starter["credits"] // st["build_credits"]
+    o = _pay(client, t, "starter")
+    assert razorpay.calls[-1]["body"]["amount"] == o["amount"] == 299900 == plans.price_paise("starter")
+    with db.session(system_context()) as s:
+        assert s.scalar(text("SELECT amount_paise FROM payments WHERE razorpay_order_id = :o"), {"o": o["order_id"]}) == 299900
+
+
+@pytest.mark.parametrize("bad", ["0", "-500", "12.50", "1,500", "₹1500", "1500 INR", "abc", "1e3", "١٥٠٠"])
+def test_a_bad_price_setting_is_rejected_when_settings_load(monkeypatch, bad):
+    monkeypatch.setenv("PLAN_PRICE_INR_STARTER", bad)
+    with pytest.raises(ValidationError, match="PLAN_PRICE_INR_STARTER"):
+        Settings()
+
+
+def test_an_empty_price_setting_is_unset_and_a_whole_number_is_read(monkeypatch):
+    monkeypatch.setenv("PLAN_PRICE_INR_STARTER", " ")
+    monkeypatch.setenv("PLAN_PRICE_INR_PRO", " 4200 ")
+    cfg = Settings()
+    assert cfg.plan_price_inr_starter is None and cfg.plan_price_inr_pro == 4200
 
 
 def test_the_order_is_priced_from_the_server_table_never_the_browser(client, razorpay):

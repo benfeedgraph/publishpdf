@@ -119,7 +119,7 @@ def set_plan(tenant_id: uuid.UUID, body: PlanIn, ctx: Context = Depends(admin_co
 @router.get("/plans")
 def list_plans(ctx: Context = Depends(admin_context)) -> dict:
     from app import plans
-    return {"plans": plans.PLANS}
+    return {"plans": plans.rows()}
 
 
 @router.get("/jobs")
