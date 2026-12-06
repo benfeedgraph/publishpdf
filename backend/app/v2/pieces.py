@@ -33,6 +33,11 @@ MIN_IMAGE_PT = 1.0
 # A picture is looked at on a grid of this many points a side to tell whether the opaque pictures
 # drawn after it cover it whole (stacked copies of a logo): then nobody sees it.
 COVER_GRID = 5
+# A picture whose pixels change at a steady rate (the change from one pixel to the next differs from
+# the next change by less than this on average, of 255, on a small copy of it, across and down) shows
+# one flat colour or a smooth gradient: a backdrop, a fade or a glow, not a picture of anything.
+PLAIN_STEP = 1.5
+PLAIN_SIDE = 32
 # A drawn shape covering this share of the page or more (a background, a large panel) is a piece of
 # its own: grouping it with its neighbours would swallow the page.
 BIG_SHAPE = 0.2
@@ -245,6 +250,28 @@ def _inline_file(block: dict) -> tuple[bytes, str] | None:
         return None
 
 
+def _plain(data: bytes, files: dict, key: str) -> bool:
+    """A picture of one flat colour or a smooth gradient (PLAIN_STEP), judged once per file."""
+    memo = files.setdefault("_plain", {})
+    if key not in memo:
+        try:
+            from PIL import Image
+            import io
+            with Image.open(io.BytesIO(data)) as im:
+                g = im.convert("L").resize((PLAIN_SIDE, PLAIN_SIDE))
+                px_ = list(g.getdata())
+            S = PLAIN_SIDE
+
+            def at(r: int, c: int) -> int:
+                return px_[r * S + c]
+            across = [abs(at(r, c) - 2 * at(r, c + 1) + at(r, c + 2)) for r in range(S) for c in range(S - 2)]
+            down = [abs(at(r, c) - 2 * at(r + 1, c) + at(r + 2, c)) for r in range(S - 2) for c in range(S)]
+            memo[key] = max(sum(across) / len(across), sum(down) / len(down)) < PLAIN_STEP
+        except Exception:  # noqa: BLE001 - can't tell: a picture like any other
+            memo[key] = False
+    return memo[key]
+
+
 def _covered(r: pymupdf.Rect, over: list[pymupdf.Rect]) -> bool:
     """Every point of a grid over `r` (its edges a hair inside) lies in one of `over`."""
     e = 0.01
@@ -320,6 +347,8 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
             piece["sha1"] = hashlib.sha1(got[0]).hexdigest()
         if hidden:
             piece["hidden"] = True                 # (opaque pictures drawn after it cover it whole: nobody sees it)
+        if got and _plain(got[0], files, key):
+            piece["plain"] = True                  # (one flat colour or a smooth gradient: shows nothing)
         out.append(piece)
     return out
 

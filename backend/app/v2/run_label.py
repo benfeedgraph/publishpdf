@@ -150,7 +150,7 @@ def run(pdf_path: str, out_dir: str, cache_dir: str | None, pages: str | None = 
               f"{' ERROR ' + r['error'][:80] if r['error'] else ''}", flush=True)
 
     t1 = time.time()
-    labelled = lb.label(data, todo, n_pages=len(all_pages), cache_dir=cache_dir, progress=done)
+    labelled = lb.label(data, todo, n_pages=len(all_pages), cache_dir=cache_dir, progress=done, all_pieces=all_pages)
     label_s = time.time() - t1
     # (every page labelled in the folder, also those of an earlier run when only some were asked)
     done_pages = {lp["page"]: lp for lp in labelled}

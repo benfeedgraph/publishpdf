@@ -152,18 +152,21 @@ def app_call(parts: list, schema: dict, *, provider: lb.Provider) -> dict:
 
 
 def _label_safely(pdf_bytes: bytes, pages: list[dict], n_pages: int, provider: lb.Provider, cache_dir: str | None,
-                  call, on_page=None) -> list[dict]:
+                  call, on_page=None, all_pieces: list[dict] | None = None) -> list[dict]:
     """label.label, but an unexpected error on one page fails that page only (read again page by
-    page; cached answers make that cheap)."""
+    page; cached answers make that cheap). `all_pieces`: every page of the document (labelling
+    compares a page's lines with the other pages')."""
+    every = all_pieces or pages
     try:
         return lb.label(pdf_bytes, pages, n_pages=n_pages, provider=provider, cache_dir=cache_dir, call=call,
-                        on_page=on_page)
+                        on_page=on_page, all_pieces=every)
     except Exception:  # noqa: BLE001
         log.exception("v2 labelling failed as a whole; labelling page by page")
     out = []
     for k, pg in enumerate(pages, 1):
         try:
-            out += lb.label(pdf_bytes, [pg], n_pages=n_pages, provider=provider, cache_dir=cache_dir, call=call)
+            out += lb.label(pdf_bytes, [pg], n_pages=n_pages, provider=provider, cache_dir=cache_dir, call=call,
+                            all_pieces=every)
         except Exception as e:  # noqa: BLE001
             out.append(lb._failed(pg, provider, f"{type(e).__name__}: {e}", 0.0))
         if on_page:
@@ -285,7 +288,7 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
         t = time.monotonic()
         usage: dict[str, Any] = {"provider": p.name, "model": p.model}
         try:
-            return _label_safely(pdf_bytes, todo, len(pages), p, cache_dir, meter, on_page), usage
+            return _label_safely(pdf_bytes, todo, len(pages), p, cache_dir, meter, on_page, all_pieces=pages), usage
         finally:
             wall = round(time.monotonic() - t, 2)
             rows = meter.rows()
