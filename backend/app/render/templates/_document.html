@@ -252,13 +252,13 @@
     with its own title, callouts and notes, its words kept as text; a chart's notes printed on a
     later page follow it, and its values are a table folded under it -#}
 {%- macro v2_cut(b) -%}
-{%- if b.cut.kind == 'svg' %}{{ b.cut.svg }}
-{%- else %}<svg xmlns="http://www.w3.org/2000/svg" class="v2-cut" viewBox="0 0 {{ b.cut.w|round(2) }} {{ b.cut.h|round(2) }}" width="100%" style="max-width:{{ b.cut.max }}px" role="img" aria-labelledby="{{ b.id }}-cut-t {{ b.id }}-cut-d" focusable="false"><title id="{{ b.id }}-cut-t">{{ b.cut.title or b.cut.alt }}</title><desc id="{{ b.id }}-cut-d">{{ b.cut.desc or b.cut.alt }}</desc><image href="{{ base_path }}{{ b.cut.file }}" x="0" y="0" width="{{ b.cut.w|round(2) }}" height="{{ b.cut.h|round(2) }}"/></svg>{% endif %}
+{%- if b.cutout.kind == 'svg' %}{{ b.cutout.svg }}
+{%- else %}<svg xmlns="http://www.w3.org/2000/svg" class="v2-cut" viewBox="0 0 {{ b.cutout.w|round(2) }} {{ b.cutout.h|round(2) }}" width="100%" style="max-width:{{ b.cutout.max }}px" role="img" aria-labelledby="{{ b.id }}-cut-t {{ b.id }}-cut-d" focusable="false"><title id="{{ b.id }}-cut-t">{{ b.cutout.title or b.cutout.alt }}</title><desc id="{{ b.id }}-cut-d">{{ b.cutout.desc or b.cutout.alt }}</desc><image href="{{ base_path }}{{ b.cutout.file }}" x="0" y="0" width="{{ b.cutout.w|round(2) }}" height="{{ b.cutout.h|round(2) }}"/></svg>{% endif %}
 {%- endmacro -%}
 
 {%- macro v2_unit(b, figures) -%}
-<figure class="v2-unit v2-unit-{{ b.type }}" id="{{ b.id }}" data-page="{{ b.cut.page }}" data-bbox="{{ b.cut.bbox }}"{% if b.chart_kind %} data-kind="{{ b.chart_kind }}"{% endif %}{% if b.diagram_kind %} data-kind="{{ b.diagram_kind }}"{% endif %}>
-<div class="v2-cut-box">{{ v2_cut(b) }}</div>
+<figure class="v2-unit v2-unit-{{ b.type }}" id="{{ b.id }}" data-page="{{ b.cutout.page }}" data-bbox="{{ b.cutout.bbox }}"{% if b.chart_kind %} data-kind="{{ b.chart_kind }}"{% endif %}{% if b.diagram_kind %} data-kind="{{ b.diagram_kind }}"{% endif %}>
+<div class="v2-cut-box" style="--share:{{ b.cutout.share or 100 }}%">{{ v2_cut(b) }}</div>
 {%- if b.type == 'chart' %}
 {%- for n in b.notes if n.page and n.page != b.source.page %}<p class="v2c-note">{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{{ runs(n.runs, figures) }}</p>{% endfor %}
 {%- if b.points %}{{ v2_values(b, figures) }}{% endif %}
@@ -280,11 +280,18 @@
 {#- `hbase`: the level of the section's own heading (1 on a section's own web page, 2 on a page of
     several sections); a heading block of level 2 is one below it, level 3 two below. -#}
 {%- macro v2_block(b, figures, section, hbase=2) -%}
-{%- if b.type == 'heading' -%}{% set hn = [[hbase + b.level - 1, 2]|max, 6]|min %}<h{{ hn }} class="v2-h" id="{{ b.id }}">{{ runs(b.runs, figures) }}</h{{ hn }}>
+{%- if b.cutout -%}{{ v2_unit(b, figures) }}
+{%- elif b.type == 'heading' -%}{% set hn = [[hbase + b.level - 1, 2]|max, 6]|min %}<h{{ hn }} class="v2-h" id="{{ b.id }}">{{ runs(b.runs, figures) }}</h{{ hn }}>
 {%- elif b.type == 'paragraph' and b.role == 'quote' -%}<blockquote class="v2-quote"><p>{{ v2_pics(b.pics) }}{{ runs(b.runs, figures) }}</p></blockquote>
 {%- elif b.type == 'paragraph' -%}<p{% if b.role != 'paragraph' %} class="v2-{{ b.role }}"{% endif %}>{{ v2_pics(b.pics) }}{{ runs(b.runs, figures) }}</p>
 {%- elif b.type == 'list' -%}{{ v2_items(b.tree, figures, b.ordered, b.start, b.marked) }}
-{%- elif b.cut -%}{{ v2_unit(b, figures) }}
+{%- elif b.plain_chart -%}<figure class="v2-unit v2-unit-plain" id="{{ b.id }}"{% if b.chart_kind %} data-kind="{{ b.chart_kind }}"{% endif %}>
+{%- if b.title %}<p class="v2c-title">{{ runs(b.title, figures) }}</p>{% endif %}
+{%- if b.image %}<img class="v2c-img" src="{{ base_path }}{{ b.image }}" alt="" loading="lazy" decoding="async">{% endif %}
+{%- if b.texts %}<p class="v2c-texts">{% for t in b.texts %}<span>{{ runs(t, figures) }}</span>{% endfor %}</p>{% endif %}
+{%- for n in b.notes %}<p class="v2c-note">{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{{ runs(n.runs, figures) }}</p>{% endfor %}
+{%- if b.points %}{{ v2_values(b, figures) }}{% endif %}</figure>
+{%- elif b.cut_empty -%}{% if b.type == 'chart' and b.points %}<figure class="v2-unit v2-unit-empty" id="{{ b.id }}">{{ v2_values(b, figures) }}</figure>{% endif %}
 {%- elif b.type == 'table' -%}{{ v2_table(b, figures, section) }}
 {%- elif b.type == 'chart' -%}{{ v2_chart(b, figures) }}
 {%- elif b.type == 'diagram' -%}{{ v2_diagram(b, figures) }}
@@ -304,7 +311,7 @@
 {%- for it in s.plan %}
 {%- if it.marker %}{{ v2_marker(it.marker, it.anchor, it.title) }}{% endif %}
 {%- if it.gallery %}
-<div class="v2-gallery v2-g-{{ it.gallery[0].image_kind }}">{% for g in it.gallery %}{% if g.cut %}{{ v2_unit(g, figures) }}{% elif not g.hide %}{{ v2_image(g, figures) }}{% endif %}{% endfor %}</div>
+<div class="v2-gallery v2-g-{{ it.gallery[0].image_kind }}">{% for g in it.gallery %}{% if g.cutout %}{{ v2_unit(g, figures) }}{% elif not g.hide %}{{ v2_image(g, figures) }}{% endif %}{% endfor %}</div>
 {%- elif it.b %}
 {{ v2_block(it.b, figures, s, hbase) }}
 {%- endif %}
