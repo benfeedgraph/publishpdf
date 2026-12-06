@@ -44,21 +44,54 @@ def is_bold(s):
     return bool(s["flags"] & 16) or bool(re.search(r"bold|black|heavy|semibold|demi", s["font"], re.I))
 
 
-def page_lines(page):
+def visible_lines(page):
+    """(block index, visible spans) per text line of the page."""
     hidden, R = hidden_boxes(page), page.rect
-    lines = []
+    out = []
     for bi, blk in enumerate(page.get_text("dict")["blocks"]):
         if blk.get("type") != 0:
             continue
         for ln in blk["lines"]:
             spans = [s for s in ln["spans"] if s["text"].strip() and s.get("alpha", 255) != 0 and s["size"] >= 1.5
                      and pymupdf.Rect(s["bbox"]).intersects(R) and not inside(s["bbox"], hidden)]
-            if not spans:
-                continue
+            if spans:
+                out.append((bi, spans))
+    return out
+
+
+def mark_fonts(doc_lines) -> set[str]:
+    """Fonts that draw list marks under a letter's code (a symbol font's bullet the text layer
+    reads as "z"): a font the document uses for nothing but one and the same single character,
+    every time at the head of its line and followed by text in another font (or alone on its
+    line), at least 3 times. Told by how the document uses the font, never by its name; a font
+    that sets any other text, or a lettered list, is left as it is (as the app's extractor does)."""
+    uses = {}
+    for page_lines_ in doc_lines:
+        for _, spans in page_lines_:
+            for i, s in enumerate(spans):
+                t = s["text"].strip()
+                nxt = spans[i + 1] if i + 1 < len(spans) else None
+                ok = i == 0 and len(t) == 1 and (nxt is None or nxt["font"] != s["font"])
+                uses.setdefault(s["font"], []).append((t, ok))
+    out = set()
+    for font, us in uses.items():
+        texts = {t for t, _ in us}
+        one = next(iter(texts)) if len(texts) == 1 else ""
+        letter = len(one) == 1 and (one.isalpha() or 0xE000 <= ord(one) <= 0xF8FF)
+        if len(us) >= 3 and letter and all(ok for _, ok in us):
+            out.add(font)
+    return out
+
+
+def page_lines(page, page_lines_, marks):
+    lines = []
+    for bi, spans in page_lines_:
+        if True:
             bb = pymupdf.Rect(spans[0]["bbox"])
             for s in spans[1:]:
                 bb.include_rect(s["bbox"])
-            text = " ".join("".join(s["text"] for s in spans).split())
+            parts = ["\u2022 " if s["font"] in marks else s["text"] for s in spans]
+            text = " ".join("".join(parts).split())
             lines.append({"text": text, "bbox": [round(v, 1) for v in bb], "block": bi,
                           "size": round(max(s["size"] for s in spans), 1),
                           "bold": all(is_bold(s) for s in spans),
@@ -70,11 +103,13 @@ def page_lines(page):
     return lines
 
 
+doc_lines = [visible_lines(page) for page in doc]
+MARKS = mark_fonts(doc_lines)
 pages = []
 for page in doc:
     n = page.number + 1
     pages.append({"page": n, "w": round(page.rect.width, 1), "h": round(page.rect.height, 1),
-                  "lines": page_lines(page),
+                  "lines": page_lines(page, doc_lines[page.number], MARKS),
                   "images": [[round(v, 1) for v in i["bbox"]] for i in page.get_image_info()
                              if (i["bbox"][2] - i["bbox"][0]) * (i["bbox"][3] - i["bbox"][1]) > 400]})
     pix = page.get_pixmap(matrix=pymupdf.Matrix(WIDTH / page.rect.width, WIDTH / page.rect.width), alpha=False)
@@ -100,6 +135,6 @@ for p in pages:
             if key(l["text"]) in repeat or re.fullmatch(r"\d{1,3}", l["text"].strip()):
                 fur.append(i)
     p["furniture"] = fur
-(out / "facts.json").write_text(json.dumps({"pdf": Path(pdf).name, "pages": pages}, ensure_ascii=False))
+(out / "facts.json").write_text(json.dumps({"pdf": Path(pdf).name, "mark_fonts": sorted(MARKS), "pages": pages}, ensure_ascii=False))
 print(f"{Path(pdf).name}: {len(pages)} pages, {sum(len(p['lines']) for p in pages)} lines, "
-      f"{sum(len(p['furniture']) for p in pages)} furniture lines")
+      f"{sum(len(p['furniture']) for p in pages)} furniture lines, list-mark fonts {sorted(MARKS)}")

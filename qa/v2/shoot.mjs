@@ -30,7 +30,7 @@ function extract() {
   const effBg = (el) => { for (let e = el; e; e = e.parentElement) { const c = near(getComputedStyle(e).backgroundColor); if (c && c.a > 0.05) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
   const box = (r) => ({ x: Math.round(r.left), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) });
   const regions = new Map();   // page -> region
-  const blank = () => ({ text: [], chunkEls: [], hidden: [], rects: [], imgs: [], svgs: [], cuts: [], tables: [], headings: [], whiteBoxes: [], dupAnchor: false });
+  const blank = () => ({ text: [], chunkEls: [], nodes: [], hidden: [], rects: [], imgs: [], svgs: [], cuts: [], tables: [], headings: [], whiteBoxes: [], dupAnchor: false });
   // A chart or diagram placed as it is in the PDF (a vector cut or the PDF's picture) = a "cut":
   // an <img> or an inline <svg>. Its container is its <figure> (or itself), plus a <details> or
   // <table> right after it (the chart's values table may sit there). A cut may declare the PDF
@@ -82,9 +82,12 @@ function extract() {
   // pattern (a 1 px box with its overflow clipped), which only assistive tech and crawlers read
   const srOnly = (el, s) => (el.offsetWidth <= 2 || el.offsetHeight <= 2) &&
     (s.overflow === "hidden" || s.overflowX === "hidden" || (s.clip && s.clip !== "auto") || /inset\(50%/.test(s.clipPath || ""));
+  // a closed <details>' content (not its <summary>) is not shown, though Chrome still gives it boxes
+  const closedDetails = (el) => { const d = el.closest("details:not([open])"); return !!d && !el.closest("summary"); };
   const visible = (el) => {
     const s = getComputedStyle(el);
     if (s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity || "1") <= 0.02) return false;
+    if (el.tagName !== "DETAILS" && closedDetails(el)) return false;
     return !srOnly(el, s);
   };
   const tw = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
@@ -92,8 +95,8 @@ function extract() {
       if (n.nodeType !== 1 || ANCH.test(n.id || "")) return NodeFilter.FILTER_ACCEPT;
       if (n.matches(SKIP)) return NodeFilter.FILTER_REJECT;
       if (visible(n)) return NodeFilter.FILTER_ACCEPT;
-      const s = getComputedStyle(n);   // screen-reader-only text: kept apart (in the HTML, not shown as text)
-      if (s.display !== "none" && srOnly(n, s) && n.textContent.trim()) cur.hidden.push(n.textContent.replace(/\s+/g, " ").trim());
+      const s = getComputedStyle(n);   // screen-reader-only text, a closed <details>: kept apart (in the HTML, not shown as text)
+      if (s.display !== "none" && (srOnly(n, s) || closedDetails(n)) && n.textContent.trim()) cur.hidden.push(n.textContent.replace(/\s+/g, " ").trim());
       return NodeFilter.FILTER_REJECT;
     },
   });
@@ -181,10 +184,19 @@ function extract() {
       const t = node.textContent;
       if (!t.trim()) continue;
       if (node.parentElement.closest("[data-nocheck]")) continue;   // e.g. a page marker "Page 4" that is also the anchor
+      // an SVG text layer drawn transparent (fill-opacity 0) over a picture: in the HTML, not shown as text
+      if (node.parentElement.closest("svg")) {
+        const fo = getComputedStyle(node.parentElement);
+        if (parseFloat(fo.fillOpacity || "1") <= 0.02 || fo.fill === "none" || fo.fill === "transparent") { cur.hidden.push(t.replace(/\s+/g, " ").trim()); continue; }
+      }
       const rg = document.createRange(); rg.selectNodeContents(node);
       const rs = [...rg.getClientRects()].filter((x) => x.width > 1 && x.height > 1);
       if (!rs.length) continue;
       const id = tid++;
+      // the colour the text is drawn in (an SVG <text> by its fill), for the contrast check
+      const pe = node.parentElement, ps = getComputedStyle(pe);
+      const col = pe.closest("svg") ? ps.fill : ps.color;
+      cur.nodes.push([id, t.replace(/\s+/g, " ").trim().slice(0, 300), col]);
       cur.text.push(t.replace(/\s+/g, " "));
       cur.chunkEls.push(node.parentElement);
       for (const x of rs) cur.rects.push({ id, ...box(x), t: t.trim().slice(0, 40) });
@@ -220,7 +232,8 @@ function extract() {
     const ys = xs.map((b) => b.y).concat(R.anchorY == null ? [] : [R.anchorY]);
     R.top = ys.length ? Math.min(...ys) : 0; R.bottom = Math.max(R.top + 1, ...xs.map((b) => b.y + b.h));
     R.left = xs.length ? Math.max(0, Math.min(...xs.map((b) => b.x))) : 0; R.right = xs.length ? Math.max(...xs.map((b) => b.x + b.w)) : innerWidth;
-    R.nRects = R.rects.length; delete R.rects;
+    R.nRects = R.rects.length;
+    R.textRects = R.rects.slice(0, 6000).map((x) => [x.id, x.x, x.y, x.w, x.h]); delete R.rects;
     // which cut's container (figure, values table) each text chunk sits in, -1 = outside every cut
     const keep = R.text.map((t, i) => [t.trim(), R.chunkEls[i]]).filter(([t]) => t);
     R.chunks = keep.map(([t]) => t);
@@ -267,8 +280,12 @@ async function pass(width, want) {
     await page.evaluate(() => {
       const main = document.querySelector("main") || document.body;
       for (const el of document.querySelectorAll("body *")) {
-        const pos = getComputedStyle(el).position;
+        const cs = getComputedStyle(el), pos = cs.position;
         if ((pos === "fixed" || pos === "sticky") && (!main.contains(el) || el.matches("header, nav, [data-nocheck], .to-top"))) el.style.visibility = "hidden";
+        // a sticky block in the content keeps its place in the flow when made static (no layout change);
+        // a fixed background (parallax) would repeat on every tile of a full-page capture
+        else if (pos === "sticky") el.style.position = "static";
+        if (cs.backgroundAttachment.includes("fixed")) el.style.backgroundAttachment = "scroll";
       }
     });
     if (width === 1440) out.htmlPages.push({ path: p.path, title: info.title, pageBg: info.pageBg, pageWhite: info.pageWhite, height: info.height,
@@ -289,7 +306,7 @@ async function pass(width, want) {
           await page.screenshot({ path: `${dir}/${c.shot}`, fullPage: true, clip: { x: c.box.x, y: c.box.y, width: Math.min(c.box.w, width - c.box.x), height: Math.min(c.box.h, 4000) }, timeout: 60000 })
             .catch(() => { c.shot = null; });
         }
-        out.pages[R.page] = { ...R, html: p.path, shot: file, cut: R.bottom - top + 12 > 7000 };
+        out.pages[R.page] = { ...R, html: p.path, shot: file, clip: { x, y: top }, cut: R.bottom - top + 12 > 7000 };
       }
       else if (out.pages[R.page]) out.pages[R.page].mobile = { shot: file, overlaps: R.overlaps, whiteBoxes: R.whiteBoxes };
     }

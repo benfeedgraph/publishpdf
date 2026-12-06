@@ -67,25 +67,39 @@ def one(a, pdf: Path, out: Path) -> None:
     hc = ", ".join(f"{k} {v[0]}/{v[1]}" for k, v in rec["harness"].items() if v[1])
     v2c = ", ".join(f"{k} {v}" for k, v in (rec["v2_checks"] or {}).items())
     st = [x for x in (rj.get("stages") or []) if x[2]]
+    if a.prev or a.baseline:       # page/check pairs that passed before and fail now
+        rcmd = [sys.executable, "-I", str(HERE / "regress.py"), str(d), "--log", str(out.parent / "regressions.md")] + (["--commit", a.commit] if a.commit else [])
+        if a.prev and (Path(a.prev) / pdf.stem / "checks.json").exists():
+            rcmd += ["--prev", str(Path(a.prev) / pdf.stem)]
+        if a.baseline and (Path(a.baseline) / pdf.stem / "checks.json").exists():
+            rcmd += ["--baseline", str(Path(a.baseline) / pdf.stem)]
+        rr = subprocess.run(rcmd, capture_output=True, text=True)
+        cnt = next((l[7:] for l in rr.stdout.splitlines() if l.startswith("COUNTS ")), "{}")
+        rec["regressions"] = json.loads(cnt)
+        say(out, f"REGRESS {pdf.name}: {cnt} (details in {out.parent / 'regressions.md'})")
     say(out, f"DONE {pdf.name}: {rj.get('status')} in {rj.get('build_s')}s (publish {rj.get('publish_status')}) | "
              f"v2 verify fails: {v2c or 'n/a'} | harness: {hc} | gallery: {d / 'gallery.html'}"
              + (f" | stages: {len(st)}" if st else ""), rec)
 
 
-def compare(out: Path, base: Path) -> None:
-    rows = ["# Before (today's code, baseline) / after (this run), pages passing / pages checked", "",
+def compare(out: Path, base: Path | None, prev: Path | None = None) -> None:
+    """Pages passing / pages checked per check: baseline → previous v2 run → this run."""
+    head = "baseline → " + ("previous v2 run → " if prev else "") + "this run"
+    rows = [f"# {head} ({out.name}), pages passing / pages checked", "",
             "| PDF | " + " | ".join(CHECKS) + " | charts whole |", "|---" * (len(CHECKS) + 2) + "|"]
-    for d in sorted(p for p in out.iterdir() if (p / "checks.json").exists()):
-        b = base / d.name / "checks.json"
-        if not b.exists():
-            continue
-        A, B = json.loads(b.read_text())["summary"], json.loads((d / "checks.json").read_text())["summary"]
 
-        def cell(S, k):
-            v = S.get(k)
-            return f"{v['pass']}/{v['pass'] + v['fail']}" if v else "-"
-        cw = lambda S: f"{S['charts_detail']['whole']}/{S['charts_detail']['ref']}" if "ref" in S.get("charts_detail", {}) else "-"
-        rows.append(f"| {d.name} | " + " | ".join(f"{cell(A, k)} → {cell(B, k)}" for k in CHECKS) + f" | {cw(A)} → {cw(B)} |")
+    def S(root, name):
+        f = root / name / "checks.json" if root else None
+        return json.loads(f.read_text())["summary"] if f and f.exists() else None
+
+    def cell(s, k):
+        v = (s or {}).get(k)
+        return f"{v['pass']}/{v['pass'] + v['fail']}" if v else "-"
+    cw = lambda s: f"{s['charts_detail']['whole']}/{s['charts_detail']['ref']}" if s and "ref" in s.get("charts_detail", {}) else "-"
+    for d in sorted(p for p in out.iterdir() if (p / "checks.json").exists()):
+        A, P, N = S(base, d.name), S(prev, d.name), S(out, d.name)
+        chain = lambda f: " → ".join(([f(A)]) + ([f(P)] if prev else []) + [f(N)])
+        rows.append(f"| {d.name} | " + " | ".join(chain(lambda s: cell(s, k)) for k in CHECKS) + f" | {chain(cw)} |")
     (out / "compare.md").write_text("\n".join(rows) + "\n")
 
 
@@ -97,6 +111,8 @@ def main():
     ap.add_argument("--lanes", type=int, default=2)
     ap.add_argument("--timeout", type=int, default=1800)
     ap.add_argument("--baseline")
+    ap.add_argument("--prev", help="the previous v2 run's out dir: regressions and compare.md are against it too")
+    ap.add_argument("--commit", help="the app code the stack runs (written into regressions.md)")
     ap.add_argument("--again", action="store_true")
     ap.add_argument("--list", help="a file with one PDF path per line")
     ap.add_argument("pdfs", nargs="*")
@@ -111,6 +127,9 @@ def main():
 
     def lane():
         while True:
+            # <out>/HOLD pauses new uploads (builds in flight finish); remove it to go on
+            while (out / "HOLD").exists():
+                time.sleep(5)
             try:
                 p = q.get_nowait()
             except queue.Empty:
@@ -126,8 +145,8 @@ def main():
     for t in ts:
         t.join()
     subprocess.run([sys.executable, "-I", str(HERE / "gallery.py"), "--index", str(out)])
-    if a.baseline:
-        compare(out, Path(a.baseline))
+    if a.baseline or a.prev:
+        compare(out, Path(a.baseline) if a.baseline else None, Path(a.prev) if a.prev else None)
     say(out, f"ALL DONE: {out / 'index.html'}")
 
 
