@@ -70,11 +70,15 @@ def fids_in_document(schema: dict) -> set[str]:
 
 
 def _words_in(words: list[tuple[str, list[float]]], bbox: list[float], pad: float = 1.5) -> list[str]:
+    """The words at a figure's place: those centred in its box, and the word its box sits in when
+    the figure is part of a longer printed word (a note mark set against a word, "years1")."""
     x0, y0, x1, y1 = bbox
+    fx, fy = (x0 + x1) / 2, (y0 + y1) / 2
     out = []
     for text, b in words:
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-        if x0 - pad <= cx <= x1 + pad and y0 - pad <= cy <= y1 + pad:
+        if x0 - pad <= cx <= x1 + pad and y0 - pad <= cy <= y1 + pad or \
+                b[0] <= fx <= b[2] and b[1] <= fy <= b[3]:
             out.append((round(b[1] / 4), b[0], text))
     return [t for *_, t in sorted(out)]
 
