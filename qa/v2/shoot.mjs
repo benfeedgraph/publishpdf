@@ -55,6 +55,7 @@ function extract() {
     const sib = cont.nextElementSibling;
     if (sib && sib.matches("details, table")) conts.push(sib);
     const tables = conts.flatMap((c) => c.matches("table") ? [c] : [...c.querySelectorAll("table")]);
+    tables.forEach((t) => { t.dataset.v2harnessValues = "1"; });   // a chart's values table, not a page table
     const dec = el.closest("[data-bbox]");
     const bb = dec ? dec.getAttribute("data-bbox").split(/[ ,]+/).map(Number) : null;
     R.cuts.push({ i: R.cuts.length, kind, box: box(r), src: kind === "img" ? (el.getAttribute("src") || "").split("/").pop() : null,
@@ -195,7 +196,8 @@ function extract() {
       }
       delete im.el;
     }
-    for (const t of R.tables) { t.isValues = t.el.dataset.v2harnessValues === "1"; delete t.el; }
+    // a table in a cut's figure, or in a <details>, holds a chart's values: it counts for the chart, not as a page table
+    for (const t of R.tables) { t.isValues = t.el.dataset.v2harnessValues === "1" || !!t.el.closest("details"); delete t.el; }
     // text overlapping text (different text nodes)
     const rs = R.rects.slice().sort((a, b) => a.y - b.y); const ov = [];
     for (let i = 0; i < rs.length && ov.length < 50; i++) for (let j = i + 1; j < rs.length && rs[j].y < rs[i].y + rs[i].h; j++) {
