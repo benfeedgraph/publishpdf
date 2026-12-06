@@ -315,12 +315,33 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         r = pymupdf.Rect(info["bbox"])
         shown_all.append((r if m is None else r * m) & page.rect)
     see_through = [_see_through(doc, info) for info in infos]
+    # where each picture is painted in the page's paint order, and the opaque filled shapes painted
+    # after it (a panel set over a picture hides it)
+    try:
+        log = page.get_bboxlog()
+        order = [i for i, (kind, _b) in enumerate(log) if kind == "fill-image"]
+    except Exception:  # noqa: BLE001
+        order = []
+    if len(order) != len(infos):
+        order = []
+    fills: list[tuple[int, pymupdf.Rect]] = []
+    if order:
+        def take(d: dict) -> None:
+            if d.get("fill") is not None and "f" in (d.get("type") or "") and (d.get("fill_opacity") or 1.0) >= 1.0:
+                r = pymupdf.Rect(d["rect"])
+                fills.append((int(d.get("seqno") or 0), r if m is None else r * m))
+        page.get_cdrawings(callback=take)
     for at, info in enumerate(infos):
         shown = shown_all[at]
         if shown.is_empty or shown.width < MIN_IMAGE_PT or shown.height < MIN_IMAGE_PT:
             continue
-        over = [shown_all[j] for j in range(at + 1, len(infos)) if not see_through[j] and not shown_all[j].is_empty
-                and shown_all[j].intersects(shown)]
+        # covered whole by what is painted after it: opaque pictures, the same picture again (a stacked
+        # copy, see-through or not: the copy shows the same), opaque filled shapes
+        over = [shown_all[j] for j in range(at + 1, len(infos)) if not shown_all[j].is_empty
+                and shown_all[j].intersects(shown)
+                and (not see_through[j] or (info.get("digest") and infos[j].get("digest") == info.get("digest")))]
+        if order:
+            over += [r for seq, r in fills if seq > order[at] and r.intersects(shown)]
         hidden = bool(over) and _covered(shown, over)
         xref = int(info.get("xref") or 0)
         k = len(out) + 1

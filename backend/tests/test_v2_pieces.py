@@ -208,3 +208,17 @@ def test_a_picture_with_a_soft_mask_keeps_it():
         assert got.mode == "RGBA"
         assert got.getpixel((2, 10))[3] == 0 and got.getpixel((15, 10))[3] == 255
         assert got.getpixel((15, 10))[:3] == (200, 30, 30)
+
+
+def test_a_picture_under_an_opaque_panel_or_its_own_copy_is_hidden():
+    png_alpha = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), True)
+    png_alpha.set_rect(png_alpha.irect, (10, 120, 10, 255))
+    png_alpha.set_rect(pymupdf.IRect(0, 0, 5, 5), (0, 0, 0, 0))
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    p.insert_image(pymupdf.Rect(40, 40, 120, 120), pixmap=png_alpha)        # a see-through logo...
+    p.insert_image(pymupdf.Rect(40, 40, 120, 120), pixmap=png_alpha)        # ...and its copy over it
+    p.insert_image(pymupdf.Rect(300, 40, 380, 120), stream=_png((200, 200, 0), (20, 20)))
+    p.draw_rect(pymupdf.Rect(290, 30, 390, 130), color=None, fill=(1, 1, 1))  # an opaque panel painted over it
+    ims = pc.pieces(doc.tobytes())[0]["images"]
+    assert [im.get("hidden", False) for im in ims] == [True, False, True]
