@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 DOCKER = "/Applications/Docker.app/Contents/Resources/bin/docker"
 SLOT = "/Users/diyavirmani/Desktop/pp/itc-qa/scripts/slot.sh"
 IMAGE = "publishpdf-ninechecks-qa:base"
-CHECKS = ["present", "title", "order", "misplaced", "missing", "doubled", "charts", "tables", "crawl", "visual"]
+CHECKS = ["present", "title", "order", "misplaced", "missing", "doubled", "charts", "diagrams", "tables", "crawl", "visual"]
 HELP = {
     "present": "the page has its anchor on the site, once",
     "title": "the page title (reference) is a heading of its region or its web section",
@@ -31,7 +31,8 @@ HELP = {
     "misplaced": "no word pair (or 3+ digit number) printed only on this PDF page shows under another page",
     "missing": "<=2% of the page's words and none of its numbers (2+ digits) absent from the HTML",
     "doubled": "no PDF line (4+ words) shown more often than the PDF prints it",
-    "charts": "each reference chart is an SVG drawn from data, not split, with its points and values as HTML text",
+    "charts": "each chart placed as in the PDF: one cut covering its area, under its own page, its numbers in SVG text or its values table, none of its words repeated on the page",
+    "diagrams": "each diagram placed as in the PDF: one cut covering its area, under its own page, its words readable in the cut or its figure, none repeated on the page",
     "tables": "a reference table is a real <table>; >=95% of its cells trace to the page's text",
     "crawl": ">=95% of the page's numbers in the JavaScript-off HTML",
     "visual": "no text over text and no white box on a non-white page (1440 and 390 px)",
@@ -78,6 +79,27 @@ def ensure_facts(d: Path, run_json: dict, force: bool = False) -> None:
          IMAGE, "python", "/qa/pdf_facts.py", f"/in/{pdf.name}", "/out"])
 
 
+def ensure_cuts(d: Path, run_json: dict, areas: str | None) -> None:
+    """Locate, on their own PDF page, the web cuts under pages that hold a reference chart or
+    diagram (locate.py in the dev image). Writes cuts.json."""
+    sys.path.insert(0, str(HERE))
+    import reference
+    stem = Path(run_json["pdf_name"]).stem
+    ap = Path(areas) if areas else reference.default_areas(stem)
+    pages = set(reference.load_areas(ap)) if ap else set()
+    dom = json.loads((d / "dom.json").read_text())
+    items = [{"key": f"p{int(n):02d}-{c['i']}", "file": f"/w/{c['shot']}", "page": int(n)}
+             for n, R in dom["pages"].items() if int(n) in pages for c in R.get("cuts") or [] if c.get("shot")]
+    (d / "cuts-job.json").write_text(json.dumps({"items": items}))
+    if not items:
+        (d / "cuts.json").write_text("{}")
+        return
+    pdf = Path(run_json["pdf"])
+    run([SLOT, DOCKER, "run", "--rm", "--memory", "2g", "-u", f"{os.getuid()}:{os.getgid()}",
+         "-v", f"{pdf.parent}:/in:ro", "-v", f"{d}:/w", "-v", f"{HERE}:/qa:ro",
+         IMAGE, "python", "/qa/locate.py", f"/in/{pdf.name}", "/w/cuts-job.json", "/w/cuts.json"])
+
+
 def chip(k: str, v: dict) -> str:
     cls = "na" if v.get("na") else ("pass" if v["pass"] else "fail")
     mark = "n/a" if cls == "na" else ("pass" if cls == "pass" else "FAIL")
@@ -101,13 +123,17 @@ def detail(k: str, v: dict) -> str | None:
         if v.get("out_of_order"):
             s += " — out of order: " + " / ".join(html.escape(x[:50]) for x in v["out_of_order"][:4])
         return s if not v["pass"] else None
-    if k == "charts":
+    if k in ("charts", "diagrams"):
         parts = []
-        for c in v.get("charts") or []:
-            parts.append(f"{c['kind']} “{html.escape(c['title'][:50])}”: {c['drawn']}, points {c['web_points'] or 0}/{c['ref_points']}, "
-                         f"values in HTML {c['values_in_html']}{' (split)' if c['split'] else ''}{'' if c['pass'] else ' — FAIL'}")
-        if v.get("extra_svgs"):
-            parts.append(f"{v['extra_svgs']} SVG chart(s) beyond the reference")
+        for c in v.get("items") or []:
+            a = c["a"]
+            parts.append(f"{c['kind']} \u201c{html.escape(c['title'][:50])}\u201d: "
+                         + ("whole" if a["pass"] and c["area_known"] else "present (area not checked)" if a["pass"] else html.escape(a.get("why") or "fail"))
+                         + (f" ({a.get('cover', 0):.0%} covered)" if c["area_known"] and a.get("cover") is not None else "")
+                         + (f", {c['drawn_as']}" if c.get("drawn_as") else "")
+                         + (f", readable {c['c'].get('found')}/{c['c'].get('of')}" if c["c"].get("of") is not None else "")
+                         + (f", shown again: {html.escape(', '.join(c['d']['dups'][:3]))}" if c["d"].get("dups") else "")
+                         + ("" if c["pass"] else " \u2014 FAIL"))
         return "; ".join(parts) or None
     if k == "tables":
         s = (f"reference tables {v['ref']} (rows {v['ref_rows']}), web <table>s {v['web']} (rows {v['web_rows']}), "
@@ -149,7 +175,7 @@ def build_html(d: Path) -> Path:
     case_rows = [f'<tr><td>{html.escape(x["id"])}</td><td>{html.escape(x["complaint"])}</td><td>{html.escape(str(x["pages"]))}</td>'
                  f'<td class="{"pass" if x["pass"] else "fail"}">{"PASS" if x["pass"] else "FAIL"}</td>'
                  f'<td class="muted">{html.escape("; ".join(x["fails"][:4]))}</td></tr>' for x in c["cases"]]
-    cd = s["charts_detail"]
+    cd, dd = s["charts_detail"], s["diagrams_detail"]
     rows = []
     for n_s, r in sorted(c["pages"].items(), key=lambda kv: int(kv[0])):
         n = int(n_s)
@@ -182,9 +208,11 @@ build {run_json.get('build_s')} s · JS-off checks on the {c['site']} site</span
 <a href="../index.html">all PDFs</a></header>
 <div class="wrap">
 <div class="card"><table class="sum">{''.join(head)}</table>
-<p class="muted">Charts in the reference: {cd['ref_charts']} — drawn as SVG from data {cd['svg']}, picture only {cd['picture_only']},
-missing {cd['missing']}, split {cd['split']}, passing {cd['pass']}. Reference (charts, tables, titles) = a model's reading of the PDF:
-<code>{html.escape(Path(c['reference']).name if c['reference'] else 'none')}</code>, not ground truth.</p></div>
+<p class="muted">Charts placed as in the PDF: {cd['ref']} in the reference, whole {cd['whole']}, split {cd['split']},
+inside a bigger picture {cd['inside_bigger_picture']}, missing {cd['missing']}, readable {cd['readable']}, no duplicate words {cd['no_duplicates']},
+passing {cd['pass']} (shown as SVG {cd['as_svg']}, as picture {cd['as_picture']}). Diagrams: {dd['ref']}, whole {dd['whole']}, passing {dd['pass']}.
+Areas from <code>{html.escape(c.get('areas') or 'none')}</code>; tables and titles from
+<code>{html.escape(Path(c['reference']).name if c['reference'] else 'none')}</code> (a model's reading of the PDF, not ground truth).</p></div>
 <div class="card"><b>Site checks (JavaScript off)</b><table class="sum">{''.join(site_rows)}</table></div>
 {('<div class="card"><b>Test cases (earlier complaints)</b><table class="sum">' + ''.join(case_rows) + '</table></div>') if case_rows else ''}
 {''.join(rows)}
@@ -198,7 +226,7 @@ def build_index(root: Path) -> None:
     runs = sorted(p for p in root.iterdir() if (p / "checks.json").exists())
     lines = [f"# Harness summary: {root.name}", "",
              "Pass/fail counts per check (pages passing / pages checked; n/a pages left out).", "",
-             "| PDF | " + " | ".join(CHECKS) + " | charts drawn / ref | site: numbers | JSON-LD | Datasets | canonical | alt |",
+             "| PDF | " + " | ".join(CHECKS) + " | charts whole / ref | site: numbers | JSON-LD | Datasets | canonical | alt |",
              "|---" * (len(CHECKS) + 7) + "|"]
     cards, cases = [], []
     for d in runs:
@@ -207,8 +235,10 @@ def build_index(root: Path) -> None:
         cells = [f"{s[k]['pass']}/{s[k]['pass'] + s[k]['fail']}" for k in CHECKS]
         cd = s["charts_detail"]
         na = sc["numbers_anywhere"]
+        cd_txt = (f"{cd['whole']}/{cd['ref']} (split {cd['split']}, in bigger picture {cd['inside_bigger_picture']}, missing {cd['missing']})"
+                  if cd["area_known"] else f"{cd['ref']} (no areas)")
         lines.append(f"| {Path(c['pdf']).stem} | " + " | ".join(cells) +
-                     f" | {cd['svg']}/{cd['ref_charts']} (picture {cd['picture_only']}) | {na['found']}/{na['of']} | "
+                     f" | {cd_txt} | {na['found']}/{na['of']} | "
                      f"{'PASS' if sc['jsonld']['pass'] else 'FAIL'} | {sc['datasets']['resolve']}/{sc['datasets']['count']} | "
                      f"{'PASS' if sc['canonical']['pass'] else 'FAIL'} | {sc['image_alt']['filled']}/{sc['image_alt']['of']} |")
         cards.append(f'<li><a href="{html.escape(d.name)}/gallery.html">{html.escape(d.name)}</a> — ' +
@@ -236,6 +266,7 @@ def main():
     ap.add_argument("--reshoot", action="store_true")
     ap.add_argument("--recheck", action="store_true")
     ap.add_argument("--ref")
+    ap.add_argument("--areas", help="v2 report document with chart / diagram areas (default: the assembled one, if any)")
     a = ap.parse_args()
     if a.index:
         build_index(Path(a.index))
@@ -251,8 +282,11 @@ def main():
         mob = a.mobile or default_mobile(d, rj)
         run(["node", str(HERE / "shoot.mjs"), str(d), "--site", a.site] + (["--mobile", mob] if mob else []))
         a.recheck = True
+    if a.recheck or not (d / "cuts.json").exists() or (d / "cuts.json").stat().st_mtime < (d / "dom.json").stat().st_mtime:
+        ensure_cuts(d, rj, a.areas)
+        a.recheck = True
     if a.recheck or not (d / "checks.json").exists():
-        run([sys.executable, "-I", str(HERE / "checks.py"), str(d)] + (["--ref", a.ref] if a.ref else []))
+        run([sys.executable, "-I", str(HERE / "checks.py"), str(d)] + (["--ref", a.ref] if a.ref else []) + (["--areas", a.areas] if a.areas else []))
     print("gallery:", build_html(d))
 
 
