@@ -231,6 +231,7 @@ def test_label_runs_pages_then_charts_without_the_network(tmp_path):
     pages = [_chart_page(), _chart_page()]
     pages[1] = json.loads(json.dumps(pages[0]).replace('"p1-', '"p2-'))
     pages[1]["page"] = 2
+    pages[1]["text"][0]["text"] = "Outlook"                                   # (its own title, not a running header)
     answers = {1: CHART_PAGE_ANSWER, 2: json.loads(json.dumps(CHART_PAGE_ANSWER).replace('"p1-', '"p2-'))}
     calls = []
 
@@ -526,6 +527,7 @@ def test_a_footer_line_found_on_no_other_page_goes_back_for_relabelling(tmp_path
     pdf = doc.tobytes()
     p1, p2 = _page(1), _page(2)
     p2["text"][3]["text"] = "Page 2"                                       # (a running footer: same place, its number aside)
+    p2["text"][0]["text"] = "Outlook"                                       # (its own title)
     p1["text"].append({"id": "p1-t5", "text": "Source: annual survey", "bbox": [40, 360, 300, 370], "size": 8,
                        "bold": False, "italic": False, "colour": "#000000", "font": "F"})
     p1["text"].append({"id": "p1-t6", "text": "| 1 |", "bbox": [560, 380, 590, 392], "size": 8,
@@ -653,3 +655,30 @@ def test_a_title_given_without_its_lines_is_bound_to_the_pages_own_lines():
     page = _page()
     out = _label(Fake({**GOOD, "title_ids": [], "page_title": "Sales grew in every market"}), page=page)
     assert out["title_ids"] == ["p1-t2", "p1-t3"] and out["page_title"] == "Sales grew in every market"
+
+
+def test_a_title_that_is_a_running_header_is_asked_again():
+    doc = pymupdf.open()
+    for _ in range(3):
+        doc.new_page(width=600, height=400)
+    pdf = doc.tobytes()
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    for n, pg in enumerate(pages, 1):
+        pg["page"] = n
+        pg["text"][0]["text"] = "Notes to the Statements"                    # the same top line on every page
+        pg["text"][1]["text"] = f"{n + 8}. Investments"
+    asked = []
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
+        if schema is lb.TITLE_SCHEMA:
+            asked.append(n)
+            return _resp({"title_ids": [f"p{n}-t2"] if n != 3 else []})
+        if schema is lb.REPAIR_SCHEMA:
+            return _resp({"assign": []})
+        return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
+    got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
+    assert sorted(asked) == [1, 2, 3]
+    assert [g["page_title"] for g in got] == ["9. Investments", "10. Investments", ""]
+    assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
+    assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
