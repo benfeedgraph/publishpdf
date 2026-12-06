@@ -2842,6 +2842,28 @@ def _phrase(text: str) -> bool:
     return _wordy(t) and not re.match(r"[\d#~+₹$€£¥]", t) and not layout.not_a_title(t)
 
 
+# Tiles come in sets: a page sets this many figures over their labels, in one ink, before that ink
+# marks a tile's headline (one figure over its label is a value, not a set of tiles).
+TILE_SET_MIN = 2
+
+
+def _figure_tile_ink(blocks: list[dict], is_bold) -> set[tuple]:
+    """(bold, colour) of the figures the page sets over their labels as tiles — a block whose first
+    line is a figure ("69,446 cr.", "25+") set a size step (SIZE_STEP) larger than the label lines
+    under it, at most three — when TILE_SET_MIN of them or more share it."""
+    count: dict[tuple, int] = {}
+    for b in blocks:
+        lines = b.get("lines") or []
+        if not 2 <= len(lines) <= 4:
+            continue
+        top, under = _style(lines[0]["spans"], is_bold), [_style(ln["spans"], is_bold) for ln in lines[1:]]
+        if top is None or any(u is None for u in under) or not _DIGIT.match(_line_text(lines[0]).strip()):
+            continue
+        if top[0] >= SIZE_STEP * max(u[0] for u in under):
+            count[(top[1], top[2])] = count.get((top[1], top[2]), 0) + 1
+    return {ink for ink, c in count.items() if c >= TILE_SET_MIN}
+
+
 def _with_lines(b: dict, lines: list[dict]) -> dict:
     return {**b, "lines": lines, "bbox": (min(ln["bbox"][0] for ln in lines), min(ln["bbox"][1] for ln in lines),
                                           max(ln["bbox"][2] for ln in lines), max(ln["bbox"][3] for ln in lines))}
@@ -2868,6 +2890,7 @@ def _split_type_runs(blocks: list[dict], is_bold) -> list[dict]:
     into the next ("Value Added Product" over "sustains …", lower case or unfinished) is one
     sentence. As the extractor splits a title bar's phrases (page_titles.first_phrase, taglines)."""
     out = []
+    tile_ink = _figure_tile_ink(blocks, is_bold)
     for b in blocks:
         lines = b.get("lines") or []
         looks = [_style(ln["spans"], is_bold) for ln in lines]
@@ -2875,6 +2898,14 @@ def _split_type_runs(blocks: list[dict], is_bold) -> list[dict]:
         while k < len(lines) and looks[0] is not None and looks[k] is not None and _same_style(looks[k], looks[0]):
             k += 1
         head_text = " ".join(_line_text(ln) for ln in lines[:k]).strip()
+        # a tile's headline in words, set in the ink of the page's figures over their labels and a
+        # size step over its own label ("Consistently in the Top League" in the navy of "69,446
+        # cr." over "Profits | Market Cap"): one tile, read as a value over its label, never a
+        # title and a phrase
+        if 0 < k < len(lines) and len(lines) - k <= 3 and looks[0] is not None and looks[k] is not None \
+                and (looks[0][1], looks[0][2]) in tile_ink and looks[0][0] >= SIZE_STEP * looks[k][0]:
+            out.append(b)
+            continue
         if 0 < k < len(lines) and k <= TITLE_LINES and looks[0] is not None and looks[k] is not None:
             nxt = _line_text(lines[k]).strip()
             # both set in bold, in two colours (a title bar's two phrases, white over yellow); a
