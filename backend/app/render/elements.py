@@ -710,7 +710,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             # whole region, nor its cards of words (those stay the page's text).
             if shapes is None:
                 shapes = _filled_paths(page)
-            found = _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H, logos) \
+            found = _drawn_charts(tuple(bb), shapes, drawn_furniture.get(page.number, []), text_blocks, W, H, logos,
+                                  page_frames) \
                 or _drawn_lines(tuple(bb), page, text_blocks)
             # a pie drawn with shapes is a chart too: its slices hold their labels, so they read
             # as cards of words to the bar finder, and the pie was lost with only its labels left
@@ -3535,13 +3536,14 @@ def _drawn_lines(region: tuple, page: pymupdf.Page, text_blocks: list[dict]) -> 
 
 
 def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], text_blocks: list[dict],
-                  W: float, H: float, logos: list | None = None) -> list[tuple]:
+                  W: float, H: float, logos: list | None = None, frames: list = ()) -> list[tuple]:
     """The charts drawn with shapes inside an extractor's chart region: clusters of at least
     three coloured shapes (bars, slices) that hold no words of their own (a bar may carry its
     value), a bar's width or so apart, each taken with the words set directly round it — its
     values, axis labels, legend and name. A shape behind a sentence or a label (a card, a
     panel, a label bar), the page's background and its running header and footer are not
-    bars."""
+    bars. Shapes in different panels the page draws (`frames`, _framed_apart: one in a panel, the
+    other outside it) belong to different charts, however near: a panel's border parts them."""
     def words_in(f) -> bool:
         return any(_inside(t["bbox"], f, pad=2.0) and sum(ch.isalpha() for ln in t["lines"] for sp in ln["spans"]
                                                           for ch in (sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])))) >= 2
@@ -3589,7 +3591,8 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
         for i in range(len(groups)):
             for j in range(i + 1, len(groups)):
                 a, b = groups[i][0], groups[j][0]
-                if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3]:
+                if a[0] - gap <= b[2] and b[0] - gap <= a[2] and a[1] - gap <= b[3] and b[1] - gap <= a[3] \
+                        and not _framed_apart(a, b, frames):
                     groups[i] = [[min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])], groups[i][1] + groups[j][1],
                                  groups[i][2] + groups[j][2]]
                     groups.pop(j)
@@ -3651,7 +3654,8 @@ def _drawn_charts(region: tuple, paths: list[tuple], furniture: list[tuple], tex
             joined = False
             for sb in list(smalls):
                 pad = min(sb[2] - sb[0], sb[3] - sb[1])
-                if own[0] - pad <= sb[2] and sb[0] - pad <= own[2] and own[1] - pad <= sb[3] and sb[1] - pad <= own[3]:
+                if own[0] - pad <= sb[2] and sb[0] - pad <= own[2] and own[1] - pad <= sb[3] and sb[1] - pad <= own[3] \
+                        and not _framed_apart(own, sb, frames):
                     own = [min(own[0], sb[0]), min(own[1], sb[1]), max(own[2], sb[2]), max(own[3], sb[3])]
                     box = [min(box[0], sb[0]), min(box[1], sb[1]), max(box[2], sb[2]), max(box[3], sb[3])]
                     smalls.remove(sb)
