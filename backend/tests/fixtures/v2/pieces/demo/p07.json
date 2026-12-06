@@ -107,11 +107,11 @@
   },
   {
    "id": "p7-t7",
-   "text": "Investments are carried at fair value.",
+   "text": "Investments are carried at fair value, as confirmed by",
    "bbox": [
     50,
     102,
-    202.0,
+    266.0,
     111.6
    ],
    "size": 8,

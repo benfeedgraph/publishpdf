@@ -10,6 +10,9 @@
 4. charts    chart values with a value_id equal that piece's text; values read off the picture listed
 5. tables    every table cell traces back to its piece ids
 6. figures   the existing figure checks (app/validation.py) on the document's figures
+7. own title no content of page N sits under another page's title unless it is a marked
+             continuation (a paragraph's page break, a table's page group, a list's or a chart's
+             notes' page start) of a block begun on an earlier page
 
 The checks read the document as the renderer does: every element that shows text is a dict with
 "runs" and "ids" (assemble.py), so each is compared with the pieces it names.
@@ -110,9 +113,11 @@ def check_pages(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
         row = per_page.setdefault(n, {"page": n, "problems": []})
         lab = (labels or {}).get(n) or {}
         model = collapse(str(lab.get("page_title") or p.get("model_title") or ""))
-        ids = p.get("title_ids") or []
+        ids = p.get("model_title_ids") or p.get("title_ids") or []      # the label's own title pieces
         printed = collapse(" ".join(pages[n]["pieces"][i].text for i in ids if i in pages.get(n, {}).get("pieces", {})))
-        row["title"] = printed or None
+        row["title"] = p.get("title")
+        if p.get("title_source") not in (None, "model"):
+            row["title_source"] = p["title_source"]
         ok = True
         if model and not ids:
             ok = False
@@ -325,6 +330,51 @@ def check_tables(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict]]:
     return _check(5, "tables", "Every table cell traced to its pieces", problems, total), per_table
 
 
+# ------------------------------------------------------------------ 7. pages under their own title
+
+
+def _marked(x: Any, n: int) -> bool:
+    """The block carries a page marker for page n inside it: a paragraph's break, a table's page
+    group, a list item's or a chart note's page start."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if k == "breaks" and any(isinstance(b, dict) and b.get("page") == n for b in v or []):
+                return True
+            if k == "page_groups" and any(isinstance(g, dict) and g.get("page") == n for g in v or []):
+                return True
+            if k == "page_start" and isinstance(v, dict) and v.get("page") == n:
+                return True
+            if isinstance(v, (dict, list)) and _marked(v, n):
+                return True
+    elif isinstance(x, list):
+        return any(_marked(v, n) for v in x)
+    return False
+
+
+def check_own_titles(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
+    """A page with its own new title is its own section: its content may sit under another page's
+    title only as a marked continuation of a block begun on an earlier page."""
+    pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
+    own = {p["page"] for p in doc["pages"] if p.get("title") and p.get("join") in ("first", "new_title", "split")}
+    problems: list[str] = []
+    total = 0
+    for sec in doc["sections"]:
+        tpage = (sec.get("source") or {}).get("page")
+        for b in sec["blocks"]:
+            first = b["source"]["page"]
+            here = {pieces[i].page for i in b.get("ids") or [] if i in pieces} | {first}
+            for n in sorted(here):
+                total += 1
+                if n == tpage or n not in own:
+                    continue
+                if first < n and _marked(b, n):
+                    continue
+                problems.append(f"page {n}'s {b['type']} {b['id']} sits under page {tpage}'s title ({sec['id']})")
+                row = per_page.setdefault(n, {"page": n, "problems": []})
+                row["problems"].append(f"content under page {tpage}'s title")
+    return _check(7, "own_title", "Each page's content under its own title (or a marked continuation)", problems, total)
+
+
 # ------------------------------------------------------------------ 6. the existing figure checks
 
 
@@ -439,6 +489,7 @@ def verify(doc: dict, pieces: Any, labelled_pages: list[dict] | None = None, *, 
     checks = [c1, c2, c3, c4, c5]
     if figure_checks:
         checks.append(check_figures(doc, pages, pdf_bytes, reextract=reextract))
+    checks.append(check_own_titles(doc, pages, per_page))
     m = doc.get("metadata") or {}
     return {"pdf": (m.get("source_pdf") or {}).get("filename"), "pages": len(doc["pages"]), "sections": len(doc["sections"]),
             "section_pages": [{"id": s["id"], "pages": s["pages"], "heading": s.get("heading_text")} for s in doc["sections"]],

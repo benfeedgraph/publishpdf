@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import copy
 import re
+import statistics
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
@@ -67,8 +68,6 @@ HIDDEN = ("header_footer", "decoration")
 PARA_ROLES = ("paragraph", "note", "footnote", "caption", "quote", "disclaimer", "label")
 NOTE_ROLES = ("note", "footnote")
 PHOTO_KINDS = ("photo", "product_photo")
-# running body text: what a page may print before its new title to finish the topic before
-BODY_TYPES = ("paragraph", "note", "footnote", "quote", "disclaimer", "list", "table")
 PICTURE_KINDS = PHOTO_KINDS + ("map_image", "qr_code")   # never a mere picture of text
 
 _ID = re.compile(r"^p(\d+)-(t|img|i|d)(\d+)$")
@@ -80,6 +79,8 @@ _CLOSERS = "\"”’)»]'"
 PICTURE_CONFIDENCE = 0.5      # a value read off a picture: never trusted without a second read
 TEXT_COVER = 0.8              # text pieces spanning this share of a picture's width and height: a picture of text
 FULL_LINE = 0.9               # a last line reaching this share of its paragraph's width runs to the edge
+TITLE_SIZE = 0.1              # a line within this share of the titles' type size is set like them
+MIN_TITLED = 3                # pages with titles needed to tell where the document sets its titles
 
 
 # ------------------------------------------------------------------ pieces
@@ -349,6 +350,8 @@ class _Plan:
     title_at: int | None
     problems: dict
     moves: list[str]
+    title_source: str = "model"
+    model_title_ids: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -380,6 +383,47 @@ class Assembler:
         self.piece_figs: dict[str, list[str]] = {}
         self.page_info: dict[int, dict] = {}
         self._bn = 0
+        self.title_band = self._title_band()
+
+    def _title_band(self) -> dict | None:
+        """Where and how the document sets its pages' titles: the band (from the top, in points)
+        most of the labelled titles sit in, their type size and weight. None when too few pages
+        have titles, or they sit nowhere in particular."""
+        rows = []
+        for n, lp in self.labels.items():
+            first = next((self.pieces[i] for i in lp.get("title_ids") or []
+                          if i in self.pieces and self.pieces[i].page == n and self.pieces[i].is_text), None)
+            if first is not None:
+                rows.append((first.bbox[1], first.size or (first.bbox[3] - first.bbox[1]), first.bold))
+        if len(rows) < MIN_TITLED:
+            return None
+        top = statistics.median(r[0] for r in rows)
+        size = statistics.median(r[1] for r in rows)
+        band = [r for r in rows if abs(r[0] - top) <= size]
+        if 2 * len(band) < len(rows):
+            return None
+        size = statistics.median(r[1] for r in band)
+        bold = 2 * sum(1 for r in band if r[2]) > len(band)
+        return {"lo": top - size, "hi": top + size, "size": size, "bold": bold}
+
+    def _top_title(self, n: int, title_ids: list[str]) -> list[str]:
+        """The page's title as the document sets its titles: when the labelled title sits outside
+        the titles' band and a line above it, in the band, is set like the titles (their size and
+        weight), that line is the title; the labelled one is a subheading under it."""
+        band = self.title_band
+        if band is None or not title_ids:
+            return title_ids
+        first = self.pieces[title_ids[0]]
+        if band["lo"] <= first.bbox[1] <= band["hi"]:
+            return title_ids
+        like = [p for pid in self.pages[n]["order"] if (p := self.pieces[pid]).is_text and pid not in title_ids
+                and band["lo"] <= p.bbox[1] <= band["hi"] and p.bbox[3] <= first.bbox[1]
+                and abs((p.size or 0) - band["size"]) <= TITLE_SIZE * band["size"] and p.bold == band["bold"]]
+        if not like:
+            return title_ids
+        like.sort(key=lambda p: (p.bbox[1], p.bbox[0]))
+        line = [p for p in like if p.bbox[1] < like[0].bbox[3]]          # the first such line
+        return [p.id for p in line]
 
     # -------------------------------------------------------------- taking pieces
 
@@ -477,6 +521,8 @@ class Assembler:
                 if b.get("type") == "heading" and collapse(self._text(block_ids(b), n)) == model_title:
                     title_ids = [p.id for p in self._texts_of(block_ids(b), n)]
                     break
+        model_ids = list(title_ids)
+        title_ids = self._top_title(n, title_ids)
         missing_text = [i for i in problems["missing"] if self.pieces[i].is_text]
         missing_other = [i for i in problems["missing"] if not self.pieces[i].is_text]
         if missing_text:
@@ -488,7 +534,8 @@ class Assembler:
         tset = set(title_ids)
         title_at = next((k for k, b in enumerate(content) if tset & set(block_ids(b))), None) if tset else None
         return _Plan(n, model_title, title_ids, " ".join(self.pieces[i].text for i in title_ids),
-                     str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves)
+                     str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves,
+                     "model" if title_ids == model_ids else "top_line", model_ids)
 
     def _region(self, b: dict, n: int, kinds: tuple[str, ...]) -> tuple | None:
         ps = [self.pieces[i] for i in block_ids(b) if i in self.pieces and self.pieces[i].page == n]
@@ -561,17 +608,60 @@ class Assembler:
                 cur.parts.append((plan, plan.content, "same_title"))
                 cur.titles.append(plan.title_text)
             else:
-                # running text the page prints before its new title finishes the topic before;
-                # pictures, labels and headings above the title belong to the new one
+                # a page with its own new title is its own section; only what truly carries on
+                # from the page before (a sentence, a numbered list, a table, a chart's notes)
+                # goes back, joined to the block it continues
                 lead = plan.content[:plan.title_at] if plan.title_at else []
-                body = [k for k, b in enumerate(lead) if b.get("type") in BODY_TYPES and self._texts_of(block_ids(b), plan.n)]
-                if body:
-                    cut = body[-1] + 1
-                    cur.parts.append((plan, plan.content[:cut], "lead"))
-                    new(plan, plan.content[cut:], "new_title_after_lead")
+                prev = cur.parts[-1]
+                back = self._carried_over(prev[1], prev[0].n, lead, plan.n) if prev[0].n == plan.n - 1 else []
+                if back:
+                    cur.parts.append((plan, back, "lead"))
+                    new(plan, [b for b in plan.content if not any(b is x for x in back)], "new_title_after_lead")
                 else:
                     new(plan, plan.content, "new_title")
         return secs
+
+    def _carried_over(self, prev: list[dict], pn: int, lead: list[dict], n: int) -> list[dict]:
+        """The blocks at the top of page n (before its title) that carry on the last block of page
+        pn: a paragraph cut mid-sentence, a numbered list counting on, a table going on, a chart's
+        notes. Pictures before them are passed over (they stay on their own page's section)."""
+        k = 0
+        while k < len(lead) and not self._texts_of(block_ids(lead[k]), n):
+            k += 1
+        if k == len(lead) or not prev:
+            return []
+        nxt, t = lead[k], lead[k].get("type")
+        j = len(prev) - 1
+        while j >= 0 and prev[j].get("type") in NOTE_ROLES:
+            j -= 1
+        if t == "table" and j >= 0 and prev[j].get("type") == "table":
+            ncols, head = self._table_shape(nxt, n)
+            pcols, phead = self._table_shape(prev[j], pn)
+            if (head and head == phead) or (not head and ncols and ncols == pcols):
+                return [nxt]
+            return []
+        last = prev[-1]
+        lt = last.get("type")
+        if t in PARA_ROLES and lt == t and self._carries_on(last, pn, nxt, n):
+            return [nxt]
+        if t == "list" and lt == "list" and bool(nxt.get("ordered")) == bool(last.get("ordered")):
+            if nxt.get("ordered"):
+                start = self._list_start(nxt, n)
+                end = (self._list_start(last, pn) or 1) + len(last.get("items") or []) - 1
+                return [nxt] if start == end + 1 else []
+            items, nitems = last.get("items") or [], nxt.get("items") or []
+            if items and nitems and _cut_mid_sentence(self._text(_ids_of(items[-1]), pn)) \
+                    and self._text(_ids_of(nitems[0]), n)[:1].islower():
+                return [nxt]
+            return []
+        if lt == "chart" and t in NOTE_ROLES:
+            out = []
+            for b in lead[k:]:
+                if b.get("type") not in NOTE_ROLES:
+                    break
+                out.append(b)
+            return out
+        return []
 
     # -------------------------------------------------------------- building
 
@@ -583,6 +673,8 @@ class Assembler:
             self.page_info[plan.n] = {
                 "page": plan.n, "width": round(pg["width"], 2), "height": round(pg["height"], 2), "method": pg["method"],
                 "title": plan.title_text or None, "title_ids": plan.title_ids, "model_title": plan.model_title or None,
+                "title_source": plan.title_source,
+                **({"model_title_ids": plan.model_title_ids} if plan.title_source != "model" else {}),
                 "page_role": plan.role, "section_ids": [], "join": None,
                 "header_footer_ids": [], "decoration_ids": [], "dropped": [], "excluded_header_footer": [],
                 "label_problems": plan.problems, "moves": plan.moves}
