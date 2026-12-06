@@ -71,14 +71,13 @@ PHOTO_KINDS = ("photo", "product_photo")
 PICTURE_KINDS = PHOTO_KINDS + ("map_image", "qr_code")   # never a mere picture of text
 
 _ID = re.compile(r"^p(\d+)-(t|img|i|d)(\d+)$")
-_ID_KEY = re.compile(r"^(ids|.+_ids|value_id|rows|header_rows|nodes|cells)$")
+_ID_KEY = re.compile(r"^(ids|.+_ids|value_id|rows|header_rows|nodes|cells|items|tiles)$")
 # a list item's own number or bullet, as its first word: "5." "(b)" "iv)" "•"
 _MARK = re.compile(r"^(?:\(?(\d{1,3})[.)]|\(?([A-Za-z])[.)]|\(?([ivxlcdm]{2,6}|[IVXLCDM]{2,6})[.)]|[•●▪■◦○‣∙·►▶➢➤✓✔\-–—*])$")
 _TERMINAL = ".!?…:;"
 _CLOSERS = "\"”’)»]'"
 PICTURE_CONFIDENCE = 0.5      # a value read off a picture: never trusted without a second read
 TEXT_COVER = 0.8              # text pieces spanning this share of a picture's width and height: a picture of text
-FULL_LINE = 0.9               # a last line reaching this share of its paragraph's width runs to the edge
 TITLE_SIZE = 0.1              # a line within this share of the titles' type size is set like them
 MIN_TITLED = 3                # pages with titles needed to tell where the document sets its titles
 TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this share of the labelled title's size
@@ -144,7 +143,7 @@ def _words(d: dict, bbox: tuple, size: float, bold: bool, italic: bool, color: i
     text, else its text cut at the spaces, each word a share of the line's box by its letters."""
     text = d.get("text") or ""
     given = d.get("words") or []
-    if given:
+    if given and all(isinstance(w, Word) or (isinstance(w, dict) and _box4(w.get("bbox")) and w.get("text")) for w in given):
         out: list[Word] = []
         for w in given:
             if isinstance(w, Word):
@@ -154,7 +153,7 @@ def _words(d: dict, bbox: tuple, size: float, bold: bool, italic: bool, color: i
             i = bool(w.get("italic", italic))
             c = colour_int(w.get("color", w.get("colour", color)))
             sup = w.get("sup") or ()
-            out.append(Word(str(w["text"]), tuple(float(v) for v in w["bbox"]), conf=float(w.get("conf", 1.0)),
+            out.append(Word(str(w["text"]), _box4(w["bbox"]), conf=float(w.get("conf", 1.0)),
                             size=float(w.get("size") or size), bold=b, font=str(w.get("font") or font),
                             style=(b, i, c), sup=tuple(sup) if sup else (), sub=bool(w.get("sub"))))
         if not text or squash("".join(w.text for w in out)) == squash(text):
@@ -163,6 +162,15 @@ def _words(d: dict, bbox: tuple, size: float, bold: bool, italic: bool, color: i
     cw = (x1 - x0) / max(len(text), 1)
     return [Word(m.group(), (x0 + m.start() * cw, y0, x0 + m.end() * cw, y1), size=size, bold=bold, font=font,
                  style=(bold, italic, color)) for m in re.finditer(r"\S+", text)]
+
+
+def _box4(b: Any) -> tuple[float, float, float, float] | None:
+    """A box as four floats, or None."""
+    try:
+        x0, y0, x1, y1 = (float(v) for v in b)
+        return (x0, y0, x1, y1)
+    except (TypeError, ValueError):
+        return None
 
 
 def normalise_pieces(pieces: Any) -> dict[int, dict]:
@@ -180,16 +188,20 @@ def normalise_pieces(pieces: Any) -> dict[int, dict]:
                 plist += list(pg.get(k) or [])
         n = pg.get("page") or key
         if n is None and plist:
-            m = _ID.match(plist[0]["id"])
+            m = _ID.match(str(plist[0].get("id") or ""))
             n = m.group(1) if m else None
+        if n is None or not str(n).strip().isdigit():
+            continue                                       # (no page to put it on)
         n = int(n)
         page = {"width": float(pg.get("width") or 0), "height": float(pg.get("height") or 0),
                 "method": pg.get("method") if pg.get("method") in ("text_layer", "ocr") else "text_layer",
                 "order": [], "pieces": {}}
         for d in plist:
+            if not isinstance(d, dict) or not d.get("id"):
+                continue
             pid = str(d["id"])
             kind = _piece_kind(pid, d)
-            bbox = tuple(float(v) for v in d.get("bbox") or (0, 0, 0, 0))
+            bbox = _box4(d.get("bbox")) or (0.0, 0.0, 0.0, 0.0)
             size = float(d.get("size") or 0)
             bold = bool(d.get("bold"))
             p = Piece(pid, n, kind, bbox, data=d, size=size, bold=bold)  # type: ignore[arg-type]
@@ -325,6 +337,17 @@ def prints_value(words: list[Word], text: str, value: str) -> bool:
     return any(r.token is not None and same_value(value, r.token.raw) for r in tokenize(words).runs)
 
 
+def as_int(v: Any, default: int) -> int:
+    """A label's number (a heading level, a list's start, a colspan) as an int, whatever the label
+    wrote: 2, "2", "h2", 2.0; else the default."""
+    if isinstance(v, bool):
+        return default
+    if isinstance(v, (int, float)):
+        return int(v)
+    m = re.search(r"-?\d+", str(v or ""))
+    return int(m.group()) if m else default
+
+
 def _cut_mid_sentence(text: str) -> bool:
     t = text.rstrip()
     if not t:
@@ -353,6 +376,7 @@ class _Plan:
     moves: list[str]
     title_source: str = "model"
     model_title_ids: list[str] = field(default_factory=list)
+    picture: str = ""                              # why the page was read from its picture, if it was
 
 
 @dataclass
@@ -366,7 +390,8 @@ class _Sec:
 class Assembler:
     def __init__(self, pieces: Any, labelled_pages: list[dict], metadata: dict | None):
         self.pages = normalise_pieces(pieces)
-        self.labels = {int(lp["page"]): lp for lp in labelled_pages or []}
+        self.labels = {as_int(lp.get("page"), 0): lp for lp in labelled_pages or []
+                       if isinstance(lp, dict) and as_int(lp.get("page"), 0) > 0}
         for n in self.labels:
             self.pages.setdefault(n, {"width": 0.0, "height": 0.0, "method": "text_layer", "order": [], "pieces": {}})
         self.pieces: dict[str, Piece] = {pid: p for pg in self.pages.values() for pid, p in pg["pieces"].items()}
@@ -392,7 +417,7 @@ class Assembler:
         have titles, or they sit nowhere in particular."""
         rows = []
         for n, lp in self.labels.items():
-            first = next((self.pieces[i] for i in lp.get("title_ids") or []
+            first = next((self.pieces[i] for i in _ids_of(lp.get("title_ids"))
                           if i in self.pieces and self.pieces[i].page == n and self.pieces[i].is_text), None)
             if first is not None:
                 rows.append((first.bbox[1], first.size or (first.bbox[3] - first.bbox[1]), first.bold))
@@ -480,14 +505,15 @@ class Assembler:
             self.piece_figs.setdefault(owner.id, []).append(fid)
         return {"runs": runs, "ids": [p.id for p in texts]}
 
-    def model_runs(self, text: str, page: int, sec_id: str, bbox, *, role: str, header: bool = False, **kw) -> list[dict]:
+    def model_runs(self, text: str, page: int, sec_id: str, bbox, *, role: str, header: bool = False, cell: bool = False,
+                   **kw) -> list[dict]:
         """Runs of a string the model read off the picture (a chart's value or label printed only
         in the picture): its figures are marked `method: picture` for a second read."""
         box = tuple(bbox or (0, 0, 0, 0))
         words = [Word(m.group(), box) for m in re.finditer(r"\S+", str(text or ""))]  # type: ignore[arg-type]
         if not words:
             return []
-        runs = self.b.runs(tokenize(words, header=header), page, section_id=sec_id, role=role, **kw)
+        runs = self.b.runs(tokenize(words, header=header, table_cell=cell), page, section_id=sec_id, role=role, **kw)
         for r in runs:
             if "f" in r:
                 f = self.b.figures[r["f"]]
@@ -529,7 +555,7 @@ class Assembler:
         moves: list[str] = []
         self._chart_numbers(n, blocks, moves)
         self._photo_text(n, blocks, moves)
-        title_ids = [i for i in dict.fromkeys(lp.get("title_ids") or [])
+        title_ids = [i for i in dict.fromkeys(_ids_of(lp.get("title_ids")))
                      if i in page_ids and self.pieces[i].is_text]
         model_title = collapse(str(lp.get("page_title") or ""))
         if not title_ids and model_title:
@@ -540,6 +566,14 @@ class Assembler:
         model_ids = list(title_ids)
         title_ids = self._alike(title_ids)
         title_ids = self._top_title(n, title_ids)
+        # a page read from its picture (no usable text layer): its title and blocks are the model's
+        # reading, shown and flagged as such
+        picture = bool(lp.get("read_from_picture")) or any(b.get("source") == "picture" for b in blocks)
+        if picture and not title_ids and model_title:
+            head = next((b for b in blocks if b.get("source") == "picture" and b.get("type") == "heading"
+                         and collapse(str(b.get("text") or "")) == model_title), None)
+            if head is not None:
+                blocks.remove(head)                      # (it is the section's heading)
         missing_text = [i for i in problems["missing"] if self.pieces[i].is_text]
         missing_other = [i for i in problems["missing"] if not self.pieces[i].is_text]
         if missing_text:
@@ -550,14 +584,41 @@ class Assembler:
         hidden = [b for b in blocks if b.get("type") in HIDDEN]
         tset = set(title_ids)
         title_at = next((k for k, b in enumerate(content) if tset & set(block_ids(b))), None) if tset else None
+        if picture and not title_ids and model_title:
+            return _Plan(n, model_title, [], model_title, str(lp.get("page_role") or "content"), content, hidden, None,
+                         problems, moves, "picture", [], str(lp.get("read_from_picture") or "read from its picture"))
         return _Plan(n, model_title, title_ids, " ".join(self.pieces[i].text for i in title_ids),
                      str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves,
                      "model" if title_ids == model_ids else
-                     "trimmed" if set(title_ids) < set(model_ids) else "top_line", model_ids)
+                     "trimmed" if set(title_ids) < set(model_ids) else "top_line", model_ids,
+                     str(lp.get("read_from_picture") or "") if picture else "")
+
+    def _safe_plan(self, n: int) -> _Plan:
+        """The page's plan; a page whose labels can't be read at all is planned as unlabelled (all its
+        words kept, in the PDF's order), and flagged."""
+        try:
+            return self._plan(n)
+        except Exception as e:  # noqa: BLE001
+            lp = self.labels.pop(n, None)
+            plan = self._plan(n)
+            plan.problems["label_error"] = f"{type(e).__name__}: {str(e)[:160]}"
+            if lp is not None:
+                self.labels[n] = lp
+            return plan
+
+    def _frames(self, ids: list[str], n: int) -> set[str]:
+        """The block's drawn shapes and pictures that frame other blocks' words (a panel's border
+        around a list and a chart): never part of its own area."""
+        mine = set(ids)
+        others = [p for p in self.pages[n]["pieces"].values() if p.is_text and p.id not in mine]
+        return {i for i in ids if i in self.pieces and self.pieces[i].page == n and not self.pieces[i].is_text
+                and any(inside(o.center, self.pieces[i].bbox, 0.0) for o in others)}
 
     def _region(self, b: dict, n: int, kinds: tuple[str, ...]) -> tuple | None:
-        ps = [self.pieces[i] for i in block_ids(b) if i in self.pieces and self.pieces[i].page == n]
-        own = [p.bbox for p in ps if p.kind in kinds]
+        ids = block_ids(b)
+        frames = self._frames(ids, n)
+        ps = [self.pieces[i] for i in ids if i in self.pieces and self.pieces[i].page == n]
+        own = [p.bbox for p in ps if p.kind in kinds and p.id not in frames] or [p.bbox for p in ps if p.kind in kinds]
         return union(own) if own else None
 
     def _chart_numbers(self, n: int, blocks: list[dict], moves: list[str]) -> None:
@@ -612,7 +673,8 @@ class Assembler:
         secs: list[_Sec] = []
 
         def new(plan: _Plan, blocks: list[dict], join: str) -> None:
-            s = _Sec(f"s{len(secs) + 1}", plan if plan.title_ids else None, [plan.title_text] if plan.title_text else [])
+            s = _Sec(f"s{len(secs) + 1}", plan if plan.title_ids or plan.title_source == "picture" else None,
+                     [plan.title_text] if plan.title_text else [])
             s.parts.append((plan, blocks, join))
             secs.append(s)
         for plan in plans:
@@ -646,7 +708,7 @@ class Assembler:
         k = 0
         while k < len(lead) and not self._texts_of(block_ids(lead[k]), n):
             k += 1
-        if k == len(lead) or not prev:
+        if k == len(lead) or not prev or lead[k].get("source") == "picture":
             return []
         nxt, t = lead[k], lead[k].get("type")
         j = len(prev) - 1
@@ -684,7 +746,7 @@ class Assembler:
     # -------------------------------------------------------------- building
 
     def build(self) -> dict:
-        plans = [self._plan(n) for n in sorted(self.pages)]
+        plans = [self._safe_plan(n) for n in sorted(self.pages)]
         secs = self._sections(plans)
         for plan in plans:
             pg = self.pages[plan.n]
@@ -692,6 +754,7 @@ class Assembler:
                 "page": plan.n, "width": round(pg["width"], 2), "height": round(pg["height"], 2), "method": pg["method"],
                 "title": plan.title_text or None, "title_ids": plan.title_ids, "model_title": plan.model_title or None,
                 "title_source": plan.title_source,
+                **({"read_from_picture": plan.picture or "read from its picture"} if plan.picture or plan.title_source == "picture" else {}),
                 **({"model_title_ids": plan.model_title_ids} if plan.title_source != "model" else {}),
                 "page_role": plan.role, "section_ids": [], "join": None,
                 "header_footer_ids": [], "decoration_ids": [], "dropped": [], "excluded_header_footer": [],
@@ -728,6 +791,8 @@ class Assembler:
         info = self.page_info[plan.n]
         for b in plan.hidden:
             kind = "header_footer" if b.get("type") == "header_footer" else "decoration"
+            if b.get("source") == "picture" and b.get("text"):
+                info.setdefault("picture_hidden_text", []).append(collapse(str(b["text"])))
             for pid in block_ids(b):
                 p = self.take(pid, plan.n, kind)
                 if p is None:
@@ -754,7 +819,13 @@ class Assembler:
             if hb is not None:
                 tp = first
                 head_ids = [p.id for p in self._texts_of(block_ids(hb), first.n)]
-        if tp is not None and head_ids:
+        heading_source = None
+        if tp is not None and tp.title_source == "picture":
+            pg = self.pages[tp.n]
+            heading = {"runs": self.model_runs(tp.title_text, tp.n, s.id, (0, 0, pg["width"], pg["height"]), role="heading"),
+                       "ids": []}
+            heading_source = "picture"
+        elif tp is not None and head_ids:
             texts = [p for i in head_ids if (p := self.take(i, tp.n, f"{s.id}:heading"))]
             self.reserved.update(p.id for p in texts)
             if texts:
@@ -762,7 +833,9 @@ class Assembler:
                 src_bbox = _bbox(union([p.bbox for p in texts]))
         first_page = s.parts[0][0].n
         out = {"id": s.id, "type": "other", "heading": heading["runs"], "heading_ids": heading["ids"],
-               "heading_text": collapse(" ".join(self.pieces[i].text for i in heading["ids"])),
+               "heading_text": collapse(tp.title_text) if heading_source else
+               collapse(" ".join(self.pieces[i].text for i in heading["ids"])),
+               **({"heading_source": "picture"} if heading_source else {}),
                "order": int(s.id[1:]), "slug": "", "pages": [],
                "source": {"page": tp.n if tp is not None else first_page, "bbox": src_bbox}, "blocks": []}
         out["slug"] = _slug(out["heading_text"]) or f"page-{first_page}"
@@ -787,11 +860,15 @@ class Assembler:
                 marker["title"] = el
         if join == "new_title_after_lead":
             marker["again"] = True                   # the page began in the section before
-        queue = [b for b in blocks if any(i not in self.used for i in block_ids(b))]
+        queue = [b for b in blocks if b.get("source") == "picture" or any(i not in self.used for i in block_ids(b))]
         out = sec["blocks"]
         placed = False
         if join in ("no_title", "same_title", "lead") and queue:
-            placed = self._continue(sec, out, queue, n, marker)
+            try:
+                placed = self._continue(sec, out, queue, n, marker)
+            except Exception as e:  # noqa: BLE001 - not joined; the page's blocks follow as they are
+                self.page_info[n].setdefault("block_errors", []).append({"type": "continuation", "error": str(e)[:160]})
+                placed = False
         if not placed:
             out.append(self._marker_block(sec["id"], n, marker))
         for b in queue:
@@ -801,8 +878,7 @@ class Assembler:
 
     def _marker_block(self, sec_id: str, n: int, marker: dict) -> dict:
         pg = self.pages[n]
-        blk = {"id": self._bid(sec_id), "type": "page_marker", **marker,
-               "ids": list(marker.get("title", {}).get("ids", [])),
+        blk = {"id": self._bid(sec_id), "type": "page_marker", **marker, "ids": [],
                "source": {"page": n, "bbox": [0.0, 0.0, round(pg["width"], 2), round(pg["height"], 2)]},
                "_last_page": n}
         return blk
@@ -810,8 +886,8 @@ class Assembler:
     # -------------------------------------------------------------- continuations
 
     def _continue(self, sec: dict, out: list[dict], queue: list[dict], n: int, marker: dict) -> bool:
-        if not out:
-            return False
+        if not out or queue[0].get("source") == "picture" or out[-1].get("read_from_picture"):
+            return False                                 # (a page read from its picture is never joined)
         nxt = queue[0]
         t = nxt.get("type")
         prev = out[-1]
@@ -854,7 +930,7 @@ class Assembler:
             glue = [] if tail.endswith(("-", "‐")) and head[:1].islower() else [{"t": " "}]
             prev["runs"] += glue + nb["runs"]
             prev.setdefault("breaks", []).append({"at": k0 + len(glue), **marker})
-            prev["ids"] += nb["ids"] + list(marker.get("title", {}).get("ids", []))
+            prev["ids"] += nb["ids"]                 # (a repeated title's ids stay with its marker)
             prev.setdefault("parts", [dict(prev["source"])]).append(dict(nb["source"]))
             prev["_last_page"], prev["_tail"], prev["_tail_page"] = n, nxt, n
             return True
@@ -868,7 +944,7 @@ class Assembler:
                     return False
                 nb["items"][0] = {"page_start": marker, **nb["items"][0]}
                 prev["items"] += nb["items"]
-                prev["ids"] += nb["ids"] + list(marker.get("title", {}).get("ids", []))
+                prev["ids"] += nb["ids"]
                 prev["_last_page"], prev["_tail"], prev["_tail_page"] = n, nxt, n
                 return True
         if prev["type"] == "chart" and t in NOTE_ROLES:
@@ -883,7 +959,6 @@ class Assembler:
             prev.setdefault("notes", []).extend(notes)
             for nb in notes:
                 prev["ids"] += nb["ids"]
-            prev["ids"] += list(marker.get("title", {}).get("ids", []))
             prev["_last_page"] = n
             return True
         return False
@@ -891,7 +966,8 @@ class Assembler:
     def _carries_on(self, prev_lb: dict, prev_page: int, nxt: dict, n: int) -> bool:
         """A paragraph cut mid-sentence at the page's end, carried on by the next page's first one:
         it ends with no full stop, and the next begins in lower case, or it breaks after a comma or
-        a hyphen, or its last line runs to the paragraph's right edge (the line was full)."""
+        a hyphen. (A capital after an unfinished line may as well start a new heading or tagline:
+        that is left unjoined.)"""
         pt = self._texts_of(block_ids(prev_lb), prev_page)
         nt = self._texts_of(block_ids(nxt), n)
         if not pt or not nt:
@@ -902,15 +978,7 @@ class Assembler:
             return False
         if head[0].islower() or head[0] in ",;)":
             return True
-        if tail[-1] in ",-‐–—(/&":
-            return True
-        if len(pt) >= 2:
-            right = max(p.bbox[2] for p in pt)
-            left = min(p.bbox[0] for p in pt)
-            last = pt[-1]
-            if right > left and (last.bbox[2] - left) >= FULL_LINE * (right - left):
-                return True
-        return False
+        return tail[-1] in ",-‐–—(/&"
 
     def _table_shape(self, lb: dict, n: int) -> tuple[int, list[str]]:
         """(columns of its rows, its header's printed cells: their words, the empty ones left out)."""
@@ -940,12 +1008,38 @@ class Assembler:
     # -------------------------------------------------------------- blocks
 
     def block(self, b: dict, n: int, sec_id: str) -> dict | None:
+        """The block as the document shows it. A label whose shape can't be read (a bad field, an
+        odd nesting) never stops the build: the block's free pieces are kept as an unlabelled
+        paragraph, in its place, and the page is flagged for review."""
+        figs = set(self.b.figures)
+        used = set(self.used)
+        try:
+            return self._block(b, n, sec_id)
+        except Exception as e:  # noqa: BLE001 - one odd block must not stop the document
+            for fid in set(self.b.figures) - figs:      # (figures half made for it are dropped)
+                del self.b.figures[fid]
+            for pid in set(self.used) - used:
+                del self.used[pid]
+            self.page_info.setdefault(n, {}).setdefault("block_errors", []).append(
+                {"type": str(b.get("type")), "error": f"{type(e).__name__}: {str(e)[:160]}"})
+            ids = block_ids(b) if isinstance(b, dict) else []
+            try:
+                return self._block({"type": "paragraph", "role": "unlabelled", "ids": ids}, n, sec_id)
+            except Exception:  # noqa: BLE001 - its pieces stay free: verify reports them missing
+                return None
+
+    def _block(self, b: dict, n: int, sec_id: str) -> dict | None:
         t = b.get("type")
         bid = self._bid(sec_id)
+        if b.get("source") == "picture":
+            out = self._picture_block(b, n, sec_id, bid)
+            if out is not None:
+                out.update({"read_from_picture": True, "_last_page": n, "_tail": b, "_tail_page": n})
+            return out
         if t == "heading":
             out = self._text_block(b, n, sec_id, bid, "heading", role="heading", emphasis=False)
             if out:
-                out["level"] = int(b.get("level") or 2)
+                out["level"] = as_int(b.get("level"), 2)
         elif t in PARA_ROLES or t == "paragraph":
             out = self._text_block(b, n, sec_id, bid, "paragraph", role="caption" if t == "caption" else "text")
             if out:
@@ -976,6 +1070,134 @@ class Assembler:
         out.setdefault("_tail", b)
         out.setdefault("_tail_page", n)
         return out
+
+    def _picture_block(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        """A block the model read off the page's picture (no text layer): its words are the model's
+        reading, every digit a figure marked `method: picture`, every element marked from_picture —
+        all of it for review. Shapes as the spec's, text in place of ids."""
+        pg = self.pages[n]
+        box = (0.0, 0.0, pg["width"], pg["height"])
+        src = {"page": n, "bbox": _bbox(box)}
+
+        def el(text: Any, role: str, **kw) -> dict | None:
+            runs = self.model_runs(str(text or ""), n, sec_id, box, role=role, **kw)
+            return {"runs": runs, "ids": [], "from_picture": True} if runs else None
+        t = str(b.get("type") or "paragraph")
+        base: dict = {"id": bid, "ids": [], "source": src}
+        if t == "heading":
+            e = el(b.get("text"), "heading")
+            return {**base, "type": "heading", "level": as_int(b.get("level"), 2), **e} if e else None
+        if t == "list":
+            items = [{"level": as_int(it.get("level"), 1), "page": n, **e} for it in b.get("items") or []
+                     if isinstance(it, dict) and (e := el(it.get("text"), "text"))]
+            return {**base, "type": "list", "ordered": bool(b.get("ordered")),
+                    "start": as_int(b.get("start"), 1) if b.get("ordered") else None, "items": items} if items else None
+        if t == "kpi_tiles":
+            tiles = []
+            for tl in b.get("tiles") or []:
+                if not isinstance(tl, dict):
+                    continue
+                v, lab = el(tl.get("value"), "text"), el(tl.get("label"), "text")
+                if v or lab:
+                    tiles.append({**({"value": v} if v else {}), **({"label": lab} if lab else {})})
+            return {**base, "type": "kpi_tiles", "tiles": tiles} if tiles else None
+        if t == "chart":
+            out = {**base, "type": "chart", "chart_kind": str(b.get("chart_kind") or "other_chart"), "crop_bbox": None}
+            for key in ("description",):
+                if b.get(key):
+                    out[key] = str(b[key])
+            if (e := el(b.get("title"), "caption", table_id=bid)):
+                out["title"] = e
+            if b.get("unit"):
+                out["unit"] = str(b["unit"]) if not has_digit(str(b["unit"])) else \
+                    {"model_runs": self.model_runs(str(b["unit"]), n, sec_id, box, role="chart_axis", table_id=bid)}
+            pts = [p for p in b.get("points") or [] if isinstance(p, dict)]
+            sers = [str(x) for x in b.get("series") or [] if x not in (None, "")]
+            cats: list[str] = []
+            for p in pts:
+                if str(p.get("series") or "") and str(p["series"]) not in sers:
+                    sers.append(str(p["series"]))
+                if str(p.get("label") or "") not in cats:
+                    cats.append(str(p.get("label") or ""))
+            out["categories"] = [{"name": c, "model_runs": self.model_runs(c, n, sec_id, box, role="chart_axis", header=True,
+                                                                          table_id=bid), "from_picture": True} for c in cats]
+            out["series"] = [{"name": c, "model_runs": self.model_runs(c, n, sec_id, box, role="chart_axis", header=True,
+                                                                      table_id=bid), "from_picture": True} for c in sers]
+            points = []
+            for p in pts:
+                lab, ser, val = str(p.get("label") or ""), str(p.get("series") or "") or None, str(p.get("value") or "")
+                runs = self.model_runs(val, n, sec_id, box, role="chart_label", table_id=bid, row_label=lab or None, col_label=ser)
+                points.append({"category": cats.index(lab), "series": sers.index(ser) if ser in sers else None, "value": val,
+                               "figure": next((x["f"] for x in runs if "f" in x), None), "source": "picture",
+                               "value_id": None, "model_runs": runs})
+            out["points"] = points
+            if (e := el(b.get("notes"), "text")):
+                out["notes"] = [{"id": f"{bid}n{n}", "type": "paragraph", "role": "note", **e, "source": src}]
+            return out
+        if t == "table":
+            hdr = [[str(c or "") for c in (r.get("cells") if isinstance(r, dict) else r) or []]
+                   for r in b.get("header_rows") or [] if isinstance(r, (list, dict))]
+            body = [[str(c or "") for c in (r.get("cells") if isinstance(r, dict) else r) or []]
+                    for r in b.get("rows") or [] if isinstance(r, (list, dict))]
+            ncols = max([len(r) for r in hdr + body] + [0])
+            labels = [""] * ncols
+            for r in hdr:
+                for c, txt in enumerate(r):
+                    labels[c] = collapse(f"{labels[c]} {txt}")
+            unit, currency = detect_unit(str(b.get("title") or ""))
+            unit_source = "caption" if unit else None
+            if not unit:
+                unit, currency, _ = header_unit(labels)
+                unit_source = "caption" if unit else "report_metadata"
+            unit = unit or self.meta["reporting_unit_canonical"]
+            currency = currency or self.meta.get("currency")
+            periods = [_period_from_label(x) for x in labels]
+            group: dict = {"page": n}
+            if (e := el(b.get("title"), "caption", table_id=bid)):
+                group["caption"] = e
+            group["header_rows"] = [[{"colspan": 1, **(el(c, "header", header=True, table_id=bid)
+                                                      or {"runs": [], "ids": [], "from_picture": True})} for c in r] for r in hdr]
+            rows = []
+            for r in body:
+                label = collapse(r[0]) if r else ""
+                cells = []
+                for c, txt in enumerate(r):
+                    kw = {"table_id": bid} if c == 0 else {"table_id": bid, "row_label": label or None,
+                                                          "col_label": labels[c] or None, "period": periods[c],
+                                                          "unit": unit, "currency": currency}
+                    cells.append(el(txt, "row_label" if c == 0 else "cell", cell=c > 0, **kw)
+                                 or {"runs": [], "ids": [], "from_picture": True})
+                rows.append({"cells": cells, "label_text": label})
+            group.update({"rows": rows, "source": src, "crop_bbox": None})
+            if (e := el(b.get("notes"), "text")):
+                group["notes"] = [{"id": f"{bid}n{n}", "type": "paragraph", "role": "note", **e, "source": src}]
+            return {**base, "type": "table", "columns": ncols, "col_labels": labels, "unit": unit, "unit_source": unit_source,
+                    "currency": currency, "periods": [p.as_json() if p else None for p in periods],
+                    "changes": [_change_kind(x) for x in labels], "page_groups": [group], "crop_bbox": None}
+        if t == "diagram":
+            out = {**base, "type": "diagram", "diagram_kind": str(b.get("diagram_kind") or "other_diagram"), "crop_bbox": None}
+            if b.get("description"):
+                out["description"] = str(b["description"])
+            if (e := el(b.get("title"), "heading")):
+                out["title"] = e
+            out["nodes"] = [{"index": k, **e} for k, nd in enumerate(b.get("nodes") or [])
+                            if (e := el(nd.get("text") if isinstance(nd, dict) else nd, "text"))]
+            if b.get("edges"):
+                out["edges"] = b["edges"]
+            if (e := el(b.get("notes"), "text")):
+                out["texts"] = [e]
+            return out
+        if t == "image":
+            cap = el(b.get("caption"), "caption")
+            desc = collapse(str(b.get("description") or ""))
+            return {**base, "type": "image", "image_kind": str(b.get("image_kind") or "other_image"), "images": [],
+                    **({"caption": cap} if cap else {}), **({"description": desc} if desc else {}),
+                    "alt": collapse(str(b.get("caption") or "")) or desc}
+        e = el(b.get("text"), "caption" if t == "caption" else "text")
+        if e is None:
+            return None
+        return {**base, "type": "paragraph", "role": t if t in PARA_ROLES else "paragraph", **e,
+                **({} if t in PARA_ROLES else {"label_type": t})}
 
     def _decor(self, out: dict, others: list[Piece]) -> None:
         """A block's own pictures (a logo in a card) stay with it; its drawn shapes are its decoration."""
@@ -1012,11 +1234,8 @@ class Assembler:
         return out
 
     def _list_start(self, b: dict, n: int) -> int | None:
-        if b.get("start") not in (None, ""):
-            try:
-                return int(b["start"])
-            except (TypeError, ValueError):
-                pass
+        if b.get("start") not in (None, "") and re.search(r"\d", str(b["start"])):
+            return as_int(b["start"], 1)
         items = b.get("items") or []
         if not items:
             return None
@@ -1043,7 +1262,7 @@ class Assembler:
             texts, others = self.take_all(ids, n, bid)
             if not texts and not others:
                 continue
-            level = int(it.get("level") or 1) if isinstance(it, dict) else 1
+            level = as_int(it.get("level"), 1) if isinstance(it, dict) else 1
             item: dict = {"level": level, "page": n}
             if texts:
                 words = [w for p in texts for w in p.words]
@@ -1167,7 +1386,7 @@ class Assembler:
                 r = r.get("cells") or []
             row = []
             for c in r:
-                span = int(c.get("colspan")) if isinstance(c, dict) and c.get("colspan") else None
+                span = max(1, as_int(c.get("colspan"), 1)) if isinstance(c, dict) and c.get("colspan") else None
                 row.append((_ids_of(c), span))
             out.append(row)
         return out
@@ -1176,10 +1395,11 @@ class Assembler:
         hdr = self._cells(b.get("header_rows"))
         body = self._cells(b.get("rows"))
         ncols = max([len(r) for r in body] + [sum(s or 1 for _, s in r) for r in hdr] + [0])
+        regridded = False
         if inherit and any(len(r) != inherit["columns"] for r in body):
             regrid = self._regrid(body, hdr, n, inherit["columns"])
             if regrid is not None:
-                body, ncols = regrid, inherit["columns"]
+                body, ncols, regridded = regrid, inherit["columns"], True
                 hdr = [[(ids, None) for ids, _ in r if self._texts_of(ids, n)] for r in hdr]
         if inherit:
             ncols = max(ncols, inherit["columns"])
@@ -1190,7 +1410,10 @@ class Assembler:
                 box = union([p.bbox for p in self._texts_of(ids, n)])
                 if box:
                     xr[c] = union([xr[c], box])
-        spans = [self._spans(r, xr, ncols, n) for r in hdr]
+        given = {} if regridded else {(as_int(x[0], -1), as_int(x[1], -1)): max(1, as_int(x[2], 1))
+                                      for x in b.get("header_spans") or [] if isinstance(x, (list, tuple)) and len(x) >= 3}
+        spans = [self._given_spans(r, k, given, ncols) if any(key[0] == k for key in given) else self._spans(r, xr, ncols, n)
+                 for k, r in enumerate(hdr)]
         own_labels = [""] * ncols
         for r in spans:
             for ids, start, span in r:
@@ -1221,7 +1444,6 @@ class Assembler:
         group: dict = {"page": n}
         if marker is not None:
             group["page_start"] = marker
-            ids_all += list(marker.get("title", {}).get("ids", []))
         if cap_ids:
             caption, co = self.element(cap_ids, n, sec_id, bid, role="caption", emphasis=False, table_id=bid)
             if caption:
@@ -1291,31 +1513,42 @@ class Assembler:
                       "_head": [t for r in spans for ids, _, _ in r if (t := norm_title(self._text(ids, n)))]})
         return group
 
-    def _regrid(self, body: list, hdr: list, n: int, ncols: int) -> list | None:
-        """A continued page's rows set out in the table's columns by where their words are printed,
-        when the label cut this page's cells otherwise (a column left out, two run together). The
-        page's own printed header cells are the guides: they are the table's last columns, left to
-        right; a row's first cell stays its name; every other word goes to the column whose stretch
-        holds its centre (the columns part midway in the gaps between their printed headers)."""
-        row = max(hdr, key=lambda r: sum(1 for ids, _ in r if self._texts_of(ids, n)), default=[])
-        guides = sorted((union([p.bbox for p in self._texts_of(ids, n)]) for ids, _ in row if self._texts_of(ids, n)),
-                        key=lambda g: g[0])
-        if not guides or len(guides) > ncols - 1:
-            return None
-        first = ncols - len(guides)
-        cuts = [(a[2] + b[0]) / 2 for a, b in zip(guides, guides[1:])]
+    def _given_spans(self, row: list, k: int, given: dict, ncols: int) -> list[tuple[list[str], int, int]]:
+        """A header row as the label's header_spans set it ([row, column, bands]: a line printed
+        over several column bands, tables.py): each spanning cell takes the empty cells it covers."""
+        out, c = [], 0
+        while c < len(row):
+            ids, _ = row[c]
+            span = min(given.get((k, c), 1), max(1, ncols - c))
+            if span > 1 and any(row[j][0] for j in range(c + 1, min(c + span, len(row)))):
+                span = 1                                 # (it would cover a filled cell)
+            out.append((ids, c, span))
+            c += span
+        return out
 
-        def column(x: float) -> int:
-            return first + sum(1 for c in cuts if x >= c)
+    def _regrid(self, body: list, hdr: list, n: int, ncols: int) -> list | None:
+        """A continued page's rows set out in the table's columns when the label cut this page's
+        cells otherwise (a column left out, two run together): the page's own column bands and
+        each line's band come from tables.py (the one column rule: where the rows print, cut where
+        a gap stays empty all the way down). The page's bands are the table's last columns, its
+        first band the names'."""
+        from app.v2 import tables
+        box = {p.id: list(p.bbox) for p in self.pages[n]["pieces"].values() if p.is_text}
+        size = {pid: (self.pieces[pid].size or (b[3] - b[1]) or 1.0) for pid, b in box.items()}
+        bands = tables._bands([[ids for ids, _ in r] for r in body], box, size)
+        if len(bands) < 2 or len(bands) > ncols:
+            return None
+        first = ncols - len(bands)
         out = []
         for r in body:
             cells: list[list[str]] = [[] for _ in range(ncols)]
-            if r:
-                cells[0] = list(r[0][0])
-            for ids, _ in r[1:]:
+            for ids, _ in r:
                 for pid in ids:
-                    p = self.pieces.get(pid)
-                    cells[column(p.center[0]) if p is not None and p.page == n else ncols - 1].append(pid)
+                    if pid not in box:
+                        cells[0].append(pid)
+                        continue
+                    k = tables._band_of(box[pid], bands)[0]
+                    cells[0 if k == 0 else first + k].append(pid)
             out.append([(ids, None) for ids in cells])
         return out
 
@@ -1541,9 +1774,12 @@ class Assembler:
         return out
 
     def _crop(self, ids: list[str], n: int) -> list[float]:
-        """The area of the page a chart or diagram is cut from, as printed: every piece of its own
-        on this page (its drawing, pictures, words, title and notes)."""
-        box = union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n])
+        """The area of the page a chart, diagram or table is cut from, as printed: every piece of its
+        own on this page (its drawing, pictures, words, title and notes), but no frame around other
+        blocks' words."""
+        frames = self._frames(ids, n)
+        box = union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n and i not in frames]) \
+            or union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n])
         return _bbox(box) if box else [0.0, 0.0, 0.0, 0.0]
 
     def _picture_of_text(self, img: Piece, n: int) -> bool:
