@@ -866,14 +866,15 @@ class _Builder:
 
     def runs(self, els: list[Element]) -> list[list[Element]]:
         """Lines of one paragraph come out of many PDFs as one block per line: blocks of the
-        same size that follow on directly (no gap, overlapping across) are one run."""
+        same size that follow on directly (no gap, overlapping across) are one run. Not the items
+        of a column set one a line (meta "item": elements._item_breaks): each item is its own."""
         out: list[list[Element]] = []
         for e in els:
             prev = out[-1][-1] if out else None
             # (a line kept as a crop of the page is never run on into text set as text: its
             # words and the text's would read as one sentence, the text's number inside it)
             if (prev is not None and e.kind == "text" and prev.kind == "text" and not is_bullet(e)
-                    and e.safe == prev.safe and abs(e.size - prev.size) < 0.6 and -prev.size <= e.bbox[1] - prev.bbox[3] < max(4.0, prev.size * 0.9)
+                    and not e.meta.get("item") and e.safe == prev.safe and abs(e.size - prev.size) < 0.6 and -prev.size <= e.bbox[1] - prev.bbox[3] < max(4.0, prev.size * 0.9)
                     and min(e.bbox[2], prev.bbox[2]) - max(e.bbox[0], prev.bbox[0]) > 0):
                 out[-1].append(e)
             else:
