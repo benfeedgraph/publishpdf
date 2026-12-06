@@ -3097,10 +3097,13 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
             and t.bbox[3] - t.bbox[1] < p[3] - p[1] and not t.meta.get("bg") and not t.meta.get("sized"))
 
     # (a label bar standing on a picture under it — its foot on the picture's top — is that
-    # picture's heading: never the caption of the picture above it)
+    # picture's heading: never the caption of the picture above it; nor is a bar laid on a
+    # picture's upper half, inside its box — a ribbon across a photo's top, "Sustainable crops
+    # like paddy" on the photo of paddy: the mirror of a bar across a picture's foot, _across_foot)
     def stands_on(t: Element) -> bool:
         bar = t.meta.get("bg_box")
-        return bool(bar) and any(-2 <= q[1] - bar[3] <= 2 and q[0] <= (bar[0] + bar[2]) / 2 <= q[2] for q in pictures)
+        return bool(bar) and any(q[0] <= (bar[0] + bar[2]) / 2 <= q[2] and (
+            -2 <= q[1] - bar[3] <= 2 or q[1] - 2 <= bar[1] < bar[3] <= (q[1] + q[3]) / 2) for q in pictures)
 
     nearest: dict[int, tuple[float, int]] = {}
     for ti, t in enumerate(texts):
