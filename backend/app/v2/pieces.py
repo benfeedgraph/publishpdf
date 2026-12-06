@@ -112,10 +112,15 @@ def _word_lines(page: pymupdf.Page) -> list[list]:
     return groups
 
 
+def _lone_mark(w) -> bool:
+    return len(w.text) == 1 and px.list_mark(w.text)
+
+
 def _mark(a, b) -> bool:
-    """`a` is a list item's mark alone ("▪", "•", "–") with the item's words after it (a direction
-    mark before a number, "▲ 16%", says how a value moved: it is no item's mark)."""
-    return len(a.text) == 1 and px.list_mark(a.text) and not (px.direction_mark(a.text) and b.text[:1].isdigit())
+    """`a` is a list item's mark alone ("▪", "•", "–") with the item's words after it. Not when
+    what follows is another lone mark or a number: then the marks are a table's nil values ("–" in
+    one column, "–" or "1,234" in the next) or a direction mark before a value ("▲ 16%")."""
+    return _lone_mark(a) and not _lone_mark(b) and not b.text[:1].isdigit()
 
 
 def _split(words: list) -> list[list]:
