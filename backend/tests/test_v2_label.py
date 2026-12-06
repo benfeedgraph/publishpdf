@@ -434,6 +434,8 @@ def test_values_read_only_from_the_picture_get_a_second_independent_read(tmp_pat
                                           {"label": "2024", "series": "", "value": "−12.5", "value_id": None},
                                           {"label": "2025", "series": "", "value": "61", "value_id": None},
                                           {"label": "2026", "series": "", "value": "", "value_id": None}]}]})
+        if schema is lb.REPAIR_SCHEMA:                                         # (its lone footer line: left as it is)
+            return _resp({"assign": []})
         assert schema is lb.SECOND_SCHEMA
         sent.append(parts[1]["text"])
         return _resp({"points": [{"n": 0, "label": "2024", "series": "", "value": "-12.5"},     # agrees (a minus is a minus)
@@ -510,3 +512,34 @@ def test_a_caption_must_lie_by_its_own_picture():
     lb.finish(labelled, page)
     assert labelled["blocks"][2]["caption_check"] == {"ok": False, "misplaced": ["p1-t3"]}
     assert labelled["meta"]["figures"]["captions_misplaced"] == 1
+
+
+def test_a_footer_line_found_on_no_other_page_goes_back_for_relabelling(tmp_path):
+    doc = pymupdf.open()
+    for _ in range(2):
+        doc.new_page(width=600, height=400)
+    pdf = doc.tobytes()
+    p1, p2 = _page(1), _page(2)
+    p2["text"][3]["text"] = "Page 2"                                       # (a running footer: same place, its number aside)
+    p1["text"].append({"id": "p1-t5", "text": "Source: annual survey", "bbox": [40, 360, 300, 370], "size": 8,
+                       "bold": False, "italic": False, "colour": "#000000", "font": "F"})
+    p1["text"].append({"id": "p1-t6", "text": "| 1 |", "bbox": [560, 380, 590, 392], "size": 8,
+                       "bold": False, "italic": False, "colour": "#000000", "font": "F"})
+    ans1 = {**GOOD, "blocks": GOOD["blocks"][:3] + [{"type": "header_footer", "ids": ["p1-t4", "p1-t5", "p1-t6"]},
+                                                    GOOD["blocks"][4]]}
+    ans2 = json.loads(json.dumps(GOOD).replace('"p1-', '"p2-'))
+    sent = []
+
+    def call(parts, schema, *, provider):
+        if schema is lb.REPAIR_SCHEMA:
+            sent.append(parts[1]["text"])
+            return _resp({"assign": [{"id": "p1-t5", "block": -1, "new_type": "footnote"}]})
+        return _resp(ans1 if "PAGE 1 of" in parts[1]["text"] else ans2)
+    got = lb.label(pdf, [p1, p2], provider=PROVIDER, cache_dir=str(tmp_path), call=call)
+    assert len(sent) == 1 and "p1-t5 |" in sent[0].split("LINES")[1]
+    assert "p1-t4 |" not in sent[0].split("LINES")[1] and "p1-t6 |" not in sent[0].split("LINES")[1]   # running; a bare number
+    blocks = got[0]["blocks"]
+    assert {"type": "footnote", "ids": ["p1-t5"]} in blocks
+    assert next(b for b in blocks if b["type"] == "header_footer")["ids"] == ["p1-t4", "p1-t6"]
+    assert got[0]["meta"]["footers"] == {"lone": 1, "moved": 1} and "footers" not in got[1]["meta"]
+    assert got[0]["meta"]["coverage"]["assigned_once"] == 8

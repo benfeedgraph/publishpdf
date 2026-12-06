@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-18"
+PROMPT_VERSION = "label-20"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -129,7 +129,7 @@ SECOND_PROMPT = """You check the values of ONE chart, cut from a page of a PDF. 
 
 PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a picture and the list of every piece our code read from that page: its text lines (ids ending -t#), its images (-i#) and its drawn shapes (-d#), each with its box. Boxes are x0,y0,x1,y1 on a 0-1000 scale of the page's width and height, from the top-left corner, so you can find each piece on the picture.
 
-Return the page as typed blocks in reading order (the order a reader reads the page). On a page set in columns or side-by-side panels, read each column whole before the next: a column's heading, then its own text and items, then the next column's heading (never two columns' headings back to back). Blocks hold piece ids; never retype a text line.
+Return the page as typed blocks in reading order (the order a reader reads the page). On a page set in columns or side-by-side panels, read each column whole before the next: a column's heading, then its own text and items, then the next column's heading (never two columns' headings back to back). Text at the top of the first column, before the page's first new heading or card, carries on from the page before: it comes first. A card (a number, a title and its parts, such as a description, an impact and actions) is read whole, its title then its own parts, before the next card. Blocks hold piece ids; never retype a text line.
 
 RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never leave an id out, never put an id in two blocks or twice in one block, never invent an id. Images, shapes and text that carry no content of their own (backgrounds, frames, bands, rules, panels behind text, dividers, background pictures) go in a "decoration" block. Every image piece that shows something goes in an image block (or the chart, diagram or table it belongs to). A shape that is part of a chart, table or diagram (bars, slices, lines, gridlines, axes, cell fills, rules, boxes, arrows) goes in that block's ids.
 
@@ -137,13 +137,14 @@ RULE 2: every chart, table and diagram holds ALL the text that explains it: its 
 
 Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines. A subtitle or tagline set next to or under the page's title (often in the same title bar, in another colour) is a heading of its own (level 2), placed right after the title block in reading order (wherever it is printed in the title bar): never decoration, never header_footer, never left out, never moved to the end.
-- paragraph, note, footnote, caption, quote, disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
+- paragraph, note, footnote, caption, quote (a pull quote: a line from the text set again large, in a box or in colour), disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
 - kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. Its data is read in a later step.
 - table (figures set in rows and columns, even a small grid without rules, such as two columns of growth figures under two headings): title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per printed column (under each year, for example, both its "Number" and its "Amount" columns); never put two figures of different columns in one cell. Each printed line that has its own values, and each sub-heading line (a group's name such as "Quoted" or a lender's name), is its own row: a sub-heading row has empty cells in the value columns. A label wrapped onto two lines is one row.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). A model or framework drawn as connected boxes or shapes with their words (inputs feeding activities feeding outcomes, stages joined by arrows or lines, a central idea with its parts around it) is ONE diagram block with its nodes in reading order, even when its boxes hold numbers, short lists or figures: never split into KPI tiles, lists and paragraphs. Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
 - image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A caption belongs to the picture it touches or sits directly under or beside (the nearest picture edge, in the same column or row), never to a picture in another row, column or panel: on a page of many captioned pictures, pair each caption with its own picture by position. A logo is a block of its own (logo), not part of a photo strip beside it. A picture of a shape with words set on it (a chevron, banner, ribbon, arrow or coloured box drawn as a picture) is ONE unit with those words: put the picture's id in the same block or diagram node as its words (a node, a label, a heading or a KPI tile), never in decoration or an image block of its own. Product packs and packshots are product_photo.
+- A matrix or scatter of numbered or labelled dots on two axes (a materiality matrix, a positioning map) is ONE block (chart scatter, or diagram matrix_quadrant) holding its axis labels, legend and every number on it.
 - decoration: ids of pieces without content (see rule 1). A picture that shows something (a photo, a product or pack, a logo, a person, a place) is never decoration, however many there are.
 description: "" unless the kind is other_chart, other_diagram or other_image: then say what it is.
 
@@ -165,6 +166,9 @@ The area may hold MORE THAN ONE chart (charts side by side or stacked, or a smal
 - piece_ids: the listed pictures and shapes (ids ending -i# or -d#) that draw THIS chart: the picture directly under its title, its bars, lines, axes and legend. Leave out a picture that sits under another chart's title.
 Also give not_chart_ids: the listed pictures and shapes that are part of NO chart: a frame or box round other content (bullet points, text panels), the page's background. [] if none.
 Use each listed id at most once, and only ids from the lists."""
+
+
+FOOTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). The lines listed under LINES were put in a header_footer block, but they appear on no other page of the document at that place, so they are not running headers or footers. For EACH listed line, give the ONE block it belongs to: block = the index of an existing block it is part of (a footnote, a heading, a paragraph, a caption, a chart's notes...), or -1 for a new block of type new_type (footnote for a source or a note, heading for a tagline or subtitle by the title, paragraph, caption, label...). Answer for every listed line, once each."""
 
 
 class LabelError(Exception):
@@ -189,9 +193,9 @@ def describe(page: dict, n_pages: int) -> str:
     if not page["text"]:
         lines.append("(none)")
     lines += ["", "IMAGES (id | box | pixels):"]
-    for im in (im for im in page["images"] if not im.get("hidden")):
+    for im in (im for im in page["images"] if not im.get("hidden") and not im.get("plain")):
         lines.append(f"{im['id']} | {_scale(im['bbox'], w, h)} | {im['pixels'][0]}x{im['pixels'][1]}")
-    if not any(not im.get("hidden") for im in page["images"]):
+    if not any(not im.get("hidden") and not im.get("plain") for im in page["images"]):
         lines.append("(none)")
     lines += ["", "DRAWN SHAPES (id | box | fill | stroke | paths):"]
     for d in page["drawings"]:
@@ -1042,9 +1046,9 @@ def label_picture_page(page: dict, n_pages: int, img: dict, reason: str, *, sha:
     answer = _answer(resp)
     usage = _usage(resp)
     blocks = _picture_blocks(answer)
-    images = [im["id"] for im in page["images"] if not im.get("hidden")]
+    images = [im["id"] for im in page["images"] if not im.get("hidden") and not im.get("plain")]
     rest = [p["id"] for p in page["text"]] + [d["id"] for d in page["drawings"]] + \
-        [im["id"] for im in page["images"] if im.get("hidden")]
+        [im["id"] for im in page["images"] if im.get("hidden") or im.get("plain")]
     if images:
         blocks.append({"type": "image", "image_kind": "other_image", "ids": images,
                        "description": "the page's own pictures (the page was read from its picture)"})
@@ -1064,8 +1068,9 @@ def label_picture_page(page: dict, n_pages: int, img: dict, reason: str, *, sha:
 
 def hide(labelled: dict, page: dict) -> None:
     """Pictures nobody sees (pieces marked hidden: covered whole by opaque pictures drawn after
-    them) are decoration: the model is never shown them, and no other block may hold them."""
-    hidden = [im["id"] for im in page["images"] if im.get("hidden")]
+    them) and pictures that show nothing (marked plain: one flat colour or a smooth gradient, a
+    backdrop or a glow) are decoration: the model is never shown them, and no other block holds them."""
+    hidden = [im["id"] for im in page["images"] if im.get("hidden") or im.get("plain")]
     if not hidden:
         return
     gone = set(hidden)
@@ -1154,7 +1159,7 @@ def loose_shapes(page: dict, labelled: dict, k: int, region: pymupdf.Rect) -> li
     for kind in ("images", "drawings"):
         for p in page[kind]:
             o = owner.get(p["id"])
-            if o is None or p.get("hidden") or blocks[o]["type"] not in ("image", "decoration") or not _inside(p["bbox"], region):
+            if o is None or p.get("hidden") or p.get("plain") or blocks[o]["type"] not in ("image", "decoration") or not _inside(p["bbox"], region):
                 continue
             near = min((_gap(p["bbox"], r) for r in areas.values()), default=0.0)
             if k in areas and _gap(p["bbox"], areas[k]) <= near and _gap(p["bbox"], areas[k]) < region.width:
@@ -1246,8 +1251,89 @@ def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
                      "tokens_thinking": 0, "coverage": {"total": len(ids)}}}
 
 
+_DIGITS = re.compile(r"\d+")
+_BARE = re.compile(r"[\W\divxlcdm_]*", re.I)     # a page number, bare: digits, roman numerals, marks
+
+
+def _line_key(t: dict) -> str:
+    return " ".join(_DIGITS.sub("#", t["text"]).lower().split())
+
+
+def running_lines(all_pages: list[dict], near: float = CHART_MARGIN) -> set[str]:
+    """Ids of text lines that repeat on another page at a similar place (the same words, any page
+    number aside, their centres within `near` of the page's width and height): running headers and
+    footers."""
+    seen: dict[str, list[tuple[int, float, float, str]]] = {}
+    for pg in all_pages:
+        w, h = max(pg["width"], 1), max(pg["height"], 1)
+        for t in pg["text"]:
+            b = t["bbox"]
+            seen.setdefault(_line_key(t), []).append((pg["page"], (b[0] + b[2]) / 2 / w, (b[1] + b[3]) / 2 / h, t["id"]))
+    out = set()
+    for places in seen.values():
+        for n, x, y, i in places:
+            if any(m != n and abs(x - x2) <= near and abs(y - y2) <= near for m, x2, y2, _ in places):
+                out.add(i)
+    return out
+
+
+def lone_footers(page: dict, labelled: dict, running: set[str]) -> list[str]:
+    """Lines of a page's header_footer blocks that are no running line: they appear only on this
+    page (a bare page number aside)."""
+    text = {t["id"]: t["text"] for t in page["text"]}
+    return [i for b in labelled["blocks"] if b["type"] == "header_footer" for i in block_ids(b)
+            if i in text and i not in running and not _BARE.fullmatch(text[i].strip())]
+
+
+def footer_job(page: dict, labelled: dict, lone: list[str]) -> str:
+    text = {t["id"]: t["text"] for t in page["text"]}
+    w, h = page["width"], page["height"]
+    box = _boxes(page)
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "", "BLOCKS:"]
+    rows += [f"{k} | {_block_sample(b, text)}" for k, b in enumerate(labelled["blocks"])]
+    rows += ["", "LINES (id | box | text):"] + [f"{i} | {_scale(box[i], w, h)} | {text[i]}" for i in lone]
+    return "\n".join(rows)
+
+
+def apply_footers(labelled: dict, page: dict, answer: dict | None, lone: list[str]) -> int:
+    """Move the lone footer lines where the repair answer puts them; a line it doesn't answer for
+    stays in its header_footer block. Returns how many moved."""
+    blocks = labelled["blocks"]
+    home = {i: k for k, b in enumerate(blocks) for i in block_ids(b) if i in lone}
+    asked = set(lone)
+    moves = {a.get("id"): a for a in (answer or {}).get("assign") or () if a.get("id") in asked}
+    gone = set(moves)
+    for b in blocks:
+        if b["type"] == "header_footer":
+            _drop(b, gone)
+    new: dict[str, dict] = {}
+    moved = 0
+    for i in lone:
+        a = moves.get(i)
+        if a is None:
+            continue
+        k = a.get("block")
+        if isinstance(k, int) and 0 <= k < len(blocks) and blocks[k]["type"] != "header_footer":
+            blocks[k].setdefault("ids", []).append(i)
+        elif isinstance(k, int) and 0 <= k < len(blocks):
+            blocks[k]["ids"].append(i)                  # (it insists: back in its footer)
+            continue
+        else:
+            t = a.get("new_type") or "footnote"
+            if t == "header_footer":
+                blocks[home[i]]["ids"].append(i)
+                continue
+            nb = new.setdefault(t, {"type": t, "ids": [], **({"level": 2} if t == "heading" else {})})
+            nb["ids"].append(i)
+        moved += 1
+    if new:
+        _insert(labelled, page, list(new.values()))
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
+    return moved
+
+
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
-          cache_dir: str | None = None, call=call_model, progress=None) -> list[dict]:
+          cache_dir: str | None = None, call=call_model, progress=None, all_pieces: list[dict] | None = None) -> list[dict]:
     """Label every page (pieces from pieces.pieces, or some of its pages: `n_pages` is then the
     document's page count): one model call per page, in parallel (as many at once as the provider
     takes), then one focused call per chart found, in parallel too. A page whose call fails comes
@@ -1270,6 +1356,28 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
 
         with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
             pages = list(ex.map(one, range(len(pieces))))
+        # header_footer lines that repeat on no other page are no running lines: one repair call per page
+        running = running_lines(all_pieces or pieces)
+        lone = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+                for got in [lone_footers(pieces[k], lp, running)] if got}
+
+        def refoot(k: int):
+            text = footer_job(pieces[k], pages[k], lone[k])
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            try:
+                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], "footer", FOOTER_PROMPT + text),
+                                           [{"text": FOOTER_PROMPT}, {"text": text}, img], REPAIR_SCHEMA,
+                                           provider=provider, call=call)
+                return k, _answer(resp), _usage(resp)
+            except LabelError:
+                return k, None, {"in": 0, "out": 0, "thinking": 0}
+
+        with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+            for k, answer, usage in ex.map(refoot, sorted(lone)):
+                meta = pages[k]["meta"]
+                meta["footers"] = {"lone": len(lone[k]), "moved": apply_footers(pages[k], pieces[k], answer, lone[k])}
+                for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                    meta[key] += usage[u]
         jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
                 for bi, b in enumerate(lp["blocks"]) if b["type"] == "chart"
                 for job in [chart_job(pieces[k], lp, bi, doc)] if job]

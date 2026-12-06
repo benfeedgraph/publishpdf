@@ -177,3 +177,21 @@ def test_a_symbol_fonts_bullets_are_read_as_the_list_marks_they_are():
         p.insert_text((52, y), item, fontname="helv", fontsize=10)
     texts = [t["text"] for t in pc.pieces(doc.tobytes())[0]["text"]]
     assert texts == ["\u2022 First point of the list", "\u2022 Second point", "\u2022 Third point"]
+
+
+def test_a_flat_or_smooth_picture_is_marked_plain():
+    noisy = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+    for x in range(40):
+        for y in range(40):
+            noisy.set_pixel(x, y, ((x * 97 + y * 31) % 256, (x * 13 + y * 101) % 256, (x * y) % 256))
+    ramp = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 200, 40), False)
+    for x in range(200):
+        for y in range(40):
+            ramp.set_pixel(x, y, (x, x, x))                                  # a smooth gradient
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    p.insert_image(pymupdf.Rect(40, 40, 140, 140), stream=_png((30, 60, 200), (40, 40)))   # one flat colour
+    p.insert_image(pymupdf.Rect(200, 40, 300, 140), pixmap=noisy)
+    p.insert_image(pymupdf.Rect(320, 40, 520, 80), pixmap=ramp)
+    ims = pc.pieces(doc.tobytes())[0]["images"]
+    assert [im.get("plain", False) for im in ims] == [True, False, True]
