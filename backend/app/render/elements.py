@@ -865,6 +865,18 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             drawn_boxes.add(u)
             pictures = [p for p in pictures if p not in host and not _inside(p, u, pad=2.0)] + [u]
             continue
+        # ...and a picture lying on the chart, running a little past its edge (_on_chart) — an
+        # image of the chart's own bars, a few points wider than the bars and words read round
+        # them — is the chart's too: one figure, never two crops of one chart, the second without
+        # the chart's labels
+        onit = [p for p in pictures if _on_chart(p, g)]
+        if onit:
+            u = (min([g[0]] + [p[0] for p in onit]), min([g[1]] + [p[1] for p in onit]),
+                 max([g[2]] + [p[2] for p in onit]), max([g[3]] + [p[3] for p in onit]))
+            drawn_boxes.discard(g)
+            drawn_boxes.add(u)
+            pictures = [p for p in pictures if p not in onit and not _inside(p, u, pad=2.0)] + [u]
+            continue
         pictures = [p for p in pictures if not _inside(p, g, pad=2.0)] + [g]
     pictures = _keys_under(pictures, drawn_boxes | backdrops)
     # photos packed together with no words among them (a collage of product shots) are one
@@ -4004,6 +4016,17 @@ def _own_frames(a, b, frames) -> bool:
     def out(f, x) -> bool:
         return _overlap(x, f) <= 0.1 * _area(x)
     return any(holds(f, a) and out(f, b) for f in frames or ()) and any(holds(f, b) and out(f, a) for f in frames or ())
+
+
+CHART_OVERHANG = 0.03   # an image of a chart's bars may run past the box read round the chart by this share of its longer side
+
+
+def _on_chart(p, g) -> bool:
+    """Picture `p` lies on the drawn chart `g`, running a little past the box read round the chart
+    (by CHART_OVERHANG of its longer side at most: an image of the chart's own bars, a few points
+    wider than the bars and words read as the chart) without lying inside it."""
+    pad = max(2.0, CHART_OVERHANG * max(g[2] - g[0], g[3] - g[1]))
+    return not _inside(p, g, pad=2.0) and _inside(p, g, pad=pad)
 
 
 def _framed_apart(a, b, frames: list | None) -> bool:
