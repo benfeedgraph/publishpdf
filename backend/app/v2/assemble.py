@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from app.extraction.numbers import has_digit, try_parse_number
+from app.extraction.numbers import decimal_comma, decimal_mark, has_digit, try_parse_number
 from app.extraction.pdf import PageData, Word
 from app.extraction.schema_builder import (
     Builder,
@@ -1633,5 +1633,8 @@ def _strip_private(x: Any) -> None:
 
 
 def assemble(pieces: Any, labelled_pages: list[dict], metadata: dict | None = None) -> dict:
-    """The v2 report document from the pages' pieces and their labels (see the module's docstring)."""
-    return Assembler(pieces, labelled_pages, metadata).build()
+    """The v2 report document from the pages' pieces and their labels (see the module's docstring).
+    Its numbers are read in the document's own style: a comma or a point as the decimal mark."""
+    texts = (p.text for pg in normalise_pieces(pieces).values() for p in pg["pieces"].values() if p.is_text)
+    with decimal_comma(decimal_mark(texts) == ","):
+        return Assembler(pieces, labelled_pages, metadata).build()

@@ -30,3 +30,52 @@ def test_a_note_mark_set_against_a_word_is_found_at_its_place():
     assert validation._words_in([("956", [311.2, 73.8, 338.0, 91.4])], [311.2, 73.8, 338.0, 91.4]) == ["956"]
     assert validation._words_in(words, [600, 600, 610, 610]) == []
 
+
+# ------------------------------------------------------------------ a comma as the decimal mark
+
+def test_a_document_that_prints_decimal_commas_is_read_so():
+    from app.extraction.numbers import decimal_comma, decimal_mark, try_parse_number
+    german = ["Umsatz 16.039 Mio. €", "-3,2 %", "EBITDA 1.234,5", "Marge 10,1 %", "Q3 2025", "30.09.2025"]
+    assert decimal_mark(german) == ","
+    with decimal_comma():
+        assert try_parse_number("1.234,5").value_str == "1234.5"
+        assert try_parse_number("-3,2").value_str == "-3.2"
+        assert try_parse_number("16.039").value_str == "16039"
+        assert try_parse_number("(0,4)").negative
+        assert try_parse_number("1.234,5").raw == "1.234,5"          # the raw text as printed
+    # outside the block nothing changes
+    assert try_parse_number("1,234.5").value_str == "1234.5" and try_parse_number("-3,2") is None
+
+
+def test_a_document_that_prints_decimal_points_keeps_them():
+    from app.extraction.numbers import decimal_mark
+    assert decimal_mark(["Revenue 1,23,456.78", "12.5%", "1,234", "EPS 3.2", "30.09.2025"]) == "."
+    assert decimal_mark(["No numbers here", "Q3 FY26"]) == "."
+
+
+def test_a_mixed_document_goes_by_most_of_its_numbers():
+    from app.extraction.numbers import decimal_mark
+    # mostly point style, with one comma-decimal line (a quoted foreign figure): still a point
+    assert decimal_mark(["1,234.5", "12.5%", "3,2", "45.6", "7,890"]) == "."
+    # a single odd number is no style: "1,2024" (a note mark against a year)
+    assert decimal_mark(["1,2024", "2026.06.16"]) == "."
+    # mostly comma style, with one point-decimal number: a comma
+    assert decimal_mark(["1.234,5", "-3,2 %", "10,1", "12.5", "4.567"]) == ","
+
+
+def test_assemble_reads_a_decimal_comma_document_in_its_own_style():
+    from app.v2.assemble import assemble
+    lines = ["Umsatz 1.234,5 Mio. €", "Marge -3,2 % und 10,1 %", "Mitarbeiter 16.039"]
+    pieces = [{"page": 1, "width": 600, "height": 800, "pieces": [
+        {"id": f"p1-t{k}", "text": t, "bbox": [50, 40 + 20 * k, 50 + 6 * len(t), 52 + 20 * k], "size": 10}
+        for k, t in enumerate(lines, 1)]}]
+    labels = [{"page": 1, "page_title": "", "title_ids": [],
+               "blocks": [{"type": "paragraph", "ids": [f"p1-t{k}"]} for k in range(1, 4)]}]
+    meta = {"company": "Test Company", "report_type": "other", "fiscal_year": 2025, "period": "q3",
+            "period_label": "Q3 FY2025", "currency": "EUR", "reporting_unit": "million",
+            "source_pdf": {"sha256": "0" * 64, "filename": "x.pdf", "page_count": 1}, "version": 1}
+    doc = assemble(pieces, labels, meta)
+    figs = list(doc["figures"].values())
+    value = {f["raw"].split(" ")[0]: f.get("value") for f in figs}
+    assert value["1.234,5"] == "1234.5" and value["16.039"] == "16039" and value["-3,2"] == "-3.2"
+    assert value["10,1"] == "10.1" and not any(f.get("unparsed_numeric") for f in figs)
