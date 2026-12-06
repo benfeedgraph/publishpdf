@@ -366,6 +366,15 @@ def _directly_below(a: dict, b: dict) -> bool:
     return -2 <= gap <= 14
 
 
+def _set_in_from(a: dict, b: dict) -> bool:
+    """b starts right of where bullet a starts (its mark): a wrapped line of the bullet's text set
+    under that text, never a paragraph of its own set at the list's edge, flush with the marks
+    ("• Enterprise Risk Management System" over "ESG topics to be contextualised …"). Without
+    positions, as before: it may be."""
+    sa, sb = (a.get("source") or {}).get("bbox"), (b.get("source") or {}).get("bbox")
+    return not (sa and sb) or sb[0] > sa[0] + 1
+
+
 _INLINE_BULLET = re.compile(r"\s[•▪●]\s")
 
 
@@ -400,7 +409,7 @@ def mend_lists(blocks: list[dict]) -> list[dict]:
         if prev and prev["type"] == b["type"] == "paragraph" and not (prev.get("footnote") or b.get("footnote")) \
                 and bullet_runs(prev) is not None \
                 and bullet_runs(b) is None and b.get("list") is None and prev.get("runs") and b.get("runs") and not prev.get("_mended") \
-                and _directly_below(prev, b):
+                and _directly_below(prev, b) and _set_in_from(prev, b):
             last = prev["runs"][-1]
             tail = last.get("t", "x").rstrip() if "t" in last else "x"
             if tail and tail[-1] not in ".?!:;\"”’)":

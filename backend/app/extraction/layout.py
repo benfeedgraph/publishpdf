@@ -2937,7 +2937,8 @@ def _stack_gutter(members: list) -> list:
     passage): its columns, though no gutter of running text qualifies between them (one column
     a list of short points ending far from the gap, the other a few lines). The right stack: two
     blocks or more starting at one left edge; the left: two blocks or more beside it, wholly left
-    of that edge, at one left edge of their own; each stack holds a block of two lines or more,
+    of that edge, at one left edge of their own (but for the row its first line opens: a card's
+    header row, "Frequency of Engagement | Ongoing"); each stack holds a block of two lines or more,
     and not every block of the right stack is level with one of the left (a name beside each
     description reads row by row). [the gutter between them, as a drawn line] or []."""
     texts = [e for e in members if isinstance(e, TextEl)]
@@ -2950,8 +2951,12 @@ def _stack_gutter(members: list) -> list:
         top, bottom = min(e.bbox[1] for e in right), max(e.bbox[3] for e in right)
         beside = [e for e in texts if e not in right and e.bbox[3] > top]
         left = [e for e in beside if e.bbox[2] <= edge - STACK_EDGE]
-        if len(left) < 2 or len(left) < len(beside) or not any(len(e.lines) >= 2 for e in left) \
-                or max(e.bbox[0] for e in left) - min(e.bbox[0] for e in left) > STACK_EDGE:
+        # (the left stack's own edge, under the row its top line may share with another block —
+        # the card's header row, "Frequency of Engagement | Ongoing", set across it)
+        head = min(left, key=lambda e: e.bbox[1]) if left else None
+        rest = [e for e in left if head is None or abs(e.bbox[1] - head.bbox[1]) >= 0.5 * (head.bbox[3] - head.bbox[1])]
+        if len(left) < 2 or len(left) < len(beside) or not any(len(e.lines) >= 2 for e in left) or len(rest) < 2 \
+                or max(e.bbox[0] for e in rest) - min(e.bbox[0] for e in rest) > STACK_EDGE:
             continue
         if all(any(abs(r.bbox[1] - l.bbox[1]) < 0.5 * (r.bbox[3] - r.bbox[1]) / len(r.lines) for l in left) for r in right):
             continue
