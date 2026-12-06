@@ -111,3 +111,11 @@ def test_a_picture_beside_the_block_takes_the_room():
     assert layout._bar_reach([run], boxes, segs, [(150, 158, 240, 200)]) == {}
     head_far = layout.Segment(_words("Executive Directors", 120, 140, size=11))
     assert layout._bar_reach([run], boxes, run[4] + [head_far], []) == {}
+
+
+def test_a_photo_box_with_a_label_on_its_foot_is_no_title_bar():
+    # (the box of a photo with its label tab set on the photo's foot holds one line too)
+    run = [50.0, SIZE, 230.0, 122.0, [layout.Segment(_words(n, 50, 200 + 11.7 * i)) for i, n in enumerate(NAMES)]]
+    tab = layout.Segment(_words("Paperboards and Packaging", 50, 182, size=11))
+    assert layout._bar_reach([run], [(0, 60, 243, 196)], run[4] + [tab], []) == {}
+    assert layout._bar_reach([run], [(0, 179, 243, 196)], run[4] + [tab], []) == {0: 243}

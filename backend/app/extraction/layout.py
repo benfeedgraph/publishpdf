@@ -1356,10 +1356,13 @@ def _measures(rows: list[Row], used: list[bool], boxes: list | tuple = (), taken
     return {id(sg): r[3] for r in runs for sg in r[4]}
 
 
+BAR_LINES = 2.0   # a title bar is at most this many of its title's line heights tall (one line and its padding)
+
+
 def _bar_reach(runs: list[list], boxes: list | tuple, segs: list[Segment], taken: list | tuple) -> dict[int, float]:
     """{index of a block (a _measures run: its text's left edge, type size, bottom, measure,
     lines): the right edge of the title bar it is set under}. A title bar: a drawn box that holds
-    one line of text (the title) and nothing else, with one block of two or more lines right under
+    one line of text (the title) and nothing else, about one line high (BAR_LINES), with one block of two or more lines right under
     it (its top within one and a half of its lines below the bar's foot, as a heading sits over its
     text), set within its span and starting where the title starts (within a type size), with
     nothing else set beside the block before the bar's right edge. The bar marks out the block's
@@ -1371,7 +1374,9 @@ def _bar_reach(runs: list[list], boxes: list | tuple, segs: list[Segment], taken
     out: dict[int, float] = {}
     for b in boxes:
         inside = [sg for sg in segs if b[0] <= (sg.x0 + sg.x1) / 2 <= b[2] and b[1] <= (sg.y0 + sg.y1) / 2 <= b[3]]
-        if len(inside) != 1:
+        # (a bar is about one line high: a photo's box with a label tab set on its foot holds one
+        # line too, but most of it is the photo)
+        if len(inside) != 1 or b[3] - b[1] > BAR_LINES * (inside[0].y1 - inside[0].y0):
             continue
         hx = _text_x(inside[0].words)
         under = [k for k, r in enumerate(runs) if len(r[4]) >= 2 and b[0] <= r[0] and r[3] <= b[2]
