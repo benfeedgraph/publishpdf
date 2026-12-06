@@ -37,6 +37,7 @@ class Page(checks.Static):
     def __init__(self):
         super().__init__()
         self.title, self.descriptions, self.sections, self._t = [], [], [], False
+        self.svgs, self._svg, self._st = [], None, False      # inline pictures (svg role=img) and their <title>
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -44,19 +45,28 @@ class Page(checks.Static):
             self.descriptions.append(a.get("content") or "")
         if tag == "title" and not any(t == "svg" for t in self.stack):
             self._t = True
+        if tag == "svg" and (a.get("role") or "") == "img" and a.get("aria-hidden") != "true":
+            self._svg = {"label": a.get("aria-label") or "", "title": [], "id": a.get("class") or ""}
+            self.svgs.append(self._svg)
+        if tag == "title" and self._svg is not None and any(t == "svg" for t in self.stack):
+            self._st = True
         if a.get("data-section"):
             self.sections.append(a["data-section"])
         super().handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
         if tag == "title":
-            self._t = False
+            self._t = self._st = False
+        if tag == "svg" and self._svg is not None and sum(1 for t in self.stack if t == "svg") == 1:
+            self._svg = None
         super().handle_endtag(tag)
 
     def handle_data(self, data):
         if self._t:
             self.title.append(data)
             return
+        if self._st and self._svg is not None:
+            self._svg["title"].append(data)
         super().handle_data(data)
 
 
@@ -324,6 +334,16 @@ def audit(site: Path, doc: dict, facts: dict, info: dict | None = None, origin: 
                 why.append(f"digits {bad_digits(alt, allowed)[:2]}")
             if why:
                 im_bad.append(f"{k} {im['src'].rsplit('/', 1)[-1]}: {', '.join(why)} {alt[:50]!r}")
+            else:
+                im_ok += 1
+        for sv in p.svgs:                # a picture drawn inline (a chart or picture cut from the page): its <title>
+            im_n += 1
+            name = (sv["label"] or " ".join("".join(sv["title"]).split())).strip()
+            why = [] if name else ["no <title>"]
+            if bad_digits(name, allowed):
+                why.append(f"digits {bad_digits(name, allowed)[:2]}")
+            if why:
+                im_bad.append(f"{k} svg.{sv['id']}: {', '.join(why)} {name[:50]!r}")
             else:
                 im_ok += 1
     out["7_alt"] = {"ok": im_ok, "of": im_n, "bad": im_bad[:8], "pass": im_ok == im_n}
