@@ -17,7 +17,7 @@ from __future__ import annotations
 import html.parser
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from decimal import Decimal
@@ -501,20 +501,62 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
 
 
 def _norm_label(s: str | None) -> str:
-    return re.sub(r"[^a-z]", "", (s or "").lower())
+    """A row name as the tables are compared by: its letters and digits, lower-cased. The digits
+    are part of a name ("Zero Coupon Government Stock - 15-Jun-2027" is not the stock due
+    22-Aug-2027); a bracket of digits and signs alone ("(1+2)", "(3-4+5)") says how the row adds
+    up, not what it is, and is left out."""
+    s = re.sub(r"\([^()a-z]*\)", "", (s or "").lower())
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def _table_rows(schema: dict) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Each table's row names (as compared) and column names, in order."""
+    return {blk["id"]: (tuple(_norm_label(r.get("label_text")) for r in blk["rows"]),
+                        tuple(" ".join((c.get("label") or "").lower().split()) for c in blk["columns"]))
+            for sec in schema["sections"] for blk in sec["blocks"] if blk["type"] == "table"}
+
+
+def _one_table(a: tuple | None, b: tuple | None) -> bool:
+    """Two tables that are parts of one table restate nothing of each other: its columns carried
+    over to the next page (the same rows: a fixed-asset note's gross block on one page, its
+    depreciation and net book value on the next), or its rows (the same columns, the rows mostly
+    other items, fewer than half of the smaller part's names in the other: a listing of
+    investments continued over pages, its holdings under two headings)."""
+    if a is None or b is None:
+        return False
+    (rows_a, cols_a), (rows_b, cols_b) = a, b
+    if rows_a == rows_b and any(rows_a):
+        return True
+    if cols_a != cols_b:
+        return False
+    names_a, names_b = {n for n in rows_a if n}, {n for n in rows_b if n}
+    return 2 * len(names_a & names_b) < min(len(names_a), len(names_b))
 
 
 def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """The same line item for the same period and unit should have one value wherever it
     appears (e.g. revenue in the highlights table and in the P&L). Differences are
-    warnings, since standalone and consolidated statements legitimately differ."""
+    warnings, since standalone and consolidated statements legitimately differ.
+
+    A row name is one line item only where it names one row: a name set on several rows of one
+    table (a fund house over each of its schemes, "Owners of the parent" under each total) or
+    found in three tables or more with no two amounts agreeing (a running total carried from
+    page to page) recurs, and isn't compared. Parts of one table (_one_table) aren't compared
+    with each other."""
+    tables_rows = _table_rows(schema)
+    recurring = {t: {n for n, k in Counter(rows).items() if n and k > 1} for t, (rows, _cols) in tables_rows.items()}
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for f in _active(schema):
         if f.get("role") != "cell" or f["kind"] != "number" or not f.get("period") or not f.get("row_label"):
             continue
         key = (_norm_label(f["row_label"]), f["period"].get("key"), f.get("unit"), f.get("currency"))
-        if key[0] and key[1]:
+        if key[0] and key[1] and key[0] not in recurring.get(f.get("table_id"), ()):
             groups[key].append(f)
+
+    def apart(a: dict, b: dict) -> bool:          # two tables that may restate each other
+        ta, tb = a.get("table_id"), b.get("table_id")
+        return ta != tb and not _one_table(tables_rows.get(ta), tables_rows.get(tb))
+
     issues = []
     for key, fs in groups.items():
         tables = {f.get("table_id") for f in fs}
@@ -524,10 +566,7 @@ def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: 
         # flow's "Share of (profit) / loss of associates" (182.87)) and plain in another (the
         # results' 182.87), it is the same amount.
         amount = {f["id"]: abs(Decimal(f["value"])) for f in fs if f.get("value") is not None}
-        # A row name in three tables or more whose amounts all differ, no two tables agreeing, is
-        # a name that recurs rather than one line item stated in several places (a running total
-        # carried from page to page of a listing, a fund house heading each scheme it lists):
-        # there is no one value to hold them to.
+        # (a name in three tables or more, no two amounts agreeing: a name that recurs)
         in_tables = defaultdict(set)
         for f in fs:
             if f["id"] in amount:
@@ -541,9 +580,9 @@ def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: 
             if verified is not None:
                 verified.update(f["id"] for f in fs)
             continue
-        first = fs[0]
-        for other in fs[1:]:
-            if amount.get(other["id"]) != amount.get(first["id"]):
+        for i, other in enumerate(fs):
+            first = next((f for f in fs[:i] if apart(f, other)), None)
+            if first is not None and amount.get(other["id"]) != amount.get(first["id"]):
                 issues.append(_fig_issue(
                     "cross_table", "warning", other,
                     f"“{other['row_label']}” for {other['period'].get('raw')} is {other['raw']} here but "

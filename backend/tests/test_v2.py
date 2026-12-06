@@ -246,6 +246,100 @@ def test_a_row_name_that_recurs_with_a_different_amount_in_every_table_is_not_on
     assert [i.fid for i in validation.check_cross_tables(schema) if i.fid in (f["id"], "p9f0", "p9f1")] == ["p9f1"]
 
 
+def _table(schema, bid, cols, rows):
+    """Add a table to the document: its column names and row names."""
+    schema["sections"][0]["blocks"].append({"id": bid, "type": "table", "columns": [{"label": c} for c in cols],
+                                            "rows": [{"label_text": r, "cells": []} for r in rows]})
+
+
+def _put(schema, f, fid, name, raw, bid):
+    """A copy of figure `f` named `name`, reading `raw`, in table `bid`."""
+    twin = deepcopy(f)
+    twin.update(id=fid, table_id=bid, raw=raw, value=raw.replace(",", ""), row_label=name, status="active")
+    schema["figures"][fid] = twin
+    return twin
+
+
+HOLDINGS = ["Face Value ₹", "As at 31st March, 2026 Number", "As at 31st March, 2026 (₹ in Crores)"]
+SUMMARY = ["Q1 FY27", "Q1 FY26", "GOLY"]
+
+
+def _only(schema, *fids):
+    """The document's figures cut down to these (the rest set aside)."""
+    for f in schema["figures"].values():
+        if f["id"] not in fids:
+            f["status"] = "not_a_figure"
+
+
+def _flagged(schema):
+    return sorted(i.fid for i in validation.check_cross_tables(schema))
+
+
+def test_an_item_of_a_list_continued_in_another_table_is_not_a_line_item_stated_twice():
+    """Holdings listed in two tables with the same columns, mostly different items (a bond held as
+    a non-current and as a current investment): each has its own amount. Two summaries with the
+    same columns and mostly the same rows (standalone and consolidated) are still compared."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    _table(schema, "bNonCurrent", HOLDINGS, ["7.34% - Series 86A - 19-Feb-2028", "Bond B", "Bond C"])
+    _table(schema, "bCurrent", HOLDINGS, ["7.34% - Series 86A - 19-Feb-2028", "Bond D", "Bond E"])
+    _put(schema, f, "p9a", "7.34% - Series 86A - 19-Feb-2028", "70.07", "bNonCurrent")
+    _put(schema, f, "p9b", "7.34% - Series 86A - 19-Feb-2028", "10.26", "bCurrent")
+    _only(schema, "p9a", "p9b")
+    assert _flagged(schema) == []
+    _table(schema, "bStandalone", SUMMARY, ["Gross Revenue", "EBITDA", "PAT"])
+    _table(schema, "bConsolidated", SUMMARY, ["Gross Revenue", "EBITDA", "PBT", "PAT"])
+    _put(schema, f, "p9c", "EBITDA", "6,212.40", "bStandalone")
+    _put(schema, f, "p9d", "EBITDA", "6,437.75", "bConsolidated")
+    _only(schema, "p9a", "p9b", "p9c", "p9d")
+    assert _flagged(schema) == ["p9d"]
+
+
+def test_a_tables_columns_carried_over_to_the_next_page_are_not_compared_with_it():
+    """A fixed-asset note's gross block on one page and its net book value on the next: the same
+    rows, other columns, both "As at 31st March, 2026"."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    rows = ["Land", "Buildings", "TOTAL"]
+    _table(schema, "bGross", ["Gross Block As at 31st March, 2026"], rows)
+    _table(schema, "bNet", ["Net Book Value As at 31st March, 2026"], rows)
+    _put(schema, f, "p9a", "Land", "334.32", "bGross")
+    _put(schema, f, "p9b", "Land", "303.97", "bNet")
+    _only(schema, "p9a", "p9b")
+    assert _flagged(schema) == []
+
+
+def test_a_name_on_several_rows_of_one_table_is_not_one_line_item():
+    """A fund house over each of its schemes: "DSP Mutual Fund" twice in one table names two
+    holdings, neither of them the "DSP Mutual Fund" of another table."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    _table(schema, "bFunds", ["Units", "Amount"], ["DSP Mutual Fund", "DSP Mutual Fund", "Total"])
+    _table(schema, "bOther", ["Q2 FY26"], ["DSP Mutual Fund", "Others"])
+    _put(schema, f, "p9a", "DSP Mutual Fund", "355.48", "bFunds")
+    _put(schema, f, "p9b", "DSP Mutual Fund", "501.95", "bFunds")
+    _put(schema, f, "p9c", "DSP Mutual Fund", "32.45", "bOther")
+    _only(schema, "p9a", "p9b", "p9c")
+    assert _flagged(schema) == []
+
+
+def test_digits_are_part_of_a_row_name_but_a_bracket_of_sums_is_not():
+    """"Zero Coupon Government Stock - 15-Jun-2027" and "… 22-Aug-2027" are two stocks; "Total
+    income (1+2)" is the "Total income" of another table."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    _table(schema, "bA", ["As at 31st March, 2026"], ["Zero Coupon Government Stock - 15-Jun-2027", "TOTAL INCOME (1+2)"])
+    _table(schema, "bB", ["Q2 FY26 (₹ crore)"], ["Zero Coupon Government Stock - 22-Aug-2027", "Total income"])
+    _put(schema, f, "p9a", "Zero Coupon Government Stock - 15-Jun-2027", "9.47", "bA")
+    _put(schema, f, "p9b", "Zero Coupon Government Stock - 22-Aug-2027", "27.01", "bB")
+    _only(schema, "p9a", "p9b")
+    assert _flagged(schema) == []
+    _put(schema, f, "p9c", "TOTAL INCOME (1+2)", "31,085.76", "bA")
+    _put(schema, f, "p9d", "Total income", "31,058.76", "bB")
+    _only(schema, "p9a", "p9b", "p9c", "p9d")
+    assert _flagged(schema) == ["p9d"]
+
+
 def test_consensus_counts_independent_confirmations():
     data, schema, artifact = clean()
     _, summary = validation.run_all(schema, data, artifact, None, threshold=0.95)
