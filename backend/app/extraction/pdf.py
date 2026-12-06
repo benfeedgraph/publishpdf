@@ -78,6 +78,9 @@ class PageData:
     # boxes nobody sees: filled in the white of the paper, unstroked, on bare paper (a spreadsheet's
     # white cell fills) — none frames anything (_blank_boxes)
     blank_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # shapes filled in a colour (not the paper's white), wider than tall: the bars a label can be
+    # set on (_colour_bars; layout reads a line set alone on one as its section's label)
+    colour_bars: list[tuple[float, float, float, float]] = field(default_factory=list)
 
 
 class PdfError(Exception):
@@ -1059,6 +1062,19 @@ def _boxes(page: pymupdf.Page, max_share: float = None) -> list[tuple[float, flo
 PAPER_WHITE = 0.98   # each colour channel at least this: the white of the paper
 
 
+def _colour_bars(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
+    """Shapes filled in a colour, not the paper's white (PAPER_WHITE), wider than they are tall,
+    between a rule (BOX_MIN_PT) and a quarter of the page (BOX_MAX_SHARE): the bars a label can be
+    set on. Streamed (see vector_paths); none on a page of vector artwork (BOX_MAX_PATHS)."""
+    area = page.rect.width * page.rect.height
+    paths = vector_paths(page)
+    if len(paths) > BOX_MAX_PATHS:
+        return []
+    return [(r.x0, r.y0, r.x1, r.y1) for r, fill in paths
+            if fill and not all(c >= PAPER_WHITE for c in fill[:3]) and r.width > r.height >= BOX_MIN_PT
+            and r.width * r.height <= BOX_MAX_SHARE * area]
+
+
 def _blank_boxes(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     """Filled shapes that can't be seen: filled in white, with no outline, on bare paper (no
     shape painted under their middle before them, no picture there) — a spreadsheet's white cell
@@ -1418,7 +1434,8 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
                 results[n] = PageData(n + 1, page.rect.width, page.rect.height, method, words, reason,
                                       image_regions, _chart_regions(page), hidden_numbers,
                                       logo_regions=_logo_regions(page), rules=_rules(page),
-                                      dividers=_dividers(page), boxes=_boxes(page), blank_boxes=_blank_boxes(page))
+                                      dividers=_dividers(page), boxes=_boxes(page), blank_boxes=_blank_boxes(page),
+                                      colour_bars=_colour_bars(page))
             if progress:
                 progress(i + 1, len(numbers))
         for n, (fut, reason) in pending.items():

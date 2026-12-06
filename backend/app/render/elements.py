@@ -651,6 +651,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         for i, (_k, u, f, _g) in enumerate(sorted((r for r in label_rows if r[0] == k), key=lambda r: r[2][1])):
             row_boxes[u] = (k, i, f)
     icons = _icon_grid(page, boxes, text_blocks)
+    icons |= _grid_cell_marks(page, icons, boxes, text_blocks, drawn_furniture.get(page.number, []))
     boxes = [b for b in boxes if tuple(b) not in icons]
     # a picture and the short label set right beside it (a brand's logo and its ranking pill) are
     # one item, kept apart from every other merge so neither is ever shown without the other
@@ -4892,6 +4893,44 @@ def flat_image(img) -> bool:
         counts[k] = counts.get(k, 0) + 1
     total = sum(counts.values())
     return sum(sorted(counts.values(), reverse=True)[:FLAT_COLOURS]) >= FLAT_SHARE * total
+
+
+def _grid_cell_marks(page: pymupdf.Page, icons: set, boxes: list, text_blocks: list[dict],
+                     furniture: list = ()) -> set[tuple]:
+    """Icons of an icon grid (_icon_grid) drawn in vectors, not placed as images: a mark
+    (_vector_marks) with no words on it, in no picture, of the grid's icons' size (ICON_SIZE_SPREAD
+    of their middle side), one ink, set in a cell of the grid — level with a row of its icons (their
+    heights overlapping by half the smaller) and in line with a column of them (their widths
+    overlapping so) — with words of its own just right of it or just under it, as the grid's icons
+    have. One such cell drawn in vectors among image icons is that item's icon, never lost."""
+    if len(icons) < ICON_GRID_MIN:
+        return set()
+    sides = sorted(max(c[2] - c[0], c[3] - c[1]) for c in icons)
+    mid = sides[len(sides) // 2]
+    spans = _word_boxes(text_blocks)
+    skip = {tuple(round(v) for v in f) for f in furniture}
+    held = [tuple(b) for b in boxes] + [tuple(c) for c in icons]
+
+    def half(a0, a1, b0, b1) -> bool:
+        return min(a1, b1) - max(a0, b0) >= 0.5 * min(a1 - a0, b1 - b0)
+    out = set()
+    for g in _vector_marks(page, skip):
+        b = tuple(g[0])
+        w, h = b[2] - b[0], b[3] - b[1]
+        if w <= 0 or h <= 0 or not mid / ICON_SIZE_SPREAD <= max(w, h) <= mid * ICON_SIZE_SPREAD:
+            continue
+        if any(b[0] <= (sb[0] + sb[2]) / 2 <= b[2] and b[1] <= (sb[1] + sb[3]) / 2 <= b[3] for sb in spans) \
+                or any(_overlap(b, o) > 0 for o in held):
+            continue
+        if not (any(half(b[1], b[3], c[1], c[3]) for c in icons) and any(half(b[0], b[2], c[0], c[2]) for c in icons)):
+            continue
+        beside = any(
+            (b[2] - 2 <= sb[0] <= b[2] + w and min(b[3], sb[3]) - max(b[1], sb[1]) >= 0.3 * min(h, sb[3] - sb[1]))
+            or (b[3] - 2 <= sb[1] <= b[3] + h and min(b[2], sb[2]) - max(b[0], sb[0]) >= 0.3 * min(w, sb[2] - sb[0]))
+            for sb in spans)
+        if beside and _one_ink(page, b):
+            out.add(b)
+    return out
 
 
 def _one_ink(page: pymupdf.Page, b) -> bool | None:
