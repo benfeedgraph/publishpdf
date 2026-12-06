@@ -80,8 +80,9 @@ def test_a_lowered_digit_renders_as_sub_in_the_page_in_runs_and_in_markdown():
     from app.render.site import _md_runs, _runs_html
     figs = {"f1": {"id": "f1", "kind": "identifier", "raw": "2", "sub": True}}
     p = Piece(0, 1, 0, 6, 0, "arimo", 400, False, "sans", "2", "f1", [])
-    assert _inline(p, figs) == '<sub><span data-fig="f1">2</span></sub>'
-    assert _runs_html([{"t": "tCO"}, {"f": "f1"}, {"t": "e"}], figs) == 'tCO<sub><span data-fig="f1">2</span></sub>e'
+    # (the <sub> is the figure itself: sr11c, the word reads whole, "tCO2e")
+    assert _inline(p, figs) == '<sub data-fig="f1">2</sub>'
+    assert _runs_html([{"t": "tCO"}, {"f": "f1"}, {"t": "e"}], figs) == 'tCO<sub data-fig="f1">2</sub>e'
     assert _md_runs([{"t": "tCO"}, {"f": "f1"}, {"t": "e"}], figs) == "tCO<sub>2</sub>e"
 
 

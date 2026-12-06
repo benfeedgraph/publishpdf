@@ -3276,10 +3276,11 @@ def _runs_html(runs: list[dict], figures: dict) -> str:
             out.append(html.escape(r["t"]))
             continue
         f = figures[r["f"]]
-        if has_value(f):
+        if f.get("sub"):                    # digits set lowered into a word ("tCO" + "2"): as printed, lowered;
+            # the <sub> is the figure itself, so the word reads whole ("CO2"), never a word and a number
+            out.append(f'<sub data-fig="{f["id"]}">{html.escape(f["raw"])}</sub>')
+        elif has_value(f):
             out.append(f'<data value="{html.escape(str(f.get("value") or ""))}" data-fig="{f["id"]}">{html.escape(f["raw"])}</data>')
-        elif f.get("sub"):                  # digits set lowered into a word ("tCO" + "2"): as printed, lowered
-            out.append(f'<sub><span data-fig="{f["id"]}">{html.escape(f["raw"])}</span></sub>')
         elif f.get("sup"):                  # a note's reference number set raised: as printed, raised
             out.append(f'<sup class="fn-ref"><span data-fig="{f["id"]}">{html.escape(f["raw"])}</span></sup>')
         else:
