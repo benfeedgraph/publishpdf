@@ -30,6 +30,9 @@ from app.extraction import pdf as px
 LINE_GAP = 1.5
 # An image smaller than this (points, either side) on the page is no picture anyone sees.
 MIN_IMAGE_PT = 1.0
+# A picture is looked at on a grid of this many points a side to tell whether the opaque pictures
+# drawn after it cover it whole (stacked copies of a logo): then nobody sees it.
+COVER_GRID = 5
 # A drawn shape covering this share of the page or more (a background, a large panel) is a piece of
 # its own: grouping it with its neighbours would swallow the page.
 BIG_SHAPE = 0.2
@@ -241,6 +244,33 @@ def _inline_file(block: dict) -> tuple[bytes, str] | None:
         return None
 
 
+def _covered(r: pymupdf.Rect, over: list[pymupdf.Rect]) -> bool:
+    """Every point of a grid over `r` (its edges a hair inside) lies in one of `over`."""
+    e = 0.01
+    for a in range(COVER_GRID):
+        for b in range(COVER_GRID):
+            x = r.x0 + e + (r.width - 2 * e) * a / (COVER_GRID - 1)
+            y = r.y0 + e + (r.height - 2 * e) * b / (COVER_GRID - 1)
+            if not any(o.x0 <= x <= o.x1 and o.y0 <= y <= o.y1 for o in over):
+                return False
+    return True
+
+
+def _see_through(doc: pymupdf.Document, info: dict) -> bool:
+    """A placed picture that lets what is under it show: it has a soft mask or a mask (a logo cut
+    out of its background), or is a stencil."""
+    if info.get("has-mask"):
+        return True
+    xref = int(info.get("xref") or 0)
+    if not xref:
+        return False
+    try:
+        return any(doc.xref_get_key(xref, k)[0] != "null" for k in ("SMask", "Mask")) or \
+            doc.xref_get_key(xref, "ImageMask")[1] == "true"
+    except Exception:  # noqa: BLE001 - can't tell: it hides nothing
+        return True
+
+
 def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
     """Every picture placed on the page, in the order the page draws them. `files` keeps each xref's
     file once for the whole document (a logo placed on every page is one file)."""
@@ -252,13 +282,18 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         return []
     inline: dict[int, dict] | None = None
     out = []
+    shown_all = []
     for info in infos:
         r = pymupdf.Rect(info["bbox"])
-        if m is not None:
-            r = r * m
-        shown = r & page.rect
+        shown_all.append((r if m is None else r * m) & page.rect)
+    see_through = [_see_through(doc, info) for info in infos]
+    for at, info in enumerate(infos):
+        shown = shown_all[at]
         if shown.is_empty or shown.width < MIN_IMAGE_PT or shown.height < MIN_IMAGE_PT:
             continue
+        over = [shown_all[j] for j in range(at + 1, len(infos)) if not see_through[j] and not shown_all[j].is_empty
+                and shown_all[j].intersects(shown)]
+        hidden = bool(over) and _covered(shown, over)
         xref = int(info.get("xref") or 0)
         k = len(out) + 1
         if xref:
@@ -282,6 +317,8 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         }
         if got:
             piece["sha1"] = hashlib.sha1(got[0]).hexdigest()
+        if hidden:
+            piece["hidden"] = True                 # (opaque pictures drawn after it cover it whole: nobody sees it)
         out.append(piece)
     return out
 
