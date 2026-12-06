@@ -406,16 +406,20 @@ def _page_of_id(pid: str) -> int | None:
 
 
 def render_v2(schema: dict, *, theme: dict, disclaimer: str | None, logo_src: str | None,
-              images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None) -> tuple[dict[str, bytes], list[dict]]:
-    """(the v2 web edition's files, where each PDF page is on it). The PDF goes to the renderer
-    when it takes one (charts and diagrams placed from the PDF itself)."""
-    import inspect
-
-    from app.render import site, site_v2
-    kw = {"pdf_bytes": pdf_bytes} if pdf_bytes is not None and \
-        "pdf_bytes" in inspect.signature(site_v2.render_report_v2).parameters else {}
-    files = site.render_report_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src, images=images, **kw)
+              images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None,
+              pieces: list[dict] | None = None) -> tuple[dict[str, bytes], list[dict]]:
+    """(the v2 web edition's files, where each PDF page is on it). With the PDF and the pages'
+    pieces (the labelled pages the extract stage kept), charts and diagrams are shown as the PDF
+    prints them."""
+    from app.render import site
+    files = site.render_report_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src, images=images,
+                                  pdf_bytes=pdf_bytes, pieces=pieces)
     return files, page_map(schema)
+
+
+def stored_pieces(artifact: dict | None) -> list[dict] | None:
+    """The labelled pages (each with its pieces) an extract stage kept in its artifact."""
+    return ((artifact or {}).get("v2") or {}).get("labelled") or None
 
 
 # ------------------------------------------------------------------ validate

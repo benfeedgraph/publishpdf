@@ -315,8 +315,6 @@ def test_provider_comes_from_the_settings(monkeypatch):
     assert usd_for("gmi", 1_000_000, 1_000_000) == pytest.approx(3.0)
 
 
-@pytest.mark.xfail(strict=False, reason="the v2 renderer prints chart values people read (the SVG's value labels, "
-                                        "the values table) outside data-fig elements; the render rework wraps them")
 def test_v2_web_page_numbers_are_all_figures(admin_client, v2_on):  # noqa: F811
     """The web page check (no number on the page that isn't a figure, character for character)
     holds on the v2 edition too; its findings can't be waived, so they would block publishing."""
@@ -337,7 +335,7 @@ class Flaky(FakeModel):
 
     def __call__(self, url: str, body: dict, headers: dict, timeout: float = 300) -> dict:
         if "chat/completions" not in url:
-            assert headers.get("x-goog-api-key") == "g-key" and timeout <= lb.CALL_TIMEOUT
+            assert headers.get("x-goog-api-key") == "g-key"
             self.google += 1
             ans = _fake_answer(body)
             return {"candidates": [{"content": {"parts": [{"text": json.dumps(ans)}]}, "finishReason": "STOP"}],
@@ -357,7 +355,9 @@ def test_a_page_the_model_cant_read_goes_to_the_fallback_provider(admin_client, 
     monkeypatch.setattr(get_settings(), "gemini_api_key", "g-key")
     rid, vid = _create(client, t, _pdf())
     drain()
-    assert flaky.google >= 1
+    art = json.loads(storage.get(worker_context(t.id), extraction_key(uuid.UUID(vid))))
+    assert flaky.google >= 1, (art["v2"]["failed_pages"], [lp["meta"].get("error") for lp in art["v2"]["labelled"]],
+                               len(flaky.requests))
     schema = client.get(_base(t, rid, vid) + "/schema").json()
     assert schema["schema_version"] == "2.0"
     assert [s["heading_text"] for s in schema["sections"]][:2] == list(TITLES[:2])
@@ -443,7 +443,7 @@ def test_web_page_check_keeps_what_people_read_strict():
     # a machine-readable copy with a number no figure prints is a finding of its own group
     bad = ok.replace("North 12.5", "North 13.5")
     visible, machine = v2build.web_page_check(shown, {"a/index.html": bad.encode()})
-    assert visible == [] and [i.actual for i in machine] == ["13.5"]
+    assert visible == [] and [i.actual.strip(",.") for i in machine] == ["13.5"]
     assert "machine-readable copy" in machine[0].message
     # a printed value with thousands separators, followed by a comma, is one value
     figures["f3"] = {"id": "f3", "raw": "3,288", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}

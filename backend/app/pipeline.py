@@ -373,7 +373,23 @@ def _render_v2(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: byte
         except Exception:  # noqa: BLE001 - a picture not stored: the page shows its caption only
             log.warning("v2 picture %s not stored for version %s", k, vid)
     return v2build.render_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), images=images,
-                             pdf_bytes=pdf)
+                             pdf_bytes=pdf, pieces=_stored_pieces(ctx, vid))
+
+
+def _stored_pieces(ctx: Context, vid: uuid.UUID) -> list[dict] | None:
+    """The labelled pages with their pieces, from the version's extraction artifact (charts and
+    diagrams are cut from their pages with them)."""
+    from app.v2 import build as v2build
+    with db.session(ctx) as s:
+        v = s.get(ReportVersion, vid)
+        key = v.extraction_key if v is not None else None
+    if not key:
+        return None
+    try:
+        return v2build.stored_pieces(json.loads(storage.get(ctx, key)))
+    except Exception:  # noqa: BLE001 - without them charts are drawn from their data
+        log.exception("v2 pieces not read for version %s", vid)
+        return None
 
 
 def _store_bundle(ctx: Context, vid: uuid.UUID, v_sha: str, rendered_sha: str | None, files: dict[str, bytes],
