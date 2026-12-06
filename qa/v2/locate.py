@@ -6,7 +6,7 @@ by shoot.mjs) comes from. Runs in the dev image (pymupdf, numpy, PIL):
 
 job = {"items": [{"key", "file" (path under /w), "page"}]}. For each item: normalised
 cross-correlation of the screenshot against its own PDF page, over template widths from 30 pt to
-the page width (the web shows a cut at any size), coarse at 0.5 px/pt, then refined at 1.5 px/pt.
+the page width (the web shows a cut at any size), coarse at 0.5 px/pt, then refined at 1 px/pt.
 Writes {"<key>": {"page", "bbox" (PDF points), "ncc"}}.
 """
 import json
@@ -19,7 +19,7 @@ from PIL import Image
 pdf, job_path, out_path = sys.argv[1:4]
 doc = pymupdf.open(pdf)
 job = json.load(open(job_path))
-S0, S1 = 0.5, 1.5
+S0, S1 = 0.5, 1.0
 _gray = {}
 
 
@@ -30,6 +30,18 @@ def gray(n, s):
     return _gray[(n, s)]
 
 
+def fast(n: int) -> int:
+    """The smallest m >= n whose prime factors are 2, 3 and 5."""
+    while True:
+        m = n
+        for f in (2, 3, 5):
+            while m % f == 0:
+                m //= f
+        if m == 1:
+            return n
+        n += 1
+
+
 def ncc_max(P, T):
     th, tw = T.shape
     H, W = P.shape
@@ -37,7 +49,7 @@ def ncc_max(P, T):
     tn = np.sqrt((t * t).sum())
     if tn < 1e-6:
         return -1.0, (0, 0)
-    fh, fw = H + th, W + tw
+    fh, fw = fast(H + th), fast(W + tw)     # FFT sizes with small prime factors only: much faster
     corr = np.fft.irfft2(np.fft.rfft2(P, (fh, fw)) * np.conj(np.fft.rfft2(t, (fh, fw))), (fh, fw))[:H - th + 1, :W - tw + 1]
     ii = np.pad(P, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
     i2 = np.pad(P * P, ((1, 0), (1, 0))).cumsum(0).cumsum(1)
@@ -93,7 +105,7 @@ for it in job["items"]:
         continue
     P1 = gray(n, S1)
     fine = None
-    for f in (0.94, 0.97, 1.0, 1.03, 1.06):
+    for f in ((1.0,) if best[0] >= 0.95 else (0.96, 1.0, 1.04)):
         r = fit(I, P1, S1, best[2] * f)
         if r and (fine is None or r[0] > fine[0]):
             fine = r
