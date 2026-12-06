@@ -81,3 +81,51 @@ def load(path: Path | None) -> dict[int, dict]:
                 if nb:
                     e[nb[0]].append(nb[1])
     return out
+
+
+# ------------------------------------------------------------------ chart / diagram areas
+ASSEMBLED = Path("/Users/diyavirmani/Desktop/pp/v2/assembled")
+
+
+def default_areas(pdf_stem: str, run_dir: Path | None = None) -> Path | None:
+    """The v2 report document of this PDF, when one exists: its chart and diagram blocks carry
+    the page and the area (PDF points) they cover, and the chart points. The assembled one in
+    ~/Desktop/pp/v2/assembled first (the same areas for every build of a Phase-1 PDF), else the
+    report document the build itself saved (run_app.py's schema.json) when it is a v2 one."""
+    p = ASSEMBLED / pdf_stem / "document.json"
+    if p.exists():
+        return p
+    if run_dir is not None and (run_dir / "schema.json").exists():
+        q = run_dir / "schema.json"
+        if load_areas(q):
+            return q
+    return None
+
+
+def _runs_text(x) -> str:
+    if isinstance(x, str):
+        return x
+    if isinstance(x, dict):
+        return " ".join(r.get("t", "") for r in x.get("runs") or [] if isinstance(r, dict))
+    return ""
+
+
+def load_areas(path: Path | None) -> dict[int, dict]:
+    """{page: {"charts": [{kind, title, bbox, points: [{value}]}], "diagrams": [{kind, title, bbox, nodes}]}}"""
+    if path is None:
+        return {}
+    d = json.loads(path.read_text())
+    out: dict[int, dict] = {}
+    for s in d.get("sections") or []:
+        for b in s.get("blocks") or []:
+            src = b.get("source") or {}
+            if b.get("type") not in ("chart", "diagram") or not src.get("bbox"):
+                continue
+            e = out.setdefault(int(src["page"]), {"charts": [], "diagrams": []})
+            if b["type"] == "chart":
+                e["charts"].append({"kind": b.get("chart_kind"), "title": _runs_text(b.get("title")), "bbox": src["bbox"],
+                                    "points": [{"value": str(p.get("value", ""))} for p in b.get("points") or []], "id": b.get("id")})
+            else:
+                e["diagrams"].append({"kind": b.get("diagram_kind"), "title": _runs_text(b.get("title")), "bbox": src["bbox"],
+                                      "nodes": len(b.get("nodes") or []), "id": b.get("id")})
+    return out

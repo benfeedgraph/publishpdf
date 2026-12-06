@@ -294,48 +294,129 @@ def present(v: str, numset: set[str], tokset: set[str]) -> bool:
     return False
 
 
-def check_charts(ref_charts: list[dict], R: dict, static_text: str) -> dict:
-    svgs = R.get("svgs") or []
-    stat_nums, stat_toks = num_set(static_text), set(toks(static_text))
-    svg_vals = []
-    for s in svgs:
-        t = s.get("text", "") + " " + ((s.get("table") or {}).get("text") or "")
-        svg_vals.append((num_set(t), set(toks(t))))
-    used, out = set(), []
-    for k, c in enumerate(ref_charts):
-        vals = chart_values(c["points"])
-        hits = [sum(present(v, *sv) for v in vals) for sv in svg_vals]
-        cand = [i for i in range(len(svgs)) if i not in used]
-        pick = max(cand, key=lambda i: hits[i]) if cand else None
-        if pick is not None and hits[pick] == 0:
-            pick = cand[0] if cand else None          # no value overlap: take the next chart in order
-        holders = [i for i, h in enumerate(hits) if h > 0]
-        split = len(holders) >= 2 and vals and max(hits) < 0.9 * len(vals)
-        row = {"kind": c.get("kind"), "title": c.get("title", ""), "ref_points": len(c["points"])}
-        if pick is None:
-            row["drawn"] = "picture" if R.get("imgs") else "missing"
-            row["web_points"] = 0
+NCC_OK = 0.55          # a located cut must match its page at least this well
+
+
+def _area(b) -> float:
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+def _inter(a, b) -> float:
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
+def _union_cover(ref, boxes) -> float:
+    """Share of the reference area under at least one of the boxes (sampled on a 40 x 40 grid)."""
+    if not boxes:
+        return 0.0
+    hit = 0
+    for i in range(40):
+        for j in range(40):
+            x = ref[0] + (i + 0.5) * (ref[2] - ref[0]) / 40
+            y = ref[1] + (j + 0.5) * (ref[3] - ref[1]) / 40
+            hit += any(b[0] <= x <= b[2] and b[1] <= y <= b[3] for b in boxes)
+    return hit / 1600
+
+
+def placed_cuts(R: dict, n: int, loc: dict) -> list[tuple[dict, list, float, str]]:
+    """The cuts in page n's region with the PDF area each shows: declared by the page
+    (data-page / data-bbox), else found by matching its screenshot against page n."""
+    out = []
+    for c in R.get("cuts") or []:
+        dec = c.get("declared")
+        if dec and dec.get("page") in (None, n):
+            out.append((c, dec["bbox"], 1.0, "declared"))
+            continue
+        L = loc.get(f"p{n:02d}-{c['i']}")
+        if L and L.get("bbox") and L.get("ncc", 0) >= NCC_OK:
+            out.append((c, L["bbox"], L["ncc"], "located"))
+    return out
+
+
+def check_figures(kind: str, items: list[dict], R: dict, n: int, loc: dict, lines: list[dict]) -> dict:
+    """A chart / diagram placed as it is in the PDF passes when
+    (a) present and whole: one cut covers >= 90% of its area on the page (and is not a much bigger picture);
+    (b) that cut sits under its own page (in the section holding it);
+    (c) readable: a chart's numbers are in the cut's SVG <text> or its values <table> (also inside <details>);
+        a diagram's words are in the cut's SVG <text> or its figure;
+    (d) none of its words shows again elsewhere on the page."""
+    cuts = placed_cuts(R, n, loc)
+    chunks, owner = R.get("chunks") or [], R.get("chunkCut") or []
+    rows = []
+    for it in items:
+        bb = it.get("bbox")
+        row = {"kind": it.get("kind"), "title": (it.get("title") or "")[:80], "area_known": bool(bb)}
+        chosen = None
+        if bb:
+            cov = [(c, _inter(cb, bb) / max(_area(bb), 1e-6), _area(cb) / max(_area(bb), 1e-6), cb, how, sc) for c, cb, sc, how in cuts]
+            whole = [x for x in cov if x[1] >= 0.9 and x[2] <= 2.5]
+            big = [x for x in cov if x[1] >= 0.9 and x[2] > 2.5]
+            parts = [x for x in cov if x[1] >= 0.05]
+            union = _union_cover(bb, [x[3] for x in parts])
+            if whole:
+                x = min(whole, key=lambda x: x[2])
+                chosen = x[0]
+                row["a"] = {"pass": True, "cover": round(x[1], 2), "size": round(x[2], 2), "how": x[4], "ncc": x[5]}
+            elif big:
+                x = min(big, key=lambda x: x[2])
+                row["a"] = {"pass": False, "why": f"inside a picture {x[2]:.1f}x its size", "cover": round(x[1], 2)}
+            elif len(parts) >= 2 and union >= 0.9:
+                row["a"] = {"pass": False, "why": f"split over {len(parts)} pieces", "cover": round(union, 2)}
+            elif parts:
+                row["a"] = {"pass": False, "why": f"only {union:.0%} of its area shown", "cover": round(union, 2)}
+            else:
+                row["a"] = {"pass": False, "why": "missing under its page", "cover": 0}
+        else:                                         # no reference area: the first cut on the page stands in
+            cs = R.get("cuts") or []
+            chosen = cs[0] if cs else None
+            row["a"] = {"pass": bool(cs), "why": "" if cs else "no picture or SVG under its page",
+                        "note": "area not checked (the reference has no area)"}
+        row["b"] = {"pass": chosen is not None}
+        row["drawn_as"] = (chosen or {}).get("kind") and ("svg" if chosen["kind"] == "svg" else "picture")
+        # (c) readable
+        inside = [l for l in lines if bb and bb[0] <= (l["bbox"][0] + l["bbox"][2]) / 2 <= bb[2] and bb[1] <= (l["bbox"][1] + l["bbox"][3]) / 2 <= bb[3]]
+        if chosen is None:
+            row["c"] = {"pass": False, "why": "nothing to read"}
+        elif kind == "chart":
+            vals = chart_values(it.get("points") or [])
+            txt = (chosen.get("svgText") or "") + " " + (chosen.get("tableText") or "")
+            ns, ts = num_set(txt), set(toks(txt))
+            found = sum(present(v, ns, ts) for v in vals)
+            row["c"] = {"pass": not vals or found >= 0.9 * len(vals), "found": found, "of": len(vals),
+                        "in_details": chosen.get("inDetails"), "why": f"numbers readable {found}/{len(vals)}"}
         else:
-            used.add(pick)
-            s = svgs[pick]
-            m = s["marks"]
-            pts = (s.get("table") or {}).get("numeric") or max(m["rect"] - 2, m["circle"], 0) or None
-            row.update(drawn="svg", web_points=pts, svg_title=s.get("title", "")[:80], has_values_table=bool(s.get("table")))
-        found = sum(present(v, stat_nums, stat_toks) for v in vals)
-        row["values_in_html"] = f"{found}/{len(vals)}"
-        row["split"] = bool(split)
-        row["pass"] = (row["drawn"] == "svg" and not row["split"] and (row["web_points"] or 0) >= len(c["points"])
-                       and (not vals or found >= 0.9 * len(vals)))
-        row["why"] = ("" if row["pass"] else
-                      "chart is only a picture" if row["drawn"] == "picture" else
-                      "chart missing" if row["drawn"] == "missing" else
-                      "split over several charts" if row["split"] else
-                      f"points {row['web_points']}/{len(c['points'])}" if (row["web_points"] or 0) < len(c["points"]) else
-                      f"values in HTML {found}/{len(vals)}")
-        out.append(row)
-    extra = len(svgs) - len(used)
-    return {"ref": len(ref_charts), "svg": len(svgs), "pictures": len(R.get("imgs") or []), "charts": out,
-            "extra_svgs": max(0, extra), "pass": all(r["pass"] for r in out), "na": not ref_charts}
+            want = [t for l in inside for t in toks(l["text"])]
+            txt = set(toks((chosen.get("svgText") or "") + " " + (chosen.get("figText") or "")))
+            found = sum(1 for t in want if t in txt)
+            row["c"] = {"pass": not want or found >= 0.9 * len(want), "found": found, "of": len(want),
+                        "why": f"words readable {found}/{len(want)}"}
+        # (d) its words shown again elsewhere on the page
+        if chosen is None or not bb:
+            row["d"] = {"pass": chosen is not None, "na": not bb, "dups": []}
+        else:
+            out_hay = " " + " ".join(" ".join(toks(c)) for c, o in zip(chunks, owner) if o != chosen["i"]) + " "
+            outside_pdf = " " + " ".join(" ".join(toks(l["text"])) for l in lines if l not in inside) + " "
+            dups = []
+            for l in inside:
+                t = toks(l["text"])
+                if not t or not any(len(x) >= 2 for x in t):
+                    continue
+                w, p_ = count_seq(out_hay, t), count_seq(outside_pdf, t)
+                if w > p_:
+                    dups.append(l["text"][:40])
+            row["d"] = {"pass": not dups, "dups": dups[:8]}
+        row["pass"] = all(row[k]["pass"] for k in ("a", "b", "c", "d"))
+        why = [row["a"].get("why")] if not row["a"]["pass"] else []
+        if not row["c"]["pass"] and chosen is not None:
+            why.append(row["c"]["why"])
+        if not row["d"]["pass"] and row["d"]["dups"]:
+            why.append("shown again on the page: " + ", ".join(row["d"]["dups"][:4]))
+        row["why"] = "; ".join(w for w in why if w)
+        rows.append(row)
+    return {"ref": len(items), "cuts": len(R.get("cuts") or []), "placed": len(cuts), "items": rows,
+            "svg_cuts": sum(1 for c in R.get("cuts") or [] if c["kind"] == "svg"),
+            "pass": all(r["pass"] for r in rows), "na": not items,
+            "why": "; ".join(f"{r['kind']}: {r['why']}" for r in rows if not r["pass"])[:400]}
 
 
 def check_tables(ref_tables: list[dict], R: dict, pdf_text: str) -> dict:
@@ -508,6 +589,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir")
     ap.add_argument("--ref", help="reference JSON (inventory or v2 labelled pages); default: the content inventory")
+    ap.add_argument("--areas", help="v2 report document giving chart / diagram areas; default: ~/Desktop/pp/v2/assembled/<pdf>/document.json")
     a = ap.parse_args()
     d = Path(a.run_dir)
     run = json.loads((d / "run.json").read_text())
@@ -517,6 +599,10 @@ def main():
     stem = Path(run["pdf_name"]).stem
     ref_path = Path(a.ref) if a.ref else reference.default_ref(stem)
     ref = reference.load(ref_path)
+    # chart / diagram areas: the v2 report document (page + area + points) when there is one
+    areas_path = Path(a.areas) if a.areas else reference.default_areas(stem, d)
+    areas = reference.load_areas(areas_path)
+    loc = json.loads((d / "cuts.json").read_text()) if (d / "cuts.json").exists() else {}
     pdf = pdf_pages(facts)
     N = len(pdf)
     regions = {int(k): v for k, v in dom["pages"].items()}
@@ -586,7 +672,7 @@ def main():
         row["present"] = {"pass": R is not None and flat.count(n) <= 1 and not (R or {}).get("dupAnchor"),
                           "html": (R or {}).get("html"), "why": "" if R else "no anchor #p%d on the site" % n}
         if R is None:
-            for k in ("title", "order", "misplaced", "missing", "doubled", "charts", "tables", "crawl", "visual"):
+            for k in ("title", "order", "misplaced", "missing", "doubled", "charts", "diagrams", "tables", "crawl", "visual"):
                 row[k] = {"pass": False, "why": "page not on the site"}
             pages_out[n] = row
             continue
@@ -644,9 +730,9 @@ def main():
                     dbl.append(f"{l['text'][:60]} (x{c_web}, PDF x{c_pdf})")
         row["doubled"] = {"pass": not dbl, "lines": dbl[:6], "why": "; ".join(dbl[:3])}
         st = static_region.get(n, "")
-        row["charts"] = check_charts(rf["charts"], R, st)
-        if not row["charts"]["pass"]:
-            row["charts"]["why"] = "; ".join(f"{c['kind']}: {c['why']}" for c in row["charts"]["charts"] if not c["pass"])
+        fa = areas.get(n) if areas else None
+        row["charts"] = check_figures("chart", (fa or {}).get("charts", []) if areas else rf["charts"], R, n, loc, P["lines"])
+        row["diagrams"] = check_figures("diagram", (fa or {}).get("diagrams", []) if areas else rf.get("diagrams", []), R, n, loc, P["lines"])
         row["tables"] = check_tables(rf["tables"], R, P["text"])
         sn = num_set(st)
         cn = [v for v in pdf_nums if present(v, sn, set())]
@@ -661,23 +747,29 @@ def main():
         row["cut"] = R.get("cut")
         pages_out[n] = row
 
-    PAGE_CHECKS = ["present", "title", "order", "misplaced", "missing", "doubled", "charts", "tables", "crawl", "visual"]
+    PAGE_CHECKS = ["present", "title", "order", "misplaced", "missing", "doubled", "charts", "diagrams", "tables", "crawl", "visual"]
     summary = {}
     for k in PAGE_CHECKS:
         na = sum(1 for r in pages_out.values() if r[k].get("na"))
         ps = sum(1 for r in pages_out.values() if r[k]["pass"] and not r[k].get("na"))
         summary[k] = {"pass": ps, "fail": N - ps - na, "na": na}
-    charts_all = [c for r in pages_out.values() for c in (r["charts"].get("charts") or [])]
-    summary["charts_detail"] = {"ref_charts": len(charts_all), "svg": sum(c["drawn"] == "svg" for c in charts_all),
-                                "picture_only": sum(c["drawn"] == "picture" for c in charts_all),
-                                "missing": sum(c["drawn"] == "missing" for c in charts_all),
-                                "split": sum(c["split"] for c in charts_all), "pass": sum(c["pass"] for c in charts_all)}
+    for k in ("charts", "diagrams"):
+        al = [c for r in pages_out.values() for c in (r[k].get("items") or [])]
+        summary[f"{k}_detail"] = {
+            "ref": len(al), "whole": sum(c["a"]["pass"] and c["area_known"] for c in al),
+            "split": sum("split" in (c["a"].get("why") or "") for c in al),
+            "inside_bigger_picture": sum("inside a picture" in (c["a"].get("why") or "") for c in al),
+            "partial": sum("only" in (c["a"].get("why") or "") for c in al),
+            "missing": sum("missing" in (c["a"].get("why") or "") or "no picture" in (c["a"].get("why") or "") for c in al),
+            "readable": sum(c["c"]["pass"] for c in al), "no_duplicates": sum(c["d"]["pass"] for c in al),
+            "as_svg": sum(c["drawn_as"] == "svg" for c in al), "as_picture": sum(c["drawn_as"] == "picture" for c in al),
+            "area_known": sum(c["area_known"] for c in al), "pass": sum(c["pass"] for c in al)}
     site_checks = crawl_checks(run, d, site, statics, ref, pdf, http)
     site_checks["pages_in_order"] = {"pass": chunks_sorted and no_interleave and sorted(set(flat)) == list(range(1, N + 1)),
                                      "found": len(set(flat)), "of": N, "html_pages": len(seen_order)}
 
     cases = run_cases(Path(__file__).resolve().parent / "cases.json", run["pdf_name"], pages_out, N)
-    out = {"pdf": run["pdf_name"], "site": site, "chrome_removed": chrome[:10], "reference": str(ref_path) if ref_path else None, "pages_n": N,
+    out = {"pdf": run["pdf_name"], "site": site, "chrome_removed": chrome[:10], "reference": str(ref_path) if ref_path else None, "areas": str(areas_path) if areas_path else None, "pages_n": N,
            "summary": summary, "site_checks": site_checks, "cases": cases, "pages": pages_out}
     (d / "checks.json").write_text(json.dumps(out, indent=1, ensure_ascii=False))
     write_summary(d, out, run)
@@ -730,13 +822,17 @@ def write_summary(d: Path, out: dict, run: dict) -> None:
          f"`{Path(out['reference']).name if out['reference'] else 'none'}` (a model's reading, not ground truth).", "",
          "| Check (per PDF page) | Pass | Fail | n/a |", "|---|---|---|---|"]
     for k, v in s.items():
-        if k == "charts_detail":
+        if k.endswith("_detail"):
             continue
         L.append(f"| {k} | {v['pass']} | {v['fail']} | {v['na']} |")
-    cd = s["charts_detail"]
-    L += ["", f"Charts (reference): {cd['ref_charts']}; drawn as SVG from data {cd['svg']}, picture only {cd['picture_only']}, "
-              f"missing {cd['missing']}, split {cd['split']}; passing {cd['pass']}.", "",
-          "| Site check (JavaScript off) | Result | Pass |", "|---|---|---|"]
+    L += ["", f"Chart / diagram areas from: `{out['areas'] or 'none (charts from the reference, area not checked)'}`.", "",
+          "| Placed as in the PDF | Reference | Whole | Split | Inside a bigger picture | Partial | Missing | Numbers/words readable | No duplicate words | Passing | (info) as SVG / as picture |",
+          "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for k in ("charts", "diagrams"):
+        v = s[f"{k}_detail"]
+        L.append(f"| {k} | {v['ref']} (area known {v['area_known']}) | {v['whole']} | {v['split']} | {v['inside_bigger_picture']} | {v['partial']} | "
+                 f"{v['missing']} | {v['readable']} | {v['no_duplicates']} | {v['pass']} | {v['as_svg']} / {v['as_picture']} |")
+    L += ["", "| Site check (JavaScript off) | Result | Pass |", "|---|---|---|"]
     fmt = {"pages_in_order": lambda v: f"{v['found']}/{v['of']} pages over {v['html_pages']} web pages",
            "numbers_anywhere": lambda v: f"{v['found']}/{v['of']} numbers ({v['pct']})",
            "one_h1": lambda v: f"{len(v['bad'])} page(s) without exactly one h1",

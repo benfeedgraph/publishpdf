@@ -30,7 +30,43 @@ function extract() {
   const effBg = (el) => { for (let e = el; e; e = e.parentElement) { const c = near(getComputedStyle(e).backgroundColor); if (c && c.a > 0.05) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
   const box = (r) => ({ x: Math.round(r.left), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) });
   const regions = new Map();   // page -> region
-  const blank = () => ({ text: [], hidden: [], rects: [], imgs: [], svgs: [], tables: [], headings: [], whiteBoxes: [], dupAnchor: false });
+  const blank = () => ({ text: [], chunkEls: [], hidden: [], rects: [], imgs: [], svgs: [], cuts: [], tables: [], headings: [], whiteBoxes: [], dupAnchor: false });
+  // A chart or diagram placed as it is in the PDF (a vector cut or the PDF's picture) = a "cut":
+  // an <img> or an inline <svg>. Its container is its <figure> (or itself), plus a <details> or
+  // <table> right after it (the chart's values table may sit there). A cut may declare the PDF
+  // area it shows with data-page / data-bbox (PDF points) on itself or an ancestor.
+  // the part of an element actually shown: its box cut by every ancestor that clips its overflow
+  // (a picture may be a larger image shifted inside a clipping frame)
+  const shownRect = (el, r) => {
+    let L = r.left, T = r.top, Rt = r.right, B = r.bottom;
+    for (let a = el.parentElement; a && a !== document.body; a = a.parentElement) {
+      const s = getComputedStyle(a);
+      if (s.overflowX !== "visible" || s.overflowY !== "visible") {
+        const q = a.getBoundingClientRect();
+        L = Math.max(L, q.left); T = Math.max(T, q.top); Rt = Math.min(Rt, q.right); B = Math.min(B, q.bottom);
+      }
+    }
+    return { left: L, top: T, width: Math.max(0, Rt - L), height: Math.max(0, B - T) };
+  };
+  const addCut = (R, el, kind, r0) => {
+    const r = shownRect(el, r0);
+    const cont = el.closest("figure") || el;
+    const conts = [cont];
+    const sib = cont.nextElementSibling;
+    if (sib && sib.matches("details, table")) conts.push(sib);
+    const tables = conts.flatMap((c) => c.matches("table") ? [c] : [...c.querySelectorAll("table")]);
+    const dec = el.closest("[data-bbox]");
+    const bb = dec ? dec.getAttribute("data-bbox").split(/[ ,]+/).map(Number) : null;
+    R.cuts.push({ i: R.cuts.length, kind, box: box(r), src: kind === "img" ? (el.getAttribute("src") || "").split("/").pop() : null,
+      declared: bb && bb.length === 4 && bb.every(Number.isFinite) ? { page: +(dec.getAttribute("data-page") || 0) || null, bbox: bb } : null,
+      svgText: kind === "svg" ? [...el.querySelectorAll("text")].map((t) => t.textContent.trim()).filter(Boolean).join(" ").slice(0, 4000) : "",
+      tableText: tables.map((t) => t.textContent.replace(/\s+/g, " ").trim()).join(" | ").slice(0, 6000),
+      tableNumeric: tables.reduce((a, t) => a + [...t.querySelectorAll("td")].filter((c) => /\d/.test(c.textContent)).length, 0),
+      inDetails: tables.some((t) => !!t.closest("details")),
+      figText: conts.map((c) => c.textContent.replace(/\s+/g, " ").trim()).join(" ").slice(0, 6000),
+      contAttrs: Object.fromEntries([...cont.attributes].filter((a) => a.name.startsWith("data-") || a.name === "class").map((a) => [a.name, a.value.slice(0, 120)])),
+      _conts: conts });
+  };
   // content before the first anchor (the web page's own title) belongs to the first page on it
   let pre = blank(), cur = pre, order = 0;
   const reg = (n, el) => {
@@ -75,7 +111,11 @@ function extract() {
         cur.imgs.push({ src: (el.getAttribute("src") || "").split("/").pop(), alt: el.getAttribute("alt"), nw: el.naturalWidth, nh: el.naturalHeight,
           box: box(r), cls: [el.className, el.parentElement?.className, el.parentElement?.parentElement?.className].filter(Boolean).join(" ").slice(0, 120),
           chartCls: !!el.closest('[class*="chart"]'), el });
-      } else if (tag === "svg" && r.width >= 120 && r.height >= 80) {
+        addCut(cur, el, "img", r);
+      } else if (tag === "svg" && r.width >= 60 && r.height >= 40 && !el.parentElement.closest("svg")) {
+        addCut(cur, el, "svg", r);
+      }
+      if (tag === "svg" && r.width >= 120 && r.height >= 80) {
         const q = (s) => el.querySelectorAll(s).length;
         const fig = el.closest("figure");
         let tbl = fig ? fig.querySelector("table") : null;
@@ -135,6 +175,7 @@ function extract() {
       if (!rs.length) continue;
       const id = tid++;
       cur.text.push(t.replace(/\s+/g, " "));
+      cur.chunkEls.push(node.parentElement);
       for (const x of rs) cur.rects.push({ id, ...box(x), t: t.trim().slice(0, 40) });
     }
   }
@@ -168,7 +209,12 @@ function extract() {
     R.top = ys.length ? Math.min(...ys) : 0; R.bottom = Math.max(R.top + 1, ...xs.map((b) => b.y + b.h));
     R.left = xs.length ? Math.max(0, Math.min(...xs.map((b) => b.x))) : 0; R.right = xs.length ? Math.max(...xs.map((b) => b.x + b.w)) : innerWidth;
     R.nRects = R.rects.length; delete R.rects;
-    R.chunks = R.text.map((t) => t.trim()).filter(Boolean);
+    // which cut's container (figure, values table) each text chunk sits in, -1 = outside every cut
+    const keep = R.text.map((t, i) => [t.trim(), R.chunkEls[i]]).filter(([t]) => t);
+    R.chunks = keep.map(([t]) => t);
+    R.chunkCut = keep.map(([, e]) => { const c = R.cuts.find((c) => c._conts.some((k) => k.contains(e))); return c ? c.i : -1; });
+    for (const c of R.cuts) delete c._conts;
+    delete R.chunkEls;
     R.hidden = R.hidden.join(" ");
     R.text = R.text.join(" ").replace(/\s+/g, " ").trim();
   }
@@ -224,7 +270,15 @@ async function pass(width, want) {
       const x = Math.max(0, R.left - 16), w = Math.max(200, Math.min(width - x, R.right - R.left + 32));
       await page.screenshot({ path: `${dir}/${file}`, type: "jpeg", quality: 80, fullPage: true, clip: { x, y: top, width: w, height: h }, timeout: 120000 })
         .catch((e) => console.log("shot failed", R.page, String(e).slice(0, 100)));
-      if (width === 1440) out.pages[R.page] = { ...R, html: p.path, shot: file, cut: R.bottom - top + 12 > 7000 };
+      if (width === 1440) {
+        for (const c of R.cuts) {
+          if (c.declared || c.box.w < 40 || c.box.h < 30) continue;
+          c.shot = `web/cut-p${nn}-${c.i}.png`;
+          await page.screenshot({ path: `${dir}/${c.shot}`, fullPage: true, clip: { x: c.box.x, y: c.box.y, width: Math.min(c.box.w, width - c.box.x), height: Math.min(c.box.h, 4000) }, timeout: 60000 })
+            .catch(() => { c.shot = null; });
+        }
+        out.pages[R.page] = { ...R, html: p.path, shot: file, cut: R.bottom - top + 12 > 7000 };
+      }
       else if (out.pages[R.page]) out.pages[R.page].mobile = { shot: file, overlaps: R.overlaps, whiteBoxes: R.whiteBoxes };
     }
   }
