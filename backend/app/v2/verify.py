@@ -44,8 +44,6 @@ RUNNING_PAGES = 3      # the same title at the same place on this many pages in 
 RUNNING_AT = 1.0       # points: "the same place"
 NEAR = 0.12            # a figure's text lies within this share of the page's height of its area
 CROP_GROWTH = 2.5      # a crop this many times the area of the figure's own pieces is listed for review
-REPEAT_AT = 0.03       # share of the page's width and height: "a like place" for a running line
-EDGE = 0.12            # a page number sits in the page's top or bottom 12%
 
 
 def elements(x: Any) -> Iterator[dict]:
@@ -288,10 +286,10 @@ def block_order(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
     for sec in doc["sections"]:
         for b in sec["blocks"]:
             n = b["source"]["page"]
-            first = next((i for i in b.get("ids") or [] if _page_of(i) == n and i in pos), None)
-            if b["type"] == "page_marker" or first is None:
+            here = [pos[i] for i in b.get("ids") or [] if _page_of(i) == n and i in pos]
+            if b["type"] == "page_marker" or not here:
                 continue
-            k = pos[first]
+            k = min(here)                              # (a chart's title re-paired from another block keeps its place)
             if n in seen and k < seen[n][0]:
                 out.append((n, f"page {n}: {b['type']} {b['id']} shown after {seen[n][1]}, though the page sets it before"))
             if n not in seen or k >= seen[n][0]:
@@ -554,6 +552,41 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
     problems: list[str] = []
     review: list[str] = []
     total = 0
+    from app.v2.assemble import chart_graphic, title_over
+    # each chart's title directly over its own graphic (assemble re-pairs what the page's geometry
+    # settles; what it can't settle fails here)
+    for p in doc["pages"]:
+        for msg in (p.get("label_problems") or {}).get("chart_pairing") or []:
+            problems.append(f"page {p['page']}: {msg}")
+        for mv in p.get("moves") or []:
+            if "chart title moved" in mv or "inside another chart's picture" in mv:
+                review.append(f"page {p['page']}: {mv}")
+    charts = [b for sec in doc["sections"] for b in sec["blocks"] if b["type"] == "chart" and not b.get("read_from_picture")]
+    heads: dict[int, list] = {}
+    for b in charts:
+        n = b["source"]["page"]
+        ps = [pages[n]["pieces"][i] for i in (b.get("title") or {}).get("ids") or [] if i in pages.get(n, {}).get("pieces", {})]
+        if ps:
+            heads.setdefault(n, []).append((min(q.bbox[0] for q in ps), min(q.bbox[1] for q in ps),
+                                            max(q.bbox[2] for q in ps), max(q.bbox[3] for q in ps)))
+    by_page: dict[int, list] = {}
+    for b in charts:
+        n = b["source"]["page"]
+        g = chart_graphic(b.get("ids") or [], pages.get(n, {}).get("pieces", {}), heads.get(n, []))
+        by_page.setdefault(n, []).append((b, g))
+    for n, items in by_page.items():
+        boxes = [g for _, g in items if g]
+        pp = pages.get(n, {}).get("pieces", {})
+        for b, g in items:
+            tids = [i for i in (b.get("title") or {}).get("ids") or [] if i in pp]
+            if not tids or not g:
+                continue
+            total += 1
+            ps = [pp[i] for i in tids]
+            box = (min(q.bbox[0] for q in ps), min(q.bbox[1] for q in ps), max(q.bbox[2] for q in ps), max(q.bbox[3] for q in ps))
+            if title_over(box, max(q.size or (q.bbox[3] - q.bbox[1]) for q in ps), g, boxes) is None:
+                text = collapse(" ".join(q.text for q in ps))[:50]
+                problems.append(f"chart {b['id']} (page {n}): its title “{text}” ({tids[0]}) is not directly over its graphic")
     for b, part in figs:
         n, core = part["page"], part["core"]
         others = [o["core"] for ob, o in figs if ob is not b and o["page"] == n and o["core"]]
@@ -597,32 +630,17 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
 # ------------------------------------------------------------------ 9. no text hidden without reason
 
 
-def _running_key(text: str) -> str:
-    return re.sub(r"\d+", "#", " ".join((text or "").lower().split()))
-
-
 def check_hidden_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
-    """Text the labels hide (header_footer, decoration) is shown nowhere: it must be a running line
-    (the same words, digits aside, at a like place — or its mirror on a facing page — on another
-    page) or a bare page number at the page's top or bottom edge."""
-    size = {p["page"]: (p.get("width") or 0, p.get("height") or 0) for p in doc["pages"]}
-    for n, pg in pages.items():
-        if not all(size.get(n, (0, 0))):
-            size[n] = (pg.get("width") or 0, pg.get("height") or 0)
-    where: dict[str, list[tuple[int, float, float]]] = {}
-    for n, pg in pages.items():
-        w, h = size.get(n, (0, 0))
-        if not w or not h:
-            continue
-        for pid in pg["order"]:
-            q = pg["pieces"][pid]
-            if q.is_text and q.text.strip():
-                where.setdefault(_running_key(q.text), []).append((n, q.center[0] / w, q.center[1] / h))
+    """Text shown nowhere (labelled header_footer or decoration) must be a running line or a bare
+    page number (assemble.RunningLines); anything else hidden fails. Text the labels called a running
+    line but assemble showed (no other page repeats it) is listed for review."""
+    from app.v2.assemble import RunningLines
+    lines = RunningLines(pages)
     problems: list[str] = []
+    review: list[str] = []
     total = 0
     for p in doc["pages"]:
         n = p["page"]
-        w, h = size.get(n, (0, 0))
         if p.get("read_from_picture"):
             continue                                   # (a scan: its text is the picture's reading, shown)
         for kind in ("header_footer_ids", "decoration_ids"):
@@ -631,23 +649,19 @@ def check_hidden_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
                 if q is None or not q.is_text or not q.text.strip():
                     continue
                 total += 1
-                if not w or not h:
-                    continue
-                cx, cy = q.center[0] / w, q.center[1] / h
-
-                def margin(x: float, y: float) -> bool:
-                    return min(x, 1 - x, y, 1 - y) <= EDGE
-                # the same words at a like place on another page (or its mirror on a facing page); or in
-                # the margins of this page and of another (a footer turned with a landscape page)
-                running = any(m != n and ((abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT))
-                                          or (margin(cx, cy) and margin(x, y)))
-                              for m, x, y in where.get(_running_key(q.text), []))
-                page_number = bool(re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text))) and (cy <= EDGE or cy >= 1 - EDGE)
-                if not (running or page_number):
+                if not lines.running(q):
                     what = kind.replace("_ids", "")
                     problems.append(f"page {n}: text hidden: “{q.text[:80]}” ({pid}, labelled {what})")
                     per_page.setdefault(n, {"page": n, "problems": []})["problems"].append(f"text hidden: {pid}")
-    return _check(9, "hidden_text", "No text hidden without reason (running lines and page numbers only)", problems, total)
+    for sec in doc["sections"]:
+        for b in sec["blocks"]:
+            if b.get("unhidden"):
+                words = collapse(" ".join(pages[b["source"]["page"]]["pieces"][i].text for i in b.get("ids") or []
+                                          if i in pages.get(b["source"]["page"], {}).get("pieces", {})))
+                review.append(f"page {b['source']['page']}: shown although labelled {b['unhidden']} "
+                              f"(no other page repeats it): “{words[:80]}”")
+    return _check(9, "hidden_text", "No text hidden without reason (running lines and page numbers only)", problems, total,
+                  warnings=review[:MAX_LISTED], review=len(review))
 
 
 # ------------------------------------------------------------------ 6. the existing figure checks

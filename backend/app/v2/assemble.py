@@ -81,6 +81,9 @@ TEXT_COVER = 0.8              # text pieces spanning this share of a picture's w
 TITLE_SIZE = 0.1              # a line within this share of the titles' type size is set like them
 MIN_TITLED = 3                # pages with titles needed to tell where the document sets its titles
 TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this share of the labelled title's size
+REPEAT_AT = 0.03              # share of the page's width and height: "a like place" for a running line
+EDGE = 0.12                   # the page's margins: its outer 12% on any side (a page number at the top or foot)
+HEADING_SIZE = 1.2            # a shown line this many times the page's usual type size is a heading
 
 
 # ------------------------------------------------------------------ pieces
@@ -353,6 +356,82 @@ def _head_words(texts) -> Counter:
     return Counter(w for t in texts for w in norm_title(t).split())
 
 
+def _running_key(text: str) -> str:
+    return re.sub(r"\d+", "#", " ".join((text or "").lower().split()))
+
+
+class RunningLines:
+    """Which text pieces are running lines — the only text that may be shown nowhere: the same
+    words (digits aside) at a like place on another page (or its mirror on a facing page), or in the
+    margins of this page and of another (a footer turned with a landscape page); or a bare page
+    number at the page's top or bottom edge."""
+
+    def __init__(self, pages: dict[int, dict]):
+        self.size = {n: (pg.get("width") or 0, pg.get("height") or 0) for n, pg in pages.items()}
+        self.where: dict[str, list[tuple[int, float, float]]] = {}
+        for n, pg in pages.items():
+            w, h = self.size[n]
+            if not w or not h:
+                continue
+            for pid in pg["order"]:
+                q = pg["pieces"][pid]
+                if q.is_text and q.text.strip():
+                    self.where.setdefault(_running_key(q.text), []).append((n, q.center[0] / w, q.center[1] / h))
+
+    def running(self, q: "Piece") -> bool:
+        w, h = self.size.get(q.page, (0, 0))
+        if not w or not h or not q.text.strip():
+            return not q.text.strip()
+        cx, cy = q.center[0] / w, q.center[1] / h
+
+        def margin(x: float, y: float) -> bool:
+            return min(x, 1 - x, y, 1 - y) <= EDGE
+        if any(m != q.page and ((abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT))
+                                or (margin(cx, cy) and margin(x, y)))
+               for m, x, y in self.where.get(_running_key(q.text), [])):
+            return True
+        return bool(re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text))) and (cy <= EDGE or cy >= 1 - EDGE)
+
+
+def frames_in(ids: list[str], page_pieces: dict) -> set[str]:
+    """Among a block's ids, its drawn shapes and pictures that frame other blocks' words (a panel's
+    border round a list and a chart): never part of its own area."""
+    mine = set(ids)
+    others = [p for p in page_pieces.values() if p.is_text and p.id not in mine]
+    return {i for i in ids if i in page_pieces and not page_pieces[i].is_text
+            and any(inside(o.center, page_pieces[i].bbox, 0.0) for o in others)}
+
+
+def chart_graphic(ids: list[str], page_pieces: dict, titles: list = ()) -> tuple | None:
+    """A chart's graphic on its page: its pictures (else its drawn shapes), leaving out frames round
+    other blocks' words and anything set behind a chart's title (a band or panel under the title)."""
+    fr = frames_in(ids, page_pieces)
+    marks = [((t[0] + t[2]) / 2, (t[1] + t[3]) / 2) for t in titles]
+    own = [page_pieces[i] for i in ids if i in page_pieces and not page_pieces[i].is_text and i not in fr
+           and not any(inside(m, page_pieces[i].bbox, 0.0) for m in marks)]
+    pics = [p.bbox for p in own if p.kind == "image"]
+    return union(pics or [p.bbox for p in own])
+
+
+def title_over(t: tuple, size: float, g: tuple, others: list) -> float | None:
+    """How far a title sits above a graphic, when it is the graphic's title: its foot close over the
+    graphic's top (half a type size into it at most, four type sizes above at most), across at least
+    half the narrower of the two, and no other graphic between them. None otherwise."""
+    size = size or (t[3] - t[1]) or 1.0
+    gap = g[1] - t[3]
+    if gap < -0.5 * size or gap > 4 * size:
+        return None
+    if min(t[2], g[2]) - max(t[0], g[0]) < 0.5 * min(t[2] - t[0], g[2] - g[0]):
+        return None
+    for o in others:
+        if o == g:
+            continue
+        if o[1] >= t[3] - 0.5 * size and o[3] <= g[1] + 0.5 * size \
+                and min(o[2], g[2]) - max(o[0], g[0]) > 0 and min(o[2], t[2]) - max(o[0], t[0]) > 0:
+            return None
+    return max(gap, 0.0)
+
+
 def _cut_mid_sentence(text: str) -> bool:
     t = text.rstrip()
     if not t:
@@ -417,6 +496,7 @@ class Assembler:
         self._pending_lead: dict[int, list[dict]] = {}   # a page's top that was to carry on, but didn't join
         self._lead_placed: set[int] = set()
         self.title_band = self._title_band()
+        self.running = RunningLines(self.pages)
 
     def _title_band(self) -> dict | None:
         """Where and how the document sets its pages' titles: the band (from the top, in points)
@@ -560,6 +640,9 @@ class Assembler:
                     "missing": [i for i in pg["order"] if i not in counts],
                     "unlabelled_page": n not in self.labels}
         moves: list[str] = []
+        if not lp.get("read_from_picture"):
+            blocks = self._unhide(n, blocks, moves)
+        problems["chart_pairing"] = self._pair_charts(n, blocks, moves)
         self._chart_numbers(n, blocks, moves)
         self._photo_text(n, blocks, moves)
         title_ids = [i for i in dict.fromkeys(_ids_of(lp.get("title_ids")))
@@ -600,6 +683,44 @@ class Assembler:
                      "trimmed" if set(title_ids) < set(model_ids) else "top_line", model_ids,
                      str(lp.get("read_from_picture") or "") if picture else "")
 
+    def _unhide(self, n: int, blocks: list[dict], moves: list[str]) -> list[dict]:
+        """Text labelled header_footer or decoration is shown nowhere only when it is a running line
+        (RunningLines). Any other text there is shown at its own place among the page's blocks: as a
+        footnote when it sits under the page's content in its foot (the bottom quarter), else as a
+        heading or a paragraph by its size."""
+        hidden_ids = {i for b in blocks if b.get("type") in HIDDEN for i in block_ids(b)}
+        content = [self.pieces[i] for b in blocks if b.get("type") not in HIDDEN for i in block_ids(b)
+                   if i in self.pieces and self.pieces[i].page == n and self.pieces[i].is_text and i not in hidden_ids]
+        bottom = max((p.bbox[3] for p in content), default=0.0)
+        sizes = sorted(p.size for p in self.pages[n]["pieces"].values() if p.is_text and p.size)
+        usual = sizes[len(sizes) // 2] if sizes else 0.0
+        out = []
+        for b in blocks:
+            if b.get("type") not in HIDDEN or b.get("source") == "picture":
+                out.append(b)
+                continue
+            ids = block_ids(b)
+            shown = [i for i in ids if i in self.pieces and self.pieces[i].page == n and self.pieces[i].is_text
+                     and not self.running.running(self.pieces[i])]
+            if not shown:
+                out.append(b)
+                continue
+            ps = [self.pieces[i] for i in shown]
+            height = self.pages[n]["height"] or 0.0
+            if content and min(p.bbox[1] for p in ps) >= bottom - 1 and height \
+                    and min(p.center[1] for p in ps) >= (1 - 2 * EDGE) * height:
+                kind: dict = {"type": "footnote"}           # (under the content, in the page's foot)
+            elif usual and max(p.size for p in ps) >= HEADING_SIZE * usual:
+                kind = {"type": "heading", "level": 3}
+            else:
+                kind = {"type": "paragraph"}
+            out.append({**kind, "ids": shown, "unhidden": b.get("type")})
+            rest = [i for i in ids if i not in shown]
+            if rest:
+                out.append({**b, "ids": rest})
+            moves.append(f"{', '.join(shown)}: labelled {b.get('type')} but no running line: shown as {kind['type']}")
+        return out
+
     def _safe_plan(self, n: int) -> _Plan:
         """The page's plan; a page whose labels can't be read at all is planned as unlabelled (all its
         words kept, in the PDF's order), and flagged."""
@@ -614,12 +735,76 @@ class Assembler:
             return plan
 
     def _frames(self, ids: list[str], n: int) -> set[str]:
-        """The block's drawn shapes and pictures that frame other blocks' words (a panel's border
-        around a list and a chart): never part of its own area."""
-        mine = set(ids)
-        others = [p for p in self.pages[n]["pieces"].values() if p.is_text and p.id not in mine]
-        return {i for i in ids if i in self.pieces and self.pieces[i].page == n and not self.pieces[i].is_text
-                and any(inside(o.center, self.pieces[i].bbox, 0.0) for o in others)}
+        return frames_in(ids, self.pages[n]["pieces"])
+
+    def _pair_charts(self, n: int, blocks: list[dict], moves: list[str]) -> list[str]:
+        """Each chart's title over its own graphic, by the page's geometry (labels can pair them
+        wrong): a drawn shape lying in another chart's picture goes to that chart; every chart title
+        (and a "chart" holding only words) goes to the graphic directly under it (title_over), when
+        that is one graphic and no other title claims it; the chart's data stays with its graphic.
+        Returns what can't be paired for sure (verify fails it)."""
+        pp = self.pages[n]["pieces"]
+        charts = [b for b in blocks if b.get("type") == "chart" and b.get("source") != "picture"]
+        if not charts:
+            return []
+        for b in charts:
+            b["ids"] = list(b.get("ids") or [])
+            b["title_ids"] = _ids_of(b.get("title_ids"))
+        heads = [union([pp[i].bbox for i in b["title_ids"] if i in pp and pp[i].is_text]) for b in charts]
+        heads = [h for h in heads if h]
+        # a shape drawn inside another chart's picture (a highlight box) is that chart's
+        area = {id(b): chart_graphic([i for i in block_ids(b) if i in pp and pp[i].kind == "image"], pp, heads) for b in charts}
+        for b in charts:
+            for i in [i for i in b["ids"] if i in pp and pp[i].kind == "drawing"]:
+                if area[id(b)] and inside(pp[i].center, area[id(b)], 0.0):
+                    continue
+                host = next((c for c in charts if c is not b and area[id(c)] and inside(pp[i].center, area[id(c)], 0.0)), None)
+                if host is not None:
+                    b["ids"].remove(i)
+                    host["ids"].append(i)
+                    moves.append(f"{i}: a shape inside another chart's picture, moved into that chart")
+        graphic = {id(b): chart_graphic(block_ids(b), pp, heads) for b in charts}
+        boxes = [g for g in graphic.values() if g]
+        titles = []
+        for b in charts:
+            tids = [i for i in b["title_ids"] if i in pp and pp[i].is_text]
+            if not tids and not graphic[id(b)]:
+                tids = [i for i in block_ids(b) if i in pp and pp[i].is_text]      # (a chart of words only: a title)
+            if tids:
+                ps = [pp[i] for i in tids]
+                titles.append((b, tids, union([p.bbox for p in ps]), max(p.size or (p.bbox[3] - p.bbox[1]) for p in ps)))
+        problems: list[str] = []
+        match: list[tuple] = []
+        for b, tids, box, size in titles:
+            cands = sorted((gap, k) for k, c in enumerate(charts) if graphic[id(c)]
+                           and (gap := title_over(box, size, graphic[id(c)], boxes)) is not None)
+            text = collapse(" ".join(pp[i].text for i in tids))[:50]
+            if not cands:
+                if graphic[id(b)]:
+                    problems.append(f"chart title {tids[0]} “{text}” has no chart graphic directly under it")
+                continue
+            if len(cands) > 1 and cands[1][0] == cands[0][0]:
+                problems.append(f"chart title {tids[0]} “{text}” sits over two graphics alike")
+                continue
+            match.append((b, tids, charts[cands[0][1]]))
+        claimed = Counter(id(g) for _, _, g in match)
+        for b, tids, g in match:
+            if claimed[id(g)] > 1:
+                problems.append(f"chart titles over one graphic: {tids[0]} and others")
+        for b, tids, g in match:
+            if claimed[id(g)] > 1 or g is b:
+                continue
+            # the title goes over its graphic; the graphic's own title, if it had one, stays as its words
+            b["title_ids"] = [i for i in b["title_ids"] if i not in tids]
+            b["ids"] = [i for i in b["ids"] if i not in tids]
+            for key in ("value_ids", "note_ids"):
+                if b.get(key):
+                    b[key] = [i for i in _ids_of(b[key]) if i not in tids]
+            old = [i for i in g["title_ids"] if i not in tids]
+            g["title_ids"] = tids
+            g["ids"] = [i for i in g["ids"] if i not in tids] + old
+            moves.append(f"{', '.join(tids)}: chart title moved to the chart whose graphic is under it")
+        return problems
 
     def _region(self, b: dict, n: int, kinds: tuple[str, ...]) -> tuple | None:
         ids = block_ids(b)
@@ -1036,7 +1221,10 @@ class Assembler:
         figs = set(self.b.figures)
         used = set(self.used)
         try:
-            return self._block(b, n, sec_id)
+            out = self._block(b, n, sec_id)
+            if out is not None and b.get("unhidden"):
+                out["unhidden"] = b["unhidden"]
+            return out
         except Exception as e:  # noqa: BLE001 - one odd block must not stop the document
             for fid in set(self.b.figures) - figs:      # (figures half made for it are dropped)
                 del self.b.figures[fid]
