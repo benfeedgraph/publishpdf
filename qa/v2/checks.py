@@ -695,8 +695,15 @@ def main():
     region_toks = {n: region_marks(R.get("text", "")) for n, R in regions.items()}
     # every web region's text together, and every PDF line, for the doubled check
     web_all = " " + " ".join(" ".join(toks(regions[n].get("text", ""))) + " \u0000" for n in sorted(regions)) + " "
-    # how often the PDF prints a line's words in a row, wherever its lines break
-    pdf_all = " " + " ".join(" ".join(toks(P["text"])) + " \u0000" for _, P in sorted(pdf.items())) + " "
+    # how often the PDF prints a line's words in a row, wherever its lines break: the most found
+    # in any of three readings of each page (content stream, top-to-bottom, cuts), so a phrase the
+    # content stream interleaves with other text is still counted
+    def page_stream(P, key):
+        seq = xycut(P["lines"]) if key == "xy" else sorted(P["lines"], key=lambda l: l[key])
+        return " ".join(toks("\n".join(l["text"] for l in seq)))
+    pdf_alls = [" " + " ".join(page_stream(P, k) + " \u0000" for _, P in sorted(pdf.items())) + " "
+                for k in ("order", "gorder", "xy")]
+    pdf_all = pdf_alls[0]
     pdf_line_counts = {}
 
     # presence and order of pages across the site
@@ -786,7 +793,7 @@ def main():
             if len(t) >= 4:
                 key = " ".join(t)
                 if key not in pdf_line_counts:
-                    pdf_line_counts[key] = count_seq(pdf_all, t)
+                    pdf_line_counts[key] = max(count_seq(pa, t) for pa in pdf_alls)
                 c_web, c_pdf = count_seq(web_all, t), pdf_line_counts[key]
                 if c_web > c_pdf:
                     dbl.append(f"{l['text'][:60]} (x{c_web}, PDF x{c_pdf})")
