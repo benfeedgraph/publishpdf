@@ -28,7 +28,7 @@ HELP = {
     "present": "the page has its anchor on the site, once",
     "title": "the page title (reference) is a heading of its region or its web section",
     "order": "the page's lines appear in PDF reading order in the web text (DOM order) >= 90%",
-    "misplaced": "no word found only on this PDF page shows under another page",
+    "misplaced": "no word pair (or 3+ digit number) printed only on this PDF page shows under another page",
     "missing": "<=2% of the page's words and none of its numbers (2+ digits) absent from the HTML",
     "doubled": "no PDF line (4+ words) shown more often than the PDF prints it",
     "charts": "each reference chart is an SVG drawn from data, not split, with its points and values as HTML text",

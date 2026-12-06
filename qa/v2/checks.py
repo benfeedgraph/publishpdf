@@ -10,7 +10,7 @@ Per PDF page ("region" = the web content from the page's anchor #pN to the next 
   title      the page's title (reference) is a heading in its region
   order      the page's lines appear in PDF order in its region (longest in-order run / lines found,
              best of the PDF's content order and its top-to-bottom order) >= 0.90
-  misplaced  a word found only on PDF page N (4+ letters, or a 3+ digit number) shows under another page
+  misplaced  two words side by side that only PDF page N has both of (or a 3+ digit number only it has) show under another page
   missing    PDF words (>2% of them) or any PDF number (2+ digits) not in the page's region text
   doubled    a PDF line (4+ words) shown more often on the site than the PDF prints it
   charts     every reference chart is an SVG drawn from data (not a picture, not split), with at least
@@ -188,7 +188,8 @@ class Static(HTMLParser):
 
 def parse_static(path: Path) -> Static:
     s = Static()
-    s.feed(path.read_text(errors="replace"))
+    s.raw = path.read_text(errors="replace")
+    s.feed(s.raw)
     s.close()
     return s
 
@@ -421,8 +422,10 @@ def crawl_checks(run: dict, d: Path, site: str, statics: dict[str, Static], ref:
                     ds_ok += ok
                     if not ok:
                         ds_bad.append(f"{p['path'] or '/'}: {urls[:2]}")
-        if len(s.canonical) != 1 or not re.match(r"https?://", s.canonical[0] or ""):
-            canon_bad.append(f"{p['path'] or '/'}: {s.canonical[:2]}")
+        # exactly one canonical link, naming this page (the preview writes the site's origin as the
+        # preview path; the published site writes its own origin)
+        if len(s.canonical) != 1 or canon_path(s.canonical[0] or "", root, hosts) != own_path(p["path"], statics):
+            canon_bad.append(f"{p['path'] or '/'}: {[canon_path(c or '', root, hosts) for c in s.canonical[:2]]}")
         for im in s.imgs:
             if im.get("aria_hidden") == "true" or im.get("role") == "presentation":
                 continue
@@ -453,6 +456,25 @@ def crawl_checks(run: dict, d: Path, site: str, statics: dict[str, Static], ref:
     out["numbers_anywhere"] = {"found": found, "of": tot, "pct": round(found / tot, 3) if tot else None,
                                "pass": not tot or found >= 0.95 * tot}
     return out
+
+
+def canon_path(u: str, root: str, hosts: set[str]) -> str | None:
+    pu = urllib.parse.urlparse(u)
+    if pu.netloc:
+        return pu.path.lstrip("/") if pu.netloc in hosts or not hosts else None
+    if pu.path.startswith(root + "/") or pu.path == root:
+        return pu.path[len(root) + 1:]
+    return None
+
+
+def own_path(path: str, statics: dict) -> str:
+    """The site root ("") serves the report's landing page: its canonical is the landing page's path."""
+    if path:
+        return path
+    for k, v in statics.items():
+        if k and v.raw == statics[""].raw:
+            return k
+    return path
 
 
 def resolve(u: str, page_path: str, root: str, hosts: set[str], statics: dict, http) -> bool:
@@ -515,17 +537,26 @@ def main():
         except Exception as e:
             return getattr(e, "code", 0)
 
-    # words found on exactly one PDF page
-    owner = defaultdict(set)
-    for n, P in pdf.items():
-        for t in set(toks(P["all_text"])):
-            if (len(t) >= 4 and not t.isdigit()) or (t.isdigit() and len(t) >= 3):
-                owner[t].add(n)
+    # what only one PDF page prints: a 3+ digit number no other page has, or two words side by side
+    # on one of its lines (3+ letters each, one of 4+) that no other page has both of. A pair, not
+    # a single word, so a button's "Download" never counts as page 5's "download".
+    page_toks = {n: set(toks(P["all_text"])) for n, P in pdf.items()}
     unique = defaultdict(set)
-    for t, ps in owner.items():
-        if len(ps) == 1:
-            unique[next(iter(ps))].add(t)
-    region_toks = {n: set(toks(R.get("text", ""))) for n, R in regions.items()}
+    for n, P in pdf.items():
+        others = [page_toks[m] for m in pdf if m != n]
+        for line in P["all_text"].split("\n"):
+            t = toks(line)
+            for x in t:
+                if x.isdigit() and len(x) >= 3 and not any(x in o for o in others):
+                    unique[n].add(x)
+            for a, b in zip(t, t[1:]):
+                if (min(len(a), len(b)) >= 3 and max(len(a), len(b)) >= 4 and not (a.isdigit() or b.isdigit())
+                        and not any(a in o and b in o for o in others)):
+                    unique[n].add(f"{a} {b}")
+    def region_marks(text):
+        t = toks(text)
+        return set(t) | {f"{a} {b}" for a, b in zip(t, t[1:])}
+    region_toks = {n: region_marks(R.get("text", "")) for n, R in regions.items()}
     # every web region's text together, and every PDF line, for the doubled check
     web_all = " " + " ".join(" ".join(toks(regions[n].get("text", ""))) + " \u0000" for n in sorted(regions)) + " "
     pdf_line_counts = Counter(" ".join(toks(l["text"])) for P in pdf.values() for l in P["lines"])
