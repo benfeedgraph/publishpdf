@@ -883,3 +883,70 @@ def test_a_band_or_panel_behind_a_chart_title_is_not_its_graphic():
                                 "ids": ["p1-i1", "p1-d1", "p1-d2"], "points": []})
     doc = assemble(pieces, labels, META)
     assert _check(verify(doc, pieces, labels), "figure_text")["pass"]
+
+
+# ------------------------------------------------------------------ a note's table over pages, its caption repeated
+
+
+def _note_page(n: int, caption: str | None, rows: list[str], *, title: str | None = None, lead: list[tuple[str, str]] = ()):
+    pieces, labels = _page(n, title, [])
+    ps, blocks, k, y = pieces["pieces"], labels["blocks"], 20, 60
+    for typ, txt in lead:                                    # lines printed above the table
+        k += 1
+        ps.append({"id": f"p{n}-t{k}", "text": txt, "bbox": [50, y, 50 + 6 * len(txt), y + 12]})
+        blocks.append({"type": typ, "ids": [f"p{n}-t{k}"], **({"level": 2} if typ == "heading" else {})})
+        y += 20
+    tb: dict = {"type": "table", "header_rows": [], "rows": []}
+    if caption:
+        k += 1
+        ps.append({"id": f"p{n}-t{k}", "text": caption, "bbox": [50, y, 50 + 6 * len(caption), y + 12]})
+        tb["caption_ids"] = [f"p{n}-t{k}"]
+        y += 20
+    cells = []
+    for c, txt in enumerate(["Particulars", "As at 2026", "As at 2025"]):
+        k += 1
+        ps.append({"id": f"p{n}-t{k}", "text": txt, "bbox": [50 + 150 * c, y, 140 + 150 * c, y + 12]})
+        cells.append([f"p{n}-t{k}"])
+    tb["header_rows"].append(cells)
+    for r, name in enumerate(rows):
+        y += 16
+        cells = []
+        for c, txt in enumerate([name, str(10 + r), str(9 + r)]):
+            k += 1
+            ps.append({"id": f"p{n}-t{k}", "text": txt, "bbox": [50 + 150 * c, y, 90 + 150 * c, y + 12]})
+            cells.append([f"p{n}-t{k}"])
+        tb["rows"].append(cells)
+    blocks.append(tb)
+    return pieces, labels
+
+
+def test_a_notes_table_goes_on_under_its_repeated_caption_and_running_title():
+    pages = [_note_page(1, "9. Current Investments (at fair value)", ["Bond A", "Bond B"], title="Notes to the Accounts"),
+             _note_page(2, "9. Current Investments (at fair value) (Contd.)", ["Bond C"]),
+             _note_page(3, "9. Current Investments (at fair value) (Contd.)", ["Bond D"],
+                        lead=[("paragraph", "Notes to the Accounts"), ("heading", "9. Current Investments (Contd.)")])]
+    pieces, labels, doc = _doc(pages)
+    tables = _blocks(doc, "table")
+    assert len(tables) == 1 and [g["page"] for g in tables[0]["page_groups"]] == [1, 2, 3]
+    start = tables[0]["page_groups"][2]["page_start"]
+    assert [r["ids"] for r in start["repeats"]] == [["p3-t21"], ["p3-t22"]]     # they ride on the page marker
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_a_table_under_another_notes_caption_is_a_new_table():
+    pages = [_note_page(1, "8. Inventories", ["Raw materials"], title="Notes to the Accounts"),
+             _note_page(2, "9. Current Investments", ["Bond A"])]
+    _, _, doc = _doc(pages)
+    assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [1, 1]
+
+
+def test_the_labels_continues_previous_joins_the_page_and_the_block():
+    p1 = _page(1, "Overview", ["Our strategy rests on"])
+    p2 = _page(2, "Another title", ["Three pillars."])
+    p2[1]["continues_previous"] = True
+    p2[1]["blocks"][1]["continues_previous"] = True
+    pieces, labels, doc = _doc([p1, p2])
+    assert [s["pages"] for s in doc["sections"]] == [[1, 2]]
+    para = _blocks(doc, "paragraph")[0]
+    assert para["ids"] == ["p1-t2", "p2-t2"] and para["breaks"][0]["title"]["ids"] == ["p2-t1"]
+    assert verify(doc, pieces, labels)["pass"]

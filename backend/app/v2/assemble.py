@@ -351,6 +351,15 @@ def as_int(v: Any, default: int) -> int:
     return int(m.group()) if m else default
 
 
+def core_words(text: str) -> list[str]:
+    """A line's words, its bracketed notes left aside ("9. Investments (at fair value) (Contd.)" ->
+    9, investments)."""
+    prev = None
+    while prev != text:
+        prev, text = text, re.sub(r"\([^()]*\)|\[[^\[\]]*\]", " ", text or "")
+    return norm_title(text).split()
+
+
 def _head_words(texts) -> Counter:
     """A table header's words (letters and digits, lower case), counted."""
     return Counter(w for t in texts for w in norm_title(t).split())
@@ -874,6 +883,10 @@ class Assembler:
             t = norm_title(plan.title_text)
             if cur is None:
                 new(plan, plan.content, "first")
+            elif (self.labels.get(plan.n) or {}).get("continues_previous") is True:
+                cur.parts.append((plan, plan.content, "continues"))      # (the label says the page carries on)
+                if plan.title_text:
+                    cur.titles.append(plan.title_text)
             elif not t:
                 cur.parts.append((plan, plan.content, "no_title"))
             elif any(same_title(plan.title_text, x) for x in cur.titles):
@@ -907,9 +920,13 @@ class Assembler:
         while j >= 0 and prev[j].get("type") in NOTE_ROLES:
             j -= 1
         if t == "table" and j >= 0 and prev[j].get("type") == "table":
-            ncols, head = self._table_shape(nxt, n)
-            pcols, phead = self._table_shape(prev[j], pn)
-            if (head and self._heads_agree(head, phead)) or (not head and ncols and ncols == pcols):
+            ncols, head, head0 = self._table_shape(nxt, n)
+            pcols, phead, phead0 = self._table_shape(prev[j], pn)
+            if nxt.get("continues_previous") is True:
+                return [nxt]
+            if not self._captions_agree(self._caption_text(prev[j], pn), self._caption_text(nxt, n)):
+                return []
+            if (head and self._heads_agree(head, phead, head0, phead0)) or (not head and ncols and ncols == pcols):
                 return [nxt]
             return []
         last = prev[-1]
@@ -1052,7 +1069,7 @@ class Assembler:
         that was to carry on the section before, but doesn't join: it stays with its own title)."""
         n = plan.n
         marker: dict = {"page": n}
-        if join == "same_title" and plan.title_ids:
+        if join in ("same_title", "continues") and plan.title_ids:
             el, _ = self.element(plan.title_ids, n, sec["id"], f"{sec['id']}:repeat_title", role="heading", emphasis=False)
             if el:
                 self.reserved.update(el["ids"])
@@ -1062,7 +1079,7 @@ class Assembler:
         queue = [b for b in blocks if b.get("source") == "picture" or any(i not in self.used for i in block_ids(b))]
         out = sec["blocks"]
         placed = False
-        if join in ("no_title", "same_title", "lead") and queue:
+        if join in ("no_title", "same_title", "lead", "continues") and queue:
             try:
                 placed = self._continue(sec, out, queue, n, marker)
             except Exception as e:  # noqa: BLE001 - not joined; the page's blocks follow as they are
@@ -1091,8 +1108,59 @@ class Assembler:
     # -------------------------------------------------------------- continuations
 
     def _continue(self, sec: dict, out: list[dict], queue: list[dict], n: int, marker: dict) -> bool:
+        """Join the page's first block to the block it carries on. Lines at the top of the page that
+        add nothing new — their words, bracketed notes aside, all in the section's title, the
+        continued table's caption or the headings of the page before (a running title printed as
+        text, "9. Investments (Contd.)") — are passed over and ride on the page marker."""
         if not out or queue[0].get("source") == "picture" or out[-1].get("read_from_picture"):
             return False                                 # (a page read from its picture is never joined)
+        known = self._known_words(sec, out, n)
+        k = 0
+        while k + 1 < len(queue) and self._adds_nothing(queue[k], n, known):
+            k += 1
+        if not k:
+            return self._continue_one(sec, out, queue, n, marker)
+        figs, used = set(self.b.figures), set(self.used)
+        repeats = []
+        for b in queue[:k]:
+            el, _ = self.element(block_ids(b), n, sec["id"], f"{sec['id']}:repeat", role="heading", emphasis=False)
+            if el:
+                repeats.append(el)
+        rest = queue[k:]
+        mark = {**marker, "repeats": repeats} if repeats else marker
+        if self._continue_one(sec, out, rest, n, mark):
+            queue[:] = rest
+            return True
+        for fid in set(self.b.figures) - figs:           # (not joined after all: they stay as blocks)
+            del self.b.figures[fid]
+        for pid in set(self.used) - used:
+            del self.used[pid]
+        return False
+
+    def _known_words(self, sec: dict, out: list[dict], n: int) -> set[str]:
+        words = set(norm_title(sec.get("heading_text") or "").split())
+        for b in out:
+            if b.get("_last_page") != n - 1:
+                continue
+            if b["type"] == "heading":
+                words |= set(norm_title(self._text(b.get("ids") or [], b["source"]["page"])).split())
+            for g in b.get("page_groups") or []:
+                if g.get("caption"):
+                    words |= set(norm_title(self._text(g["caption"]["ids"], g["page"])).split())
+            if b["type"] == "page_marker" and b.get("title"):
+                words |= set(norm_title(self._text(b["title"]["ids"], b["page"])).split())
+        return words
+
+    def _adds_nothing(self, b: dict, n: int, known: set[str]) -> bool:
+        if b.get("type") not in ("heading", "paragraph", "label", "caption") or b.get("source") == "picture":
+            return False
+        ids = block_ids(b)
+        if not ids or any(i in self.pieces and not self.pieces[i].is_text for i in ids):
+            return False
+        core = core_words(self._text(ids, n))
+        return bool(core) and set(core) <= known
+
+    def _continue_one(self, sec: dict, out: list[dict], queue: list[dict], n: int, marker: dict) -> bool:
         nxt = queue[0]
         t = nxt.get("type")
         prev = out[-1]
@@ -1117,14 +1185,15 @@ class Assembler:
             tbl["page_groups"].append(group)
             tbl["ids"] += group.pop("_ids")
             if group.get("_head"):
-                tbl["_head"] = group["_head"]            # the header printed last is the one to match
+                tbl["_head"], tbl["_head0"] = group["_head"], group.get("_head0") or Counter()   # (the last printed)
             tbl["_last_page"] = n
             tbl["_tail"] = nxt
             return True
         if prev.get("_last_page") != n - 1 or prev["type"] == "page_marker":
             return False
-        if prev["type"] == "paragraph" and t in PARA_ROLES and prev.get("role") == t \
-                and self._carries_on(prev["_tail"], prev["_tail_page"], nxt, n):
+        forced = nxt.get("continues_previous") is True     # (the label says it carries on)
+        if prev["type"] == "paragraph" and t in PARA_ROLES and (prev.get("role") == t or forced) \
+                and (forced or self._carries_on(prev["_tail"], prev["_tail_page"], nxt, n)):
             queue.pop(0)
             nb = self.block(nxt, n, sec["id"])
             if nb is None:
@@ -1142,7 +1211,7 @@ class Assembler:
         if prev["type"] == "list" and t == "list" and bool(prev.get("ordered")) == bool(nxt.get("ordered")):
             start = self._list_start(nxt, n)
             end = (prev.get("start") or 1) + len(prev["items"]) - 1
-            if not prev.get("ordered") or start == end + 1:
+            if not prev.get("ordered") or start == end + 1 or forced:
                 queue.pop(0)
                 nb = self.block(nxt, n, sec["id"])
                 if nb is None or not nb["items"]:
@@ -1185,31 +1254,54 @@ class Assembler:
             return True
         return tail[-1] in ",-‐–—(/&"
 
-    def _table_shape(self, lb: dict, n: int) -> tuple[int, Counter]:
-        """(columns of its rows, the words its header prints)."""
+    def _table_shape(self, lb: dict, n: int) -> tuple[int, Counter, Counter]:
+        """(columns of its rows, the words its header prints, those over its name column)."""
         rows = self._cells(lb.get("rows"))
         hdr = self._cells(lb.get("header_rows"))
         ncols = max([len(r) for r in rows] or [0])
-        return ncols, _head_words(self._text(ids, n) for r in hdr for ids, _ in r)
+        return ncols, _head_words(self._text(ids, n) for r in hdr for ids, _ in r), \
+            _head_words(self._text(r[0][0], n) for r in hdr if r)
 
     @staticmethod
-    def _heads_agree(a: Counter, b: Counter) -> bool:
+    def _heads_agree(a: Counter, b: Counter, a0: Counter | None = None, b0: Counter | None = None) -> bool:
         """Two printed headers of one table: the same words, however the label groups their lines
-        into rows and cells; or one's words all in the other's (a page that leaves out the name
-        column's header, or prints the note's name in it), two words at least."""
+        into rows and cells; or one's words all in the other's with the rest printed over the
+        other's name column (a page that leaves out the name column's header, or prints the note's
+        name there), two words at least. (A table under another caption is kept apart by
+        _captions_agree.)"""
         if not a or not b:
             return False
         if a == b:
             return True
-        small, big = sorted((a, b), key=lambda c: sum(c.values()))
-        return sum(small.values()) >= 2 and all(big[w] >= k for w, k in small.items())
+        (small, _), (big, big0) = sorted(((a, a0 or Counter()), (b, b0 or Counter())), key=lambda c: sum(c[0].values()))
+        if sum(small.values()) < 2 or any(big[w] < k for w, k in small.items()):
+            return False
+        return all(big0[w] >= k for w, k in (big - small).items())
+
+    @staticmethod
+    def _captions_agree(prev: str, nxt: str) -> bool:
+        """A table's part on the next page that prints a caption of its own goes on with the table
+        only when its caption says nothing new: its words, bracketed notes left aside, are all the
+        table's caption's (a repeated "9. Investments (…)" does; "9. Investments" after "8.
+        Inventories" doesn't)."""
+        core = set(core_words(nxt))
+        return not core or (bool(prev.strip()) and core <= set(norm_title(prev).split()))
+
+    def _caption_text(self, lb: dict, n: int) -> str:
+        return self._text(_ids_of(lb.get("caption_ids")) + _ids_of(lb.get("title_ids")), n)
 
     def _table_continues(self, tbl: dict, nxt: dict, n: int) -> bool:
-        """The next page's first table goes on with this one: its printed header agrees with the
-        table's (_heads_agree), or it prints none and has the same number of columns."""
-        ncols, head = self._table_shape(nxt, n)
+        """The next page's first table goes on with this one: its caption, if it prints one, says
+        nothing new (_captions_agree), and its printed header agrees with the table's
+        (_heads_agree), or it prints none and has the same number of columns."""
+        ncols, head, head0 = self._table_shape(nxt, n)
+        prev_cap = " ".join(self._text(g["caption"]["ids"], g["page"]) for g in tbl["page_groups"] if g.get("caption"))
+        if nxt.get("continues_previous") is True:
+            return True                                  # (the label says so)
+        if not self._captions_agree(prev_cap, self._caption_text(nxt, n)):
+            return False
         if head:
-            return self._heads_agree(head, tbl.get("_head") or [])
+            return self._heads_agree(head, tbl.get("_head") or Counter(), head0, tbl.get("_head0") or Counter())
         return ncols > 0 and ncols == tbl.get("columns")
 
     # -------------------------------------------------------------- blocks
@@ -1585,6 +1677,7 @@ class Assembler:
         out = {"id": bid, "type": "table", "columns": group.pop("_ncols"), "col_labels": group.pop("_labels"),
                "unit": group.pop("_unit"), "unit_source": group.pop("_unit_source"), "currency": group.pop("_currency"),
                "periods": group.pop("_periods"), "changes": group.pop("_changes")}
+        out["_head0"] = group.pop("_head0", Counter())
         out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
                     "_head": group.pop("_head")})
         return out
@@ -1714,13 +1807,16 @@ class Assembler:
             group["decor_ids"] = [p.id for p in others]
             ids_all += [p.id for p in others]
         group.update({"header_rows": header_rows, "rows": rows,
-                      "source": self._source(n, pieces + texts + others), "crop_bbox": self._crop(ids_all, n)})
+                      "source": self._source(n, pieces + texts + others), "crop_bbox": self._crop(ids_all, n),
+                      # (this page's own columns: a header's spans can be read otherwise page to page)
+                      "col_labels": labels, "periods": [p.as_json() if p else None for p in periods], "changes": changes})
         if not header_rows and inherit:
             group["repeat_header"] = True            # the PDF printed no header here: the first group's is shown
         group.update({"_ids": ids_all, "_ncols": ncols, "_labels": labels, "_unit": unit, "_unit_source": unit_source,
                       "_currency": currency, "_periods": [p.as_json() if p else None for p in periods],
                       "_changes": changes, "_xr": xr,
-                      "_head": _head_words(self._text(ids, n) for r in spans for ids, _, _ in r)})
+                      "_head": _head_words(self._text(ids, n) for r in spans for ids, _, _ in r),
+                      "_head0": _head_words(self._text(ids, n) for r in spans for ids, start, _ in r if start == 0)})
         return group
 
     def _given_spans(self, row: list, k: int, given: dict, ncols: int) -> list[tuple[list[str], int, int]]:
