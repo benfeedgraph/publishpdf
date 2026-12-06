@@ -242,7 +242,10 @@ def audit(site: Path, doc: dict, facts: dict, info: dict | None = None, origin: 
         dt = [t for t in toks(d) if t not in meta_words]
         own = sum(1 for t in dt if t in body) / len(dt) if dt else 0
         why = []
-        if len(d) < 50:
+        # (a page whose PDF pages print fewer words than that, a title over photos, can't say more)
+        printed = sum(len(pdf.get(n, {}).get("text", "")) for sid in dict.fromkeys(p.sections)
+                      for n in (secs.get(sid) or {}).get("pages") or [])
+        if len(d) < 50 and printed >= 80:
             why.append(f"{len(d)} chars")
         if own < 0.9:
             why.append(f"{own:.0%} own words")
