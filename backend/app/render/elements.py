@@ -802,7 +802,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                       for o in on_box(b) for b2 in prose if b2 is not b)]
     boxes = [b for b in boxes if not any(b is g for g in grounds)]
     merged = _merge(boxes)
-    tiled = _abutting(merged, [t["bbox"] for t in text_blocks])
+    tiled = _abutting(merged, [t["bbox"] for t in text_blocks], page_frames)
     # a drawing put together from pieces that meet edge to edge (a wheel's quadrants): each piece
     # carries its own words (its name), so those words are the drawing's labels, never a passage
     # set on a photo (below)
@@ -899,9 +899,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # items of their own
     named = {tuple(b) for b in pictures if (ws := _lines_inside(b, text_blocks)) and not layout.reads_as_prose(ws)
              and any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos)}
-    pictures = _slices(pictures, named)
+    pictures = _slices(pictures, named, page_frames)
     # (a border round text and pictures is a panel's; one round a picture alone is the picture's)
-    frames = [f for f in drawn_frames(page)
+    frames = [f for f in page_frames
               if any(f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2] and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3]
                      for t in text_blocks)]
     pictures = _merge_rows(pictures, [_own_title(b, text_blocks, pictures, lines=PICTURE_TITLE_LINES) for b in pictures],
@@ -923,6 +923,18 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             drawn_boxes.discard(g)
             drawn_boxes.add(u)
             pictures = [p for p in pictures if p not in host and not _inside(p, u, pad=2.0)] + [u]
+            continue
+        # ...and a picture lying on the chart, running a little past its edge (_on_chart) — an
+        # image of the chart's own bars, a few points wider than the bars and words read round
+        # them — is the chart's too: one figure, never two crops of one chart, the second without
+        # the chart's labels
+        onit = [p for p in pictures if _on_chart(p, g)]
+        if onit:
+            u = (min([g[0]] + [p[0] for p in onit]), min([g[1]] + [p[1] for p in onit]),
+                 max([g[2]] + [p[2] for p in onit]), max([g[3]] + [p[3] for p in onit]))
+            drawn_boxes.discard(g)
+            drawn_boxes.add(u)
+            pictures = [p for p in pictures if p not in onit and not _inside(p, u, pad=2.0)] + [u]
             continue
         pictures = [p for p in pictures if not _inside(p, g, pad=2.0)] + [g]
     pictures = _keys_under(pictures, drawn_boxes | backdrops)
@@ -2745,7 +2757,7 @@ SEAM = 2.0
 SEAM_SHARE = 0.025
 
 
-def _abutting(boxes: list, words: list = ()) -> list[tuple[float, float, float, float]]:
+def _abutting(boxes: list, words: list = (), frames: list = ()) -> list[tuple[float, float, float, float]]:
     """Pictures that tile one drawing (a wheel cut into quadrants) are one picture, so no column
     cut or row of pictures can split the drawing down its seam. Pieces meet when they line up
     along a whole side (each reaches within the seam tolerance of the other's ends) with only a
@@ -2753,7 +2765,10 @@ def _abutting(boxes: list, words: list = ()) -> list[tuple[float, float, float, 
     pieces side by side, some stacked: a grid of at least four) and the pieces fill the box round
     them with no overlap — rows of separate charts or photos stacked one under another are not
     a tiling. Each piece of such a drawing carries words of the page set on it (a quadrant's
-    name); pictures with no words on them packed together are a collage instead (_collages)."""
+    name); pictures with no words on them packed together are a collage instead (_collages).
+    Pieces each standing in a border of its own (`frames`, the page's drawn frames: _own_frames)
+    are panels set side by side — four charts in a grid, each in its box — never one drawing cut
+    into pieces: a quadrant of a drawing has no border round it alone."""
     boxes = [tuple(b) for b in boxes]
     pieces = [b for b in boxes if any(b[0] <= (w[0] + w[2]) / 2 <= b[2] and b[1] <= (w[1] + w[3]) / 2 <= b[3]
                                       for w in words)]
@@ -2778,7 +2793,8 @@ def _abutting(boxes: list, words: list = ()) -> list[tuple[float, float, float, 
     ways: dict[int, set] = {}
     for i in range(len(boxes)):
         for j in range(i + 1, len(boxes)):
-            k = meet(boxes[i], boxes[j]) if boxes[i] in pieces and boxes[j] in pieces else None
+            k = meet(boxes[i], boxes[j]) if boxes[i] in pieces and boxes[j] in pieces \
+                and not _own_frames(boxes[i], boxes[j], frames) else None
             if k is not None:
                 ri, rj = root(i), root(j)
                 group[rj] = ri
@@ -4243,13 +4259,15 @@ def _shared_captions(pictures: list, caps: list[frozenset], text_blocks: list[di
     return out
 
 
-def _slices(boxes: list, named: set | frozenset = frozenset()) -> list:
+def _slices(boxes: list, named: set | frozenset = frozenset(), frames: list = ()) -> list:
     """One image cut into slices stacked edge to edge — the same left and right edges (within
     SEAM points), no gap between them, overlapping by at most a quarter of the shorter — is one
     picture: its slices are never items of their own (a pack drawn as a top and a bottom half).
     Two photos that each have words of the page set on them (`named`: a hotel's name on each, in
     a grid of named photos) and run over each other's edge (by more than SEAM: a cut image's
-    slices meet at the seam) are two framed photos laid one by one, each with its own name."""
+    slices meet at the seam) are two framed photos laid one by one, each with its own name. Nor
+    are two pictures each standing in a border of its own (`frames`, _own_frames): two panels
+    stacked, not two halves of one picture."""
     out = [list(b) for b in boxes]
     changed = True
     while changed:
@@ -4259,7 +4277,8 @@ def _slices(boxes: list, named: set | frozenset = frozenset()) -> list:
                 a, b = out[i], out[j]
                 if i != j and abs(a[0] - b[0]) <= SEAM and abs(a[2] - b[2]) <= SEAM \
                         and -0.25 * min(a[3] - a[1], b[3] - b[1]) <= b[1] - a[3] <= SEAM and a[1] < b[1] \
-                        and not (tuple(a) in named and tuple(b) in named and b[1] - a[3] < -SEAM):
+                        and not (tuple(a) in named and tuple(b) in named and b[1] - a[3] < -SEAM) \
+                        and not _own_frames(a, b, frames):
                     out[i] = [min(a[0], b[0]), a[1], max(a[2], b[2]), max(a[3], b[3])]
                     out.pop(j)
                     changed = True
@@ -4298,6 +4317,30 @@ def drawn_frames(page: pymupdf.Page) -> list[tuple]:
     except Exception:  # noqa: BLE001 - no frames found is a safe answer
         return []
     return out
+
+
+def _own_frames(a, b, frames) -> bool:
+    """Two pictures each standing in a border of its own: one of the page's drawn frames holds a
+    (its middle and most of it) and leaves b outside it, and another holds b and leaves a outside.
+    (A picture held by no frame — a reflection under a framed photo — is in no border of its own.)"""
+    def holds(f, x) -> bool:
+        cx, cy = (x[0] + x[2]) / 2, (x[1] + x[3]) / 2
+        return f[0] <= cx <= f[2] and f[1] <= cy <= f[3] and _overlap(x, f) >= 0.5 * _area(x)
+
+    def out(f, x) -> bool:
+        return _overlap(x, f) <= 0.1 * _area(x)
+    return any(holds(f, a) and out(f, b) for f in frames or ()) and any(holds(f, b) and out(f, a) for f in frames or ())
+
+
+CHART_OVERHANG = 0.03   # an image of a chart's bars may run past the box read round the chart by this share of its longer side
+
+
+def _on_chart(p, g) -> bool:
+    """Picture `p` lies on the drawn chart `g`, running a little past the box read round the chart
+    (by CHART_OVERHANG of its longer side at most: an image of the chart's own bars, a few points
+    wider than the bars and words read as the chart) without lying inside it."""
+    pad = max(2.0, CHART_OVERHANG * max(g[2] - g[0], g[3] - g[1]))
+    return not _inside(p, g, pad=2.0) and _inside(p, g, pad=pad)
 
 
 def _framed_apart(a, b, frames: list | None) -> bool:
