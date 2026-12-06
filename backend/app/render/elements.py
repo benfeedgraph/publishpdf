@@ -988,12 +988,15 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
             mark_of.setdefault(k, []).append(mp)
     out: list[Element] = []
     on_picture: dict[int, list[Element]] = {}          # picture index -> the words set on it
+    # tiles alike: the bars the page's texts sit on, each holding that one text (_alike_bar)
+    bars = [pf for b in text_blocks for pf in [_panel_for(tuple(b["bbox"]), fills, outlines)]
+            if pf and _only_text_on(pf[0], tuple(b["bbox"]), text_blocks)]
     for bi, blk in enumerate(text_blocks):
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
         mark = _mark_box(bx, (first[1], first[3]), marks)
         bullet = (mark[1] if mark else None) or blk.get("_bullet")
-        panel = _panel_for(bx, fills, outlines)
+        panel = _panel_for(bx, fills, outlines) or _alike_bar(bx, fills, bars, text_blocks)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
         # chart's words, not a label bar: it stays with the chart — and so for a chart the
         # extractor read from a picture, a shape drawn over it (the trend arrow under its values)
@@ -2206,6 +2209,31 @@ def _with_mark(e: "Element") -> tuple:
     if not m:
         return tuple(e.bbox)
     return (min(e.bbox[0], m[0]), min(e.bbox[1], m[1]), max(e.bbox[2], m[2]), max(e.bbox[3], m[3]))
+
+
+TILE_ALIKE = 1.0   # points: two fills this close in width and height (and of one colour) are tiles alike
+
+
+def _only_text_on(f: tuple, bx: tuple, text_blocks: list[dict]) -> bool:
+    """`bx` is the only text set on fill `f` (no other text block's middle on it)."""
+    return not any(tuple(t["bbox"]) != bx and f[0] <= (t["bbox"][0] + t["bbox"][2]) / 2 <= f[2]
+                   and f[1] <= (t["bbox"][1] + t["bbox"][3]) / 2 <= f[3] for t in text_blocks)
+
+
+def _alike_bar(bx: tuple, fills: list[tuple], bars: list[tuple], text_blocks: list[dict]) -> tuple | None:
+    """A tile like the bars other texts sit on (_panel_for) — a fill of the same colour and size
+    (within TILE_ALIKE), holding this text alone, the text within it across and its middle on it:
+    the tile's label, though a single short line ("Digital" on the tile beside "Multiple Drivers
+    of Growth" set over two lines) is too short for the tile to pass as a bar of its own. A grid of
+    tiles sets each label the same way."""
+    cx, cy = (bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2
+    for f, colour in fills:
+        if not (f[0] - 1 <= bx[0] and bx[2] <= f[2] + 2 and f[1] <= cy <= f[3] and f[0] <= cx <= f[2]):
+            continue
+        if any(c == colour and abs((g[2] - g[0]) - (f[2] - f[0])) <= TILE_ALIKE and abs((g[3] - g[1]) - (f[3] - f[1])) <= TILE_ALIKE
+               for g, c in bars) and _only_text_on(f, bx, text_blocks):
+            return (f, colour)
+    return None
 
 
 def _panel_for(bx: tuple, fills: list[tuple], outlines: dict | None = None) -> tuple | None:
