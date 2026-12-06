@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-21"
+PROMPT_VERSION = "label-22"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -139,18 +139,18 @@ Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines. A subtitle or tagline set next to or under the page's title (often in the same title bar, in another colour) is a heading of its own (level 2), placed right after the title block in reading order (wherever it is printed in the title bar): never decoration, never header_footer, never left out, never moved to the end.
 - paragraph, note, footnote, caption, quote (a pull quote: a line from the text set again large, in a box or in colour), disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
-- kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
+- kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). One coloured box or callout is one tile, with all its lines; a tile's ids keep the order they are printed in, top to bottom (a small word printed above the number, such as "Over" or "Nearly", comes before it). Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. A picture of bars, lines or numbers is a chart's picture, never decoration. Its data is read in a later step.
 - table (figures set in rows and columns, even a small grid without rules, such as two columns of growth figures under two headings): title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per printed column (under each year, for example, both its "Number" and its "Amount" columns); never put two figures of different columns in one cell. Each printed line that has its own values, and each sub-heading line (a group's name such as "Quoted" or a lender's name), is its own row: a sub-heading row has empty cells in the value columns. A label wrapped onto two lines is one row.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). A model or framework drawn as connected boxes or shapes with their words (inputs feeding activities feeding outcomes, stages joined by arrows or lines, a central idea with its parts around it) is ONE diagram block with its nodes in reading order, even when its boxes hold numbers, short lists or figures: never split into KPI tiles, lists and paragraphs. Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
 - image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A caption belongs to the picture it touches or sits directly under or beside (the nearest picture edge, in the same column or row), never to a picture in another row, column or panel: on a page of many captioned pictures, pair each caption with its own picture by position. A logo is a block of its own (logo), not part of a photo strip beside it. A picture of a shape with words set on it (a chevron, banner, ribbon, arrow or coloured box drawn as a picture) is ONE unit with those words: put the picture's id in the same block or diagram node as its words (a node, a label, a heading or a KPI tile), never in decoration or an image block of its own. Product packs and packshots are product_photo.
-- A matrix or scatter of numbered or labelled dots on two axes (a materiality matrix, a positioning map) is ONE block (chart scatter, or diagram matrix_quadrant) holding its axis labels, legend and every number on it.
+- A matrix or scatter of numbered or labelled dots on two axes (a materiality matrix, a positioning map) is ONE block (chart scatter, or diagram matrix_quadrant) holding its axis labels, legend and every number on it, and nothing else: the columns of text set beside it (each topic's heading and description) are headings and paragraphs of their own.
 - decoration: ids of pieces without content (see rule 1). A picture that shows something (a photo, a product or pack, a logo, a person, a place) is never decoration, however many there are.
 description: "" unless the kind is other_chart, other_diagram or other_image: then say what it is.
 
 Also give continues_previous: true when the page's first block carries on content from the page before (a sentence that starts mid-way, a table or list that continues without its title, a heading marked "contd."), else false. And page_title: the page's own title exactly as printed (its lines joined with a space), "" if the page has none; title_ids: ALL its lines and only its lines (a subtitle under it is a heading of its own), in reading order, with its number or mark ("Q7.", "3.2") and any separator ("|") printed in it. The page's title is the main heading of this page's content, not a running header repeated at the top of every page (the report's, chapter's or section's name there is header_footer); title_ids: those lines (they are also the level-1 heading block); page_role: {", ".join(PAGE_ROLES)} ("statement" for a financial statement page)."""
 
-REPAIR_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). Some piece ids were left out or put in more than one block. For EACH id listed under PROBLEM IDS, give the ONE block it belongs to: block = that block's index, or -1 for a new block of type new_type (new_type is used only with -1). Answer for every problem id, once each."""
+REPAIR_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). Some piece ids were left out, put in more than one block, or (text lines) put in decoration though text is content. For EACH id listed under PROBLEM IDS, give the ONE block it belongs to: block = that block's index, or -1 for a new block of type new_type (new_type is used only with -1). Answer for every problem id, once each."""
 
 CHART_PROMPT = f"""You read the chart in one area of a PDF page. You get a picture of the area, cut from the page at high resolution, the text lines our code read inside it, and the pictures and shapes that draw the chart, with ids and boxes (x0,y0,x1,y1 on a 0-1000 scale of the picture's width and height). The area may also show the edges of other content: use only what belongs to the chart.
 
@@ -224,7 +224,8 @@ def _block_sample(b: dict, text: dict) -> str:
     return f"{b['type']}{' ' + kind if kind else ''}: {words or ', '.join(ids[:4])}"
 
 
-def describe_repair(page: dict, blocks: list[dict], missing: list[str], doubled: dict[str, list[int]]) -> str:
+def describe_repair(page: dict, blocks: list[dict], missing: list[str], doubled: dict[str, list[int]],
+                    was_decoration: set[str] = frozenset()) -> str:
     w, h = page["width"], page["height"]
     text = {t["id"]: t["text"] for t in page["text"]}
     by_id = {p["id"]: p for kind in ("text", "images", "drawings") for p in page[kind]}
@@ -234,7 +235,8 @@ def describe_repair(page: dict, blocks: list[dict], missing: list[str], doubled:
     lines += ["", "PROBLEM IDS (id | box | what | problem):"]
     for i in missing:
         p = by_id[i]
-        lines.append(f"{i} | {_scale(p['bbox'], w, h)} | {_what(p)} | in no block")
+        lines.append(f"{i} | {_scale(p['bbox'], w, h)} | {_what(p)} | "
+                     + ("put in decoration, but text is content: give its block" if i in was_decoration else "in no block"))
     for i, ks in doubled.items():
         p = by_id[i]
         lines.append(f"{i} | {_scale(p['bbox'], w, h)} | {_what(p)} | in blocks {', '.join(map(str, ks))}: keep one")
@@ -1113,12 +1115,19 @@ def label_page(page: dict, n_pages: int, jpeg: bytes, *, sha: str, provider: Pro
     labelled = normalise(_answer(resp), page)
     hide(labelled, page)
     ids = all_ids(page)
+    # (text is content: a line the model put in decoration goes to the repair call with the ids left out)
+    in_deco = [i for b in labelled["blocks"] if b["type"] == "decoration" for i in b["ids"] if _is_text(i)]
+    if in_deco:
+        for b in labelled["blocks"]:
+            if b["type"] == "decoration":
+                _drop(b, set(in_deco))
+        labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
     first = coverage(ids, labelled["blocks"])
-    first_rec = {"once": first["once"], "missing": len(first["missing"]), "doubled": len(first["doubled"]),
-                 "invented": labelled.pop("_invented", 0)}
+    first_rec = {"once": first["once"], "missing": len(first["missing"]) - len(in_deco), "doubled": len(first["doubled"]),
+                 "invented": labelled.pop("_invented", 0), "text_in_decoration": len(in_deco)}
     repaired = None
     if first["missing"] or first["doubled"]:
-        rtext = describe_repair(page, labelled["blocks"], first["missing"], first["doubled"])
+        rtext = describe_repair(page, labelled["blocks"], first["missing"], first["doubled"], set(in_deco))
         rparts = [{"text": REPAIR_PROMPT}, {"text": rtext}, img]
         try:
             rresp, rcached, _ = _call_chain(cache_dir, (sha, page["page"], "repair", REPAIR_PROMPT + rtext), rparts,
@@ -1415,6 +1424,52 @@ def apply_pairing(labelled: dict, page: dict, answer: dict | None, charts: list[
     labelled["blocks"] = [b for b in blocks if _kept(b) or b["type"] == "chart"]
 
 
+CAPTION_SCHEMA = _obj({"images": _arr(_obj({"block": _INT, "caption_ids": _IDS}))})
+CAPTION_PROMPT = """You labelled the pieces of ONE page of a PDF. Some captions sit by another picture than the one they were given to. Look at the page picture and pair each caption with its picture BY POSITION: a caption belongs to the picture it touches or sits directly under or beside (the nearest picture edge, in the same column or row), never a picture in another row, column or panel. For EACH listed picture block give its caption_ids (from the listed caption lines; [] if it has none). Use each caption line at most once."""
+
+
+def caption_faults(page: dict, labelled: dict) -> list[int]:
+    """Picture blocks whose caption lies away from them or nearer another picture (caption_check)."""
+    return [k for k, b in enumerate(labelled["blocks"]) if b["type"] == "image" and b.get("caption_ids")
+            and b.get("source") != "picture" and not caption_check(page, b, labelled["blocks"])["ok"]]
+
+
+def caption_text(page: dict, labelled: dict) -> tuple[str, list[int], set[str]]:
+    blocks = labelled["blocks"]
+    w, h = page["width"], page["height"]
+    box = _boxes(page)
+    text = {t["id"]: t["text"] for t in page["text"]}
+    pics = [k for k, b in enumerate(blocks) if b["type"] == "image" and b.get("source") != "picture"]
+    caps = [i for k in pics for i in blocks[k].get("caption_ids") or ()]
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+            "PICTURE BLOCKS (block | pictures' box):"]
+    for k in pics:
+        r = _union([box[i] for i in blocks[k]["ids"] if i in box])
+        if r is not None:
+            rows.append(f"{k} | {_scale(r, w, h)}")
+    rows += ["", "CAPTION LINES (id | box | text):"] + [f"{i} | {_scale(box[i], w, h)} | {text[i]}" for i in caps if i in text]
+    return "\n".join(rows), pics, set(caps)
+
+
+def apply_captions(labelled: dict, answer: dict | None, pics: list[int], caps: set[str]) -> None:
+    """Give each picture block the caption lines the answer pairs it with (only lines that were
+    captions already: a line no picture takes stays with the picture it had)."""
+    blocks = labelled["blocks"]
+    new: dict[int, list[str]] = {}
+    used: set[str] = set()
+    for a in (answer or {}).get("images") or ():
+        k = a.get("block")
+        if k in pics:
+            got = [i for i in a.get("caption_ids") or () if i in caps and i not in used]
+            used |= set(got)
+            new[k] = got
+    if not used:
+        return
+    for k in pics:
+        keep = [i for i in blocks[k].get("caption_ids") or () if i not in used]
+        blocks[k]["caption_ids"] = new.get(k, []) + keep
+
+
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
           cache_dir: str | None = None, call=call_model, progress=None, all_pieces: list[dict] | None = None) -> list[dict]:
     """Label every page (pieces from pieces.pieces, or some of its pages: `n_pages` is then the
@@ -1482,6 +1537,28 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 apply_pairing(pages[k], pieces[k], answer, charts)
                 meta = pages[k]["meta"]
                 meta["pairing"] = {"faults_before": len(faults[k]), "faults_after": len(pairing_faults(pieces[k], pages[k]))}
+                for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                    meta[key] += usage[u]
+        # captions given to another picture than the one they sit by: one caption pairing call per page
+        cap_faults = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+                      for bad in [caption_faults(pieces[k], lp)] if bad}
+
+        def repair_captions(k: int):
+            text, pics, caps = caption_text(pieces[k], pages[k])
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            try:
+                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], "captions", CAPTION_PROMPT + text),
+                                           [{"text": CAPTION_PROMPT}, {"text": text}, img], CAPTION_SCHEMA,
+                                           provider=provider, call=call)
+                return k, pics, caps, _answer(resp), _usage(resp)
+            except LabelError:
+                return k, pics, caps, None, {"in": 0, "out": 0, "thinking": 0}
+
+        with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+            for k, pics, caps, answer, usage in ex.map(repair_captions, sorted(cap_faults)):
+                apply_captions(pages[k], answer, pics, caps)
+                meta = pages[k]["meta"]
+                meta["captions"] = {"faults_before": len(cap_faults[k]), "faults_after": len(caption_faults(pieces[k], pages[k]))}
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
         jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
