@@ -213,6 +213,7 @@ def doc_id_uses(doc: dict) -> Counter:
         for b in sec["blocks"]:
             used.update(b.get("ids") or [])
             used.update(i for m in _markers(b) for i in (m.get("title") or {}).get("ids") or [])
+            used.update(i for m in _markers(b) for r in m.get("repeats") or [] for i in r.get("ids") or [])
     for p in doc["pages"]:
         used.update(p.get("header_footer_ids") or [])
         used.update(p.get("decoration_ids") or [])
@@ -442,6 +443,20 @@ def check_tables(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict]]:
             for u in row["untraced"]:
                 problems.append(f"{b['id']}: cell not traced to its pieces: {u}")
             per_table.append(row)
+    # a table that goes on over pages is one table: two tables of one section, the second on the next
+    # page under the first's caption again, must not stay apart
+    from app.v2.assemble import core_words
+    for sec in doc["sections"]:
+        tables = [b for b in sec["blocks"] if b["type"] == "table" and not b.get("read_from_picture")]
+        for a, b in zip(tables, tables[1:]):
+            ga, gb = a["page_groups"][-1], b["page_groups"][0]
+            if gb["page"] != ga["page"] + 1:
+                continue
+            cap = lambda g: runs_text((g.get("caption") or {}).get("runs") or [], figures)
+            ca = " ".join(cap(g) for g in a["page_groups"])
+            words_b = set(core_words(cap(gb)))
+            if words_b and words_b <= set(core_words(ca)) | set(" ".join(ca.lower().split()).split()):
+                problems.append(f"{b['id']} (page {gb['page']}) carries on {a['id']} under its caption, but is a table of its own")
     return _check(5, "tables", "Every table cell traced to its pieces", problems, total), per_table
 
 
@@ -680,7 +695,7 @@ def v1_view(doc: dict, pages: dict[int, dict]) -> dict:
         blocks = []
         for b in sec["blocks"]:
             if b["type"] == "table":
-                blocks.append(_v1_table(b, keep))
+                blocks += _v1_tables(b, keep)
                 continue
             for k, el in enumerate(elements(b)):
                 runs = keep((el.get("marker") or []) + el["runs"])
@@ -709,22 +724,35 @@ def v1_view(doc: dict, pages: dict[int, dict]) -> dict:
             "units_mentioned": doc.get("units_mentioned") or []}
 
 
-def _v1_table(b: dict, keep) -> dict:
+def _v1_tables(b: dict, keep) -> list[dict]:
+    """A table's page groups as one v1 table when their columns' periods agree (totals over pages
+    are then checked whole), else one v1 table per page group, each with its own columns."""
+    groups = b.get("page_groups") or []
+    keys = {tuple((p or {}).get("key") for p in (g.get("periods") or b.get("periods") or [])) for g in groups}
+    if len(keys) <= 1:
+        return [_v1_table(b, keep, groups)]
+    return [_v1_table({**b, "id": f"{b['id']}g{k}", "col_labels": g.get("col_labels") or b.get("col_labels"),
+                       "periods": g.get("periods") or b.get("periods"), "changes": g.get("changes") or b.get("changes"),
+                       "source": g.get("source") or b["source"]}, keep, [g])
+            for k, g in enumerate(groups)]
+
+
+def _v1_table(b: dict, keep, groups: list[dict]) -> dict:
     ncols = int(b.get("columns") or 0)
     labels = list(b.get("col_labels") or []) + [""] * ncols
     periods = list(b.get("periods") or []) + [None] * ncols
     changes = list(b.get("changes") or []) + [None] * ncols
     cols = [{"label": labels[c], "period": periods[c], "change": changes[c]} for c in range(1, ncols)]
     rows = []
-    for g in b.get("page_groups") or []:
+    for g in groups:
         for r in g.get("rows") or []:
             cells = r.get("cells") or []
             vals = [{"runs": keep(c.get("runs"))} for c in cells[1:ncols]]
             vals += [{"runs": []}] * (ncols - 1 - len(vals))
             rows.append({"label": keep(cells[0].get("runs")) if cells else [], "label_text": r.get("label_text") or "",
                          "cells": vals})
-    groups = b.get("page_groups") or [{}]
-    header = [[{"colspan": c.get("colspan", 1), "runs": keep(c.get("runs"))} for c in r] for r in groups[0].get("header_rows") or []]
+    first = groups[0] if groups else {}
+    header = [[{"colspan": c.get("colspan", 1), "runs": keep(c.get("runs"))} for c in r] for r in first.get("header_rows") or []]
     return {"id": b["id"], "type": "table", "unit": b.get("unit") or "", "unit_source": b.get("unit_source") or "report_metadata",
             "currency": b.get("currency") or "", "columns": cols, "header_rows": header, "rows": rows, "source": b["source"]}
 
