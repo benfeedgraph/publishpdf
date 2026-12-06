@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-16"
+PROMPT_VERSION = "label-17"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -143,7 +143,7 @@ Block types:
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. Its data is read in a later step.
 - table (figures set in rows and columns, even a small grid without rules, such as two columns of growth figures under two headings): title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per printed column (under each year, for example, both its "Number" and its "Amount" columns); never put two figures of different columns in one cell. Each printed line that has its own values, and each sub-heading line (a group's name such as "Quoted" or a lender's name), is its own row: a sub-heading row has empty cells in the value columns. A label wrapped onto two lines is one row.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). A model or framework drawn as connected boxes or shapes with their words (inputs feeding activities feeding outcomes, stages joined by arrows or lines, a central idea with its parts around it) is ONE diagram block with its nodes in reading order, even when its boxes hold numbers, short lists or figures: never split into KPI tiles, lists and paragraphs. Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
-- image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A logo is a block of its own (logo), not part of a photo strip beside it. A picture of a shape with words set on it (a chevron, banner, ribbon, arrow or coloured box drawn as a picture) is ONE unit with those words: put the picture's id in the same block or diagram node as its words (a node, a label, a heading or a KPI tile), never in decoration or an image block of its own. Product packs and packshots are product_photo.
+- image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A caption belongs to the picture it touches or sits directly under or beside (the nearest picture edge, in the same column or row), never to a picture in another row, column or panel: on a page of many captioned pictures, pair each caption with its own picture by position. A logo is a block of its own (logo), not part of a photo strip beside it. A picture of a shape with words set on it (a chevron, banner, ribbon, arrow or coloured box drawn as a picture) is ONE unit with those words: put the picture's id in the same block or diagram node as its words (a node, a label, a heading or a KPI tile), never in decoration or an image block of its own. Product packs and packshots are product_photo.
 - decoration: ids of pieces without content (see rule 1). A picture that shows something (a photo, a product or pack, a logo, a person, a place) is never decoration, however many there are.
 description: "" unless the kind is other_chart, other_diagram or other_image: then say what it is.
 
@@ -1209,8 +1209,32 @@ def finish(labelled: dict, page: dict) -> dict:
             b["text_check"] = got = attach_check(page, k, labelled["blocks"], areas)
             far += len(got.get("far", ()))
             other += len(got.get("in_other_figure", ()))
-    meta["figures"] = {"text_far": far, "text_in_other_figure": other}
+    misplaced = 0
+    for b in labelled["blocks"]:
+        if b["type"] == "image" and b.get("caption_ids") and b.get("source") != "picture":
+            b["caption_check"] = got = caption_check(page, b, labelled["blocks"])
+            misplaced += len(got.get("misplaced", ()))
+    meta["figures"] = {"text_far": far, "text_in_other_figure": other, "captions_misplaced": misplaced}
     return labelled
+
+
+def caption_check(page: dict, block: dict, blocks: list[dict]) -> dict:
+    """A picture's caption lies by it (within the chart crop's margin of its pictures) and no
+    nearer to another image block's pictures than to its own."""
+    box = _boxes(page)
+    own = _union([box[i] for i in block.get("ids") or () if i in box and not _is_text(i)])
+    others = [_union([box[i] for i in o.get("ids") or () if i in box and not _is_text(i)])
+              for o in blocks if o is not block and o["type"] == "image"]
+    others = [r for r in others if r is not None]
+    m = CHART_MARGIN * min(page["width"], page["height"])
+    bad = []
+    for i in block.get("caption_ids") or ():
+        if own is None or i not in box:
+            continue
+        d = _gap(box[i], own)
+        if d > m or any(_gap(box[i], r) < d for r in others):
+            bad.append(i)
+    return {"ok": not bad, **({"misplaced": bad} if bad else {})}
 
 
 def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
