@@ -228,6 +228,31 @@ def test_a_table_whose_next_page_cuts_its_cells_otherwise_is_still_one_table():
     assert verify(doc, pieces, labels)["pass"]
 
 
+def test_a_header_printed_in_other_rows_is_the_same_header():
+    # page 1 sets the header in two rows ("As at 2026" over "Number"), page 2 in one row of the same words
+    def page(n: int, header: list[list[str]], title: str | None) -> tuple[dict, dict]:
+        pieces, labels = _page(n, title, [])
+        k, hdr = 10, []
+        for y, row in enumerate(header):
+            cells = []
+            for c, txt in enumerate(row):
+                k += 1
+                if txt:
+                    pieces["pieces"].append({"id": f"p{n}-t{k}", "text": txt, "bbox": [50 + 150 * c, 80 + 12 * y, 140 + 150 * c, 90 + 12 * y]})
+                cells.append([f"p{n}-t{k}"] if txt else [])
+            hdr.append(cells)
+        body = []
+        for c, txt in enumerate(["Bond", "10", "9"]):
+            k += 1
+            pieces["pieces"].append({"id": f"p{n}-t{k}", "text": txt, "bbox": [50 + 150 * c, 120, 90 + 150 * c, 130]})
+            body.append([f"p{n}-t{k}"])
+        labels["blocks"].append({"type": "table", "header_rows": hdr, "rows": [body]})
+        return pieces, labels
+    pieces, labels, doc = _doc([page(1, [["", "As at 2026", "As at 2025"], ["", "Number", "Number"]], "Note 9"),
+                                page(2, [["", "As at 2026 Number", "As at 2025 Number"]], None)])
+    assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [2]
+
+
 def test_charts_keep_the_area_they_are_cut_from(demo):
     _, _, doc = demo
     chart = _blocks(doc, "chart")[0]
@@ -303,6 +328,18 @@ def test_a_running_line_may_be_hidden():
         pg[1]["blocks"].append({"type": "header_footer", "ids": [f"p{n}-t9"]})
         pages.append(pg)
     pieces, labels, doc = _doc(pages)
+    assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
+
+
+def test_a_running_line_turned_with_a_landscape_page_may_be_hidden():
+    p1 = _page(1, "Topic one", ["Body."])
+    p1[0]["pieces"].append({"id": "p1-t9", "text": "Company Name", "bbox": [62, 780, 120, 790]})
+    p1[1]["blocks"].append({"type": "header_footer", "ids": ["p1-t9"]})
+    p2 = _page(2, "Topic two", ["Body."])
+    p2[0].update(width=800, height=600)
+    p2[0]["pieces"].append({"id": "p2-t9", "text": "Company Name", "bbox": [10, 62, 22, 120]})
+    p2[1]["blocks"].append({"type": "header_footer", "ids": ["p2-t9"]})
+    pieces, labels, doc = _doc([p1, p2])
     assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
 
 

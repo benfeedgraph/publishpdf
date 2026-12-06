@@ -17,8 +17,9 @@
    text     notes, source): from its own page or a marked continuation (else it fails), next to
              its own area and inside no other figure's area (else it is listed for review)
 9. hidden    text labelled header_footer or decoration (shown nowhere) must be a running line —
-             the same words, digits aside, at a like place on another page — or a bare page
-             number at the page's top or bottom edge; anything else is text hidden (blocking)
+             the same words, digits aside, at a like place on another page, or in the margins of
+             this page and another — or a bare page number at the page's top or bottom edge;
+             anything else is text hidden (blocking)
 Check 3 also holds each page's blocks (headings too) in the order the page's labels give them.
 
 The checks read the document as the renderer does: every element that shows text is a dict with
@@ -625,7 +626,13 @@ def check_hidden_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
                 if not w or not h:
                     continue
                 cx, cy = q.center[0] / w, q.center[1] / h
-                running = any(m != n and abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT)
+
+                def margin(x: float, y: float) -> bool:
+                    return min(x, 1 - x, y, 1 - y) <= EDGE
+                # the same words at a like place on another page (or its mirror on a facing page); or in
+                # the margins of this page and of another (a footer turned with a landscape page)
+                running = any(m != n and ((abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT))
+                                          or (margin(cx, cy) and margin(x, y)))
                               for m, x, y in where.get(_running_key(q.text), []))
                 page_number = bool(re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text))) and (cy <= EDGE or cy >= 1 - EDGE)
                 if not (running or page_number):

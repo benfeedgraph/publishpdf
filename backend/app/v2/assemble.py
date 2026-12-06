@@ -348,6 +348,11 @@ def as_int(v: Any, default: int) -> int:
     return int(m.group()) if m else default
 
 
+def _head_words(texts) -> Counter:
+    """A table header's words (letters and digits, lower case), counted."""
+    return Counter(w for t in texts for w in norm_title(t).split())
+
+
 def _cut_mid_sentence(text: str) -> bool:
     t = text.rstrip()
     if not t:
@@ -980,22 +985,24 @@ class Assembler:
             return True
         return tail[-1] in ",-‐–—(/&"
 
-    def _table_shape(self, lb: dict, n: int) -> tuple[int, list[str]]:
-        """(columns of its rows, its header's printed cells: their words, the empty ones left out)."""
+    def _table_shape(self, lb: dict, n: int) -> tuple[int, Counter]:
+        """(columns of its rows, the words its header prints)."""
         rows = self._cells(lb.get("rows"))
         hdr = self._cells(lb.get("header_rows"))
         ncols = max([len(r) for r in rows] or [0])
-        head = [t for r in hdr for ids, _ in r if (t := norm_title(self._text(ids, n)))]
-        return ncols, head
+        return ncols, _head_words(self._text(ids, n) for r in hdr for ids, _ in r)
 
     @staticmethod
-    def _heads_agree(a: list[str], b: list[str]) -> bool:
-        """Two printed headers of one table: the same cells, or one the other's last cells (a page
-        that leaves out the name column's header, or prints the note's name in it), two at least."""
+    def _heads_agree(a: Counter, b: Counter) -> bool:
+        """Two printed headers of one table: the same words, however the label groups their lines
+        into rows and cells; or one's words all in the other's (a page that leaves out the name
+        column's header, or prints the note's name in it), two words at least."""
+        if not a or not b:
+            return False
         if a == b:
-            return bool(a)
-        short, long = sorted((a, b), key=len)
-        return len(short) >= 2 and long[-len(short):] == short
+            return True
+        small, big = sorted((a, b), key=lambda c: sum(c.values()))
+        return sum(small.values()) >= 2 and all(big[w] >= k for w, k in small.items())
 
     def _table_continues(self, tbl: dict, nxt: dict, n: int) -> bool:
         """The next page's first table goes on with this one: its printed header agrees with the
@@ -1510,7 +1517,7 @@ class Assembler:
         group.update({"_ids": ids_all, "_ncols": ncols, "_labels": labels, "_unit": unit, "_unit_source": unit_source,
                       "_currency": currency, "_periods": [p.as_json() if p else None for p in periods],
                       "_changes": changes, "_xr": xr,
-                      "_head": [t for r in spans for ids, _, _ in r if (t := norm_title(self._text(ids, n)))]})
+                      "_head": _head_words(self._text(ids, n) for r in spans for ids, _, _ in r)})
         return group
 
     def _given_spans(self, row: list, k: int, given: dict, ncols: int) -> list[tuple[list[str], int, int]]:
