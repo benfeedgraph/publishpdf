@@ -104,3 +104,14 @@ def test_a_chart_with_a_legend_under_two_groups_of_bars_stays_one_chart():
         ps += [_p(x, x + 30, 150 - 10 * k, m), _p(x, x + 25, 200, v), _p(x, x + 30, 230, fy)]
     ps += [_p(40, 200, 260, "Segment EBITDA (Rs. cr.)"), _p(230, 330, 260, "Segment Margin%")]
     assert panel_order(ps) is None
+
+
+def test_a_note_at_the_foot_is_read_after_the_panels_not_inside_one():
+    # a diagram's labels on the left (ending far above the foot), a box of text on the right, and a
+    # note set at the foot under the diagram: the note is read last, as printed
+    left = [_p(60, 200, 150, "Purposeful Innovation of brands"), _p(60, 200, 250, "Levers of Margin Expansion"),
+            _p(60, 200, 370, "Supply Chain Efficiencies here")]
+    right = [_p(400, 700, 300, "EBITDA up 44% in FY21 for the business"), _p(400, 700, 318, "Margins up ~500 bps since FY18 now"),
+             _p(400, 700, 470, "Source: the company's own reports")]
+    note = [_p(10, 150, 497, "* Excl. LRBD, ESPB, Sunrise", 9)]
+    assert _texts(overlay_order(note + right + left)) == _texts(left + right + note)
