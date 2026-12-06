@@ -632,9 +632,20 @@ class Assembler:
     def _section(self, s: _Sec) -> dict:
         heading: dict = {"runs": [], "ids": []}
         src_bbox = [0.0, 0.0, 0.0, 0.0]
-        if s.title_plan is not None:
-            tp = s.title_plan
-            texts = [p for i in tp.title_ids if (p := self.take(i, tp.n, f"{s.id}:heading"))]
+        head_ids: list[str] = []
+        tp = s.title_plan
+        if tp is not None:
+            head_ids = tp.title_ids
+        else:
+            # a section opening on a page with no title of its own (the document's first page):
+            # its first heading names it
+            first, blocks, _ = s.parts[0]
+            hb = next((b for b in blocks if b.get("type") == "heading" and self._texts_of(block_ids(b), first.n)), None)
+            if hb is not None:
+                tp = first
+                head_ids = [p.id for p in self._texts_of(block_ids(hb), first.n)]
+        if tp is not None and head_ids:
+            texts = [p for i in head_ids if (p := self.take(i, tp.n, f"{s.id}:heading"))]
             self.reserved.update(p.id for p in texts)
             if texts:
                 heading = self.runs_of(texts, tp.n, s.id, role="heading", emphasis=False)
@@ -643,7 +654,7 @@ class Assembler:
         out = {"id": s.id, "type": "other", "heading": heading["runs"], "heading_ids": heading["ids"],
                "heading_text": collapse(" ".join(self.pieces[i].text for i in heading["ids"])),
                "order": int(s.id[1:]), "slug": "", "pages": [],
-               "source": {"page": s.title_plan.n if s.title_plan else first_page, "bbox": src_bbox}, "blocks": []}
+               "source": {"page": tp.n if tp is not None else first_page, "bbox": src_bbox}, "blocks": []}
         out["slug"] = _slug(out["heading_text"]) or f"page-{first_page}"
         for plan, blocks, join in s.parts:
             if plan.n not in out["pages"]:

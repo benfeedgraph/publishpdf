@@ -89,6 +89,16 @@ def test_a_new_title_starts_a_section_and_an_untitled_page_joins():
     assert [s["heading_text"] for s in doc["sections"]] == ["Overview", "Strategy"]
 
 
+def test_a_first_page_with_no_title_is_named_by_its_heading():
+    p1 = _page(1, None, ["Dated today."])
+    p1[0]["pieces"].append({"id": "p1-t9", "text": "Results", "bbox": [50, 10, 120, 30], "size": 20})
+    p1[1]["blocks"].insert(0, {"type": "heading", "level": 1, "ids": ["p1-t9"]})
+    pieces, labels, doc = _doc([p1, _page(2, "Strategy", ["Two."])])
+    assert [(s["pages"], s["heading_text"], s["heading_ids"]) for s in doc["sections"]] == \
+        [([1], "Results", ["p1-t9"]), ([2], "Strategy", ["p2-t1"])]
+    assert verify(doc, pieces, labels)["pass"]
+
+
 def test_only_consecutive_pages_join():
     # the same title again after another topic is a new section, never a jump back
     _, _, doc = _doc([_page(1, "Overview", ["One."]), _page(2, "Strategy", ["Two."]), _page(3, "Overview", ["Three."])])
