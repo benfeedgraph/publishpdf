@@ -88,11 +88,13 @@ def webhook_signature_ok(raw_body: bytes, signature: str | None, secret: str) ->
 
 
 def create_order(ctx: Context, plan_key: str, *, email: str | None = None) -> dict[str, Any]:
-    """Open a Razorpay order for one month of a plan, priced by the server's plan table."""
+    """Open a Razorpay order for one month of a plan, priced by the server's settings."""
     import httpx
 
     if not plans.payable(plan_key):
         raise PaymentError("This plan can't be paid for here.")
+    if not plans.price_inr(plan_key):            # its PLAN_PRICE_INR_* isn't set: nothing to charge
+        raise PaymentError(NOT_SET_UP)
     key_id, secret = _keys()
     url = _api_url()
     tid = ctx.require_tenant()

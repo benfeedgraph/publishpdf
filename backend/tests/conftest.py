@@ -35,6 +35,7 @@ os.environ.update({
     "DISCLAIMER_DEFAULT_TEXT": "Test disclaimer: the PDF filing is the official document.",
     "INTERNAL_API_TOKEN": "test-internal-token", "ANTHROPIC_API_KEY": "", "COOKIE_SECURE": "false",
     "MAX_UPLOAD_MB": "100", "MFA_REQUIRED_FOR_ADMINS": "true", "ALLOW_SELF_SIGNUP": "true", "MAX_PAGES": "600", "OCR_CONFIDENCE_THRESHOLD": "0.95",
+    "PLAN_PRICE_INR_STARTER": "", "PLAN_PRICE_INR_PRO": "",
 })
 
 import pyotp  # noqa: E402

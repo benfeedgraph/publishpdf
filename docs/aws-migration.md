@@ -135,6 +135,7 @@ AWS_SECRET_ACCESS_KEY=your-r2-secret
 # --- Email (Resend), LLM keys, secrets: copy as-is from Railway ---
 # EMAIL_BACKEND / SMTP_* (Resend), ANTHROPIC_API_KEY, GEMINI_API_KEY,
 # RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET, RAZORPAY_WEBHOOK_SECRET (plan payments),
+# PLAN_PRICE_INR_STARTER, PLAN_PRICE_INR_PRO (monthly prices in whole rupees; no default),
 # APP_SECRET_KEY, INTERNAL_API_TOKEN, DASHBOARD_BASE_URL, PLATFORM_DOMAIN, ...
 ```
 
