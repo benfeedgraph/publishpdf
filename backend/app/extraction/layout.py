@@ -765,6 +765,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     for tbl, ids in text_tables([w for w in words if id(w) not in boxed], p.dividers, p.rules, p.boxes):
         elements.append(tbl)
         boxed |= ids
+    # A table drawn as a band of column names over its body, a column of words among its figures
+    # (a directors' table: name, category, then their numbers), read by its columns.
+    for tbl, ids in banded_tables([w for w in words if id(w) not in boxed], p.boxes):
+        elements.append(tbl)
+        boxed |= ids
     # Lists of names with their roles under title bars, side by side ("Audit Committee" …).
     for tbl, ids in titled_lists([w for w in words if id(w) not in boxed], p.boxes):
         elements.append(tbl)
@@ -4636,6 +4641,106 @@ def _looks_like_header(row: Row) -> bool:
 
 def _overlap(a: tuple[float, float], b: tuple[float, float]) -> float:
     return max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
+
+
+# ------------------------------------------------------------------ a table drawn as a band over its body
+
+BAND_EDGE = 2.0         # points: a band and the body under it share their side edges, and the band's
+                        # foot is the body's top, this close (drawn as one table's two parts); a cell's
+                        # words start this close to its column name's left edge, or right of it
+
+
+def banded_tables(words: list[Word], boxes: list) -> list[tuple[TableEl, set[int]]]:
+    """A table drawn as a band holding its column names over a box holding its rows, the two the
+    same width, the band's foot the body's top (a directors' table: "Director | Category | No. of
+    other Directorship(s) | Tenure … " on a coloured band, the rows on the panel under it). Its
+    columns are the band's names (each a stack of lines over its column, all set bold); a word of
+    the body is in the column whose name it runs under, else in the one whose name starts at or
+    left of it (cells start at their name's left edge or are centred under it). A row starts at
+    each line with words in the first column (a name), and the lines under it with none there
+    carry its cells on (a designation, a note wrapped under a value). Read this way only when its
+    lines with figures do not already read as one sound table (_find_tables): a column of words
+    among its figures (a category, a note under a value) is what such a table has, and the table
+    finder reads it in fragments. [(table, its words' ids)]."""
+    out: list[tuple[TableEl, set[int]]] = []
+    taken: set[int] = set()
+    pairs = []
+    for a in boxes or []:
+        for b in boxes or []:
+            if a is not b and abs(a[0] - b[0]) <= BAND_EDGE and abs(a[2] - b[2]) <= BAND_EDGE \
+                    and abs(a[3] - b[1]) <= BAND_EDGE and a[3] - a[1] < b[3] - b[1]:
+                pairs.append((tuple(a[:4]), tuple(b[:4])))
+    # (the widest first: a tinted part of the same table, a band over some of its columns, is
+    # inside it and read with it)
+    for band, body in sorted(set(pairs), key=lambda p: -(p[0][2] - p[0][0])):
+        head = [w for w in words if id(w) not in taken and band[0] <= w.xc <= band[2] and band[1] <= w.yc <= band[3]]
+        rows_w = [w for w in words if id(w) not in taken and body[0] <= w.xc <= body[2] and body[1] <= w.yc <= body[3]]
+        if not head or not rows_w or not all(w.bold for w in head):
+            continue
+        # the columns: the band's names, each a stack of lines over its column — the band's lines cut
+        # where a gap is clearly wider than a word space (_line_pieces), pieces overlapping across
+        # the page one name
+        cols: list[list] = []                      # [left, right, words]
+        for pc in sorted((pc for ln in group_lines(head) for pc in _line_pieces(ln)), key=lambda pc: pc[0].bbox[0]):
+            x0, x1 = min(w.bbox[0] for w in pc), max(w.bbox[2] for w in pc)
+            hit = [c for c in cols if x0 < c[1] and c[0] < x1]
+            for c in hit:
+                cols.remove(c)
+            cols.append([min([x0] + [c[0] for c in hit]), max([x1] + [c[1] for c in hit]),
+                         [w for c in hit for w in c[2]] + list(pc)])
+        cols.sort(key=lambda c: c[0])
+        if len(cols) < 2:
+            continue
+
+        def col_of(w: Word) -> int:
+            # under the name it runs under; else in the column whose name starts at or left of it
+            # (a column's words start at its name's left edge, or are centred under it)
+            ov = [_overlap((w.bbox[0], w.bbox[2]), (c[0], c[1])) for c in cols]
+            if max(ov) > 0:
+                return ov.index(max(ov))
+            return max((k for k, c in enumerate(cols) if c[0] <= w.bbox[0] + BAND_EDGE), default=0)
+        names = [c[2] for c in cols]
+        if any(w.bbox[0] < cols[0][0] - BAND_EDGE for w in rows_w):
+            continue                                # (the rows' names stand under no name of the band)
+        held = Counter(col_of(w) for w in rows_w)
+        if len(held) < len(cols):
+            continue                                # (every column holds some of the body's words)
+        lines = group_lines(rows_w)
+        # (rows of a table: a name and at least one more cell on most of them)
+        firsts = [ln for ln in lines if any(col_of(w) == 0 for w in ln)]
+        if len(firsts) < 2:
+            continue
+        # (its lines with figures already read as one sound table: the table finder's to read)
+        h = statistics.median(w.h for w in rows_w)
+        segs = [Row(split_segments(ln, max(14.0, 2.2 * h))) for ln in lines]
+        valued = {k for k, r in enumerate(segs) if r.numeric}
+        if any(valued <= set(ix) for t, ix in _find_tables(segs, h) if not table_problems(t)):
+            continue
+        rows: list[list[list[Word]]] = []
+        for ln in lines:
+            first = [w for w in ln if col_of(w) == 0]
+            above = rows[-1][0] if rows else []
+            starts = bool(first) and not (above and (_starts_lower(" ".join(w.text for w in first))
+                                                     or unfinished(" ".join(w.text for w in above))
+                                                     or DANGLING.search(" ".join(w.text for w in above))))
+            if starts or not rows:
+                rows.append([[] for _ in cols])
+            for w in ln:
+                rows[-1][col_of(w)].append(w)
+        if sum(1 for r in rows if sum(1 for c in r if c) >= 2) < max(2, len(rows) / 2):
+            continue
+
+        def read(ws: list[Word]) -> list[Word]:
+            return [w for ln in group_lines(ws) for w in ln]
+        ws = head + rows_w
+        bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws), max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws))
+        anchors = [c[1] for c in cols[1:]]
+        tbl = TableEl(bbox, anchors, [[TableCell(read(n)) for n in names[1:]]], [read(n) for n in names[1:]],
+                      [(read(r[0]), [read(c) or None for c in r[1:]]) for r in rows], corner_words=read(names[0]),
+                      text_cells=True)
+        out.append((tbl, {id(w) for w in ws}))
+        taken |= {id(w) for w in ws}
+    return out
 
 
 # ------------------------------------------------------------------ tables drawn as boxes
