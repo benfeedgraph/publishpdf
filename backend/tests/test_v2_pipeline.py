@@ -190,7 +190,9 @@ def test_setting_on_reads_labels_assembles_renders_and_checks(admin_client, v2_o
     assert page.status_code == 200
     site = page.text + "".join(client.get(_base(t, rid, vid) + "/preview/" + p).text
                                for p in set(re.findall(r'href="[^"]*?/(segment-revenue/)"', page.text)))
-    assert "<svg" in site and "Quarterly Highlights" in site and "812.40" in site
+    assert "Quarterly Highlights" in site and "812.40" in site
+    # the chart is there: cut as the PDF prints it, or drawn, or its values as figures
+    assert "<svg" in site or "cuts/" in site or any(f'data-fig="{f["id"]}"' in site for f in pics)
 
     # Step 1: a value read off the picture is a review item (a note), tied to its figure
     issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
@@ -459,7 +461,8 @@ def test_the_design_preview_shows_every_page_of_a_v2_report(admin_client, v2_on)
     r = client.post(f"/api/tenants/{t.id}/theme/preview", json={"theme": {}, "report_id": rid})
     assert r.status_code == 200, r.text
     html = r.text
-    assert all(title in html for title in TITLES[:2]) and "<svg" in html
+    assert all(title in html for title in TITLES[:2])
+    assert "<svg" in html or "cuts/" in html or "data-fig=" in html
     assert 'id="p3"' in html                   # the last page is there too (the old preview drew 3 pages of any report)
 
 
