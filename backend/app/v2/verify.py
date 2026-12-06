@@ -16,6 +16,9 @@
 8. figures'  every chart, diagram and table keeps its own explaining text (title, unit, callouts,
    text     notes, source): from its own page or a marked continuation (else it fails), next to
              its own area and inside no other figure's area (else it is listed for review)
+9. hidden    text labelled header_footer or decoration (shown nowhere) must be a running line —
+             the same words, digits aside, at a like place on another page — or a bare page
+             number at the page's top or bottom edge; anything else is text hidden (blocking)
 Check 3 also holds each page's blocks (headings too) in the order the page's labels give them.
 
 The checks read the document as the renderer does: every element that shows text is a dict with
@@ -39,6 +42,8 @@ RUNNING_PAGES = 3      # the same title at the same place on this many pages in 
 RUNNING_AT = 1.0       # points: "the same place"
 NEAR = 0.12            # a figure's text lies within this share of the page's height of its area
 CROP_GROWTH = 2.5      # a crop this many times the area of the figure's own pieces is listed for review
+REPEAT_AT = 0.03       # share of the page's width and height: "a like place" for a running line
+EDGE = 0.12            # a page number sits in the page's top or bottom 12%
 
 
 def elements(x: Any) -> Iterator[dict]:
@@ -111,6 +116,8 @@ def check_pages(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
             last = ps[-1]
         for p in ps:
             sec_pages.setdefault(p, []).append(sec["id"])
+        if sec.get("heading_source") == "picture":
+            continue                                   # (read from the page's picture: no pieces to compare)
         want_heading = collapse(" ".join(pages.get(_page_of(i) or 0, {}).get("pieces", {}).get(i).text
                                          for i in sec.get("heading_ids") or [] if pages.get(_page_of(i) or 0, {}).get("pieces", {}).get(i)))
         if collapse(sec.get("heading_text") or "") != want_heading:
@@ -135,7 +142,9 @@ def check_pages(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
         if p.get("title_source") not in (None, "model"):
             row["title_source"] = p["title_source"]
         ok = True
-        if model and not ids:
+        if p.get("title_source") == "picture":
+            row["title_source"] = "picture"            # a scan's title, as read from its picture: for review
+        elif model and not ids:
             ok = False
             problems.append(f"page {n}: title “{model}” has no pieces on the page")
         elif model and not same_text(model, printed):
@@ -297,6 +306,8 @@ def check_words(doc: dict, pages: dict[int, dict], per_page: dict, labels: dict[
         for b in sec["blocks"]:
             shown.update(i for i in b.get("ids") or [] if i in pieces and pieces[i].is_text)
         for el in [heading, *elements(sec["blocks"])]:
+            if el.get("from_picture") or (el is heading and sec.get("heading_source") == "picture"):
+                continue                               # (read from a scan's picture: checked by review)
             ids = [i for i in el["ids"] if i in pieces and pieces[i].is_text]
             in_element.update(ids)
             checked += 1
@@ -400,6 +411,11 @@ def check_tables(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict]]:
                 continue
             row = {"table": b["id"], "pages": [g["page"] for g in b.get("page_groups") or []], "columns": b.get("columns"),
                    "rows": 0, "cells": 0, "traced": 0, "untraced": []}
+            if b.get("read_from_picture"):
+                row["read_from_picture"] = True       # (a scan's table, read from its picture: for review)
+                row["rows"] = sum(len(g.get("rows") or []) for g in b.get("page_groups") or [])
+                per_table.append(row)
+                continue
             for g in b.get("page_groups") or []:
                 cells = [c for r in g.get("header_rows") or [] for c in r] + [c for r in g.get("rows") or [] for c in r["cells"]]
                 row["rows"] += len(g.get("rows") or [])
@@ -524,7 +540,8 @@ def _figure_parts(b: dict, pieces: dict) -> list[dict]:
 def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
     pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
     heights = {p["page"]: p.get("height") or 0 for p in doc["pages"]}
-    figs = [(b, part) for sec in doc["sections"] for b in sec["blocks"] for part in _figure_parts(b, pieces)]
+    figs = [(b, part) for sec in doc["sections"] for b in sec["blocks"] if not b.get("read_from_picture")
+            for part in _figure_parts(b, pieces)]
     problems: list[str] = []
     review: list[str] = []
     total = 0
@@ -566,6 +583,56 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
                 review.append(f"{b['type']} {b['id']} (page {part['page']}): its crop is {area / base:.1f}x the area of its own pieces")
     return _check(8, "figure_text", "Each chart, diagram and table keeps its own text", problems, total,
                   warnings=review[:MAX_LISTED], review=len(review))
+
+
+# ------------------------------------------------------------------ 9. no text hidden without reason
+
+
+def _running_key(text: str) -> str:
+    return re.sub(r"\d+", "#", " ".join((text or "").lower().split()))
+
+
+def check_hidden_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
+    """Text the labels hide (header_footer, decoration) is shown nowhere: it must be a running line
+    (the same words, digits aside, at a like place — or its mirror on a facing page — on another
+    page) or a bare page number at the page's top or bottom edge."""
+    size = {p["page"]: (p.get("width") or 0, p.get("height") or 0) for p in doc["pages"]}
+    for n, pg in pages.items():
+        if not all(size.get(n, (0, 0))):
+            size[n] = (pg.get("width") or 0, pg.get("height") or 0)
+    where: dict[str, list[tuple[int, float, float]]] = {}
+    for n, pg in pages.items():
+        w, h = size.get(n, (0, 0))
+        if not w or not h:
+            continue
+        for pid in pg["order"]:
+            q = pg["pieces"][pid]
+            if q.is_text and q.text.strip():
+                where.setdefault(_running_key(q.text), []).append((n, q.center[0] / w, q.center[1] / h))
+    problems: list[str] = []
+    total = 0
+    for p in doc["pages"]:
+        n = p["page"]
+        w, h = size.get(n, (0, 0))
+        if p.get("read_from_picture"):
+            continue                                   # (a scan: its text is the picture's reading, shown)
+        for kind in ("header_footer_ids", "decoration_ids"):
+            for pid in p.get(kind) or []:
+                q = pages.get(n, {}).get("pieces", {}).get(pid)
+                if q is None or not q.is_text or not q.text.strip():
+                    continue
+                total += 1
+                if not w or not h:
+                    continue
+                cx, cy = q.center[0] / w, q.center[1] / h
+                running = any(m != n and abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT)
+                              for m, x, y in where.get(_running_key(q.text), []))
+                page_number = bool(re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text))) and (cy <= EDGE or cy >= 1 - EDGE)
+                if not (running or page_number):
+                    what = kind.replace("_ids", "")
+                    problems.append(f"page {n}: text hidden: “{q.text[:80]}” ({pid}, labelled {what})")
+                    per_page.setdefault(n, {"page": n, "problems": []})["problems"].append(f"text hidden: {pid}")
+    return _check(9, "hidden_text", "No text hidden without reason (running lines and page numbers only)", problems, total)
 
 
 # ------------------------------------------------------------------ 6. the existing figure checks
@@ -704,6 +771,8 @@ def verify(doc: dict, pieces: Any, labelled_pages: list[dict] | None = None, *, 
                         lambda: check_own_titles(doc, pages, per_page)))
     checks.append(_safe(8, "figure_text", "Each chart, diagram and table keeps its own text",
                         lambda: check_figure_text(doc, pages, per_page)))
+    checks.append(_safe(9, "hidden_text", "No text hidden without reason (running lines and page numbers only)",
+                        lambda: check_hidden_text(doc, pages, per_page)))
     for p in doc.get("pages") or []:
         errs = p.get("block_errors") or []
         lp = p.get("label_problems") or {}
@@ -712,8 +781,11 @@ def verify(doc: dict, pieces: Any, labelled_pages: list[dict] | None = None, *, 
             row["problems"].append(f"{len(errs)} block(s) whose labels couldn't be read: kept as unlabelled text")
         if lp.get("unlabelled_page") or lp.get("label_error"):
             row["problems"].append("page has no usable labels: its text kept unlabelled, for review")
+    review = [{"page": p["page"], "message": f"Page {p['page']} is a scan: its text was read from the picture; please check it."}
+              for p in doc.get("pages") or [] if p.get("read_from_picture")]
     m = doc.get("metadata") or {}
     return {"pdf": (m.get("source_pdf") or {}).get("filename"), "pages": len(doc["pages"]), "sections": len(doc["sections"]),
+            "review": review,
             "section_pages": [{"id": s["id"], "pages": s["pages"], "heading": s.get("heading_text")} for s in doc["sections"]],
             "pass": all(c["pass"] for c in checks), "checks": checks,
             "per_page": [per_page[n] for n in sorted(per_page)], "per_chart": per_chart, "per_table": per_table,
@@ -751,6 +823,8 @@ def markdown(report: dict) -> str:
         out += ["", "## Tables", "", "| Table | Pages | Columns | Rows | Cells traced |", "|---|---|---|---|---|"]
         for t in report["per_table"]:
             out.append(f"| {t['table']} | {', '.join(map(str, t['pages']))} | {t['columns']} | {t['rows']} | {t['traced']} / {t['cells']} |")
+    if report.get("review"):
+        out += ["", "## For review", ""] + [f"- {r['message']}" for r in report["review"]]
     warns = [w for c in report["checks"] for w in c.get("warnings") or []]
     if warns:
         out += ["", "## Warnings", ""] + [f"- {w}" for w in warns]

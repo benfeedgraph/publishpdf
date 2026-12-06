@@ -284,6 +284,28 @@ def test_a_frame_around_other_blocks_is_not_part_of_a_charts_crop():
     assert "p1-d1" in chart["ids"]                         # still its own piece, used once
 
 
+def test_text_hidden_without_reason_fails_verify(demo):
+    pieces, labels, doc = demo
+    hidden = _check(verify(doc, pieces, labels), "hidden_text")
+    assert hidden["pass"] and hidden["total"] == 8            # the demo's page numbers, at the foot of each page
+    labels = copy.deepcopy(labels)
+    labels[0]["blocks"][2]["type"] = "header_footer"         # p1's paragraph labelled a running line
+    doc = assemble(pieces, labels, META)
+    hidden = _check(verify(doc, pieces, labels), "hidden_text")
+    assert not hidden["pass"] and "text hidden: “Revenue for the year rose" in hidden["problems"][0]
+
+
+def test_a_running_line_may_be_hidden():
+    pages = []
+    for n in range(1, 3):
+        pg = _page(n, f"Topic {n}", ["Body."])
+        pg[0]["pieces"].append({"id": f"p{n}-t9", "text": f"Annual Report 2026 | Page {n}", "bbox": [50, 770, 200, 780]})
+        pg[1]["blocks"].append({"type": "header_footer", "ids": [f"p{n}-t9"]})
+        pages.append(pg)
+    pieces, labels, doc = _doc(pages)
+    assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
+
+
 def test_a_heading_shown_out_of_its_pages_order_fails_verify(demo):
     pieces, labels, doc = demo
     bad = copy.deepcopy(doc)
@@ -448,7 +470,7 @@ def test_the_demo_passes_every_check(demo):
     report = verify(doc, pieces, labels)
     assert report["pass"], [c["problems"] for c in report["checks"] if not c["pass"]]
     assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures", "own_title",
-                                                    "figure_text"]
+                                                    "figure_text", "hidden_text"]
     assert report["picture_values"] == [{"page": 3, "chart": _blocks(doc, "chart")[0]["id"], "label": "Q2", "series": None,
                                          "value": "345", "figure": _blocks(doc, "chart")[0]["points"][1]["figure"]}]
     assert _check(report, "tables")["total"] == 21
@@ -664,4 +686,50 @@ def test_a_joined_paragraph_under_a_repeated_title_keeps_the_title_with_its_mark
     pieces, labels, doc = _doc([p1, p2])
     para = _blocks(doc, "paragraph")[0]
     assert para["ids"] == ["p1-t2", "p2-t2"] and para["breaks"][0]["title"]["ids"] == ["p2-t1"]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+# ------------------------------------------------------------------ pages read from their picture (scans)
+
+
+def _scan_pages() -> tuple[list[dict], list[dict]]:
+    """Two pages of a mixed PDF that have no text layer, as the labels give them: blocks read from the
+    page's picture (source "picture", ids [], the words as text), and the page's scan as an image piece.
+    Renumbered as pages 1 and 2."""
+    labels = []
+    for k, path in enumerate(sorted((FIX / "labelled" / "scan").glob("p*.json")), start=1):
+        raw = path.read_text().replace(f"p{int(path.stem[1:])}-i1", f"p{k}-i1")
+        lb = json.loads(raw)
+        lb["page"] = k
+        labels.append(lb)
+    pieces = [{"page": lb["page"], "width": 960, "height": 540,
+               "pieces": [{"id": f"p{lb['page']}-i1", "bbox": [0, 0, 960, 540], "file": "scan.png"}]} for lb in labels]
+    return pieces, labels
+
+
+def test_a_scanned_page_keeps_the_text_read_from_its_picture():
+    pieces, labels = _scan_pages()
+    doc = assemble(pieces, labels, META)
+    assert [(s["pages"], s["heading_text"], s.get("heading_source")) for s in doc["sections"]] == \
+        [([1], "Bold by Design", "picture"), ([2], "Capitalize on market leadership", "picture")]
+    s1 = doc["sections"][0]["blocks"]
+    assert [(b["type"], b.get("read_from_picture")) for b in s1] == \
+        [("page_marker", None), ("image", True), ("image", True), ("heading", True), ("paragraph", True), ("image", None)]
+    assert _text(doc, s1[4]["runs"]) == "Dr Anish Shah | 04 November 2025"
+    tables = _blocks(doc, "table")
+    assert [_text(doc, c["runs"]) for c in tables[0]["page_groups"][0]["rows"][0]["cells"]] == ["SUV rev. market share", "25.7%", "390 bps"]
+    figs = doc["figures"].values()
+    assert figs and all(f["method"] == "picture" and f["review"] == {"reason": "read_from_picture"} for f in figs)
+    assert doc["pages"][0]["read_from_picture"] and doc["pages"][1]["picture_hidden_text"] == ["5"]
+    report = verify(doc, pieces, labels)
+    assert report["pass"], [c["problems"] for c in report["checks"] if not c["pass"]]
+    assert [r["page"] for r in report["review"]] == [1, 2] and "is a scan" in report["review"][0]["message"]
+
+
+def test_a_scanned_page_never_joins_the_page_before():
+    pieces, labels = _scan_pages()
+    labels[1]["page_title"] = labels[0]["page_title"]       # the same title again
+    labels[1]["blocks"][0]["text"] = labels[0]["page_title"]
+    doc = assemble(pieces, labels, META)
+    assert [s["pages"] for s in doc["sections"]] == [[1, 2]]
     assert verify(doc, pieces, labels)["pass"]
