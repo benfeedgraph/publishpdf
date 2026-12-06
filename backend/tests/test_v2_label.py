@@ -217,6 +217,9 @@ def test_the_chart_check_flags_unused_numbers_and_printed_numbers_without_points
     page2 = _chart_page()
     labelled = _label(Fake(CHART_PAGE_ANSWER))
     lb.finish(labelled, page2)
+    assert labelled["blocks"][2]["check"] == {"ok": True}                    # (a number in its ids may be a tick)
+    labelled["blocks"][2]["values_printed"] = True                         # (its reading says values are printed)
+    lb.finish(labelled, page2)
     assert labelled["blocks"][2]["check"] == {"ok": False, "no_points": True}
 
 
@@ -442,8 +445,8 @@ def test_values_read_only_from_the_picture_get_a_second_independent_read(tmp_pat
     assert pts[0].get("value_id") == "p1-t3" and "confirmed_by_second_read" not in pts[0]   # (the text layer prints it)
     assert pts[1]["confirmed_by_second_read"] is True and "review" not in pts[1]
     assert pts[2]["review"] is True and pts[2]["second_read"] == "67" and pts[2]["value"] == "61"
-    assert "review" not in pts[3]                                                        # (nothing printed)
-    assert got["meta"]["second_read"] == {"charts": 1, "points": 2, "confirmed": 1, "review": 1, "errors": 0}
+    assert pts[3]["review"] is True and pts[3]["unread"] is True                        # (printed, but not read: flagged)
+    assert got["meta"]["second_read"] == {"charts": 1, "points": 2, "confirmed": 1, "review": 1, "errors": 0, "unread": 1}
     again = lb.label(pdf, [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
     assert len(sent) == 1 and again["blocks"] == got["blocks"]                          # (cached like the first read)
 

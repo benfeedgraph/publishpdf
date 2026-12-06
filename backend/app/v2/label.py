@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-14"
+PROMPT_VERSION = "label-16"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -125,11 +125,11 @@ description: "" unless the kind is other_chart, other_diagram or other_image.
 Also give page_title (the page's own title as printed, "" if none) and page_role: {", ".join(PAGE_ROLES)}."""
 
 SECOND_SCHEMA = _obj({"points": _arr(_obj({"n": _INT, "label": _STR, "series": _STR, "value": _STR}))})
-SECOND_PROMPT = """You check the values of ONE chart, cut from a page of a PDF. Below is the list of its points, each with a number n, its category label and its series. For EACH listed point, read the value the chart prints for it, exactly as printed (sign, decimals, % or unit mark as printed). If the chart prints no value for that point, give "". Read only what is printed: never estimate a value from a bar's length or a line's height. Answer every listed point once, with its n, label and series as listed."""
+SECOND_PROMPT = """You check the values of ONE chart, cut from a page of a PDF. Below is the list of its slots, each with a number n, its category label and its series. For EACH listed slot, read the data label the chart prints for it (the number on or next to that bar, marker, slice or segment), exactly as printed (sign, decimals, % or unit mark as printed). If the chart prints no value for that slot, give "". Read only what is printed: never estimate a value from a bar's length or a line's height, and never use an axis tick. Answer every listed slot once, with its n, label and series as listed."""
 
 PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a picture and the list of every piece our code read from that page: its text lines (ids ending -t#), its images (-i#) and its drawn shapes (-d#), each with its box. Boxes are x0,y0,x1,y1 on a 0-1000 scale of the page's width and height, from the top-left corner, so you can find each piece on the picture.
 
-Return the page as typed blocks in reading order (the order a reader reads the page). Blocks hold piece ids; never retype a text line.
+Return the page as typed blocks in reading order (the order a reader reads the page). On a page set in columns or side-by-side panels, read each column whole before the next: a column's heading, then its own text and items, then the next column's heading (never two columns' headings back to back). Blocks hold piece ids; never retype a text line.
 
 RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never leave an id out, never put an id in two blocks or twice in one block, never invent an id. Images, shapes and text that carry no content of their own (backgrounds, frames, bands, rules, panels behind text, dividers, background pictures) go in a "decoration" block. Every image piece that shows something goes in an image block (or the chart, diagram or table it belongs to). A shape that is part of a chart, table or diagram (bars, slices, lines, gridlines, axes, cell fills, rules, boxes, arrows) goes in that block's ids.
 
@@ -158,8 +158,8 @@ The area may hold MORE THAN ONE chart (charts side by side or stacked, or a smal
 - title: the chart's title as printed: its title lines' text, or read from the picture when it is printed only there; "" if it has none.
 - chart_kind: {", ".join(CHART_KINDS)}; description: "" unless other_chart.
 - unit: as printed ("%", "Rs cr", ...), "" if none. series: the legend's names in order ([] for a single series).
-- values_printed: true if the chart prints its values as numbers (on or next to its bars, points, slices or segments).
-- points: EVERY data point of the chart, in order (category by category, each category's series in legend order): label (the category as printed: a year, a quarter, a country, a segment), series (its legend name, "" for a single series), value exactly as printed (sign, decimals, %, as printed). If a listed text line prints that value, value_id is that line's id; if the value is printed only inside the picture, read it from the picture and set value_id to null. NEVER estimate a value from a bar's length or a line's height: a point with no printed value gets value "" and value_id null (still list it, with its label and series).
+- values_printed: true if the chart prints its values as data labels (numbers on or next to its bars, markers, slices or segments; axis ticks don't count).
+- points: first fix the chart's slots: its categories (the category labels as printed: when they are listed text lines, copy those lines exactly) and its series (the legend's names exactly as printed). Then give one point per slot that has a value PRINTED on the chart as a data label (a number on or next to a bar, a marker, a slice or a segment), in order (category by category, each category's series in legend order): label, series, value exactly as printed (sign, decimals, % as printed). If a listed text line prints that value, value_id is that line's id; if the value is printed only inside the picture, read it there and set value_id to null. A slot whose printed value you can't read: value "" (never guess). NEVER estimate a value from a bar's length or a line's height, and never list a point that has no printed value: a line or area chart whose line carries no printed values (a daily or monthly series) has NO points (values_printed false); its axis ticks are not values.
 - label_ids: the chart's other text lines (category labels, axis ticks, legend entries, unit).
 - note_ids: the chart's notes, source line, and the callouts or annotations printed on or beside it (a growth figure, "~3.2x", an arrow's text). Only this chart's own text: a line that explains another chart in the area is not this chart's.
 - piece_ids: the listed pictures and shapes (ids ending -i# or -d#) that draw THIS chart: the picture directly under its title, its bars, lines, axes and legend. Leave out a picture that sits under another chart's title.
@@ -897,6 +897,18 @@ def merge_chart(labelled: dict, k: int, answer: dict, allowed: set[str]) -> None
         deco["ids"] += unnamed
 
 
+def flag_unread(block: dict) -> int:
+    """A point of a chart that prints its values whose value couldn't be read stays empty and is
+    flagged for review (never filled in). Returns how many."""
+    n = 0
+    if block.get("values_printed"):
+        for p in block.get("points") or ():
+            if not (p.get("value") or "").strip():
+                p["review"] = p["unread"] = True
+                n += 1
+    return n
+
+
 def _picture_points(block: dict) -> list[dict]:
     """A chart's points whose printed value was read only from the picture (no text line prints it)."""
     return [p for p in block.get("points") or () if (p.get("value") or "").strip() and not p.get("value_id")]
@@ -958,7 +970,9 @@ def check_chart(page: dict, block: dict, blocks: list[dict]) -> dict:
                 unused.append(t["id"])
     text = {t["id"]: t["text"] for t in page["text"]}
     # (numbers in its own pieces and values: a year in its title or a note says nothing of its data)
-    own = list(block.get("ids") or ()) + [p.get("value_id") for p in block.get("points") or () if p.get("value_id")]
+    # (printed values are data labels: the reading's values_printed or a point's value line; an axis
+    # tick is a number in its ids that says nothing of whether values are printed)
+    own = [p.get("value_id") for p in block.get("points") or () if p.get("value_id")]
     printed = block.get("values_printed") or any(_number(text.get(i, "")) for i in own)
     no_points = bool(printed) and not block.get("points")
     out = {"ok": not unused and not no_points}
@@ -1307,6 +1321,10 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             meta[key] += ans["usage"][u]
     for k, lp in enumerate(pages):
         if not lp["meta"].get("error"):
+            unread = sum(flag_unread(b) for b in lp["blocks"] if b["type"] == "chart")
+            if unread:
+                lp["meta"].setdefault("second_read", {"charts": 0, "points": 0, "confirmed": 0, "review": 0,
+                                                      "errors": 0})["unread"] = unread
             finish(lp, pieces[k])
         if progress:
             progress(lp)
