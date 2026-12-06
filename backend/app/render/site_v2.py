@@ -1169,7 +1169,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         if not _has_content(whole):
             continue
         # a shell — the words and pictures taken out of its area cover more of it than its own — or a
-        # cut showing a light word with nothing behind it isn't cut (cutouts measures both)
+        # cut showing a light word with nothing behind it isn't cut (cutouts measures both; the shell
+        # decision is the cut module's)
         shown, gone, _ = cutouts.split(pp[n], whole, clip, content, hf.get(n, set()) | heads, used)
         if not cutouts.worth_cutting(whole, clip, gone) or cutouts.unreadable(shown):
             continue
