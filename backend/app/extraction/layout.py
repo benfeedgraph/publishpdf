@@ -644,7 +644,10 @@ def _above_cards(region: tuple, words: list[Word], boxes) -> tuple:
     lines of words both inside the region and below it (a stakeholder card under a photo panel,
     its title and first points inside, the rest under it) — ends above that card, and above any
     box crossing the new foot in turn (the card's title tab): the card is the page's text, whole,
-    never a picture cut off mid-card."""
+    never a picture cut off mid-card. The words below the region are the card's own only when set
+    wholly inside it: a line running out across the box's foot (the next banner's label set over
+    the edge of a strip of logos under a slide's title tiles) is no text the box holds, and a box
+    with nothing of its own under the region is no card cut through."""
     x0, y0, x1, y1 = region
     moved = True
     while moved:
@@ -656,7 +659,8 @@ def _above_cards(region: tuple, words: list[Word], boxes) -> tuple:
                     or b[3] - y1 <= y1 - b[1]:
                 continue
             inside = [w for w in words if b[0] <= w.xc <= b[2] and b[1] <= w.yc <= y1]
-            below = [w for w in words if b[0] <= w.xc <= b[2] and y1 < w.yc <= b[3]]
+            # (a word's foot past the box's, beyond a point's rounding, is set across its edge)
+            below = [w for w in words if b[0] <= w.xc <= b[2] and y1 < w.yc <= b[3] and w.bbox[3] <= b[3] + 1]
             if inside and below and b[1] - 1 > y0:
                 y1 = b[1] - 1
                 moved = True
