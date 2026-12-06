@@ -1011,3 +1011,43 @@ def test_a_total_carried_over_and_brought_forward_joins_and_its_split_fails_veri
     sec = bad["sections"][0]["blocks"]
     sec.insert(sec.index(t) + 1, second)
     assert not _check(verify(bad, pieces, labels), "tables")["pass"]
+
+
+def test_page_numbers_in_any_numbering_stay_page_furniture():
+    # roman page numbers at the foot, mirrored on facing pages: each page's number, hidden; every
+    # page keeps its own section and anchor (the next page's number never carries the last one on)
+    p1, p2 = _page(1, "Agri Business", ["Our crops grow."]), _page(2, "Fresh Food", ["Brands that lead."])
+    for (pc, lb), n, txt, x in ((p1, 1, "xiii", 580), (p2, 2, "xiv", 6)):
+        pc["pieces"].append({"id": f"p{n}-t9", "text": txt, "bbox": [x, 780, x + 8, 790], "size": 8})
+        lb["blocks"].insert(0, {"type": "header_footer", "ids": [f"p{n}-t9"]})
+    pieces, labels, doc = _doc([p1, p2])
+    assert [s["pages"] for s in doc["sections"]] == [[1], [2]]
+    assert [p["header_footer_ids"] for p in doc["pages"]] == [["p1-t9"], ["p2-t9"]]
+    assert verify(doc, pieces, labels)["pass"]
+    # a lone short token printed on one page only is no page number: it is shown
+    p3 = _page(3, "Notes", ["See below."])
+    p3[0]["pieces"].append({"id": "p3-t9", "text": "A1", "bbox": [300, 780, 312, 790], "size": 8})
+    p3[1]["blocks"].insert(0, {"type": "header_footer", "ids": ["p3-t9"]})
+    _, _, doc = _doc([p3])
+    assert "p3-t9" not in doc["pages"][0]["header_footer_ids"]
+
+
+def test_a_repeated_line_inside_the_content_is_shown_a_repeated_footer_is_hidden():
+    # two pages print "Standalone figures" at like places: on page 1 as the chart's note, inside the
+    # page's content (a footnote follows below it); on page 2 at the foot, under everything. Page
+    # 2's line is labelled a running footer, but its only twin lies inside page 1's content: it is
+    # the note printed again, and shown. A footer outside the content on both pages is hidden.
+    def page(n: int, note_y: float, note_type: str) -> tuple[dict, dict]:
+        pc, lb = _page(n, f"Revenue {n}", ["Sales grew this year."])
+        pc["pieces"] += [{"id": f"p{n}-t8", "text": "Standalone figures", "bbox": [50, note_y, 140, note_y + 10], "size": 8},
+                         {"id": f"p{n}-t9", "text": "Annual Report 2026", "bbox": [450, 785, 550, 795], "size": 8}]
+        lb["blocks"] += [{"type": note_type, "ids": [f"p{n}-t8"]}, {"type": "header_footer", "ids": [f"p{n}-t9"]}]
+        return pc, lb
+    p1, p2 = page(1, 750, "footnote"), page(2, 770, "header_footer")
+    p1[0]["pieces"].append({"id": "p1-t7", "text": "Source: company data", "bbox": [50, 765, 160, 775], "size": 8})
+    p1[1]["blocks"].append({"type": "footnote", "ids": ["p1-t7"]})
+    pieces, labels, doc = _doc([p1, p2])
+    assert doc["pages"][1]["header_footer_ids"] == ["p2-t9"]                  # the footer: hidden
+    shown = {i for s in doc["sections"] for b in s["blocks"] for i in b.get("ids") or []}
+    assert "p2-t8" in shown                                                    # the note: shown
+    assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
