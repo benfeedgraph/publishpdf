@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -150,9 +151,17 @@ def run(pdf_path: str, out_dir: str, cache_dir: str | None, pages: str | None = 
     t1 = time.time()
     labelled = lb.label(data, todo, n_pages=len(all_pages), cache_dir=cache_dir, progress=done)
     label_s = time.time() - t1
-    records = [page_record(lp, by_page[lp["page"]]) for lp in labelled]
+    # (every page labelled in the folder, also those of an earlier run when only some were asked)
+    done_pages = {lp["page"]: lp for lp in labelled}
+    for f in sorted(os.listdir(dest)):
+        m = re.fullmatch(r"p(\d+)\.json", f)
+        if m and int(m.group(1)) not in done_pages and int(m.group(1)) in by_page:
+            with open(os.path.join(dest, f)) as fh:
+                done_pages[int(m.group(1))] = json.load(fh)
+    records = [page_record(done_pages[n], by_page[n]) for n in sorted(done_pages)]
     summary = {"pdf": os.path.basename(pdf_path), "pages_in_pdf": len(all_pages), "pages_asked": len(todo),
                "pages_labelled": sum(1 for r in records if not r.get("error")),
+               "prompt_versions": sorted({(done_pages[r["page"]].get("meta") or {}).get("prompt_version") or "" for r in records}),
                "model": labelled[0]["meta"].get("model") if labelled else None, "prompt_version": lb.PROMPT_VERSION,
                "read_seconds": round(read_s, 1), "label_seconds": round(label_s, 1),
                "wall_seconds": round(time.time() - t0, 1),

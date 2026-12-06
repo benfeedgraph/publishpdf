@@ -13,7 +13,11 @@ between two columns there is a strip of the page that no row prints anything in.
     first of them), so a cell holding lines of two bands is split, and every row gets one cell per
     band (empty cells where the row prints nothing). The rows and the lines' order inside each cell
     stay the model's;
-  - a header line set over several bands is recorded in `header_spans` ([row, column, bands]).
+  - a header line set over several bands is recorded in `header_spans` ([row, column, bands]);
+  - a body row the model made of lines stacked one under another is cut where a line is set in
+    another style (weight, slant or colour) than the line above it: a sub-heading ("Quoted",
+    a lender's name) over an item's line is a row of its own, while a label wrapped onto a second
+    line in the same style stays one row.
 
 columns() returns the block's counts: cells whose lines lie in more than one band before and after
 (after is 0 by construction), and the bands found.
@@ -79,10 +83,48 @@ def columns(block: dict, page: dict) -> dict:
         cells[0] = rest + cells[0]
         return cells
     block["header_rows"] = [rebuild(row, r, True) for r, row in enumerate(head)]
-    block["rows"] = [rebuild(row, r, False) for r, row in enumerate(body)]
+    style = {t["id"]: (t["bold"], t["italic"], t["colour"]) for t in page["text"]}
+    rows, split = [], 0
+    for row in body:
+        parts = _stacked(row, box, style)
+        split += len(parts) - 1
+        rows += parts
+    block["rows"] = [rebuild(row, r, False) for r, row in enumerate(rows)]
     if spans:
         block["header_spans"] = spans
     else:
         block.pop("header_spans", None)
     after = over(block["header_rows"]) + over(block["rows"])
-    return {"bands": len(bands), "cells_over_bands_before": before, "cells_over_bands_after": after}
+    return {"bands": len(bands), "cells_over_bands_before": before, "cells_over_bands_after": after,
+            "rows_split": split}
+
+
+def _stacked(row: list[list[str]], box: dict, style: dict) -> list[list[list[str]]]:
+    """A row cut into the rows its lines make: its lines gathered into visual lines (boxes that
+    overlap up and down by half the lower one), top to bottom; a new row starts at a visual line
+    whose first line is set in another style than the first line of the visual line above it."""
+    ids = [i for c in row for i in c if i in box]
+    if len(ids) < 2:
+        return [row]
+    lines: list[list[str]] = []
+    for i in sorted(ids, key=lambda i: (box[i][1], box[i][0])):
+        b = box[i]
+        last = lines[-1] if lines else None
+        if last and any(min(b[3], box[j][3]) - max(b[1], box[j][1]) > 0.5 * min(b[3] - b[1], box[j][3] - box[j][1])
+                        for j in last):
+            last.append(i)
+        else:
+            lines.append([i])
+    if len(lines) < 2:
+        return [row]
+    first = [min(ln, key=lambda i: box[i][0]) for ln in lines]
+    cuts = [0] + [n for n in range(1, len(lines)) if style.get(first[n]) != style.get(first[n - 1])]
+    if len(cuts) == 1:
+        return [row]
+    where = {i: n for n, ln in enumerate(lines) for i in ln}
+    seg = {n: sum(1 for c in cuts if c <= n) - 1 for n in range(len(lines))}
+    out: list[list[list[str]]] = [[[] for _ in row] for _ in cuts]
+    for k, c in enumerate(row):
+        for i in c:
+            out[seg[where[i]] if i in where else 0][k].append(i)
+    return out
