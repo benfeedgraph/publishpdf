@@ -527,6 +527,33 @@ def _holds_passage(words: list[Word]) -> bool:
     return False
 
 
+def _step_diagram(region: tuple, words: list[Word]) -> bool:
+    """A drawn region that is a diagram of numbered steps, not a chart: it holds running text (a
+    passage, _holds_passage), and every value standing alone in it is a step's number — one to
+    BADGE_CHARS digits with a line of words running level with it right beside it, no further than
+    BADGE_GAP of that line's height (its badge before its title, "1" | "Identification of" /
+    "ESG Topics"); it holds at least one. A chart's values stand alone with no title beside them (its
+    bars' values, a matrix's numbered dots), and a region with no value at all is left as it is."""
+    inside = [w for w in words if _inside(w, region)]
+    if not inside or not _holds_passage(inside):
+        return False
+    gap = max(14.0, 2.2 * statistics.median(w.h for w in inside))
+    segs = [sg for ln in group_lines(inside) for sg in split_segments(ln, gap)]
+    lone = [sg for sg in segs if sg.is_numeric]
+    if not lone:
+        return False
+    for sg in lone:
+        mark = sg.text.strip().rstrip(".)")
+        if len(sg.words) != 1 or len(mark) > BADGE_CHARS or not mark.isdigit():
+            return False
+        # (a badge is centred on its title's lines: a line beside it running level with any of it)
+        beside = [t for t in segs if t is not sg and t.x0 >= sg.x1 and _letters(t.text) and t.y0 < sg.y1 and t.y1 > sg.y0]
+        t = min(beside, key=lambda t: t.x0, default=None)
+        if t is None or t.x0 - sg.x1 > BADGE_GAP * (t.y1 - t.y0):
+            return False
+    return True
+
+
 def _cut_at_fold(region: tuple, fold: tuple, words: list[Word], boxes=()) -> tuple:
     """A drawn chart's region on a spread (spread_fold) that runs across the fold, its part on the
     other page holding a passage of that page's own running text, set free of any drawn box
@@ -814,6 +841,9 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     fold = spread_fold(p, exclude)
     if fold:
         vector = [_cut_at_fold(r, fold, words, seen_boxes(p)) for r in vector]
+    # A diagram of numbered steps drawn as boxes of text (each step's number in its badge before
+    # its title, its passage under it) is the page's text, not a chart (_step_diagram)
+    vector = [r for r in vector if not _step_diagram(r, words)]
     # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
     # own shadow or frame): one region, judged and shown once — the rule the web page builder
     # uses for pictures (render/elements._merge), so no part of the page is shown twice.
