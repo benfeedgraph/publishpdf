@@ -251,12 +251,15 @@ def test_label_runs_pages_then_charts_without_the_network(tmp_path):
         return _resp(answers[n])
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)
     assert [p["page"] for p in got] == [1, 2]
-    assert sorted(calls) == [(1, "chart"), (1, "page"), (1, "second"), (2, "chart"), (2, "page"), (2, "second")]
+    # (a page with a chart, and each chart area, are read twice, independently: here they agree)
+    assert sorted(calls) == [(n, kind) for n in (1, 2) for kind in ("chart", "chart", "page", "page", "second")]
     for p in got:
         assert p["meta"]["coverage"]["assigned_once"] == 6 and p["meta"]["charts"]["calls"] == 1
-        assert p["meta"]["tokens_in"] == 300                                   # (page, chart, second read)
+        assert p["meta"]["tokens_in"] == 500                                   # (pages, charts, second read)
+        assert p["meta"]["consistency"] == {"agree": True, "tiebreak": None, "read_twice": True,
+                                            "charts": {"agree": 1, "tiebreak": 0}}
     again = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)   # all from the disk cache
-    assert len(calls) == 6 and again[0]["meta"]["cached"] and again[0]["blocks"] == got[0]["blocks"]
+    assert len(calls) == 10 and again[0]["meta"]["cached"] and again[0]["blocks"] == got[0]["blocks"]
 
 
 def test_rate_limits_are_retried_with_waits_and_other_errors_are_not():
@@ -291,6 +294,10 @@ def test_the_providers_requests_are_well_formed():
     assert chart == {"type": ["string", "null"]}
     g = lb._gemini_body(parts, lb.PAGE_SCHEMA, True)["generationConfig"]
     assert g["temperature"] == 0 and g["thinkingConfig"] == {"thinkingLevel": "minimal"}
+    # a decoding seed fixed by the request's text: the same request, the same seed; another request
+    # (a page's second, independent reading), another seed
+    assert body["seed"] == g["seed"] == lb.seed_of(parts) == lb._gmi_body(parts, lb.PAGE_SCHEMA, "m")["seed"]
+    assert lb.seed_of([{"text": "hello B"}]) != body["seed"] and 0 <= body["seed"] < 2 ** 31
     resp = lb._from_gmi({"choices": [{"message": {"content": '{"a": 1}'}, "finish_reason": "stop"}],
                          "usage": {"prompt_tokens": 10, "completion_tokens": 4,
                                    "completion_tokens_details": {"reasoning_tokens": 0}}})
@@ -623,7 +630,8 @@ def test_captions_given_to_the_wrong_picture_are_paired_again(tmp_path):
         return _resp({"assign": []})
     got = lb.label(doc.tobytes(), [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
     assert [b.get("caption_ids") for b in got["blocks"][1:3]] == [["p1-t2"], ["p1-t3"]]
-    assert got["meta"]["captions"] == {"faults_before": 2, "faults_after": 0}
+    # (each caption sits right under one picture only: code pairs them, no call needed)
+    assert got["meta"]["captions"] == {"faults_before": 2, "by_position": 2, "asked": 0, "faults_after": 0}
     assert got["meta"]["figures"]["captions_misplaced"] == 0
 
 
@@ -679,9 +687,15 @@ def test_a_title_that_is_a_running_header_is_asked_again():
             return _resp({"running_header": n != 2, "title_ids": [f"p{n}-t2"] if n in (1, 4) else []})
         if schema is lb.REPAIR_SCHEMA:
             return _resp({"assign": []})
+        if schema is lb.OWN_TITLE_SCHEMA:                                    # (the pages whose title was the header)
+            owned.append(n)
+            assert "Notes to the Statements" not in parts[1]["text"]          # (the running header is not offered)
+            return _resp({"title_ids": [f"p{n}-t2"] if n in (1, 4) else [], "continues_previous": n == 3})
         return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
+    owned = []
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
-    assert sorted(asked) == [1, 2, 3, 4]
+    assert sorted(asked) == [1, 2, 3, 4] and sorted(owned) == [1, 3, 4]
+    assert [g["continues_previous"] for g in got] == [False, False, True, False]
     assert [g["page_title"] for g in got] == ["9. Investments", "Notes to the Statements", "", "12. Investments"]   # (p2 kept)
     assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
     assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
@@ -718,3 +732,261 @@ def test_a_title_carried_over_three_slides_is_never_asked_about():
         return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
     got = lb.label(doc.tobytes(), pages, provider=PROVIDER, cache_dir="", call=call)
     assert asked == [] and [g["page_title"] for g in got] == ["Key Highlights"] * 3
+
+
+# ---------------------------------------------------------------------------------------------
+# stability: two independent readings of a page's figures and a tie-break; chart-like groups
+
+def _two_chart_page() -> dict:
+    """Two chart pictures side by side, each with its own title line and printed values."""
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "Helvetica"}
+    return {"page": 1, "width": 600, "height": 400,
+            "text": [t(1, "Results", [40, 20, 300, 32]), t(2, "Sales", [40, 84, 200, 96]), t(3, "Profit", [320, 84, 480, 96]),
+                     t(4, "42", [100, 150, 120, 162]), t(5, "45", [150, 150, 170, 162]),
+                     t(6, "7.1", [380, 150, 400, 162]), t(7, "8.4", [430, 150, 450, 162])],
+            "images": [{"id": "p1-i1", "bbox": [40, 100, 280, 300], "xref": 5, "pixels": [100, 80], "format": "png", "name": "a.png"},
+                       {"id": "p1-i2", "bbox": [320, 100, 560, 300], "xref": 6, "pixels": [100, 80], "format": "png", "name": "b.png"}],
+            "drawings": [{"id": "p1-d1", "bbox": [0, 0, 600, 400], "fill": "#ffffff", "stroke": None, "paths": 1}]}
+
+
+def _chart_block(title, ids, values):
+    return {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": title, "ids": ids + values}
+
+
+TWO_CHARTS = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "continues_previous": False, "blocks": [
+    {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+    _chart_block(["p1-t2"], ["p1-i1"], ["p1-t4", "p1-t5"]), _chart_block(["p1-t3"], ["p1-i2"], ["p1-t6", "p1-t7"]),
+    {"type": "decoration", "ids": ["p1-d1"]}]}
+MERGED = {**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0], _chart_block(["p1-t2"], ["p1-i1", "p1-i2"], ["p1-t3", "p1-t4", "p1-t5", "p1-t6", "p1-t7"]),
+                            TWO_CHARTS["blocks"][3]]}
+
+
+def _paged(answers: dict, tie: str | None = None):
+    """A model whose first page reading answers answers["A"], its second answers["B"]."""
+    sent = []
+
+    def call(parts, schema, *, provider):
+        body = parts[1]["text"]
+        if schema is lb.PAGE_SCHEMA:
+            sent.append("B" if lb.SECOND_MARK.strip() in body else "A")
+            return _resp(answers[sent[-1]])
+        if schema is lb.TIE_SCHEMA:
+            sent.append(("tie", body))
+            return _resp({"reason": "two titles, two pictures", "choice": tie})
+        if schema is lb.CLUSTER_SCHEMA:
+            sent.append("clusters")
+            return _resp({"groups": []})
+        raise AssertionError(schema)
+    return call, sent
+
+
+def test_a_page_with_figures_is_read_twice_and_readings_that_agree_need_no_tiebreak():
+    call, sent = _paged({"A": TWO_CHARTS, "B": TWO_CHARTS})
+    out = lb.label_page(_two_chart_page(), 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=call)
+    assert sent == ["A", "B"]
+    assert out["meta"]["consistency"] == {"agree": True, "tiebreak": None, "read_twice": True}
+    assert out["meta"]["tokens_in"] == 200                                     # (both readings counted)
+
+
+def test_readings_that_disagree_on_the_figures_go_to_one_tiebreak_that_sees_both():
+    call, sent = _paged({"A": MERGED, "B": TWO_CHARTS}, tie="B")
+    out = lb.label_page(_two_chart_page(), 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=call)
+    assert sent[:2] == ["A", "B"] and sent[2][0] == "tie" and len(sent) == 3
+    body = sent[2][1]
+    assert "READING A:" in body and "READING B:" in body and "figure 2: chart" in body
+    assert "p1-i2 533,250,933,750" in body                                   # (each picture with its box)
+    charts = [b for b in out["blocks"] if b["type"] == "chart"]
+    assert [b["title_ids"] for b in charts] == [["p1-t2"], ["p1-t3"]]          # (reading B kept)
+    con = out["meta"]["consistency"]
+    assert con["agree"] is False and con["tiebreak"] == "B" and con["differ"] == ["figure count"]
+    call, sent = _paged({"A": TWO_CHARTS, "B": MERGED}, tie="A")                      # (and the other way round)
+    out = lb.label_page(_two_chart_page(), 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=call)
+    assert len([b for b in out["blocks"] if b["type"] == "chart"]) == 2 and out["meta"]["consistency"]["tiebreak"] == "A"
+
+
+def test_a_page_without_figures_is_read_once():
+    fake = Fake(GOOD)
+    out = _label(fake)
+    assert [k for k, _ in fake.sent] == ["page"]
+    assert out["meta"]["consistency"] == {"agree": True, "tiebreak": None, "read_twice": False}
+
+
+def test_a_title_the_readings_disagree_on_goes_to_the_tiebreak():
+    other = {**TWO_CHARTS, "page_title": "Sales", "title_ids": ["p1-t2"]}
+    call, sent = _paged({"A": TWO_CHARTS, "B": other}, tie="A")
+    out = lb.label_page(_two_chart_page(), 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=call)
+    assert out["page_title"] == "Results" and out["meta"]["consistency"]["differ"][0] == "title"
+
+
+def test_graphic_groups_follow_the_pages_own_spacing():
+    page = _two_chart_page()
+    groups = lb.graphic_clusters(page)
+    assert [g["ids"] for g in groups] == [["p1-i1"], ["p1-i2"]]              # (40 pt apart; the backdrop in none)
+    assert all(g["chart_like"] for g in groups)                               # (pictures with values printed by them)
+    page["images"][1]["bbox"] = [285, 100, 560, 300]                         # (5 pt apart: under one type size)
+    assert [g["ids"] for g in lb.graphic_clusters(page)] == [["p1-i1", "p1-i2"]]
+    page["text"] = page["text"][:3]                                          # (no values by them: not chart-like)
+    assert not lb.graphic_clusters(page)[0]["chart_like"]
+
+
+def test_a_chart_picture_left_in_decoration_goes_to_the_group_repair_and_becomes_a_chart():
+    page = _two_chart_page()
+    page["images"][1]["bbox"] = [285, 100, 560, 300]                         # (touching the first chart's picture)
+    lost = {**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0], TWO_CHARTS["blocks"][1],
+                              {"type": "paragraph", "ids": ["p1-t3", "p1-t6", "p1-t7"]},
+                              {"type": "decoration", "ids": ["p1-d1", "p1-i2"]}]}
+    labelled = lb.normalise(lost, page)
+    faults = lb.cluster_faults(page, labelled)
+    assert [f["loose"] for f in faults] == [["p1-i2"]]
+    body = lb.cluster_text(page, labelled, faults)
+    assert "p1-i2" in body and "in 3 decoration" in body and "p1-t3 |" in body
+    moved = lb.apply_clusters(labelled, page, {"groups": [{"group": 0, "block": -1, "chart_kind": "bar_vertical",
+                                                           "title_ids": ["p1-t3", "p1-t1"]}]}, faults)
+    assert moved == 1 and not lb.cluster_faults(page, labelled)
+    new = [b for b in labelled["blocks"] if b["type"] == "chart"][1]
+    assert new["ids"] == ["p1-i2"] and new["title_ids"] == ["p1-t3"]          # (never the page's own title)
+    assert "p1-i2" not in next(b for b in labelled["blocks"] if b["type"] == "decoration")["ids"]
+
+
+def test_a_backdrop_behind_text_is_no_chart_fault():
+    page = _two_chart_page()
+    page["text"].append({"id": "p1-t8", "text": "A long paragraph set over the picture", "bbox": [330, 260, 550, 272],
+                         "size": 10, "bold": False, "italic": False, "colour": "#000000", "font": "Helvetica"})
+    held = {**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0], TWO_CHARTS["blocks"][1], {"type": "paragraph", "ids": ["p1-t3", "p1-t6", "p1-t7", "p1-t8"]},
+                              {"type": "decoration", "ids": ["p1-d1", "p1-i2"]}]}
+    labelled = lb.normalise(held, page)
+    assert lb.cluster_faults(page, labelled) == []                           # (it backs a paragraph's text)
+
+
+def test_a_chart_areas_two_readings_that_disagree_go_to_one_tiebreak():
+    one = {"charts": [{"title_ids": ["p1-t2"], "title": "Sales", "chart_kind": "bar_vertical", "description": "", "unit": "",
+                       "series": [], "values_printed": True, "points": [], "label_ids": [], "note_ids": [],
+                       "piece_ids": ["p1-i1", "p1-i2"]}], "not_chart_ids": []}
+    two = {"charts": [{**one["charts"][0], "piece_ids": ["p1-i1"]},
+                      {**one["charts"][0], "title_ids": ["p1-t3"], "title": "Profit", "piece_ids": ["p1-i2"]}],
+           "not_chart_ids": []}
+    sent = []
+
+    def call(parts, schema, *, provider):
+        if schema is lb.CHART_SCHEMA:
+            sent.append("B" if lb.SECOND_MARK.strip() in parts[1]["text"] else "A")
+            return _resp(one if sent[-1] == "A" else two)
+        assert schema is lb.TIE_SCHEMA and "READING A:" in parts[1]["text"] and "chart 2:" in parts[1]["text"]
+        sent.append("tie")
+        return _resp({"reason": "two titles", "choice": "B"})
+    job = {"page": 1, "k": 1, "text": "PAGE 1, a chart area", "allowed": set(), "shapes": {"p1-i1", "p1-i2"}, "jpeg": b"x"}
+    got = lb.chart_pass(job, sha="0" * 64, provider=PROVIDER, cache_dir=None, call=call)
+    assert sent == ["A", "B", "tie"] and got["answer"] is not None and len(got["answer"]["charts"]) == 2
+    assert got["consistency"]["tiebreak"] == "B" and got["usage"]["in"] == 300
+    sent.clear()
+    agree = lb.chart_pass({**job, "text": "PAGE 1, another area"}, sha="0" * 64, provider=PROVIDER, cache_dir=None,
+                          call=lambda parts, schema, provider: _resp(one))
+    assert agree["consistency"] == {"agree": True, "tiebreak": None}
+
+
+def test_a_tiles_backdrop_photo_never_draws_a_chart_made_of_shapes():
+    page = _two_chart_page()
+    page["drawings"].append({"id": "p1-d2", "bbox": [60, 220, 260, 290], "fill": "#cc0000", "stroke": None, "paths": 3})
+    page["text"].append({"id": "p1-t8", "text": "Value added products", "bbox": [330, 260, 550, 272], "size": 10,
+                         "bold": False, "italic": False, "colour": "#000000", "font": "Helvetica"})
+    labelled = lb.normalise({**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0],
+                                               _chart_block(["p1-t2"], ["p1-d2", "p1-i2"], ["p1-t4", "p1-t5"]),
+                                               {"type": "kpi_tiles", "tiles": [{"value_ids": ["p1-t6"], "label_ids": ["p1-t8"]}]},
+                                               {"type": "paragraph", "ids": ["p1-t3", "p1-t7"]},
+                                               {"type": "decoration", "ids": ["p1-d1", "p1-i1"]}]}, page)
+    assert lb.backdrops_out(page, labelled) == ["p1-i2"]                     # (it backs the tile's label)
+    chart = next(b for b in labelled["blocks"] if b["type"] == "chart")
+    assert chart["ids"][:1] == ["p1-d2"] and "p1-i2" in labelled["blocks"][-1]["ids"]
+
+
+def test_an_arrow_by_a_number_is_part_of_that_value():
+    page = _two_chart_page()
+    page["drawings"].append({"id": "p1-d2", "bbox": [368, 151, 377, 161], "fill": "#ff0000", "stroke": None, "paths": 1})
+    labelled = lb.normalise({**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0], TWO_CHARTS["blocks"][1],
+                                               {"type": "kpi_tiles", "tiles": [{"value_ids": ["p1-t6"], "label_ids": ["p1-t3"]},
+                                                                               {"value_ids": ["p1-t7"], "label_ids": []}]},
+                                               {"type": "decoration", "ids": ["p1-d1", "p1-d2", "p1-i2"]}]}, page)
+    assert lb.value_marks(page, labelled) == ["p1-d2"]
+    tiles = next(b for b in labelled["blocks"] if b["type"] == "kpi_tiles")["tiles"]
+    assert tiles[0]["value_ids"] == ["p1-t6", "p1-d2"] and "p1-d2" not in labelled["blocks"][-1]["ids"]
+
+
+def _photo_page() -> dict:
+    """Two photos side by side, each with a two-line caption printed under it."""
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "Helvetica"}
+    return {"page": 1, "width": 600, "height": 400,
+            "text": [t(1, "Farm", [40, 20, 300, 32]),
+                     t(2, "Wheat crop", [40, 205, 200, 215]), t(3, "in the field", [40, 216, 200, 226]),
+                     t(4, "Paddy crop", [320, 205, 480, 215]), t(5, "near the river", [320, 216, 480, 226])],
+            "images": [{"id": "p1-i1", "bbox": [40, 60, 280, 200], "xref": 5, "pixels": [100, 80], "format": "png", "name": "a.png"},
+                       {"id": "p1-i2", "bbox": [320, 60, 560, 200], "xref": 6, "pixels": [100, 80], "format": "png", "name": "b.png"}],
+            "drawings": []}
+
+
+def test_captions_go_to_the_picture_they_sit_under_by_code():
+    page = _photo_page()
+    labelled = lb.normalise({"page_title": "Farm", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "image", "image_kind": "photo", "ids": ["p1-i1"], "caption_ids": ["p1-t4", "p1-t3"]},
+        {"type": "image", "image_kind": "photo", "ids": ["p1-i2"], "caption_ids": ["p1-t2", "p1-t5"]}]}, page)
+    assert len(lb.caption_faults(page, labelled)) == 2
+    assert lb.caption_units(page, ["p1-t5", "p1-t2", "p1-t3", "p1-t4"]) == [["p1-t2", "p1-t3"], ["p1-t4", "p1-t5"]]
+    unclear, paired = lb.pair_captions(page, labelled)
+    assert unclear == [] and paired == {"p1-t2", "p1-t3", "p1-t4", "p1-t5"}
+    assert [b.get("caption_ids") for b in labelled["blocks"][1:]] == [["p1-t2", "p1-t3"], ["p1-t4", "p1-t5"]]
+    assert lb.caption_faults(page, labelled) == []
+
+
+def test_a_caption_between_two_pictures_is_left_to_the_model():
+    page = _photo_page()
+    page["images"][1]["bbox"] = [40, 230, 280, 370]                          # (a second photo right under the caption)
+    page["text"] = page["text"][:3]
+    labelled = lb.normalise({"page_title": "Farm", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "image", "image_kind": "photo", "ids": ["p1-i1"], "caption_ids": []},
+        {"type": "image", "image_kind": "photo", "ids": ["p1-i2"], "caption_ids": ["p1-t2", "p1-t3"]}]}, page)
+    unclear, paired = lb.pair_captions(page, labelled)
+    assert unclear == [["p1-t2", "p1-t3"]] and paired == set()             # (5 pt under one, 4 pt over the other)
+    assert labelled["blocks"][2]["caption_ids"] == ["p1-t2", "p1-t3"]         # (left as labelled)
+
+
+def _note_page() -> dict:
+    t = lambda k, text, box, bold=False: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                                          "bold": bold, "italic": False, "colour": "#000000", "font": "F"}
+    return {"page": 1, "width": 600, "height": 800,
+            "text": [t(1, "Notes to the Financial Statements", [40, 20, 300, 30]),
+                     t(2, "the end of the earlier note's text.", [40, 60, 400, 70]),
+                     t(3, "9. Current Investments", [40, 100, 300, 110], True),
+                     t(4, "Quoted", [40, 130, 200, 140]), t(5, "Standalone Financials", [40, 400, 200, 410]),
+                     t(6, "120", [540, 780, 560, 790])],
+            "images": [], "drawings": []}
+
+
+def test_a_running_header_page_takes_the_note_that_starts_on_it_as_its_title():
+    page = _note_page()
+    labelled = lb.normalise({"page_title": "", "title_ids": [], "page_role": "statement", "continues_previous": True,
+                             "blocks": [{"type": "header_footer", "ids": ["p1-t1", "p1-t6"]},
+                                        {"type": "paragraph", "ids": ["p1-t2"]},
+                                        {"type": "table", "title_ids": ["p1-t3"], "header_rows": [], "rows": [{"cells": [{"ids": ["p1-t4"]}]}],
+                                         "note_ids": ["p1-t5"], "ids": []}]}, page)
+    got = lb.apply_own_title(labelled, page, {"title_ids": ["p1-t3", "p1-t1"], "continues_previous": True}, {"p1-t1"})
+    assert got == {"title": "9. Current Investments", "continues_previous": False}   # (a note starts on it)
+    assert labelled["title_ids"] == ["p1-t3"] and not labelled["continues_previous"]
+    heading = next(b for b in labelled["blocks"] if b["type"] == "heading")
+    assert heading == {"type": "heading", "level": 1, "ids": ["p1-t3"]}
+    assert labelled["blocks"].index(heading) == 2                            # (where it is printed)
+    got = lb.apply_own_title(labelled, page, {"title_ids": [], "continues_previous": True}, {"p1-t1"})
+    assert got == {"title": "", "continues_previous": True} and labelled["blocks"][0]["continues_previous"] is True
+
+
+def test_a_repeated_line_inside_the_content_is_no_running_footer():
+    page = _note_page()
+    labelled = lb.normalise({"page_title": "", "title_ids": [], "page_role": "statement", "continues_previous": False,
+                             "blocks": [{"type": "header_footer", "ids": ["p1-t1", "p1-t5", "p1-t6"]},
+                                        {"type": "paragraph", "ids": ["p1-t2", "p1-t3", "p1-t4"]}]}, page)
+    page["text"].append({**page["text"][3], "id": "p1-t7", "text": "More text", "bbox": [40, 500, 200, 510]})
+    labelled["blocks"][1]["ids"].append("p1-t7")
+    running = {"p1-t1", "p1-t5", "p1-t6"}                                    # (all three repeat on other pages)
+    assert lb.lone_footers(page, labelled, running) == ["p1-t5"]             # (content above and below it)

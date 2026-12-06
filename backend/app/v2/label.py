@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-27"
+PROMPT_VERSION = "label-28"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -137,9 +137,9 @@ RULE 2: every chart, table and diagram holds ALL the text that explains it: its 
 
 Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines. A subtitle or tagline set next to or under the page's title (often in the same title bar, in another colour) is a heading of its own (level 2), placed right after the title block in reading order (wherever it is printed in the title bar): never decoration, never header_footer, never left out, never moved to the end.
-- paragraph, note, footnote, caption, quote (a pull quote: a line from the text set again large, in a box or in colour), disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
+- paragraph, note, footnote, caption, quote (a pull quote: a line from the text set again large, in a box or in colour), disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page, printed in the page's top or bottom margin, above or below all its content; a line repeated on other pages but set inside the content area, by a chart, table or diagram (a scope such as "Standalone Financials", a unit, a source), is that figure's note (note_ids), never header_footer; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
-- kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). One coloured box or callout is one tile, with all its lines; a tile's ids keep the order they are printed in, top to bottom (a small word printed above the number, such as "Over" or "Nearly", comes before it). A tile belongs to the group whose coloured box or panel it sits in. Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
+- kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). One coloured box or callout is one tile, with all its lines; a tile's ids keep the order they are printed in, top to bottom (a small word printed above the number, such as "Over" or "Nearly", comes before it). An arrow or triangle printed next to a number (a rise or a fall), as a picture or a shape, is part of that number: its id goes in the same tile's value_ids (or the same block as the number), never decoration. A photo or picture set behind a tile or panel is decoration, never part of a chart. A tile belongs to the group whose coloured box or panel it sits in. Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. A picture of bars, lines or numbers is a chart's picture, never decoration. Its data is read in a later step.
 - table (figures set in rows and columns, even a small grid without rules, such as two columns of growth figures under two headings): title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per printed column (under each year, for example, both its "Number" and its "Amount" columns); never put two figures of different columns in one cell. Each printed line that has its own values, and each sub-heading line (a group's name such as "Quoted" or a lender's name), is its own row: a sub-heading row has empty cells in the value columns. A label wrapped onto two lines is one row.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). A model or framework drawn as connected boxes or shapes with their words (inputs feeding activities feeding outcomes, stages joined by arrows or lines, a central idea with its parts around it) is ONE diagram block with its nodes in reading order, even when its boxes hold numbers, short lists or figures: never split into KPI tiles, lists and paragraphs. Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
@@ -176,7 +176,7 @@ TITLE_PROMPT = """You labelled ONE page of a PDF. The line you gave as its title
 (a) this page's own title, a topic that carries on over several pages (the same title on a few consecutive slides or pages): running_header false, title_ids [].
 (b) a running header printed on every page of a part of the document (a chapter's or statement's name over pages that each start their own topics): running_header true, and title_ids = this page's own title: the first top-level heading that starts on this page (a note's or section's number and name, a topic's title), from the listed lines, in reading order; [] if no new topic starts on this page."""
 
-FOOTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). The lines listed under LINES were put in a header_footer block, but they appear on no other page of the document at that place, so they are not running headers or footers. For EACH listed line, give the ONE block it belongs to: block = the index of an existing block it is part of (a footnote, a heading, a paragraph, a caption, a chart's notes...), or -1 for a new block of type new_type (footnote for a source or a note, heading for a tagline or subtitle by the title, paragraph, caption, label...). Answer for every listed line, once each."""
+FOOTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). The lines listed under LINES were put in a header_footer block, but header_footer is only for page numbers and running headers or footers printed in the page's top or bottom margin and repeated on other pages, and each listed line is not one: it appears on no other page of the document at that place, or it is set inside the page's content area (with content above and below it). For EACH listed line, give the ONE block it belongs to: block = the index of an existing block it is part of (a footnote, a heading, a paragraph, a caption; a line set by a chart, table or diagram, such as its scope, unit or source, goes to that figure's block), or -1 for a new block of type new_type (footnote for a source or a note, heading for a tagline or subtitle by the title, paragraph, caption, label...). Answer for every listed line, once each."""
 
 
 class LabelError(Exception):
@@ -330,15 +330,25 @@ def json_schema(schema: dict) -> dict:
     return out
 
 
-def _gemini_body(parts: list, schema: dict, thinking: bool) -> dict:
-    config = {"temperature": 0, "responseMimeType": "application/json", "responseSchema": schema,
+def seed_of(parts: list) -> int:
+    """The decoding seed of a request: fixed by the request's own text. Temperature 0 alone leaves
+    the provider a random seed per call, so the same page came back labelled differently from run to
+    run; with a seed fixed by the request, the same request gets the same answer, and two requests
+    that differ (a page's two independent readings) get independent seeds."""
+    text = "\n".join(p["text"] for p in parts if "text" in p)
+    return int(hashlib.sha256(text.encode()).hexdigest()[:8], 16) % 2 ** 31
+
+
+def _gemini_body(parts: list, schema: dict, thinking: bool, seed: int | None = None) -> dict:
+    config = {"temperature": 0, "seed": seed_of(parts) if seed is None else seed,
+              "responseMimeType": "application/json", "responseSchema": schema,
               "maxOutputTokens": MAX_OUTPUT_TOKENS}
     if thinking:
         config["thinkingConfig"] = {"thinkingLevel": "minimal"}
     return {"contents": [{"role": "user", "parts": parts}], "generationConfig": config}
 
 
-def _gmi_body(parts: list, schema: dict, model: str) -> dict:
+def _gmi_body(parts: list, schema: dict, model: str, seed: int | None = None) -> dict:
     content = []
     for p in parts:
         if "text" in p:
@@ -347,8 +357,8 @@ def _gmi_body(parts: list, schema: dict, model: str) -> dict:
             d = p["inline_data"]
             content.append({"type": "image_url", "image_url": {"url": f"data:{d['mime_type']};base64,{d['data']}"}})
     name = "labelled_page" if "blocks" in schema.get("properties", {}) else "repair"
-    return {"model": model, "temperature": 0, "max_tokens": MAX_OUTPUT_TOKENS,
-            "messages": [{"role": "user", "content": content}],
+    return {"model": model, "temperature": 0, "seed": seed_of(parts) if seed is None else seed,
+            "max_tokens": MAX_OUTPUT_TOKENS, "messages": [{"role": "user", "content": content}],
             "response_format": {"type": "json_schema",
                                 "json_schema": {"name": name, "schema": json_schema(schema), "strict": True}}}
 
@@ -1169,6 +1179,13 @@ def label_page(page: dict, n_pages: int, jpeg: bytes, *, sha: str, provider: Pro
     review = [f"labelled by the fallback provider ({used.name})"] if used is not provider else []
     labelled = normalise(_answer(resp), page)
     hide(labelled, page)
+    consistency = None
+    if any(b["type"] in FIGURES for b in labelled["blocks"]) or any(c["chart_like"] for c in graphic_clusters(page)):
+        # a page with figures is read twice, independently; when the readings disagree on its title or
+        # its figures, one tie-break call that sees both decides by position
+        labelled, consistency, more = second_reading(page, labelled, text, img, sha=sha, provider=used,
+                                                     cache_dir=cache_dir, call=call)
+        usage = {k: usage[k] + more[k] for k in usage}
     ids = all_ids(page)
     # (text is content: a line the model put in decoration goes to the repair call with the ids left out)
     in_deco = [i for b in labelled["blocks"] if b["type"] == "decoration" for i in b["ids"] if _is_text(i)]
@@ -1195,13 +1212,75 @@ def label_page(page: dict, n_pages: int, jpeg: bytes, *, sha: str, provider: Pro
         except LabelError as e:
             repaired = {"error": str(e)[:200]}
     settled = settle(labelled, page)
+    clusters, more = repair_clusters(page, labelled, img, "clusters", sha=sha, provider=used, cache_dir=cache_dir, call=call)
+    usage = {k: usage[k] + more[k] for k in usage}
+    backdrops_out(page, labelled)
+    value_marks(page, labelled)
     labelled["meta"] = {
         "provider": used.name, "model": used.model, "prompt_version": PROMPT_VERSION, "cached": cached,
         "seconds": round(time.time() - t0, 2), "review": review,
         "tokens_in": usage["in"], "tokens_out": usage["out"], "tokens_thinking": usage["thinking"],
         "coverage": {"total": len(ids), "first_pass": first_rec, "repair": repaired, **settled},
+        "consistency": consistency or {"agree": True, "tiebreak": None, "read_twice": False},
     }
+    if clusters:
+        labelled["meta"]["clusters"] = clusters
     return labelled
+
+
+_NO_USE = {"in": 0, "out": 0, "thinking": 0}
+
+
+def second_reading(page: dict, first: dict, text: str, img: dict, *, sha: str, provider: Provider,
+                   cache_dir: str | None, call=call_model) -> tuple[dict, dict, dict]:
+    """The page read a second time, independently (its own request, so its own seed); the two
+    readings compared on the page's title and figures (figure_sig). When they differ, one tie-break
+    call that sees both, with the pieces' positions, picks one. Returns (the reading kept, the
+    record {agree, tiebreak, differ, reason}, the usage). A call that fails keeps the first reading."""
+    usage = dict(_NO_USE)
+    text_b = text + SECOND_MARK
+    try:
+        resp, _c, _p = _call_chain(cache_dir, (sha, page["page"], "label-b", PROMPT + text_b),
+                                   [{"text": PROMPT}, {"text": text_b}, img], PAGE_SCHEMA, provider=provider, call=call)
+    except LabelError as e:
+        return first, {"agree": None, "tiebreak": None, "read_twice": False, "error": str(e)[:150]}, usage
+    usage = _usage(resp)
+    other = normalise(_answer(resp), page)
+    hide(other, page)
+    differ = _sig_diff(figure_sig(first, page), figure_sig(other, page))
+    if not differ:
+        return first, {"agree": True, "tiebreak": None, "read_twice": True}, usage
+    body = tie_text(page, [first, other])
+    try:
+        tresp, _c, _p = _call_chain(cache_dir, (sha, page["page"], "tie", TIE_PROMPT + body),
+                                    [{"text": TIE_PROMPT}, {"text": body}, img], TIE_SCHEMA, provider=provider, call=call)
+    except LabelError as e:
+        return first, {"agree": False, "tiebreak": "A", "differ": differ, "read_twice": True, "error": str(e)[:150]}, usage
+    tu = _usage(tresp)
+    usage = {k: usage[k] + tu[k] for k in usage}
+    got = _answer(tresp)
+    choice = "B" if got.get("choice") == "B" else "A"
+    return (other if choice == "B" else first), {"agree": False, "tiebreak": choice, "differ": differ, "read_twice": True,
+                                                 "reason": (got.get("reason") or "")[:200]}, usage
+
+
+def repair_clusters(page: dict, labelled: dict, img: dict, kind: str, *, sha: str, provider: Provider,
+                    cache_dir: str | None, call=call_model) -> tuple[dict | None, dict]:
+    """Chart-like groups of pictures and shapes left out of every figure (cluster_faults) go to one
+    repair call that lists them with their boxes. Returns (the record or None, the usage)."""
+    faults = cluster_faults(page, labelled)
+    if not faults:
+        return None, dict(_NO_USE)
+    body = cluster_text(page, labelled, faults)
+    try:
+        resp, _c, _p = _call_chain(cache_dir, (sha, page["page"], kind, CLUSTER_PROMPT + body),
+                                   [{"text": CLUSTER_PROMPT}, {"text": body}, img], CLUSTER_SCHEMA,
+                                   provider=provider, call=call)
+    except LabelError as e:
+        return {"faults_before": len(faults), "error": str(e)[:150]}, dict(_NO_USE)
+    moved = apply_clusters(labelled, page, _answer(resp), faults)
+    return {"faults_before": len(faults), "moved": moved,
+            "faults_after": len(cluster_faults(page, labelled))}, _usage(resp)
 
 
 def chart_job(page: dict, labelled: dict, k: int, doc: pymupdf.Document) -> dict | None:
@@ -1211,8 +1290,11 @@ def chart_job(page: dict, labelled: dict, k: int, doc: pymupdf.Document) -> dict
         return None
     lines = chart_lines(page, labelled, k, region)
     extra = loose_shapes(page, labelled, k, region)
+    shapes = {p["id"] for kind in ("images", "drawings") for p in page[kind]}
+    listed = {i for i in block_ids(labelled["blocks"][k]) if i in shapes} | {i for i in extra if i in shapes}
     return {"page": page["page"], "k": k, "text": describe_chart(page, labelled["blocks"][k], region, lines, extra),
-            "allowed": {t["id"] for t in lines} | set(extra), "jpeg": chart_jpeg(doc, page["page"] - 1, region)}
+            "allowed": {t["id"] for t in lines} | set(extra), "shapes": listed,
+            "jpeg": chart_jpeg(doc, page["page"] - 1, region)}
 
 
 def loose_shapes(page: dict, labelled: dict, k: int, region: pymupdf.Rect) -> list[str]:
@@ -1235,17 +1317,47 @@ def loose_shapes(page: dict, labelled: dict, k: int, region: pymupdf.Rect) -> li
 
 
 def chart_pass(job: dict, *, sha: str, provider: Provider, cache_dir: str | None, call=call_model) -> dict:
-    """One chart's focused call: its answer, usage and time (or the error)."""
+    """One chart area's focused reading, made twice independently (its own request each, so its own
+    seed): when the two disagree on how many charts the area holds, their titles or their pieces
+    (chart_sig), one tie-break call that sees both picks one. Returns the answer kept, usage, time
+    and the record {agree, tiebreak} (or the error)."""
     t0 = time.time()
-    parts = [{"text": CHART_PROMPT}, {"text": job["text"]},
-             {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(job["jpeg"]).decode()}}]
+    pic = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(job["jpeg"]).decode()}}
+    tag = f"{job['page']}.{job['k']}"
     try:
         resp, cached, used = _call_chain(cache_dir, (sha, job["page"], f"chart{job['k']}", CHART_PROMPT + job["text"]),
-                                         parts, CHART_SCHEMA, provider=provider, call=call)
-        return {"answer": _answer(resp), "usage": _usage(resp), "cached": cached, "seconds": time.time() - t0,
-                "provider": used.name}
+                                         [{"text": CHART_PROMPT}, {"text": job["text"]}, pic], CHART_SCHEMA,
+                                         provider=provider, call=call)
     except LabelError as e:
-        return {"error": str(e)[:200], "usage": {"in": 0, "out": 0, "thinking": 0}, "seconds": time.time() - t0}
+        return {"error": str(e)[:200], "usage": dict(_NO_USE), "seconds": time.time() - t0}
+    first = _answer(resp)
+    usage = _usage(resp)
+    out = {"answer": first, "usage": usage, "cached": cached, "provider": used.name,
+           "consistency": {"agree": True, "tiebreak": None}}
+    text_b = job["text"] + SECOND_MARK
+    try:
+        resp_b, _c, _p = _call_chain(cache_dir, (sha, job["page"], f"chart{job['k']}-b", CHART_PROMPT + text_b),
+                                     [{"text": CHART_PROMPT}, {"text": text_b}, pic], CHART_SCHEMA,
+                                     provider=provider, call=call)
+        other = _answer(resp_b)
+        usage = {k: usage[k] + v for k, v in _usage(resp_b).items()}
+        shapes = set(job.get("shapes") or ())
+        if chart_sig(first, shapes) != chart_sig(other, shapes):
+            body = chart_tie_text(job, [first, other])
+            tresp, _c, _p = _call_chain(cache_dir, (sha, job["page"], f"chart{job['k']}-tie", CHART_TIE_PROMPT + body),
+                                        [{"text": CHART_TIE_PROMPT}, {"text": body}, pic], TIE_SCHEMA,
+                                        provider=provider, call=call)
+            usage = {k: usage[k] + v for k, v in _usage(tresp).items()}
+            got = _answer(tresp)
+            choice = "B" if got.get("choice") == "B" else "A"
+            out["answer"] = other if choice == "B" else first
+            out["consistency"] = {"agree": False, "tiebreak": choice, "chart": tag,
+                                  "reason": (got.get("reason") or "")[:200]}
+    except LabelError as e:
+        out["consistency"] = {"agree": None, "tiebreak": None, "error": str(e)[:150]}
+    out["usage"] = usage
+    out["seconds"] = time.time() - t0
+    return out
 
 
 def finish(labelled: dict, page: dict) -> dict:
@@ -1254,6 +1366,9 @@ def finish(labelled: dict, page: dict) -> dict:
     (tables.columns: a cell holding two columns' lines is split), check every chart, and record the
     final coverage."""
     meta = labelled.setdefault("meta", {})
+    tidy = {"backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled)}
+    if any(tidy.values()):
+        meta["tidy"] = {k: v for k, v in tidy.items() if v}
     again = settle(labelled, page)
     cov = meta.setdefault("coverage", {"total": len(all_ids(page))})
     cov["doubles_kept_first"] = cov.get("doubles_kept_first", 0) + again["doubles_kept_first"]
@@ -1347,11 +1462,20 @@ def running_lines(all_pages: list[dict], near: float = CHART_MARGIN) -> set[str]
 
 
 def lone_footers(page: dict, labelled: dict, running: set[str]) -> list[str]:
-    """Lines of a page's header_footer blocks that are no running line: they appear only on this
-    page (a bare page number aside)."""
+    """Lines of a page's header_footer blocks that are no running header or footer (a bare page
+    number aside): they appear only on this page, or they are set inside the page's content area,
+    with content lines or figures above and below them (a running line sits in the top or bottom
+    margin, above or below all content)."""
     text = {t["id"]: t["text"] for t in page["text"]}
+    box = _boxes(page)
+    content = [box[i] for b in labelled["blocks"] if b["type"] not in ("header_footer", "decoration", "image")
+               for i in block_ids(b) if i in box and (_is_text(i) or b["type"] in FIGURES)]
+
+    def inside(i: str) -> bool:
+        y = (box[i][1] + box[i][3]) / 2
+        return any(c[3] < y for c in content) and any(c[1] > y for c in content)
     return [i for b in labelled["blocks"] if b["type"] == "header_footer" for i in block_ids(b)
-            if i in text and i not in running and not _BARE.fullmatch(text[i].strip())]
+            if i in text and not _BARE.fullmatch(text[i].strip()) and (i not in running or inside(i))]
 
 
 def footer_job(page: dict, labelled: dict, lone: list[str]) -> str:
@@ -1511,13 +1635,13 @@ def caption_faults(page: dict, labelled: dict) -> list[int]:
             and b.get("source") != "picture" and not caption_check(page, b, labelled["blocks"])["ok"]]
 
 
-def caption_text(page: dict, labelled: dict) -> tuple[str, list[int], set[str]]:
+def caption_text(page: dict, labelled: dict, only: set[str] | None = None) -> tuple[str, list[int], set[str]]:
     blocks = labelled["blocks"]
     w, h = page["width"], page["height"]
     box = _boxes(page)
     text = {t["id"]: t["text"] for t in page["text"]}
     pics = [k for k, b in enumerate(blocks) if b["type"] == "image" and b.get("source") != "picture"]
-    caps = [i for k in pics for i in blocks[k].get("caption_ids") or ()]
+    caps = [i for k in pics for i in blocks[k].get("caption_ids") or () if only is None or i in only]
     rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
             "PICTURE BLOCKS (block | pictures' box):"]
     for k in pics:
@@ -1547,6 +1671,98 @@ def apply_captions(labelled: dict, answer: dict | None, pics: list[int], caps: s
         blocks[k]["caption_ids"] = new.get(k, []) + keep
 
 
+
+# ---------------------------------------------------------------------------------------------
+# captions paired with their pictures by position (code); only the ambiguous ones go to the model
+
+CLEAR = 0.5                 # a picture is clearly a caption's own when it is nearer than this share of the next one's gap
+
+
+def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def caption_units(page: dict, lines: list[str]) -> list[list[str]]:
+    """Caption lines in units: lines set one under the other in one column (a gap under one line
+    height, overlapping across) are one caption."""
+    box = _boxes(page)
+    lines = sorted((i for i in lines if i in box), key=lambda i: (box[i][1], box[i][0]))
+    units: list[list[str]] = []
+    for i in lines:
+        b = box[i]
+        h = b[3] - b[1]
+        for u in units:
+            last = box[u[-1]]
+            if 0 <= b[1] - last[3] <= max(h, last[3] - last[1]) and \
+                    _overlap(b[0], b[2], last[0], last[2]) >= 0.5 * min(b[2] - b[0], last[2] - last[0]):
+                u.append(i)
+                break
+        else:
+            units.append([i])
+    return units
+
+
+def caption_candidates(page: dict, unit: list[str], pictures: dict[int, pymupdf.Rect]) -> list[tuple[float, int]]:
+    """(gap, picture block) for each picture a caption unit sits directly under, over, beside or on,
+    in the same column or row, within the chart crop's margin; nearest first."""
+    box = _boxes(page)
+    u = _union([box[i] for i in unit])
+    m = CHART_MARGIN * min(page["width"], page["height"])
+    out = []
+    for k, r in pictures.items():
+        across = _overlap(u.x0, u.x1, r.x0, r.x1) >= 0.5 * min(u.width, r.width)
+        down = _overlap(u.y0, u.y1, r.y0, r.y1) >= 0.5 * min(u.height, r.height)
+        if _inside(list(u), r):
+            gap = 0.0
+        elif across and u.y0 >= r.y1 - u.height / 2:
+            gap = max(0.0, u.y0 - r.y1)                    # under it
+        elif across and u.y1 <= r.y0 + u.height / 2:
+            gap = max(0.0, r.y0 - u.y1)                    # over it
+        elif down:
+            gap = max(0.0, u.x0 - r.x1, r.x0 - u.x1)       # beside it
+        else:
+            continue
+        if gap <= m:
+            out.append((gap, k))
+    return sorted(out)
+
+
+def pair_captions(page: dict, labelled: dict) -> tuple[list[list[str]], set[str]]:
+    """Give every caption line of the page's picture blocks to the picture it sits by (caption_candidates):
+    when one picture is clearly nearest, code pairs them; when none is, the line stays where the
+    labels put it; when two stand about as near, the unit is ambiguous. Returns (the ambiguous
+    units, for the caption call; the lines code paired)."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    pics = [k for k, b in enumerate(blocks) if b["type"] == "image" and b.get("source") != "picture"]
+    pictures = {k: r for k in pics for r in [_union([box[i] for i in blocks[k].get("ids") or () if i in box and not _is_text(i)])]
+                if r is not None}
+    lines = [i for k in pics for i in blocks[k].get("caption_ids") or () if _is_text(i)]
+    if not lines or len(pictures) < 2:
+        return [], set()
+    home = {i: k for k in pics for i in blocks[k].get("caption_ids") or ()}
+    want: dict[str, int] = {}
+    unclear = []
+    for unit in caption_units(page, lines):
+        got = caption_candidates(page, unit, pictures)
+        if not got:
+            continue
+        if len(got) == 1 or got[0][0] < CLEAR * got[1][0]:
+            for i in unit:
+                want[i] = got[0][1]
+        else:
+            unclear.append(unit)
+    moves = {i: k for i, k in want.items() if home.get(i) != k}
+    if moves:
+        for k in pics:
+            blocks[k]["caption_ids"] = [i for i in blocks[k].get("caption_ids") or () if i not in moves]
+        for i, k in sorted(moves.items(), key=lambda x: (box[x[0]][1], box[x[0]][0])):
+            blocks[k].setdefault("caption_ids", []).append(i)
+        for k in pics:
+            blocks[k]["caption_ids"] = sorted(blocks[k]["caption_ids"], key=lambda i: (box[i][1], box[i][0]) if i in box else (0, 0))
+    return unclear, set(want)
+
+
 def apply_title(labelled: dict, page: dict, answer: dict, running: list[str]) -> None:
     """A page whose title was a running header: the running line becomes header_footer, and the
     page's own title is the lines the answer names ("" when no new topic starts on the page)."""
@@ -1567,6 +1783,360 @@ def apply_title(labelled: dict, page: dict, answer: dict, running: list[str]) ->
         if b["type"] == "heading" and own and set(own) & set(b["ids"]):
             b["level"] = 1
     labelled["blocks"] = [b for b in blocks if _kept(b)]
+
+
+
+# ---------------------------------------------------------------------------------------------
+# stability: graphic groups found by code, two independent readings of a page's figures, a tie-break
+
+SECOND_MARK = "\n(READING B: a second, independent reading of the same page.)"
+TIE_SCHEMA = _obj({"reason": _STR, "choice": _one_of(["A", "B"])})
+TIE_PROMPT = """Two independent readings of ONE page of a PDF disagree on the page's title or on its figures (charts, diagrams, tables): how many there are, their titles, or which pictures and shapes each one holds. Both readings are listed below: each figure with its title, its box and its pictures and shapes (ids with boxes, x0,y0,x1,y1 on a 0-1000 scale of the page's width and height). Look at the page picture and decide which reading is right, BY POSITION:
+- each chart is a figure of its own: its pictures or shapes sit directly under or beside its own title, in the same column. Charts printed apart (each with its own title, legend or categories) are never one figure, and one chart is never cut into two;
+- every picture of bars, lines, slices, axes or plotted numbers is part of a figure, never left in no figure;
+- the page's title is the main heading of this page's content as printed, not a running header repeated on every page and not a label on a picture; a page that only carries on the previous page's topic (a table or text continued, a heading marked "contd.") continues it.
+reason: a few words. choice: A or B."""
+CHART_TIE_PROMPT = """Two independent readings of the chart area below disagree on how many charts it holds, their titles, or which pictures and shapes draw each one. The area's text lines, pictures and shapes are listed with ids and boxes (x0,y0,x1,y1 on a 0-1000 scale of the picture), then both readings. Look at the picture and decide which reading is right, BY POSITION: each chart's pictures and shapes sit directly under or beside its own title; charts printed apart (each with its own title, legend or categories) are separate charts; one chart is never cut in two; a picture of bars, lines or plotted numbers belongs to a chart. reason: a few words. choice: A or B."""
+CLUSTER_SCHEMA = _obj({"groups": _arr(_obj({"group": _INT, "block": _INT, "chart_kind": _one_of(CHART_KINDS),
+                                            "title_ids": _IDS}))})
+CLUSTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). Our code found the GROUPS of pictures and shapes listed below: pictures and shapes that touch one another, with numbers or labels printed by them, the way a chart is drawn. Each group, or part of it, was put in decoration or in no block. Look at the page picture and, for EACH group, say where its listed pieces belong, BY POSITION: block = the index of the chart, diagram or table they are part of (the one whose title and other parts they sit with); -1 when they draw a chart of their own (then chart_kind, and title_ids: that chart's own title lines, printed right above or beside it, from the listed lines; [] if its title is only in the picture); -2 when they really carry no content (a backdrop behind text, a frame, a photo, a pattern). chart_kind is read only with -1. Answer for every group, once each."""
+BACKGROUND = 0.5            # a picture or shape covering this share of the page is its background (in no group)
+NUMBERISH = 24              # a text line this short with a digit in it may print a value, a tick or a category
+
+
+def _norm(s: str | None) -> str:
+    return " ".join((s or "").lower().split())
+
+
+def spacing(page: dict) -> float:
+    """The page's own spacing: the median type size of its text lines (1% of its shorter side when
+    it has no text)."""
+    sizes = sorted(float(t.get("size") or 0) for t in page["text"] if t.get("size"))
+    return sizes[len(sizes) // 2] if sizes else 0.01 * min(page["width"], page["height"])
+
+
+def graphic_clusters(page: dict) -> list[dict]:
+    """The page's visible pictures and drawn shapes in groups: pieces that touch or nearly touch (a
+    gap no wider than the page's own spacing) are one group; a background (a picture or shape
+    covering half the page or more) joins none. Each group: id (g1, g2... from the top of the
+    page), ids, box, and chart_like: it holds a picture or a shape of several paths, with two or
+    more short lines holding a digit (values, ticks, categories) inside it or by it."""
+    area = max(page["width"] * page["height"], 1.0)
+    items = [p for p in page["images"] if not p.get("hidden") and not p.get("plain")] + list(page["drawings"])
+    items = [p for p in items if (p["bbox"][2] - p["bbox"][0]) * (p["bbox"][3] - p["bbox"][1]) < BACKGROUND * area]
+    if not items:
+        return []
+    gap = spacing(page)
+    parent = list(range(len(items)))
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+    for a in range(len(items)):
+        for b in range(a + 1, len(items)):
+            if _gap(items[a]["bbox"], items[b]["bbox"]) <= gap:
+                ra, rb = find(a), find(b)
+                if ra != rb:
+                    parent[max(ra, rb)] = min(ra, rb)
+    groups: dict[int, list[dict]] = {}
+    for k, p in enumerate(items):
+        groups.setdefault(find(k), []).append(p)
+    out = []
+    for members in groups.values():
+        r = _union([p["bbox"] for p in members])
+        near = [t for t in page["text"] if len(t["text"].strip()) <= NUMBERISH and _number(t["text"])
+                and _gap(t["bbox"], r) <= gap]
+        drawn = any("pixels" in p or (p.get("paths") or 0) >= 3 for p in members)
+        out.append({"ids": [p["id"] for p in members], "box": r, "chart_like": drawn and len(near) >= 2})
+    out.sort(key=lambda c: (round(c["box"].y0), round(c["box"].x0)))
+    for k, c in enumerate(out, 1):
+        c["id"] = f"g{k}"
+    return out
+
+
+def _encloses_text(page: dict, b, held: set[str]) -> bool:
+    """A box that encloses running text of the given blocks (a frame, a panel, a backdrop behind
+    words), not only short lines with a digit (values printed on a chart's picture)."""
+    return any(_inside(t["bbox"], pymupdf.Rect(b)) for t in page["text"] if t["id"] in held
+               and not (len(t["text"].strip()) <= NUMBERISH and _number(t["text"])))
+
+
+def cluster_faults(page: dict, labelled: dict) -> list[dict]:
+    """Chart-like groups of pictures and shapes (graphic_clusters) that the labels leave out of
+    every figure: a whole group in decoration or in no block, or a picture of a group whose other
+    pieces are a figure's, itself in decoration or in no block. A piece that frames or backs the
+    text of non-figure blocks is no part of it. Each fault: the group and its loose pieces."""
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    held = {i for b in blocks if b["type"] not in FIGURES for i in block_ids(b) if _is_text(i)}
+    box = _boxes(page)
+    out = []
+    for c in graphic_clusters(page):
+        if not c["chart_like"]:
+            continue
+        types = {i: (blocks[owner[i]]["type"] if i in owner else None) for i in c["ids"]}
+        loose = [i for i in c["ids"] if types[i] in (None, "decoration", "unassigned")
+                 and not _encloses_text(page, box[i], held)]
+        in_fig = [i for i in c["ids"] if types[i] in FIGURES]
+        if in_fig:
+            loose = [i for i in loose if "-i" in i]          # (a picture beside a figure's own pieces)
+        elif any(types[i] not in (None, "decoration", "unassigned") for i in c["ids"]):
+            loose = []                                         # (a group held by an image or text block)
+        if loose:
+            out.append({**c, "loose": loose})
+    return out
+
+
+def cluster_text(page: dict, labelled: dict, faults: list[dict]) -> str:
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    w, h = page["width"], page["height"]
+    text = {t["id"]: t["text"] for t in page["text"]}
+    by_id = {p["id"]: p for kind in ("text", "images", "drawings") for p in page[kind]}
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "", "BLOCKS:"]
+    rows += [f"{k} | {_block_sample(b, text)}" for k, b in enumerate(blocks)]
+    rows += ["", "GROUPS (group | box | its pieces: id box what, now in block):"]
+    for n, f in enumerate(faults):
+        parts = "; ".join(f"{i} {_scale(by_id[i]['bbox'], w, h)} {_what(by_id[i])}, in "
+                          f"{(str(owner[i]) + ' ' + blocks[owner[i]]['type']) if i in owner else 'no block'}" for i in f["loose"])
+        rows.append(f"{n} | {_scale(f['box'], w, h)} | {parts}")
+    title = set(labelled.get("title_ids") or ())
+    rows += ["", "LINES THAT MAY BE A NEW CHART'S TITLE (id | box | text):"]
+    for f in faults:
+        r = f["box"]
+        for t in page["text"]:
+            if t["id"] in title or t["id"] not in owner or blocks[owner[t["id"]]]["type"] not in CLAIMABLE:
+                continue
+            if _gap(t["bbox"], r) <= 3 * spacing(page):
+                rows.append(f"{t['id']} | {_scale(t['bbox'], w, h)} | {t['text']}")
+    return "\n".join(dict.fromkeys(rows))
+
+
+def apply_clusters(labelled: dict, page: dict, answer: dict | None, faults: list[dict]) -> int:
+    """Put each group's loose pieces where the answer says: into a figure block, or a new chart block
+    of their own (with its title lines, taken from plain text blocks), or leave them (-2). Returns
+    how many groups moved."""
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    title = set(labelled.get("title_ids") or ())
+    moved = 0
+    new = []
+    for a in (answer or {}).get("groups") or ():
+        n, k = a.get("group"), a.get("block")
+        if not isinstance(n, int) or not 0 <= n < len(faults) or faults[n].get("done") or not isinstance(k, int):
+            continue
+        faults[n]["done"] = True
+        loose = set(faults[n]["loose"])
+        if 0 <= k < len(blocks) and blocks[k]["type"] in FIGURES:
+            for b in blocks:
+                _drop(b, loose)
+            blocks[k].setdefault("ids", []).extend(i for i in faults[n]["loose"])
+            moved += 1
+        elif k == -1:
+            tit = [i for i in a.get("title_ids") or () if _is_text(i) and i in owner and i not in title
+                   and blocks[owner[i]]["type"] in CLAIMABLE]
+            for b in blocks:
+                _drop(b, loose | set(tit))
+            new.append({"type": "chart", "chart_kind": a.get("chart_kind") or "other_chart", "title_ids": tit,
+                        "ids": list(faults[n]["loose"]), "from_group": True})
+            moved += 1
+    if new:
+        _insert(labelled, page, new)
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b) or b["type"] == "chart"]
+    return moved
+
+
+def backdrops_out(page: dict, labelled: dict) -> list[str]:
+    """A picture in a chart block that also holds drawn shapes (its bars), where the picture backs
+    running text of the page's other blocks (a tile's or panel's background photo), is decoration:
+    it never draws that chart. Returns the pictures moved."""
+    blocks = labelled["blocks"]
+    held = {i for b in blocks if b["type"] not in FIGURES for i in block_ids(b) if _is_text(i)}
+    box = _boxes(page)
+    gone = []
+    for b in blocks:
+        if b["type"] != "chart" or not any("-d" in i for i in block_ids(b)):
+            continue
+        gone += [i for i in block_ids(b) if "-i" in i and i in box and _encloses_text(page, box[i], held)]
+    if gone:
+        for b in blocks:
+            _drop(b, set(gone))
+        deco = next((b for b in blocks if b["type"] == "decoration"), None)
+        if deco is None:
+            blocks.append({"type": "decoration", "ids": []})
+            deco = blocks[-1]
+        deco["ids"] += gone
+        labelled["blocks"] = [b for b in blocks if _kept(b) or b["type"] == "chart"]
+    return gone
+
+
+def value_marks(page: dict, labelled: dict) -> list[str]:
+    """A small picture or shape (an arrow or triangle) printed right beside a line holding a number,
+    on its row, that was put in decoration or in no block: it is part of that value (a fall or a
+    rise), so it joins the line's block (in KPI tiles, that tile's value). Returns the marks moved."""
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    lines = [t for t in page["text"] if _number(t["text"]) and t["id"] in owner
+             and blocks[owner[t["id"]]]["type"] not in ("decoration", "header_footer", "unassigned")]
+    moved = []
+    for p in [im for im in page["images"] if not im.get("hidden") and not im.get("plain")] + list(page["drawings"]):
+        if owner.get(p["id"]) is not None and blocks[owner[p["id"]]]["type"] not in ("decoration", "unassigned"):
+            continue
+        b = p["bbox"]
+        for t in lines:
+            tb = t["bbox"]
+            hgt = max(tb[3] - tb[1], 1.0)
+            small = (b[2] - b[0]) <= 2 * hgt and (b[3] - b[1]) <= 2 * hgt
+            on_row = tb[1] <= (b[1] + b[3]) / 2 <= tb[3]
+            if small and on_row and _gap(b, tb) <= hgt:
+                k = owner[t["id"]]
+                if p["id"] in owner:
+                    _drop(blocks[owner[p["id"]]], {p["id"]})
+                tile = next((tl for tl in blocks[k].get("tiles") or () if t["id"] in (tl.get("value_ids") or [])
+                             or t["id"] in (tl.get("label_ids") or [])), None)
+                if tile is not None:
+                    tile["value_ids"] = list(tile.get("value_ids") or []) + [p["id"]]
+                else:
+                    blocks[k].setdefault("ids", []).append(p["id"])
+                moved.append(p["id"])
+                break
+    if moved:
+        labelled["blocks"] = [b for b in blocks if _kept(b) or b["type"] == "chart"]
+    return moved
+
+
+def figure_sig(labelled: dict, page: dict) -> dict:
+    """What two readings of a page must agree on: its title, whether it carries on the page before,
+    and its figures (each one's type, title and, for charts and diagrams, its pictures and shapes)."""
+    text = {t["id"]: t["text"] for t in page["text"]}
+    figs = []
+    for b in labelled["blocks"]:
+        if b["type"] not in FIGURES or b.get("source") == "picture":
+            continue
+        title = _norm(" ".join(text.get(i, "") for i in b.get("title_ids") or ()))
+        graphic = [] if b["type"] == "table" else sorted(i for i in block_ids(b) if not _is_text(i))
+        figs.append([b["type"], title, graphic])
+    return {"title": _norm(labelled.get("page_title")), "continues_previous": bool(labelled.get("continues_previous")),
+            "figures": sorted(figs)}
+
+
+def _sig_diff(a: dict, b: dict) -> list[str]:
+    out = []
+    if a["title"] != b["title"]:
+        out.append("title")
+    if a["continues_previous"] != b["continues_previous"]:
+        out.append("continues_previous")
+    if len(a["figures"]) != len(b["figures"]):
+        out.append("figure count")
+    elif [f[:2] for f in a["figures"]] != [f[:2] for f in b["figures"]]:
+        out.append("figure titles")
+    elif a["figures"] != b["figures"]:
+        out.append("figure pieces")
+    return out
+
+
+def tie_text(page: dict, readings: list[dict]) -> str:
+    """Both readings of a page, as the tie-break call reads them: title, then each figure with its
+    title, box and pictures and shapes; then the pictures and shapes in no figure of that reading
+    that the other reading puts in one."""
+    w, h = page["width"], page["height"]
+    box = _boxes(page)
+    text = {t["id"]: t["text"] for t in page["text"]}
+    by_id = {p["id"]: p for kind in ("images", "drawings") for p in page[kind]}
+    in_fig = [{i for b in r["blocks"] if b["type"] in FIGURES for i in block_ids(b) if not _is_text(i)} for r in readings]
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale."]
+    for n, (tag, r) in enumerate(zip("AB", readings)):
+        owner = _owner(r["blocks"])
+        rows += ["", f"READING {tag}:", f"  page title: {r.get('page_title') or '(none)'}"
+                 + (f" (lines {', '.join(r.get('title_ids') or [])})" if r.get("title_ids") else ""),
+                 f"  continues the page before: {'yes' if r.get('continues_previous') else 'no'}"]
+        figs = [b for b in r["blocks"] if b["type"] in FIGURES]
+        for j, b in enumerate(figs, 1):
+            title = " ".join(text.get(i, "") for i in b.get("title_ids") or ()) or "(none among the lines)"
+            shapes = [i for i in block_ids(b) if not _is_text(i) and i in by_id]
+            area = _union([box[i] for i in block_ids(b) if i in box])
+            kind = b.get("chart_kind") or b.get("diagram_kind") or ""
+            listed = ", ".join(f"{i} {_scale(by_id[i]['bbox'], w, h)}" for i in shapes[:30])
+            more = f" and {len(shapes) - 30} more" if len(shapes) > 30 else ""
+            rows.append(f"  figure {j}: {b['type']} {kind} | title: {title} | box "
+                        f"{_scale(area, w, h) if area is not None else '-'} | pictures and shapes: {listed or 'none'}{more}")
+        if not figs:
+            rows.append("  figures: none")
+        other = sorted(in_fig[1 - n] - in_fig[n], key=lambda i: (box[i][1], box[i][0]))
+        if other:
+            rows.append("  in no figure here: " + ", ".join(
+                f"{i} {_scale(by_id[i]['bbox'], w, h)} ({r['blocks'][owner[i]]['type'] if i in owner else 'no block'})"
+                for i in other if i in by_id))
+    return "\n".join(rows)
+
+
+def chart_sig(answer: dict, shapes: set[str]) -> list:
+    """What two readings of a chart area must agree on: how many charts, their titles, their pieces."""
+    out = []
+    for c in (answer or {}).get("charts") or ():
+        title = _norm(c.get("title")) or _norm(" ".join(c.get("title_ids") or ()))
+        out.append([title, sorted(i for i in c.get("piece_ids") or () if i in shapes)])
+    return sorted(out)
+
+
+def chart_tie_text(job: dict, answers: list[dict]) -> str:
+    rows = [job["text"]]
+    for tag, a in zip("AB", answers):
+        rows += ["", f"READING {tag}:"]
+        charts = (a or {}).get("charts") or []
+        for j, c in enumerate(charts, 1):
+            pcs = [i for i in c.get("piece_ids") or () if i in job["shapes"]]
+            rows.append(f"  chart {j}: {c.get('chart_kind') or ''} | title: {c.get('title') or '(none)'}"
+                        f" ({', '.join(c.get('title_ids') or []) or 'no title line'}) | {len(c.get('points') or [])} points"
+                        f" | pictures and shapes: {', '.join(pcs) or 'none'}")
+        if not charts:
+            rows.append("  charts: none")
+        rest = [i for i in (a or {}).get("not_chart_ids") or () if i in job["shapes"]]
+        if rest:
+            rows.append(f"  part of no chart: {', '.join(rest)}")
+    return "\n".join(rows)
+
+
+OWN_TITLE_SCHEMA = _obj({"title_ids": _IDS, "continues_previous": _BOOL})
+OWN_TITLE_PROMPT = """You labelled ONE page of a PDF whose pages carry a running header (the document's, chapter's or statement's name repeated at the top of every page), so that header is not the page's own title. Give:
+- title_ids: the lines of the first top-level heading that STARTS a new topic on this page (a note's or section's number and name, such as "12. Borrowings", or a topic's own title), from the listed lines, in reading order. Never a running header, a label on a picture or chart, or a column or row heading of a table. A heading that repeats the previous page's topic, marked as continued, starts no new topic. [] if no new topic starts on this page.
+- continues_previous: true when no new topic starts on this page (it only carries on the topic of the page before: a table, list or text continued, or a heading marked continued); false when a new topic starts on it."""
+
+
+def header_lines(labelled: dict, running: set[str]) -> set[str]:
+    """The page's running header and footer lines: lines of its header_footer blocks that repeat at
+    the same place on other pages."""
+    return {i for b in labelled["blocks"] if b["type"] == "header_footer" for i in block_ids(b) if i in running}
+
+
+def apply_own_title(labelled: dict, page: dict, answer: dict, running: set[str]) -> dict:
+    """The page's own title and continuation, as the own-title answer gives them: the title's lines
+    (never a running line) become the page's title and its top heading; a page where no new topic
+    starts carries on the page before. Returns what was set."""
+    text = {t["id"]: t["text"] for t in page["text"]}
+    own = [i for i in answer.get("title_ids") or () if i in text and i not in running]
+    cont = bool(answer.get("continues_previous")) and not own
+    labelled["title_ids"] = own
+    labelled["page_title"] = " ".join(text[i] for i in own)
+    labelled["continues_previous"] = cont
+    blocks = labelled["blocks"]
+    if own:
+        held = [b for b in blocks if set(own) & set(block_ids(b))]
+        if held and all(b["type"] == "heading" for b in held):
+            for b in held:
+                b["level"] = 1
+        else:
+            for b in blocks:
+                _drop(b, set(own))
+            _insert(labelled, page, [{"type": "heading", "level": 1, "ids": own}])
+    for b in labelled["blocks"]:
+        b.pop("continues_previous", None)
+    if cont and labelled["blocks"]:
+        labelled["blocks"][0]["continues_previous"] = True
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
+    return {"title": labelled["page_title"], "continues_previous": cont}
 
 
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
@@ -1639,11 +2209,25 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
         # captions given to another picture than the one they sit by: one caption pairing call per page
-        cap_faults = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
-                      for bad in [caption_faults(pieces[k], lp)] if bad}
+        # (code pairs each caption with the picture it clearly sits by; only the rest goes to the call)
+        cap_faults, ask = {}, {}
+        for k, lp in enumerate(pages):
+            if lp["meta"].get("error") or lp.get("read_from_picture"):
+                continue
+            before = caption_faults(pieces[k], lp)
+            unclear, paired = pair_captions(pieces[k], lp)
+            left = {i for b in lp["blocks"] if b["type"] == "image" and b.get("caption_ids")
+                    for i in caption_check(pieces[k], b, lp["blocks"]).get("misplaced", ())}
+            left |= {i for u in unclear for i in u}
+            left -= paired
+            if before or paired or left:
+                lp["meta"]["captions"] = {"faults_before": len(before), "by_position": len(paired), "asked": len(left),
+                                          "faults_after": len(caption_faults(pieces[k], lp))}
+            if left:
+                cap_faults[k], ask[k] = before, left
 
         def repair_captions(k: int):
-            text, pics, caps = caption_text(pieces[k], pages[k])
+            text, pics, caps = caption_text(pieces[k], pages[k], ask[k])
             img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
             try:
                 resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], "captions", CAPTION_PROMPT + text),
@@ -1657,7 +2241,7 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             for k, pics, caps, answer, usage in ex.map(repair_captions, sorted(cap_faults)):
                 apply_captions(pages[k], answer, pics, caps)
                 meta = pages[k]["meta"]
-                meta["captions"] = {"faults_before": len(cap_faults[k]), "faults_after": len(caption_faults(pieces[k], pages[k]))}
+                meta["captions"]["faults_after"] = len(caption_faults(pieces[k], pages[k]))
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
         # a title that is a running header (the same line at the same place on other pages): the page's
@@ -1712,35 +2296,91 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                     continue
                 apply_title(pages[k], pieces[k], answer, retitle[k])
                 meta["title_was_running_header"] = True
-        jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
-                for bi, b in enumerate(lp["blocks"]) if b["type"] == "chart"
-                for job in [chart_job(pieces[k], lp, bi, doc)] if job]
+
+        # a page of a document with running headers (its top line is one) that has no title of its own:
+        # its own title is the first heading that starts a new topic on it (a note's number and name);
+        # a page where no new topic starts only carries on the page before
+        def needs_own(k: int) -> bool:
+            lp, page = pages[k], pieces[k]
+            if lp["meta"].get("error") or lp.get("read_from_picture") or not page["text"]:
+                return False
+            if lp.get("title_ids") and not lp["meta"].get("title_was_running_header"):
+                return False
+            top = min(page["text"], key=lambda t: (t["bbox"][1], t["bbox"][0]))
+            return top["id"] in running
+
+        def ask_own(k: int):
+            page = pieces[k]
+            w, h = page["width"], page["height"]
+            hf = header_lines(pages[k], running)
+            rows = [f"PAGE {page['page']} of {n} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+                    "LINES (id | box | type size | style | text):"]
+            for t in page["text"]:
+                if t["id"] in hf:
+                    continue
+                style = " ".join(x for x in ("bold" if t["bold"] else "", t["colour"]) if x)
+                rows.append(f"{t['id']} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+            body = "\n".join(rows)
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            try:
+                resp, _c, _p = _call_chain(cache_dir, (sha, page["page"], "own-title", OWN_TITLE_PROMPT + body),
+                                           [{"text": OWN_TITLE_PROMPT}, {"text": body}, img], OWN_TITLE_SCHEMA,
+                                           provider=provider, call=call)
+                return k, _answer(resp), _usage(resp)
+            except LabelError:
+                return k, None, dict(_NO_USE)
+
+        with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+            for k, answer, usage in ex.map(ask_own, [k for k in range(len(pages)) if needs_own(k)]):
+                meta = pages[k]["meta"]
+                for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                    meta[key] += usage[u]
+                if answer is not None:
+                    meta["own_title"] = apply_own_title(pages[k], pieces[k], answer, header_lines(pages[k], running))
     finally:
         doc.close()
 
-    def read(item):
-        return chart_pass(item[1], sha=sha, provider=provider, cache_dir=cache_dir, call=call)
+    def read_charts(select) -> None:
+        """The focused reading of every chart block `select(block)` picks, merged into its page."""
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        try:
+            jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
+                    for bi, b in enumerate(lp["blocks"]) if b["type"] == "chart" and select(b)
+                    for job in [chart_job(pieces[k], lp, bi, doc)] if job]
+        finally:
+            doc.close()
 
-    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
-        answers = list(ex.map(read, jobs))
-    # (a page's charts from the last to the first: a chart block cut into several moves the ones after it)
-    for (k, job), ans in sorted(zip(jobs, answers), key=lambda x: (x[0][0], -x[0][1]["k"])):
-        meta = pages[k]["meta"]
-        ch = meta.setdefault("charts", {"calls": 0, "seconds": 0.0, "errors": 0, "cached": 0})
-        ch["calls"] += 1
-        ch["seconds"] = round(ch["seconds"] + ans["seconds"], 2)
-        ch["cached"] += bool(ans.get("cached"))
-        for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
-            meta[key] += ans["usage"][u]
-        if ans.get("provider") and ans["provider"] != provider.name:
-            meta.setdefault("review", []).append(f"a chart read by the fallback provider ({ans['provider']})")
-        if "error" in ans:
-            ch["errors"] += 1
-            meta.setdefault("review", []).append("a chart's close reading failed: its points are missing")
-            pages[k]["blocks"][job["k"]].setdefault("points", [])
-            pages[k]["blocks"][job["k"]]["chart_pass_error"] = ans["error"]
-        else:
-            merge_chart(pages[k], job["k"], ans["answer"], job["allowed"])
+        def read(item):
+            return chart_pass(item[1], sha=sha, provider=provider, cache_dir=cache_dir, call=call)
+
+        with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+            answers = list(ex.map(read, jobs))
+        # (a page's charts from the last to the first: a chart block cut into several moves the ones after it)
+        for (k, job), ans in sorted(zip(jobs, answers), key=lambda x: (x[0][0], -x[0][1]["k"])):
+            meta = pages[k]["meta"]
+            ch = meta.setdefault("charts", {"calls": 0, "seconds": 0.0, "errors": 0, "cached": 0})
+            ch["calls"] += 1
+            ch["seconds"] = round(ch["seconds"] + ans["seconds"], 2)
+            ch["cached"] += bool(ans.get("cached"))
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += ans["usage"][u]
+            if ans.get("provider") and ans["provider"] != provider.name:
+                meta.setdefault("review", []).append(f"a chart read by the fallback provider ({ans['provider']})")
+            if "error" in ans:
+                ch["errors"] += 1
+                meta.setdefault("review", []).append("a chart's close reading failed: its points are missing")
+                pages[k]["blocks"][job["k"]].setdefault("points", [])
+                pages[k]["blocks"][job["k"]]["chart_pass_error"] = ans["error"]
+            else:
+                con = meta.setdefault("consistency", {}).setdefault("charts", {"agree": 0, "tiebreak": 0})
+                got = ans.get("consistency") or {}
+                con["agree"] += got.get("agree") is True
+                if got.get("tiebreak"):
+                    con["tiebreak"] += 1
+                    con.setdefault("tiebreaks", []).append({k2: got[k2] for k2 in ("chart", "tiebreak", "reason") if k2 in got})
+                merge_chart(pages[k], job["k"], ans["answer"], job["allowed"])
+
+    read_charts(lambda b: True)
     # the charts as the close reading cut them (one block may have held several): paired again where
     # a chart's title or legend lies nearer another chart's picture than its own
     after = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
@@ -1753,6 +2393,21 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                                             "faults_after": len(pairing_faults(pieces[k], pages[k]))}
             for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                 meta[key] += usage[u]
+    # chart-like groups of pictures and shapes that the charts' readings left out of every figure
+    # (a chart's reading may call a neighbouring chart "part of no chart"): one repair call per page,
+    # then the focused reading of each chart it makes
+    def regroup(k: int):
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        return k, *repair_clusters(pieces[k], pages[k], img, "clusters-after", sha=sha, provider=provider,
+                                   cache_dir=cache_dir, call=call)
+    todo = [k for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")]
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, rec, usage in ex.map(regroup, todo):
+            if rec:
+                pages[k]["meta"]["clusters_after_charts"] = rec
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                pages[k]["meta"][key] += usage[u]
+    read_charts(lambda b: bool(b.get("from_group")))
     # a second, independent read of every value read only from a chart's picture
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
