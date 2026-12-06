@@ -86,3 +86,32 @@ def test_assemble_reads_a_decimal_comma_document_in_its_own_style():
     value = {f["raw"].split(" ")[0]: f.get("value") for f in figs}
     assert value["1.234,5"] == "1234.5" and value["16.039"] == "16039" and value["-3,2"] == "-3.2"
     assert value["10,1"] == "10.1" and not any(f.get("unparsed_numeric") for f in figs)
+
+
+# ------------------------------------------------------------------ exact word boxes on bullet lines
+
+def test_a_bullet_line_keeps_its_words_exact_boxes(monkeypatch):
+    # A symbol font draws the bullet under "z"; pieces reads it as "•" (pdf.font_marks), so the
+    # piece says "• 98 PPPs". The words must be matched the same way, or the line's words are cut
+    # from its box by share of characters and the figure "98" lands 3 pt off its real place
+    # (sustainability report p14: the re-read then saw "9").
+    import pymupdf
+
+    from app.extraction import pdf as px
+    from app.v2.run_assemble import attach_words
+
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=800)
+    data = doc.tobytes()
+    words = [px.Word("z", (303.3, 609.9, 310.1, 619.9)), px.Word("98", (314.7, 609.8, 325.8, 620.0)),
+             px.Word("PPPs", (328.0, 609.8, 352.0, 620.0))]
+    monkeypatch.setattr(px, "text_layer_words", lambda page: (list(words), len(words), 0))
+
+    def marks(pages):
+        for pd in pages:
+            pd.words[:] = [px.Word("•", w.bbox) if w.text == "z" else w for w in pd.words]
+    monkeypatch.setattr(px, "font_marks", marks)
+    pieces = [{"page": 1, "text": [{"id": "p1-t1", "text": "• 98 PPPs", "bbox": [303.3, 609.8, 352.0, 620.0]}]}]
+    assert attach_words(data, pieces) == (1, 1)
+    got = {w.text: w.bbox for w in pieces[0]["text"][0]["words"]}
+    assert got["98"] == (314.7, 609.8, 325.8, 620.0)

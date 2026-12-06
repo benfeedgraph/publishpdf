@@ -81,15 +81,25 @@ def attach_words(pdf_bytes: bytes, pieces: list[dict]) -> tuple[int, int]:
     doc = px.open_pdf(pdf_bytes)
     got = total = 0
     try:
+        # the words as pieces.pieces reads them: every page's words, then a symbol font's list marks
+        # read as the marks they are (a bullet the text layer calls "z" is the piece's "•")
+        read: dict[int, list] = {}
+        for i in range(doc.page_count):
+            try:
+                read[i + 1] = px.text_layer_words(doc[i])[0]
+            except Exception:  # noqa: BLE001 - that page's words are cut from their lines' boxes instead
+                pass
+        try:
+            px.font_marks([px.PageData(n, doc[n - 1].rect.width, doc[n - 1].rect.height, "text_layer", ws, "")
+                           for n, ws in read.items()])
+        except Exception:  # noqa: BLE001 - the words as the text layer has them
+            pass
         for pg in pieces:
             texts = pg["text"]
             total += len(texts)
-            if not texts or pg["page"] > doc.page_count:
+            if not texts or pg["page"] not in read:
                 continue
-            try:
-                words = px.text_layer_words(doc[pg["page"] - 1])[0]
-            except Exception:  # noqa: BLE001 - its words are cut from their lines' boxes instead
-                continue
+            words = read[pg["page"]]
             buckets: dict[str, list] = {p["id"]: [] for p in texts}
             for w in words:
                 c = (w.xc, w.yc)
