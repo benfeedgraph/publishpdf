@@ -68,6 +68,16 @@ def main():
     if now is None:
         return
     found = []
+    # items judged by design or a harness false alarm: "<pdf stem>|p<N>|<check>  # why", one per
+    # line, in accepted.txt next to regressions.md
+    acc = set()
+    acc_file = Path(a.log).parent / "accepted.txt" if a.log else None
+    if acc_file and acc_file.exists():
+        for line in acc_file.read_text().splitlines():
+            key = line.split("#")[0].strip()
+            if key:
+                acc.add(key)
+    stem = Path(now["pdf"]).stem
     prev = load(Path(a.prev)) if a.prev else None
     if prev:
         found += regressions(now, prev, "vs previous v2 run")
@@ -82,12 +92,19 @@ def main():
         for o, t in regressions(now, base, "vs baseline"):
             if t.replace("vs baseline", "vs previous v2 run") not in seen:
                 found.append((o, t))
+    def accepted(t):
+        m = t.split(" ", 2)
+        return len(m) >= 2 and f"{stem}|{m[0]}|{m[1]}" in acc
+    skipped = [t for _, t in found if accepted(t)]
+    found = [(o, t) for o, t in found if not accepted(t)]
     by = {}
     for o, t in found:
         by.setdefault(o, []).append(t)
     lines = [f"## {now['pdf']} — {d.parent.name}" + (f" on {a.commit}" if a.commit else "") + f" ({time.strftime('%H:%M')})", ""]
     if not found:
         lines.append("No regressions.")
+    if skipped:
+        lines.append(f"(accepted, not listed: {len(skipped)})")
     for o in ("read", "assemble", "cuts", "render", "integration"):
         if o in by:
             lines.append(f"**{o}** ({len(by[o])}):")

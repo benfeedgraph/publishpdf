@@ -213,10 +213,25 @@ def strip_chrome(regions: dict, dom: dict, pdf: dict) -> list[str]:
     n_html = len({h for h in html_of.values()})
     pdf_all = " ".join(" ".join(toks(P["all_text"])) for P in pdf.values())
     chrome = {k for k, hs in where.items() if k and len(hs) >= 3 and len(hs) >= 0.5 * n_html and k not in pdf_all}
+    # a variant of a chrome note on one web page (the landing page's "...split into the sections
+    # above...") is chrome too: most of its words are a chrome note's, and the PDF doesn't print it
+    chrome_sets = [set(k.split()) for k in chrome]
+
+    def is_chrome(c):
+        k = " ".join(toks(c))
+        if k in chrome:
+            return True
+        if len(c) < 40 or k in pdf_all:
+            return False
+        w = set(k.split())
+        return any(len(w & cs) >= 0.75 * len(w | cs) for cs in chrome_sets)
     if chrome:
         for R in regions.values():
-            ch = R.get("chunks") or []
-            R["chunks"] = [c for c in ch if " ".join(toks(c)) not in chrome]
+            ch, own = R.get("chunks") or [], R.get("chunkCut") or []
+            keep = [i for i, c in enumerate(ch) if not is_chrome(c)]
+            R["chunks"] = [ch[i] for i in keep]
+            if own:
+                R["chunkCut"] = [own[i] for i in keep if i < len(own)]
             R["text"] = " ".join(R["chunks"])
     return sorted(chrome)
 
