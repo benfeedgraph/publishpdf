@@ -70,7 +70,7 @@ def test_a_page_covered_once_needs_no_repair():
     out = _label(fake)
     assert [k for k, _ in fake.sent] == ["page"]
     cov = out["meta"]["coverage"]
-    assert cov["first_pass"] == {"once": 6, "missing": 0, "doubled": 0, "invented": 0} and cov["repair"] is None
+    assert cov["first_pass"] == {"once": 6, "missing": 0, "doubled": 0, "invented": 0, "text_in_decoration": 0} and cov["repair"] is None
     assert out["page_title"] == "Results" and out["title_ids"] == ["p1-t1"]
     assert "description" not in out["blocks"][2]                 # ("" says nothing)
     assert out["meta"]["tokens_in"] == 100 and out["meta"]["tokens_thinking"] == 0
@@ -90,7 +90,7 @@ def test_missing_and_doubled_ids_go_to_one_repair_call_that_lists_only_them():
     problems = fake.sent[1][1].split("PROBLEM IDS")[1]
     assert "p1-i1" in problems and "p1-t4" in problems and "p1-t2 " not in problems and "p1-d1" not in problems
     cov = out["meta"]["coverage"]
-    assert cov["first_pass"] == {"once": 4, "missing": 1, "doubled": 1, "invented": 1}
+    assert cov["first_pass"] == {"once": 4, "missing": 1, "doubled": 1, "invented": 1, "text_in_decoration": 0}
     assert cov["repair"] == {"missing": 0, "doubled": 0, "cached": False}
     assert cov["unassigned"] == 0 and cov["doubles_kept_first"] == 0
     blocks = out["blocks"]
@@ -578,3 +578,41 @@ def test_charts_paired_wrongly_with_their_pictures_go_back_for_pairing(tmp_path)
     assert "p1-i1" in a["ids"] and "p1-i2" not in a["ids"] and "p1-i2" in b["ids"]
     assert got["meta"]["pairing"] == {"faults_before": 2, "faults_after": 0}
     assert got["meta"]["coverage"]["assigned_once"] == 7
+
+
+def test_text_put_in_decoration_goes_back_to_the_model_as_content():
+    first = {**GOOD, "blocks": GOOD["blocks"][:3] + [{"type": "decoration", "ids": ["p1-d1", "p1-t4"]}]}
+    fake = Fake(first, {"assign": [{"id": "p1-t4", "block": -1, "new_type": "footnote"}]})
+    out = _label(fake)
+    assert [k for k, _ in fake.sent] == ["page", "repair"]
+    assert "p1-t4 |" in fake.sent[1][1] and "text is content" in fake.sent[1][1]
+    assert out["meta"]["coverage"]["first_pass"]["text_in_decoration"] == 1
+    assert {"type": "footnote", "ids": ["p1-t4"]} in out["blocks"]
+    assert next(b for b in out["blocks"] if b["type"] == "decoration")["ids"] == ["p1-d1"]
+
+
+def test_captions_given_to_the_wrong_picture_are_paired_again(tmp_path):
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=400)
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 9, "bold": False,  # noqa: E731
+                              "italic": False, "colour": "#000000", "font": "F"}
+    page = {"page": 1, "width": 600, "height": 400,
+            "text": [t(1, "Crops", [40, 10, 200, 22]), t(2, "Wheat", [40, 205, 200, 215]), t(3, "Maize", [320, 205, 480, 215])],
+            "images": [{"id": "p1-i1", "bbox": [40, 40, 280, 200], "xref": 5, "pixels": [9, 9], "format": "png", "name": "a.png"},
+                       {"id": "p1-i2", "bbox": [320, 40, 560, 200], "xref": 6, "pixels": [9, 9], "format": "png", "name": "b.png"}],
+            "drawings": []}
+    swapped = {"page_title": "Crops", "title_ids": ["p1-t1"], "page_role": "content", "continues_previous": False, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i1"], "caption_ids": ["p1-t3"]},
+        {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i2"], "caption_ids": ["p1-t2"]}]}
+
+    def call(parts, schema, *, provider):
+        if schema is lb.PAGE_SCHEMA:
+            return _resp(swapped)
+        if schema is lb.CAPTION_SCHEMA:
+            return _resp({"images": [{"block": 1, "caption_ids": ["p1-t2"]}, {"block": 2, "caption_ids": ["p1-t3"]}]})
+        return _resp({"assign": []})
+    got = lb.label(doc.tobytes(), [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
+    assert [b.get("caption_ids") for b in got["blocks"][1:3]] == [["p1-t2"], ["p1-t3"]]
+    assert got["meta"]["captions"] == {"faults_before": 2, "faults_after": 0}
+    assert got["meta"]["figures"]["captions_misplaced"] == 0

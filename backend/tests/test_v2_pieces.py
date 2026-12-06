@@ -195,3 +195,16 @@ def test_a_flat_or_smooth_picture_is_marked_plain():
     p.insert_image(pymupdf.Rect(320, 40, 520, 80), pixmap=ramp)
     ims = pc.pieces(doc.tobytes())[0]["images"]
     assert [im.get("plain", False) for im in ims] == [True, False, True]
+
+
+def test_a_picture_with_a_soft_mask_keeps_it():
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), True)       # with alpha: stored with an SMask
+    pix.set_rect(pix.irect, (200, 30, 30, 255))
+    pix.set_rect(pymupdf.IRect(0, 0, 10, 20), (0, 0, 0, 0))                     # left half see-through
+    doc = pymupdf.open()
+    doc.new_page(width=200, height=200).insert_image(pymupdf.Rect(10, 10, 90, 90), pixmap=pix)
+    im = pc.pieces(doc.tobytes())[0]["images"][0]
+    with Image.open(io.BytesIO(im["data"])) as got:
+        assert got.mode == "RGBA"
+        assert got.getpixel((2, 10))[3] == 0 and got.getpixel((15, 10))[3] == 255
+        assert got.getpixel((15, 10))[:3] == (200, 30, 30)
