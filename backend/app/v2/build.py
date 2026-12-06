@@ -248,7 +248,7 @@ def _stored_page(lp: dict, page: dict) -> dict:
 
 @contextlib.contextmanager
 def words_once():
-    """While one PDF is read: each page's text-layer words (extraction.pdf.text_layer_words, the
+    """While one PDF is read or checked: each page's text-layer words (extraction.pdf.text_layer_words, the
     slowest part of reading a page) are worked out once and handed out as fresh copies, so reading
     the pieces and giving them their words' boxes (run_assemble.attach_words) don't both read them.
     The words are exactly what a fresh read gives. One PDF at a time in this process."""
@@ -801,8 +801,9 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
     from app import validation
     from app.v2.verify import v1_view
     view = v1_view(schema, {})            # the text-layer figures, as today's checks read a document
-    issues, summary = validation.run_all(view, pdf_bytes, artifact, None, threshold=threshold,
-                                         reextract=reextract, progress=progress)
+    with words_once():                    # (the source trace and completeness read the same words)
+        issues, summary = validation.run_all(view, pdf_bytes, artifact, None, threshold=threshold,
+                                             reextract=reextract, progress=progress)
     page: list = []
     if files is not None:
         # the web page shows every figure, picture-read chart values too, with the report's labels
