@@ -1319,6 +1319,7 @@ def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
                      "tokens_thinking": 0, "coverage": {"total": len(ids)}}}
 
 
+RUNNING_PAGES = 4           # a title line on this many pages or more may be a running header (asked)
 _DIGITS = re.compile(r"\d+")
 _BARE = re.compile(r"[\W\divxlcdm_]*", re.I)     # a page number, bare: digits, roman numerals, marks
 
@@ -1462,6 +1463,17 @@ def pair_text(page: dict, labelled: dict, charts: list[int]) -> str:
 
 
 def apply_pairing(labelled: dict, page: dict, answer: dict | None, charts: list[int]) -> None:
+    """Give each chart the title lines and pictures the pairing answer names, kept only when it
+    leaves fewer pairing faults than before (else the page stays as it was: a repair never makes
+    the pairing worse)."""
+    before = len(pairing_faults(page, labelled))
+    keep = copy.deepcopy(labelled["blocks"])
+    _apply_pairing(labelled, page, answer, charts)
+    if len(pairing_faults(page, labelled)) >= before:
+        labelled["blocks"] = keep
+
+
+def _apply_pairing(labelled: dict, page: dict, answer: dict | None, charts: list[int]) -> None:
     """Give each chart the title lines and pictures the pairing answer names (pictures only from
     charts, decoration or image blocks; lines only from charts' titles or plain text blocks)."""
     blocks = labelled["blocks"]
@@ -1652,7 +1664,14 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         # own title asked for, one call per page
         def run_title(k: int) -> list[str]:
             ids = pages[k].get("title_ids") or []
-            return ids if ids and all(i in running for i in ids) else []
+            if not ids or not all(i in running for i in ids):
+                return []
+            # (a topic's title carried over two or three slides is that topic's title: the question is
+            # put only for a line at the same place on RUNNING_PAGES pages or more)
+            text = {t["id"]: t["text"] for t in pieces[k]["text"]}
+            key = _line_key({"text": " ".join(text[i] for i in ids)})
+            on = sum(1 for pg in (all_pieces or pieces) if any(_line_key(t) == key for t in pg["text"]))
+            return ids if on >= RUNNING_PAGES else []
         retitle = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                    for got in [run_title(k)] if got}
 
