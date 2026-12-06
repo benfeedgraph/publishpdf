@@ -1170,7 +1170,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         for seg in row.segments:
             size = statistics.median(w.size or w.h for w in seg.words)
             # a line that starts in lower case carries on the text above it: never a heading
-            is_heading = _is_heading(seg, size, body_size, med_h) and not _starts_lower(seg.text)
+            is_heading = (_is_heading(seg, size, body_size, med_h)
+                          or _labels_bar(seg, p.colour_bars, p.words, p.image_regions, body_size)) and not _starts_lower(seg.text)
             # nor does a line that wraps on from an unfinished line of words right above it, wider
             # than it, set the same size at the same left edge ("… Notebooks (20%+ growth) | Dairy
             # & Personal Wash" / "(high-teens growth)"): it is that paragraph's next line
@@ -1685,6 +1686,64 @@ def _is_heading(seg: Segment, size: float, body_size: float, med_h: float) -> bo
     if body_size and size >= body_size * 1.25:
         return True
     return all(w.bold for w in seg.words) and len(seg.words) <= 8 and size >= body_size * 1.1
+
+
+# A label bar is one line of type and its padding: no taller than this many of the line's own
+# heights (a box two lines tall or more holds a passage or a tile, not a label).
+LABEL_BAR_LINES = 2.0
+# Type set this many times smaller than the body is a note's (the step _is_heading takes for a
+# heading over the body, taken down: a footnote under a banner is no text the banner heads).
+NOTE_STEP = 1.25
+# ... and it heads what is set under it: the first words within its width no further below it than
+# this many of the label's line heights (a footer band at the page's foot heads nothing).
+LABEL_BAR_REACH = 3.0
+
+
+def _labels_bar(seg: Segment, bars: list, words: list[Word], pictures: list = (), body: float = 0.0) -> bool:
+    """The line is set alone on a bar filled in a colour (pdf.PageData.colour_bars: a navy bar
+    with "Employment" in white across a column's top) and text is set under the bar within its
+    width, in type no larger than the line's: the column's label, a heading however small its step
+    over the body (it is often set at the body's size: the bar sets it apart). Alone: every word on
+    the bar is the line's — a bar holding a row of cells or a sentence is no label. Text: words,
+    not only figures (a node of a diagram over the share its arrow carries labels no column). Not
+    a bar hung at a picture's foot (`pictures`: the page's image regions; its top within its own
+    height of the picture's bottom, its middle within the picture's width): that is the picture's
+    caption bar. The line reads as a title (_is_heading's
+    text tests). Nor a bar laid on a picture (a place name across a photo's foot), and the text
+    under it is no other bar's label (a diagram's base bars stacked one under another)."""
+    if not bars:
+        return False
+    text = seg.text.strip()
+    if _bullet(text) or len(text) > 90 or len(seg.words) > 12 or text.endswith((".", ",", ";", ":")) \
+            or not _letters(text) or any(ch.isdigit() for ch in text):
+        return False
+    h = max(w.h for w in seg.words)
+    size = statistics.median(w.size or w.h for w in seg.words)
+    cy = (seg.y0 + seg.y1) / 2
+    mine = {id(w) for w in seg.words}
+    for b in bars:
+        if not (b[0] - 1 <= seg.x0 and seg.x1 <= b[2] + 1 and b[1] <= cy <= b[3]) or b[3] - b[1] > LABEL_BAR_LINES * h:
+            continue
+        if any(id(w) not in mine and b[0] <= w.xc <= b[2] and b[1] <= w.yc <= b[3] for w in words):
+            continue
+        bh, bx = b[3] - b[1], (b[0] + b[2]) / 2
+        if any((r[0] <= bx <= r[2] and abs(b[1] - r[3]) <= bh)
+               or (min(b[2], r[2]) > max(b[0], r[0]) and min(b[3], r[3]) > max(b[1], r[1])) for r in pictures):
+            continue
+        under = [w for w in words if b[0] <= w.xc <= b[2] and b[3] - 1 <= w.bbox[1] <= b[3] + LABEL_BAR_REACH * h
+                 and sum(ch.isalpha() for ch in w.text) >= 2
+                 and not any(o[0] <= w.xc <= o[2] and o[1] <= w.yc <= o[3] for o in bars)]
+        if not under:
+            continue
+        # (set no smaller than the text it heads, to half a point: a tag set small on a pill over
+        # a box's text — a step's name in a process diagram — names that box, no section; and that
+        # text no note: a note set small under a banner, "* Total Productive Management" under a
+        # pillar diagram's base bar, is the page's footnote, not what it heads — NOTE_STEP)
+        first = min(w.bbox[1] for w in under)
+        lead = max(w.size or w.h for w in under if w.bbox[1] <= first + 1)
+        if size >= lead - 0.5 and lead * NOTE_STEP >= body:
+            return True
+    return False
 
 
 # A heading that stops on one of these is cut off mid-phrase (it continues on the next line).
