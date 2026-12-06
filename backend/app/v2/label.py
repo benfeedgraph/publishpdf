@@ -1248,7 +1248,7 @@ def second_reading(page: dict, first: dict, text: str, img: dict, *, sha: str, p
     if differ == ["figure pieces"]:
         # (the same figures with the same titles, told apart only by a few pictures or shapes: each
         # figure keeps every piece either reading gives it, so the answer does not hang on one reading)
-        union_pieces(first, other)
+        union_pieces(first, other, page)
         return first, {"agree": False, "tiebreak": "union", "differ": differ, "read_twice": True}, usage
     body = tie_text(page, [first, other])
     try:
@@ -1294,6 +1294,7 @@ def chart_job(page: dict, labelled: dict, k: int, doc: pymupdf.Document) -> dict
     listed = {i for i in block_ids(labelled["blocks"][k]) if i in shapes} | {i for i in extra if i in shapes}
     return {"page": page["page"], "k": k, "text": describe_chart(page, labelled["blocks"][k], region, lines, extra),
             "allowed": {t["id"] for t in lines} | set(extra), "shapes": listed,
+            "boxes": {i: _boxes(page)[i] for i in listed}, "gap": spacing(page),
             "jpeg": chart_jpeg(doc, page["page"] - 1, region)}
 
 
@@ -1346,7 +1347,7 @@ def chart_pass(job: dict, *, sha: str, provider: Provider, cache_dir: str | None
         if sa != sb and [t for t, _p in sa] == [t for t, _p in sb]:
             # (the same charts with the same titles, told apart only by some pieces: each keeps the
             # pieces either reading gives it)
-            out["answer"] = union_chart_pieces(first, other, shapes)
+            out["answer"] = union_chart_pieces(first, other, shapes, job.get("boxes"), job.get("gap", 0.0))
             out["consistency"] = {"agree": False, "tiebreak": "union", "chart": tag}
         elif sa != sb:
             body = chart_tie_text(job, [first, other])
@@ -1375,7 +1376,9 @@ def finish(labelled: dict, page: dict) -> dict:
     tidy = {"backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled),
             "logos_by_their_rows": logo_rows(page, labelled), "pictures_to_their_panels": panel_pictures(page, labelled),
             "pictures_under_their_headings": band_pictures(page, labelled),
-            "diagrams_merged": merge_overlapping_diagrams(page, labelled)}
+            "diagrams_merged": merge_overlapping_diagrams(page, labelled),
+            "boxes_made_a_diagram": cards_to_diagram(page, labelled),
+            "charts_row_by_row": charts_in_rows(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
     again = settle(labelled, page)
@@ -1443,7 +1446,8 @@ def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
                      "tokens_thinking": 0, "coverage": {"total": len(ids)}}}
 
 
-RUNNING_PAGES = 4           # a title line on this many pages or more may be a running header (asked)
+RUNNING_PAGES = 4           # a title line on this many pages or more may be a running header
+HEADER_SHARE = 0.5          # ...and on at least this share of the document's pages
 _DIGITS = re.compile(r"\d+")
 _BARE = re.compile(r"[\W\divxlcdm_]*", re.I)     # a page number, bare: digits, roman numerals, marks
 
@@ -1580,6 +1584,50 @@ def pairing_faults(page: dict, labelled: dict) -> list[int]:
         if mine > m or any(art[j] is not None and _gap(title, art[j]) < mine for j in charts if j != k):
             bad.append(k)
     return bad
+
+
+def pair_by_position(page: dict, labelled: dict) -> int:
+    """Charts paired with their pictures by where they are printed, in code, before any model call:
+    each chart with a title line takes the main picture (each chart's largest) printed nearest
+    under its title, overlapping it across by half the title's width, within the chart crop's
+    margin. Kept only when every titled chart finds its own picture and the pairing faults drop
+    (else the page stays as it was). Returns how many charts changed picture."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    charts = [k for k, b in enumerate(blocks) if b["type"] == "chart" and b.get("source") != "picture"]
+    area = lambda i: (box[i][2] - box[i][0]) * (box[i][3] - box[i][1])  # noqa: E731
+    main = {k: max((i for i in block_ids(blocks[k]) if "-i" in i and i in box), key=lambda i: (area(i), i), default=None)
+            for k in charts}
+    pics = [m for m in main.values() if m]
+    titled = [k for k in charts if any(_is_text(i) and i in box for i in blocks[k].get("title_ids") or ())]
+    if len(titled) < 2 or len(set(pics)) < len(titled):
+        return 0
+    m = CHART_MARGIN * min(page["width"], page["height"])
+    want: dict[int, str] = {}
+    for k in titled:
+        t = _union([box[i] for i in blocks[k]["title_ids"] if i in box])
+        under = [(box[p][1] - t.y1, p) for p in pics if box[p][1] >= t.y1 - t.height / 2 and box[p][1] - t.y1 <= m
+                 and _overlap(t.x0, t.x1, box[p][0], box[p][2]) >= 0.5 * t.width]
+        if not under:
+            return 0
+        want[k] = min(under)[1]
+    if len(set(want.values())) < len(want) or all(want[k] == main[k] for k in want):
+        return 0
+    before = len(pairing_faults(page, labelled))
+    keep = copy.deepcopy(labelled["blocks"])
+    moving = {p for p in want.values()} | {main[k] for k in want if main[k]}
+    for b in labelled["blocks"]:
+        _drop(b, moving)
+    for k, p in want.items():
+        labelled["blocks"][k].setdefault("ids", []).append(p)
+    left = [p for p in moving if p not in want.values()]           # (a main picture no title took: its chart keeps it)
+    for p in left:
+        k = next(k for k in charts if main[k] == p)
+        labelled["blocks"][k]["ids"].append(p)
+    if len(pairing_faults(page, labelled)) >= before:
+        labelled["blocks"] = keep
+        return 0
+    return sum(1 for k in want if want[k] != main[k])
 
 
 def pair_text(page: dict, labelled: dict, charts: list[int]) -> str:
@@ -1998,15 +2046,26 @@ def backdrops_out(page: dict, labelled: dict) -> list[str]:
 
 def value_marks(page: dict, labelled: dict) -> list[str]:
     """A small picture or shape (an arrow or triangle) printed right beside a line holding a number,
-    on its row, that was put in decoration or in no block: it is part of that value (a fall or a
-    rise), so it joins the line's block (in KPI tiles, that tile's value). Returns the marks moved."""
+    on its row, that was put in decoration, in no block, or in a chart printed away from it (apart
+    from all the chart's other pieces): it is part of that value (a fall or a rise), so it joins the
+    line's block (in KPI tiles, that tile's value). Returns the marks moved."""
     blocks = labelled["blocks"]
     owner = _owner(blocks)
     lines = [t for t in page["text"] if _number(t["text"]) and t["id"] in owner
              and blocks[owner[t["id"]]]["type"] not in ("decoration", "header_footer", "unassigned")]
     moved = []
+    box = _boxes(page)
+    gap = spacing(page)
+
+    def stray(i: str) -> bool:                    # (a chart's piece printed away from all its other pieces)
+        b = blocks[owner[i]]
+        if b["type"] != "chart":
+            return False
+        rest = [box[j] for j in block_ids(b) if j != i and not _is_text(j) and j in box]
+        return bool(rest) and all(_gap(box[i], r) > gap for r in rest)
     for p in [im for im in page["images"] if not im.get("hidden") and not im.get("plain")] + list(page["drawings"]):
-        if owner.get(p["id"]) is not None and blocks[owner[p["id"]]]["type"] not in ("decoration", "unassigned"):
+        if owner.get(p["id"]) is not None and blocks[owner[p["id"]]]["type"] not in ("decoration", "unassigned") \
+                and not stray(p["id"]):
             continue
         b = p["bbox"]
         for t in lines:
@@ -2331,6 +2390,112 @@ def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
     return merged
 
 
+PLAIN_TEXT = ("heading", "paragraph", "list", "label", "note", "caption")
+CARD_LINES = 12             # a box holding more lines than this is a text panel, not a diagram's box
+CARDS = 3                   # boxes in a row or column, alike in size, that make a diagram of boxes
+
+
+def cards_to_diagram(page: dict, labelled: dict) -> int:
+    """Boxes with words on them laid out as a row, a column or a grid are a diagram of boxes. Drawn
+    boxes in decoration (not the page's background), each enclosing a heading and its words (two to
+    CARD_LINES lines, all held by plain text blocks; a box drawn twice counts once), alike in size (within twice each other's area) and
+    aligned (the same top or the same left, within the page's spacing), CARDS or more of them,
+    become one diagram block (framework_boxes): one node per box, in reading order (row by row),
+    each holding the pictures set in it and its text lines; the boxes are its pieces. It takes the
+    place of the first block that held its text. Returns the boxes folded (0 when none)."""
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    area_p = max(page["width"] * page["height"], 1.0)
+    gap = spacing(page)
+    boxes: dict[tuple, list[str]] = {}
+    for d in page["drawings"]:
+        o = owner.get(d["id"])
+        b = d["bbox"]
+        a = (b[2] - b[0]) * (b[3] - b[1])
+        if o is None or blocks[o]["type"] != "decoration" or a >= BACKGROUND * area_p or a <= 0:
+            continue
+        boxes.setdefault(tuple(round(v) for v in b), []).append(d["id"])
+    by_lines: dict[tuple, tuple] = {}
+    for key, ids in sorted(boxes.items(), key=lambda kv: (kv[0][2] - kv[0][0]) * (kv[0][3] - kv[0][1])):
+        r = pymupdf.Rect(key)
+        lines = [t["id"] for t in page["text"] if _inside(t["bbox"], r)]
+        if len(lines) < 2 or len(lines) > CARD_LINES:
+            continue
+        kinds = [blocks[owner[i]]["type"] if owner.get(i) is not None else None for i in lines]
+        # (a card: a heading and its words, all in plain text blocks)
+        if not all(k in PLAIN_TEXT for k in kinds) or "heading" not in kinds or all(k == "heading" for k in kinds):
+            continue
+        if tuple(lines) in by_lines:              # (a box drawn twice, fill and frame: one card, both shapes)
+            by_lines[tuple(lines)][1].extend(ids)
+        else:
+            by_lines[tuple(lines)] = (r, list(ids), lines)
+    cards = list(by_lines.values())
+    best: list = []
+    for r, _ids, _l in cards:
+        a = r.width * r.height
+        for side in ("top", "left"):
+            row = [c for c in cards if 0.5 <= (c[0].width * c[0].height) / a <= 2.0
+                   and abs((c[0].y0 if side == "top" else c[0].x0) - (r.y0 if side == "top" else r.x0)) <= gap]
+            if len(row) > len(best):
+                best = row
+    if len(best) < CARDS:
+        return 0
+    best.sort(key=lambda c: (round(c[0].y0 / max(gap, 1.0)), c[0].x0))
+    taken = {i for _r, _ids, lines in best for i in lines}
+    nodes = []
+    pics = []
+    for r, _ids, lines in best:
+        inside = [im["id"] for im in page["images"] if im["id"] in owner and blocks[owner[im["id"]]]["type"] in ("image", "decoration")
+                  and not im.get("hidden") and not im.get("plain") and _inside(im["bbox"], r)]
+        pics += inside
+        nodes.append(inside + lines)
+    shapes = [i for _r, ids, _l in best for i in ids]
+    first = min(owner[i] for i in taken)
+    anchor_block = blocks[first]
+    gone = taken | set(pics) | set(shapes)
+    for b in blocks:
+        _drop(b, gone)
+    diagram = {"type": "diagram", "diagram_kind": "framework_boxes", "title_ids": [], "nodes": nodes, "edges": [],
+               "note_ids": [], "ids": shapes, "from_boxes": True}
+    at = next((k for k, b in enumerate(blocks) if b is anchor_block), len(blocks))
+    blocks.insert(at, diagram)
+    labelled["blocks"] = [b for b in blocks if _kept(b)]
+    return len(best)
+
+
+def charts_in_rows(page: dict, labelled: dict) -> int:
+    """A page's charts are read row by row: rows from the top (charts whose drawn areas share half
+    the smaller one's height are one row), left to right in a row. The charts keep the places they
+    fill among the page's blocks; only their order among themselves changes. Returns how many
+    moved."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    slots = [k for k, b in enumerate(blocks) if b["type"] == "chart"]
+    # (where each chart is drawn: its pictures and shapes, else all its pieces)
+    rect = {k: _union([box[i] for i in block_ids(blocks[k]) if i in box and not _is_text(i)])
+            or _union([box[i] for i in block_ids(blocks[k]) if i in box]) for k in slots}
+    slots = [k for k in slots if rect[k] is not None]
+    if len(slots) < 2:
+        return 0
+    rows: list[list[int]] = []
+    for k in sorted(slots, key=lambda k: (rect[k].y0, rect[k].x0)):
+        r = rect[k]
+        row = next((rw for rw in rows if any(_overlap(r.y0, r.y1, rect[j].y0, rect[j].y1)
+                                               >= 0.5 * min(r.height, rect[j].height) for j in rw)), None)
+        if row is None:
+            rows.append([k])
+        else:
+            row.append(k)
+    order = [k for rw in rows for k in sorted(rw, key=lambda k: rect[k].x0)]
+    if order == slots:
+        return 0
+    new = list(blocks)
+    for slot, k in zip(slots, order):
+        new[slot] = blocks[k]
+    labelled["blocks"] = new
+    return sum(1 for a, b in zip(slots, order) if a != b)
+
+
 def figure_sig(labelled: dict, page: dict) -> dict:
     """What two readings of a page must agree on: its title, whether it carries on the page before,
     and its figures (each one's type, title and, for charts and diagrams, its pictures and shapes)."""
@@ -2361,10 +2526,14 @@ def _sig_diff(a: dict, b: dict) -> list[str]:
     return out
 
 
-def union_pieces(first: dict, other: dict) -> None:
+def union_pieces(first: dict, other: dict, page: dict | None = None) -> None:
     """Two readings with the same figures (types and titles alike): each figure of the first takes
     the pictures and shapes the second's matching figure holds too (matched in the order of
-    (type, title)), from wherever the first had put them."""
+    (type, title)), from wherever the first had put them, when they touch the figure's own pictures
+    and shapes (within the page's spacing: never a piece printed away from it, such as an arrow by
+    a tile's number)."""
+    box = _boxes(page) if page else {}
+    gap = spacing(page) if page else 0.0
     def key(b: dict) -> tuple:
         return b["type"], " ".join(i for i in b.get("title_ids") or ())
     fa = sorted((b for b in first["blocks"] if b["type"] in FIGURES and b.get("source") != "picture"), key=key)
@@ -2372,6 +2541,9 @@ def union_pieces(first: dict, other: dict) -> None:
     for a, b in zip(fa, fb):
         have = set(block_ids(a))
         extra = [i for i in block_ids(b) if not _is_text(i) and i not in have]
+        if page:
+            own = [box[i] for i in have if not _is_text(i) and i in box]
+            extra = [i for i in extra if i in box and any(_gap(box[i], r) <= gap for r in own)]
         if not extra:
             continue
         for o in first["blocks"]:
@@ -2425,9 +2597,10 @@ def chart_sig(answer: dict, shapes: set[str]) -> list:
     return sorted(out)
 
 
-def union_chart_pieces(first: dict, other: dict, shapes: set[str]) -> dict:
+def union_chart_pieces(first: dict, other: dict, shapes: set[str], boxes: dict | None = None, gap: float = 0.0) -> dict:
     """The first reading of a chart area, each chart with the pictures and shapes the second
-    reading's chart of the same title holds too (none of them then part of no chart)."""
+    reading's chart of the same title holds too (none of them then part of no chart), when `boxes`
+    are given only those touching the chart's own pieces (within `gap`)."""
     out = copy.deepcopy(first)
 
     def title(c: dict) -> str:
@@ -2436,7 +2609,11 @@ def union_chart_pieces(first: dict, other: dict, shapes: set[str]) -> dict:
     taken: set[str] = set()
     for a, b in pairs:
         got = list(a.get("piece_ids") or [])
-        got += [i for i in b.get("piece_ids") or () if i in shapes and i not in got]
+        more = [i for i in b.get("piece_ids") or () if i in shapes and i not in got]
+        if boxes:
+            mine = [boxes[i] for i in got if i in boxes]
+            more = [i for i in more if i in boxes and any(_gap(boxes[i], r) <= gap for r in mine)]
+        got += more
         a["piece_ids"] = got
         taken |= set(got)
     for c in out.get("charts") or ():          # (a piece one chart takes leaves the others)
@@ -2515,15 +2692,35 @@ def apply_own_title(labelled: dict, page: dict, answer: dict, running: set[str])
 
 
 def in_top_band(page: dict, ids: list[str]) -> bool:
-    """Lines printed in the page's top band: on the row of its topmost text line (starting within
-    one of their own line heights of it), where a running header sits."""
+    """Lines printed in the page's top band: starting on the row of its topmost text line (within
+    that line's height of its top), where a running header sits."""
     box = _boxes(page)
     got = [box[i] for i in ids if i in box]
     if not got or not page["text"]:
         return False
-    top = min(t["bbox"][1] for t in page["text"])
-    r = _union(got)
-    return r.y0 <= top + max(b[3] - b[1] for b in got)
+    top = min(page["text"], key=lambda t: (t["bbox"][1], t["bbox"][0]))["bbox"]
+    return _union(got).y0 <= top[1] + (top[3] - top[1])
+
+
+def same_size_everywhere(all_pages: list[dict], page: dict, ids: list[str], near: float = CHART_MARGIN) -> bool:
+    """A repeated line printed in the same type size on every page that repeats it at that place (a
+    running header is one template line; a topic's title set larger on its first page is not)."""
+    text = {t["id"]: t for t in page["text"]}
+    lines = [text[i] for i in ids if i in text]
+    if not lines:
+        return False
+    key = _line_key(lines[0])
+    w, h = max(page["width"], 1), max(page["height"], 1)
+    x, y = (lines[0]["bbox"][0] + lines[0]["bbox"][2]) / 2 / w, (lines[0]["bbox"][1] + lines[0]["bbox"][3]) / 2 / h
+    sizes = {round(float(lines[0]["size"]), 1)}
+    for pg in all_pages:
+        pw, ph = max(pg["width"], 1), max(pg["height"], 1)
+        for t in pg["text"]:
+            if _line_key(t) == key:
+                tx, ty = (t["bbox"][0] + t["bbox"][2]) / 2 / pw, (t["bbox"][1] + t["bbox"][3]) / 2 / ph
+                if abs(tx - x) <= near and abs(ty - y) <= near:
+                    sizes.add(round(float(t["size"]), 1))
+    return max(sizes) - min(sizes) <= 0.5
 
 
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
@@ -2573,7 +2770,13 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 meta["footers"] = {"lone": len(lone[k]), "moved": apply_footers(pages[k], pieces[k], answer, lone[k])}
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
-        # charts paired wrongly with their pictures: one pairing repair call per page
+        # charts paired wrongly with their pictures: first by position in code, then one pairing
+        # repair call per page for what is still wrong
+        for k, lp in enumerate(pages):
+            if not lp["meta"].get("error") and not lp.get("read_from_picture"):
+                got = pair_by_position(pieces[k], lp)
+                if got:
+                    lp["meta"]["charts_paired_by_position"] = got
         faults = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                   for bad in [pairing_faults(pieces[k], lp)] if bad}
 
@@ -2638,12 +2841,12 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             ids = pages[k].get("title_ids") or []
             if not ids or not all(i in running for i in ids):
                 return []
-            # (a topic's title carried over two or three slides is that topic's title: the question is
-            # put only for a line at the same place on RUNNING_PAGES pages or more)
+            # (a topic's title carried over a few slides or pages is that topic's title: a running
+            # header is printed on RUNNING_PAGES pages or more, and on at least half the document's)
             text = {t["id"]: t["text"] for t in pieces[k]["text"]}
             key = _line_key({"text": " ".join(text[i] for i in ids)})
             on = sum(1 for pg in (all_pieces or pieces) if any(_line_key(t) == key for t in pg["text"]))
-            return ids if on >= RUNNING_PAGES else []
+            return ids if on >= RUNNING_PAGES and on >= HEADER_SHARE * n else []
         retitle = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                    for got in [run_title(k)] if got}
 
@@ -2652,7 +2855,7 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         # repeat it, stays the page's title, and its pages join as one section)
         for k in sorted(retitle):
             meta = pages[k]["meta"]
-            if not in_top_band(pieces[k], retitle[k]):
+            if not in_top_band(pieces[k], retitle[k]) or not same_size_everywhere(all_pieces or pieces, pieces[k], retitle[k]):
                 meta["title_repeats"] = "kept: the page's own title, carried over several pages"
                 continue
             apply_title(pages[k], pieces[k], {"title_ids": []}, retitle[k])
