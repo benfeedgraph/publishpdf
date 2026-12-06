@@ -973,7 +973,7 @@ V2_CSS = """
 .v2-edges{margin:.8em 0 0;padding-left:1.2em;font-size:.9em;color:var(--c-muted)}
 /* images: the PDF's own picture files */
 .v2-img{margin:1.4em 0}
-.v2-img img{max-width:100%;height:auto;max-height:min(75vh,560px);width:auto;border-radius:10px}
+.v2-img img{max-width:min(100%,var(--pw,100%));height:auto;max-height:min(75vh,560px);width:auto;border-radius:10px}
 .v2-img img.v2-on-dark,.v2-pic.v2-on-dark{background:var(--c-hero-a);padding:10px 14px;border-radius:8px;box-sizing:content-box}
 .v2-img-logo img,.v2-img-icon img,.v2-img-qr_code img{border-radius:0}
 .v2-img-logo img{max-height:96px;width:auto}.v2-img-icon img{max-height:56px;width:auto}
@@ -1109,13 +1109,14 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
 
 def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, logo_src: str | None = None,
                      images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None, pieces=None,
-                     text_as_path: bool = False) -> dict[str, bytes]:
+                     text_as_path: bool = True) -> dict[str, bytes]:
     """All files for one v2 report version, keyed by path relative to the site root (as
     site.render_report). `images`: the PDF's own picture files, by the keys the image and piece
     records name. With `pdf_bytes` and `pieces` (app/v2/pieces.py's pages, or the labelled pages
     carrying them), charts, diagrams and picture tables are shown as the PDF prints them: cut from
-    their own page with their own title, callouts and notes (cutouts; `text_as_path` sets their words
-    as outlines instead of text). Without them (a document with no PDF at hand) charts are drawn
+    their own page with their own title, callouts and notes (cutouts): their lettering the PDF's own
+    outlines under a transparent text layer of their words (`text_as_path=False`: their words as
+    text in a fallback font instead). Without them (a document with no PDF at hand) charts are drawn
     from their data (charts_svg) and diagrams set as steps or boxes."""
     units: dict = {}
     if pdf_bytes and pieces:
