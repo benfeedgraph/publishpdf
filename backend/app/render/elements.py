@@ -225,12 +225,21 @@ def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool
         and not in_a_set(b, out) and not in_a_run(b, out) and not _key_under_picture(b, out)
 
 
+# A key is drawn across the picture it explains (a colour scale laid along a map's foot): at least
+# this share of that picture's width. A template's corner mark is a small badge, a fraction of the
+# width of any photo it happens to sit under (a logo 42 pt wide under a 260 pt photo: 0.16).
+KEY_SPAN_SHARE = 0.5
+
+
 def _key_under_picture(b: tuple, others: list | tuple) -> bool:
     """The box is set right under (or over) a larger picture that stands out of the corner, no
-    further from it than its own height, its span within that picture's: it is that picture's key
-    (the colour key under a map of rainfall), not the template's corner mark, which stands alone."""
+    further from it than its own height, its span within that picture's and across at least
+    KEY_SPAN_SHARE of its width: it is that picture's key (the colour key under a map of
+    rainfall), not the template's corner mark, which stands alone (a badge under a photo is no
+    key: it spans a sliver of it)."""
     h = b[3] - b[1]
     return any(_area(o) > _area(b) and o[0] - 1 <= b[0] and b[2] <= o[2] + 1
+               and b[2] - b[0] >= KEY_SPAN_SHARE * (o[2] - o[0])
                and -1 <= max(b[1] - o[3], o[1] - b[3]) <= h for o in others)
 
 
