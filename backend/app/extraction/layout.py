@@ -960,6 +960,15 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     lines = group_lines(words)
     rows = [Row(split_segments(ln, gap)) for ln in lines]
 
+    # Lists of names with their numbers set side by side (a contents page's columns): each run
+    # of entries is a table of its own, its pieces taken off the lines the lists share, so the
+    # lines are never read as one table across both lists (_paired_lists)
+    for tbl, where in _paired_lists(rows, med_h):
+        elements.append(tbl)
+        for k, sg in where:
+            rows[k].segments[:] = [s for s in rows[k].segments if s is not sg]
+    rows = [r for r in rows if r.segments]
+
     used = [False] * len(rows)
     for tbl, idxs in _under_one_header(_find_tables(rows, med_h, p.rules, (p.dividers or [], p.boxes or [])), rows):
         if table_problems(tbl):
@@ -3441,6 +3450,17 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
             if vgap > 2.8 * med_h:
                 break
             if _row_is_tabular(nxt) and nxt.numeric or _nil_row(nxt, rows, members):
+                # (a line of values standing wholly clear of the table's rows across the page, left
+                # or right of all of them, and set in another drawn box than theirs — a photo tile's
+                # label on its bar, far off level with a column's page range — shares no column with
+                # them: no row of theirs. A chart's labels stepping across the page, on no box of
+                # their own, stay together.)
+                had = [sg for k in members for sg in core[k][0].segments]
+                if had and (min(sg.x0 for sg in nxt.segments) > max(sg.x1 for sg in had)
+                            or max(sg.x1 for sg in nxt.segments) < min(sg.x0 for sg in had)) \
+                        and not {box_round(sg.bbox, (frames[1] or []) if frames else []) for sg in nxt.segments} \
+                        & {box_round(sg.bbox, (frames[1] or []) if frames else []) for sg in had}:
+                    break
                 members.append(j + 1)
                 j += 1
                 continue
@@ -3656,6 +3676,137 @@ def _mark_tables(rows: list[Row], used: list[bool], med_h: float) -> list[tuple[
             i = k
         else:
             i += 1
+    return out
+
+
+PAIRED_EDGE = 2.0     # points: entries whose names start this close and whose numbers end this close
+                      # are set to the same two edges, one list (type set flush to an edge lines up
+                      # to a fraction of a point; two lists side by side stand a column apart)
+PAIRED_MIN = 3        # entries, at least, of each list (as MARK_TABLE_MIN_ROWS: two could be chance)
+PAIRED_SHARED = 2     # lines, at least, holding an entry of both lists: they are set side by side
+
+
+def _paired_lists(rows: list[Row], med_h: float) -> list[tuple[TableEl, list[tuple[int, Segment]]]]:
+    """Lists of names each with its number (a contents page's entries and their page numbers,
+    "Chairman's Message … 2"), set in two or more columns side by side on the same lines. Read
+    across the page, each line holds a name, its number, the next column's name, its number —
+    one table across both columns whose names stand among the values (it fails the table checks
+    and is kept as a picture, every entry lost as text). Each list is told by its two edges: its
+    names start at one left edge and its numbers end at one right edge (set flush), on
+    PAIRED_MIN lines or more; two such lists side by side, one's number followed by the other's
+    name on PAIRED_SHARED lines or more, are parted. A name wrapped over two lines (no number on
+    its other line, set in the same type at the names' edge) is one name: the line goes with the
+    entry it is set closer to. A run of entries under one heading is one table (name | number);
+    whatever else stands in the column (the heading, a page range over it) ends the run and stays
+    the page's text. Returns each table with the (row, piece) pairs it takes."""
+    pairs = []          # (row, k): rows[row].segments[k] is a name, segments[k + 1] its number
+    for i, r in enumerate(rows):
+        for k in range(len(r.segments) - 1):
+            a, b = r.segments[k], r.segments[k + 1]
+            if _letters(a.text) and not a.is_numeric and b.is_numeric:
+                pairs.append((i, k))
+    cols: list[list[tuple[int, int]]] = []
+    for i, k in pairs:
+        a, b = rows[i].segments[k], rows[i].segments[k + 1]
+        for c in cols:
+            a0, b0 = rows[c[0][0]].segments[c[0][1]], rows[c[0][0]].segments[c[0][1] + 1]
+            if abs(a.x0 - a0.x0) <= PAIRED_EDGE and abs(b.x1 - b0.x1) <= PAIRED_EDGE:
+                c.append((i, k))
+                break
+        else:
+            cols.append([(i, k)])
+    cols = [c for c in cols if len(c) >= PAIRED_MIN]
+
+    def side_by_side(c: list, d: list) -> bool:
+        # (d's names start right after c's numbers on PAIRED_SHARED lines: nothing set between)
+        dk = {i: k for i, k in d}
+        return sum(1 for i, k in c if dk.get(i) == k + 2) >= PAIRED_SHARED
+    parted = [c for c in cols if any(side_by_side(c, d) or side_by_side(d, c) for d in cols if d is not c)]
+    out: list[tuple[TableEl, list[tuple[int, Segment]]]] = []
+    for c in parted:
+        name0, num0 = rows[c[0][0]].segments[c[0][1]], rows[c[0][0]].segments[c[0][1] + 1]
+        left, right = name0.x0, num0.x1
+        entry_rows = {i: k for i, k in c}
+        type_of = statistics.median(w.size or w.h for i, k in c for w in rows[i].segments[k].words)
+        numbers_at = min(rows[i].segments[k + 1].x0 for i, k in c)
+
+        def in_column(sg: Segment) -> bool:
+            return sg.x1 > left - PAIRED_EDGE and sg.x0 < right + PAIRED_EDGE
+
+        def name_line(sg: Segment) -> bool:
+            # a wrapped name's other line: words at the names' edge, in the names' type, ending
+            # short of the numbers' column (a figure in it, "FY 2024-25", is part of the name)
+            return abs(sg.x0 - left) <= PAIRED_EDGE and sg.x1 < numbers_at and _letters(sg.text) \
+                and abs(statistics.median(w.size or w.h for w in sg.words) - type_of) <= 0.5
+        # each line of the column, top to bottom: an entry, a name's other line, or something else
+        lines = []
+        for i, r in enumerate(rows):
+            here = [sg for sg in r.segments if in_column(sg)]
+            if not here:
+                continue
+            pair = r.segments[entry_rows[i]:entry_rows[i] + 2] if i in entry_rows else []
+            if pair and len(here) == 2 and all(any(s is x for x in pair) for s in here):
+                lines.append(("entry", i, pair))
+            elif len(here) == 1 and name_line(here[0]):
+                lines.append(("name", i, here))
+            else:
+                lines.append(("other", i, here))
+        runs: list[list[list]] = []        # runs of entries: [row, [name lines' pieces], number piece]
+        cur: list[list] = []
+        loose: list = []                   # name lines waiting for the entry they go with
+
+        def close(cur: list, loose: list) -> None:
+            # (lines after a run's last entry are its own only when set right under it, as close as
+            # its own lines are set: the next block's first line stands further off)
+            if cur and loose:
+                last = max(sg.y1 for sg in cur[-1][1] + [cur[-1][2]])
+                cur[-1][1].extend(sg for sg in loose if sg.y0 - last <= 0.5 * med_h)
+            if cur:
+                runs.append(cur)
+        for what, i, here in lines:
+            if what == "other":
+                close(cur, loose)
+                cur, loose = [], []
+                continue
+            if what == "name":
+                loose.append(here[0])
+                continue
+            name, num = here
+            # (lines waiting since the entry above: each goes with the entry it is set closer to;
+            # with no entry above, only one set right over this one, as close as a name's own
+            # lines are set, is its first line)
+            if cur and loose:
+                above = max(sg.y1 for sg in cur[-1][1] + [cur[-1][2]])
+                give = [sg for sg in loose if sg.y0 - above <= name.y0 - sg.y1]
+                cur[-1][1].extend(give)
+                loose = [sg for sg in loose if not any(sg is g for g in give)]
+            elif loose:
+                loose = [sg for sg in loose if name.y0 - sg.y1 <= 0.5 * med_h]
+            top = min([name.y0] + [sg.y0 for sg in loose])
+            if cur and top - max(sg.y1 for sg in cur[-1][1] + [cur[-1][2]]) > 2.8 * med_h:
+                runs.append(cur)
+                cur = []
+            cur.append([i, loose + [name], num])
+            loose = []
+        close(cur, loose)
+        for run in runs:
+            if len(run) < 2:
+                continue
+            body = [([w for sg in sorted(names, key=lambda s: s.y0) for w in sg.words], [list(num.words)])
+                    for _i, names, num in run]
+            ws = [w for lab, cells in body for w in lab + cells[0]]
+            bbox = (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws),
+                    max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws))
+            tbl = TableEl(bbox, [right], [], [[]], body)
+            if table_problems(tbl):
+                continue
+            taken = [(i, sg) for i, names, num in run for sg in names + [num]]
+            # (a name's other lines sit on rows of their own: find them by the piece)
+            where = []
+            for _i, sg in taken:
+                k = next(j for j, r in enumerate(rows) if any(s is sg for s in r.segments))
+                where.append((k, sg))
+            out.append((tbl, where))
     return out
 
 
