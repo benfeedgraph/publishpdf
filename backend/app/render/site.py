@@ -3656,3 +3656,10 @@ def bundle_sha256(files: dict[str, bytes]) -> str:
     for k in sorted(files):
         h.update(k.encode() + b"\0" + hashlib.sha256(files[k]).digest())
     return h.hexdigest()
+
+
+def render_report_v2(doc: dict, **kw) -> dict[str, bytes]:
+    """The v2 web edition of a v2 report document (sections of typed blocks, charts as data):
+    see site_v2.render_report_v2."""
+    from app.render import site_v2
+    return site_v2.render_report_v2(doc, **kw)

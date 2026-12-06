@@ -84,3 +84,45 @@
 {%- if qp -%}<span class="tq">{{ runs(qp[0], figures) }}</span><span>{{ runs(qp[1], figures) }}</span>
 {%- else -%}<span>{{ runs(s.heading, figures) or section_type_label(s.type) }}</span>{%- endif -%}
 {%- endmacro -%}
+
+{#- v2: a table whose rows run over several PDF pages is one <table>: the first page's header rows
+    in <thead>, then a <tbody> per page group; each later group opens with its page's quiet marker
+    (and #pN anchor), any caption the PDF prints again over that part, and its header rows again, as
+    the PDF prints them at the top of each page. Notes printed under a part end its group. -#}
+{%- macro v2_head_row(r, figures, cls='', anchor=none) -%}
+<tr{% if cls %} class="{{ cls }}"{% endif %}{% if anchor %} id="p{{ anchor }}"{% endif %}>{% if r.pad > 0 %}<th scope="col" class="corner"{% if r.pad > 1 %} colspan="{{ r.pad }}"{% endif %}></th>{% endif %}{% for c in r.cells %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
+{%- endmacro -%}
+
+{%- macro v2_pics(ps) -%}{% for p in ps %}<img class="v2-pic" src="{{ base_path }}{{ p.file }}" alt="{{ p.alt or '' }}" loading="lazy" decoding="async">{% endfor %}{%- endmacro -%}
+
+{%- macro v2_table(b, figures, section) -%}
+{%- set g0 = b.page_groups[0] %}
+<div class="table-wrap v2-table" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
+<table id="{{ b.id }}"{% if b.page_groups|length > 1 %} data-pages="{{ b.page_groups|map(attribute='page')|join(' ') }}"{% endif %}{% if b.data_unit %} data-unit="{{ b.data_unit }}"{% endif %}>
+<caption id="{{ b.id }}-cap"{% if not b.caption and not b.unit %} class="cap-sr"{% endif %}>
+  {%- if b.caption %}<span class="cap-title">{{ runs(b.caption, figures) }}</span>{% elif section.heading %}<span class="cap-title sr-only">{{ runs(section.heading, figures) }}</span>{% endif %}
+  {%- if b.unit %}<span class="cap-note">{{ runs(b.unit, figures) }}</span>{% endif %}
+</caption>
+{%- if g0.header_rows %}
+<thead>{% for r in g0.header_rows %}{{ v2_head_row(r, figures) }}{% endfor %}</thead>
+{%- endif %}
+{#- (a later page's #pN anchor is on its repeated header row, the row that starts its part; on its
+    marker row only where there is no header to repeat) -#}
+{%- for g in b.page_groups %}
+{%- set reps = (g.header_rows or g0.header_rows) if not loop.first else [] %}
+<tbody{% if g.page %} data-page="{{ g.page }}"{% endif %}>
+{%- if g.marker or (g.caption and not loop.first) %}
+<tr class="v2-pm-row"{% if g.anchor and not reps %} id="p{{ g.anchor }}"{% endif %}><td colspan="{{ b.ncols }}">{% if g.marker %}<span class="v2-pm" data-nocheck="page">Page {{ g.page }}</span>{% endif %}{% if g.caption %}<span class="v2-gcap">{{ runs(g.caption, figures) }}</span>{% endif %}</td></tr>
+{%- endif %}
+{%- for r in reps %}{{ v2_head_row(r, figures, 'v2-rep-head', g.anchor if loop.first else none) }}{% endfor %}
+{%- for row in g.rows %}
+<tr>{% if row.label is not none %}<th scope="row">{{ runs(row.label, figures) }}</th>{% endif %}{% for c in row.cells %}{% if loop.first and row.label is none and b.row_headers %}<th scope="row"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</th>{% else %}<td{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</td>{% endif %}{% endfor %}</tr>
+{%- endfor %}
+{%- for n in g.notes %}
+<tr class="v2-note-row"><td colspan="{{ b.ncols }}">{{ runs(n, figures) }}</td></tr>
+{%- endfor %}
+</tbody>
+{%- endfor %}
+</table>
+</div>
+{%- endmacro -%}
