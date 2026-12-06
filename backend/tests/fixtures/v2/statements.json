@@ -1,0 +1,1772 @@
+{
+ "schema_version": "2.0",
+ "metadata": {
+  "company": "Sample Industries Limited",
+  "report_type": "annual_report",
+  "fiscal_year": 2026,
+  "period": "fy",
+  "period_label": "FY2026",
+  "currency": "INR",
+  "reporting_unit": "crore",
+  "source_pdf": {
+   "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+   "page_count": 6,
+   "filename": "statements.pdf"
+  },
+  "extraction": {
+   "timestamp": "2026-12-07T00:00:00Z",
+   "pipeline_version": "v2",
+   "methods": {}
+  },
+  "version": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "page_role": "statement"
+  },
+  {
+   "page": 2,
+   "page_role": "statement"
+  },
+  {
+   "page": 3,
+   "page_role": "statement"
+  },
+  {
+   "page": 4,
+   "page_role": "statement"
+  },
+  {
+   "page": 5,
+   "page_role": "statement"
+  },
+  {
+   "page": 6,
+   "page_role": "statement"
+  }
+ ],
+ "sections": [
+  {
+   "id": "s1",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Material accounting policies"
+    }
+   ],
+   "heading_ids": [
+    "p1-t1"
+   ],
+   "heading_text": "Material accounting policies",
+   "order": 1,
+   "slug": "material-accounting-policies",
+   "pages": [
+    1,
+    2,
+    3
+   ],
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s1b1",
+     "type": "page_marker",
+     "page": 1,
+     "ids": [],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b2",
+     "type": "heading",
+     "level": 2,
+     "runs": [
+      {
+       "t": "Basis of preparation"
+      }
+     ],
+     "ids": [
+      "p1-t2"
+     ],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b3",
+     "type": "paragraph",
+     "role": "paragraph",
+     "runs": [
+      {
+       "t": "These financial statements are prepared under the historical cost convention, except for items measured at fair value as set out below."
+      }
+     ],
+     "ids": [
+      "p1-t3"
+     ],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b4",
+     "type": "list",
+     "ordered": true,
+     "start": 1,
+     "items": [
+      {
+       "level": 1,
+       "page": 1,
+       "marker": [
+        {
+         "f": "f1"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Financial instruments at fair value through profit or loss"
+        }
+       ],
+       "ids": [
+        "p1-t4"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 1,
+       "marker": [
+        {
+         "f": "f2"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Defined benefit plans, where plan assets are at fair value"
+        }
+       ],
+       "ids": [
+        "p1-t5"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 1,
+       "marker": [
+        {
+         "f": "f3"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Derivative financial instruments"
+        }
+       ],
+       "ids": [
+        "p1-t6"
+       ]
+      },
+      {
+       "page_start": {
+        "page": 2
+       },
+       "level": 1,
+       "page": 2,
+       "marker": [
+        {
+         "f": "f4"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Share-based payments measured at grant-date fair value"
+        }
+       ],
+       "ids": [
+        "p2-t1"
+       ]
+      },
+      {
+       "level": 2,
+       "page": 2,
+       "marker": [
+        {
+         "t": "(a)"
+        }
+       ],
+       "runs": [
+        {
+         "t": "Equity-settled awards"
+        }
+       ],
+       "ids": [
+        "p2-t2"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 2,
+       "marker": [
+        {
+         "f": "f5"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Assets held for sale, at the lower of carrying amount and fair value"
+        }
+       ],
+       "ids": [
+        "p2-t3"
+       ]
+      }
+     ],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s1b5",
+     "type": "paragraph",
+     "role": "paragraph",
+     "runs": [
+      {
+       "t": "Revenue is recognised when control of goods passes to the customer, which is usually on dispatch; for exports, control passes"
+      },
+      {
+       "t": " "
+      },
+      {
+       "t": "when the goods are loaded on board, under the agreed terms of "
+      },
+      {
+       "f": "f6"
+      },
+      {
+       "t": " to "
+      },
+      {
+       "f": "f7"
+      },
+      {
+       "t": " days."
+      }
+     ],
+     "ids": [
+      "p2-t4",
+      "p3-t1"
+     ],
+     "breaks": [
+      {
+       "at": 2,
+       "page": 3
+      }
+     ],
+     "source": {
+      "page": 2,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b6",
+     "type": "diagram",
+     "diagram_kind": "hub_and_spoke",
+     "title": {
+      "runs": [
+       {
+        "t": "Risk management framework"
+       }
+      ],
+      "ids": [
+       "p3-t2"
+      ]
+     },
+     "nodes": [
+      {
+       "index": 0,
+       "runs": [
+        {
+         "t": "Risk Management Committee"
+        }
+       ],
+       "ids": [
+        "p3-t3"
+       ]
+      },
+      {
+       "index": 1,
+       "runs": [
+        {
+         "t": "Market risk"
+        }
+       ],
+       "ids": [
+        "p3-t4"
+       ]
+      },
+      {
+       "index": 2,
+       "runs": [
+        {
+         "t": "Credit risk"
+        }
+       ],
+       "ids": [
+        "p3-t5"
+       ]
+      },
+      {
+       "index": 3,
+       "runs": [
+        {
+         "t": "Liquidity risk"
+        }
+       ],
+       "ids": [
+        "p3-t6"
+       ]
+      },
+      {
+       "index": 4,
+       "runs": [
+        {
+         "t": "Operational risk"
+        }
+       ],
+       "ids": [
+        "p3-t7"
+       ]
+      }
+     ],
+     "source": {
+      "page": 3,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s1b7",
+     "type": "image",
+     "image_kind": "illustration",
+     "images": [
+      {
+       "id": "p3-i8",
+       "file": "p3-i1.png",
+       "xref": 9,
+       "bbox": [
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "alt": "Illustration of the risk management cycle",
+     "caption": {
+      "runs": [
+       {
+        "t": "The annual risk review cycle"
+       }
+      ],
+      "ids": [
+       "p3-t9"
+      ]
+     },
+     "width": 320,
+     "height": 200,
+     "source": {
+      "page": 3,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s1b8",
+     "type": "paragraph",
+     "role": "quote",
+     "runs": [
+      {
+       "t": "Prudence in recognising income is a principle we hold to."
+      }
+     ],
+     "ids": [
+      "p3-t10"
+     ],
+     "source": {
+      "page": 3,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b9",
+     "type": "paragraph",
+     "role": "footnote",
+     "runs": [
+      {
+       "f": "f8"
+      },
+      {
+       "t": " Amounts below ₹"
+      },
+      {
+       "f": "f9"
+      },
+      {
+       "t": " crore are shown as "
+      },
+      {
+       "f": "f10"
+      },
+      {
+       "t": "."
+      }
+     ],
+     "ids": [
+      "p3-t11"
+     ],
+     "source": {
+      "page": 3,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Note "
+    },
+    {
+     "f": "f11"
+    },
+    {
+     "t": ": Trade receivables"
+    }
+   ],
+   "heading_ids": [
+    "p4-t1"
+   ],
+   "heading_text": "Note 9: Trade receivables",
+   "order": 2,
+   "slug": "note-9-trade-receivables",
+   "pages": [
+    4,
+    5,
+    6
+   ],
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s2b10",
+     "type": "page_marker",
+     "page": 4,
+     "ids": [],
+     "source": {
+      "page": 4,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s2b12",
+     "type": "table",
+     "columns": 3,
+     "col_labels": [
+      "Particulars",
+      "As at 31 March 2026",
+      "As at 31 March 2025"
+     ],
+     "unit": "crore",
+     "currency": "INR",
+     "page_groups": [
+      {
+       "page": 4,
+       "caption": {
+        "runs": [
+         {
+          "t": "Trade receivables (₹ in Crores)"
+         }
+        ],
+        "ids": [
+         "p4-t2"
+        ]
+       },
+       "header_rows": [
+        [
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "Particulars"
+           }
+          ],
+          "ids": [
+           "p4-t3"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "As at "
+           },
+           {
+            "f": "f12"
+           },
+           {
+            "t": " March "
+           },
+           {
+            "f": "f13"
+           }
+          ],
+          "ids": [
+           "p4-t4"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "As at "
+           },
+           {
+            "f": "f14"
+           },
+           {
+            "t": " March "
+           },
+           {
+            "f": "f15"
+           }
+          ],
+          "ids": [
+           "p4-t5"
+          ]
+         }
+        ]
+       ],
+       "rows": [
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Secured, considered good"
+            }
+           ],
+           "ids": [
+            "p4-t6"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f16"
+            }
+           ],
+           "ids": [
+            "p4-t7"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f17"
+            }
+           ],
+           "ids": [
+            "p4-t8"
+           ]
+          }
+         ],
+         "label_text": "Secured, considered good"
+        },
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Unsecured, considered good"
+            }
+           ],
+           "ids": [
+            "p4-t9"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f18"
+            }
+           ],
+           "ids": [
+            "p4-t10"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f19"
+            }
+           ],
+           "ids": [
+            "p4-t11"
+           ]
+          }
+         ],
+         "label_text": "Unsecured, considered good"
+        },
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Credit impaired"
+            }
+           ],
+           "ids": [
+            "p4-t12"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f20"
+            }
+           ],
+           "ids": [
+            "p4-t13"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f21"
+            }
+           ],
+           "ids": [
+            "p4-t14"
+           ]
+          }
+         ],
+         "label_text": "Credit impaired"
+        }
+       ]
+      },
+      {
+       "page": 5,
+       "page_start": {
+        "page": 5
+       },
+       "header_rows": [
+        [
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "Particulars"
+           }
+          ],
+          "ids": [
+           "p5-t1"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "As at "
+           },
+           {
+            "f": "f22"
+           },
+           {
+            "t": " March "
+           },
+           {
+            "f": "f23"
+           }
+          ],
+          "ids": [
+           "p5-t2"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "As at "
+           },
+           {
+            "f": "f24"
+           },
+           {
+            "t": " March "
+           },
+           {
+            "f": "f25"
+           }
+          ],
+          "ids": [
+           "p5-t3"
+          ]
+         }
+        ]
+       ],
+       "rows": [
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Less: allowance for expected credit loss"
+            }
+           ],
+           "ids": [
+            "p5-t4"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f26"
+            }
+           ],
+           "ids": [
+            "p5-t5"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f27"
+            }
+           ],
+           "ids": [
+            "p5-t6"
+           ]
+          }
+         ],
+         "label_text": "Less: allowance for expected credit loss"
+        },
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Related parties"
+            }
+           ],
+           "ids": [
+            "p5-t7"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f28"
+            }
+           ],
+           "ids": [
+            "p5-t8"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f29"
+            }
+           ],
+           "ids": [
+            "p5-t9"
+           ]
+          }
+         ],
+         "label_text": "Related parties"
+        },
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Others"
+            }
+           ],
+           "ids": [
+            "p5-t10"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f30"
+            }
+           ],
+           "ids": [
+            "p5-t11"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f31"
+            }
+           ],
+           "ids": [
+            "p5-t12"
+           ]
+          }
+         ],
+         "label_text": "Others"
+        }
+       ],
+       "notes": [
+        {
+         "id": "s2b11",
+         "type": "paragraph",
+         "role": "note",
+         "runs": [
+          {
+           "t": "* Includes amounts due from a joint venture."
+          }
+         ],
+         "ids": [
+          "p5-t13"
+         ],
+         "source": {
+          "page": 5,
+          "bbox": [
+           0,
+           0,
+           0,
+           0
+          ]
+         }
+        }
+       ]
+      },
+      {
+       "page": 6,
+       "page_start": {
+        "page": 6
+       },
+       "header_rows": [],
+       "rows": [
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Total trade receivables"
+            }
+           ],
+           "ids": [
+            "p6-t1"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f32"
+            }
+           ],
+           "ids": [
+            "p6-t2"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "f33"
+            }
+           ],
+           "ids": [
+            "p6-t3"
+           ]
+          }
+         ],
+         "label_text": "Total trade receivables"
+        }
+       ],
+       "repeat_header": true
+      }
+     ],
+     "source": {
+      "page": 4,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s2b13",
+     "type": "paragraph",
+     "role": "note",
+     "runs": [
+      {
+       "t": "No trade receivables are due from directors or other officers of the company; ageing is set out in Note "
+      },
+      {
+       "f": "f34"
+      },
+      {
+       "t": "."
+      }
+     ],
+     "ids": [
+      "p6-t4"
+     ],
+     "source": {
+      "page": 6,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Events after the reporting period"
+    }
+   ],
+   "heading_ids": [
+    "p6-t5"
+   ],
+   "heading_text": "Events after the reporting period",
+   "order": 3,
+   "slug": "events-after-the-reporting-period",
+   "pages": [
+    6
+   ],
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s3b14",
+     "type": "page_marker",
+     "page": 6,
+     "ids": [],
+     "again": true,
+     "source": {
+      "page": 6,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s3b15",
+     "type": "paragraph",
+     "role": "paragraph",
+     "runs": [
+      {
+       "t": "No material events occurred between the balance sheet date and the date these statements were approved."
+      }
+     ],
+     "ids": [
+      "p6-t6"
+     ],
+     "source": {
+      "page": 6,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "figures": {
+  "f1": {
+   "id": "f1",
+   "raw": "1",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "1",
+   "negative": false
+  },
+  "f2": {
+   "id": "f2",
+   "raw": "2",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "2",
+   "negative": false
+  },
+  "f3": {
+   "id": "f3",
+   "raw": "3",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "3",
+   "negative": false
+  },
+  "f4": {
+   "id": "f4",
+   "raw": "4",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "4",
+   "negative": false
+  },
+  "f5": {
+   "id": "f5",
+   "raw": "6",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "6",
+   "negative": false
+  },
+  "f6": {
+   "id": "f6",
+   "raw": "30",
+   "source": {
+    "page": 3,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "30",
+   "negative": false
+  },
+  "f7": {
+   "id": "f7",
+   "raw": "90",
+   "source": {
+    "page": 3,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "90",
+   "negative": false
+  },
+  "f8": {
+   "id": "f8",
+   "raw": "1",
+   "source": {
+    "page": 3,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "1",
+   "negative": false
+  },
+  "f9": {
+   "id": "f9",
+   "raw": "0.5",
+   "source": {
+    "page": 3,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "0.5",
+   "negative": false
+  },
+  "f10": {
+   "id": "f10",
+   "raw": "0",
+   "source": {
+    "page": 3,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "0",
+   "negative": false
+  },
+  "f11": {
+   "id": "f11",
+   "raw": "9",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "9",
+   "negative": false
+  },
+  "f12": {
+   "id": "f12",
+   "raw": "31",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "31",
+   "negative": false
+  },
+  "f13": {
+   "id": "f13",
+   "raw": "2026",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2026",
+   "negative": false
+  },
+  "f14": {
+   "id": "f14",
+   "raw": "31",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "31",
+   "negative": false
+  },
+  "f15": {
+   "id": "f15",
+   "raw": "2025",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2025",
+   "negative": false
+  },
+  "f16": {
+   "id": "f16",
+   "raw": "312.45",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "312.45",
+   "negative": false
+  },
+  "f17": {
+   "id": "f17",
+   "raw": "298.10",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "298.10",
+   "negative": false
+  },
+  "f18": {
+   "id": "f18",
+   "raw": "2,841.66",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2841.66",
+   "negative": false
+  },
+  "f19": {
+   "id": "f19",
+   "raw": "2,602.38",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2602.38",
+   "negative": false
+  },
+  "f20": {
+   "id": "f20",
+   "raw": "41.20",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "41.20",
+   "negative": false
+  },
+  "f21": {
+   "id": "f21",
+   "raw": "38.75",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "38.75",
+   "negative": false
+  },
+  "f22": {
+   "id": "f22",
+   "raw": "31",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "31",
+   "negative": false
+  },
+  "f23": {
+   "id": "f23",
+   "raw": "2026",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2026",
+   "negative": false
+  },
+  "f24": {
+   "id": "f24",
+   "raw": "31",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "31",
+   "negative": false
+  },
+  "f25": {
+   "id": "f25",
+   "raw": "2025",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2025",
+   "negative": false
+  },
+  "f26": {
+   "id": "f26",
+   "raw": "(41.20)",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "-41.20",
+   "negative": true
+  },
+  "f27": {
+   "id": "f27",
+   "raw": "(38.75)",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "-38.75",
+   "negative": true
+  },
+  "f28": {
+   "id": "f28",
+   "raw": "118.04",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "118.04",
+   "negative": false
+  },
+  "f29": {
+   "id": "f29",
+   "raw": "96.52",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "96.52",
+   "negative": false
+  },
+  "f30": {
+   "id": "f30",
+   "raw": "2,035.83",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2035.83",
+   "negative": false
+  },
+  "f31": {
+   "id": "f31",
+   "raw": "1,925.42",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "1925.42",
+   "negative": false
+  },
+  "f32": {
+   "id": "f32",
+   "raw": "3,154.11",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "3154.11",
+   "negative": false
+  },
+  "f33": {
+   "id": "f33",
+   "raw": "2,900.48",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "2900.48",
+   "negative": false
+  },
+  "f34": {
+   "id": "f34",
+   "raw": "9A",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "identifier",
+   "value": null
+  }
+ }
+}
