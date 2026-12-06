@@ -2788,10 +2788,45 @@ def _panels_first(elements: list, boxes: list, read, keys: dict, key) -> list:
         if isinstance(e, _Panel):
             inner = [b for b in boxes if b != e.box and b[0] >= e.box[0] - 1 and b[1] >= e.box[1] - 1
                      and b[2] <= e.box[2] + 1 and b[3] <= e.box[3] + 1]
-            out += _panels_first(e.members, inner, read, keys, key)
+            # (two stacks of text side by side in the panel are its columns: _stack_gutter)
+            stack = _stack_gutter(e.members)
+            out += _panels_first(e.members, inner, read if not stack else
+                                 (lambda es, extra=(), _s=stack: read(es, list(extra) + _s)), keys, key)
         else:
             out.append(e)
     return out
+
+
+STACK_EDGE = 3.0   # points: blocks starting this close stand at one left edge (one stack)
+
+
+def _stack_gutter(members: list) -> list:
+    """Two stacks of text side by side inside one drawn panel (a stakeholder card: "Consultation
+    Mechanism", its points, "Key Issues", its points | "Select Stakeholder Engagements …", its
+    passage): its columns, though no gutter of running text qualifies between them (one column
+    a list of short points ending far from the gap, the other a few lines). The right stack: two
+    blocks or more starting at one left edge; the left: two blocks or more beside it, wholly left
+    of that edge, at one left edge of their own; each stack holds a block of two lines or more,
+    and not every block of the right stack is level with one of the left (a name beside each
+    description reads row by row). [the gutter between them, as a drawn line] or []."""
+    texts = [e for e in members if isinstance(e, TextEl)]
+    if len(texts) < 4:
+        return []
+    for edge in sorted({round(e.bbox[0]) for e in texts}):
+        right = [e for e in texts if abs(e.bbox[0] - edge) <= STACK_EDGE]
+        if len(right) < 2 or not any(len(e.lines) >= 2 for e in right):
+            continue
+        top, bottom = min(e.bbox[1] for e in right), max(e.bbox[3] for e in right)
+        beside = [e for e in texts if e not in right and e.bbox[3] > top]
+        left = [e for e in beside if e.bbox[2] <= edge - STACK_EDGE]
+        if len(left) < 2 or len(left) < len(beside) or not any(len(e.lines) >= 2 for e in left) \
+                or max(e.bbox[0] for e in left) - min(e.bbox[0] for e in left) > STACK_EDGE:
+            continue
+        if all(any(abs(r.bbox[1] - l.bbox[1]) < 0.5 * (r.bbox[3] - r.bbox[1]) / len(r.lines) for l in left) for r in right):
+            continue
+        x0 = max(e.bbox[2] for e in left)
+        return [_Drawn((x0, top, edge, max([bottom] + [e.bbox[3] for e in left])))]
+    return []
 
 
 # A panel's head sits right over its frame: no further above it than this many of its own line
