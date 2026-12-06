@@ -213,16 +213,22 @@ def frame_strip(b, W: float, H: float) -> bool:
     return across or down
 
 
-def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool:
+def corner_mark(b: tuple, W: float, H: float, others: list | tuple = (), frames: list | tuple = ()) -> bool:
     """A page-corner brand mark (see CORNER_MARK_SHARE). Shared with the extractor
     (schema_builder._logo_pictures) so text pages leave it out too. The template's mark stands
     alone in its corner: a small picture set in a row or column with another picture of its kind
     (`others`, the page's other pictures) set out of the corner is one of a set — a grid of brand
     logos that reaches from the page's content into the margin band — and is content. (Pictures
-    that all sit in the corner, a few packs drawn there, are judged as before.)"""
+    that all sit in the corner, a few packs drawn there, are judged as before.) So is one set inside
+    a panel the page draws round its content (`frames`, drawn_frames) with other pictures of the
+    page in it: the last brand of a panel of brands, set low in its corner of the slide — the
+    template's mark stands outside the content's panels."""
     out = [o for o in others if not _in_corner(o, W, H)]
+    framed = any(_inside(b, f, pad=1.0) and any(tuple(o) != tuple(b) and f[0] <= (o[0] + o[2]) / 2 <= f[2]
+                                                and f[1] <= (o[1] + o[3]) / 2 <= f[3] for o in others)
+                 for f in frames)
     return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H) \
-        and not in_a_set(b, out) and not in_a_run(b, out)
+        and not in_a_set(b, out) and not in_a_run(b, out) and not framed
 
 
 RUN_STEP_MATCH = 0.25   # the next item of a run is set at the run's own step, within a quarter of it
@@ -565,7 +571,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H and not frame_strip((x0, y0, x1, y1), W, H):
             boxes.append([x0, y0, x1, y1])
     # (a corner mark stands alone: one set among other pictures is one of a set, in_a_set)
-    boxes = [b for b in boxes if not corner_mark(tuple(b), W, H, boxes)]
+    page_frames = drawn_frames(page)
+    boxes = [b for b in boxes if not corner_mark(tuple(b), W, H, boxes, page_frames)]
     # A page-sized image with smaller pictures set on top of it is the slide template's
     # background, not a picture: as a picture it would swallow every word on the page. (The
     # extractor reads it the same way, extraction/pdf._classify.) A full-page photo with nothing
