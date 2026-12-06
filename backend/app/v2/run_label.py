@@ -82,6 +82,7 @@ def page_record(labelled: dict, page: dict) -> dict:
         "diagrams": sum(1 for b in blocks if b["type"] == "diagram"),
         "figure_text_far": (m.get("figures") or {}).get("text_far", 0),
         "figure_text_in_other": (m.get("figures") or {}).get("text_in_other_figure", 0),
+        "captions_misplaced": (m.get("figures") or {}).get("captions_misplaced", 0),
         "table_cells_over_bands_before": (m.get("tables") or {}).get("cells_over_bands_before", 0),
         "table_cells_over_bands_after": (m.get("tables") or {}).get("cells_over_bands_after", 0),
         "images_in_pdf": len(page["images"]),
@@ -97,7 +98,7 @@ def totals(records: list[dict]) -> dict:
     keys = ["pieces", "assigned_once", "unassigned", "tokens_in", "tokens_out", "tokens_thinking", "charts", "points",
             "points_value_id", "points_picture", "points_no_value", "points_confirmed", "points_review", "charts_zero_points", "charts_flagged", "chart_calls",
             "tables", "table_cells_over_bands_before", "table_cells_over_bands_after", "diagrams",
-            "figure_text_far", "figure_text_in_other",
+            "figure_text_far", "figure_text_in_other", "captions_misplaced",
             "images_in_pdf", "image_blocks", "images_as_image",
             "images_in_figures", "images_decoration", "images_other"]
     out = {k: sum(r.get(k) or 0 for r in records) for k in keys}
@@ -177,7 +178,7 @@ def run(pdf_path: str, out_dir: str, cache_dir: str | None, pages: str | None = 
           f"as image {t['images_as_image']}, in figures {t['images_in_figures']}, decoration {t['images_decoration']} | "
           f"tables {t['tables']} (cells over two columns: {t['table_cells_over_bands_before']} -> "
           f"{t['table_cells_over_bands_after']}) | figure text far {t['figure_text_far']}, in another figure "
-          f"{t['figure_text_in_other']} | for review {t['pages_for_review']} (from picture {t['pages_read_from_picture']}) | "
+          f"{t['figure_text_in_other']}, captions misplaced {t['captions_misplaced']} | for review {t['pages_for_review']} (from picture {t['pages_read_from_picture']}) | "
           f"read {read_s:.1f}s label {label_s:.1f}s | tokens {t['tokens_in']}/{t['tokens_out']} thinking {t['tokens_thinking']}",
           flush=True)
     return summary

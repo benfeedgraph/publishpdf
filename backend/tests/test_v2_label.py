@@ -346,7 +346,7 @@ def test_a_figures_text_must_lie_by_it_and_never_in_another_figure():
     a, b = [blk for blk in labelled["blocks"] if blk["type"] == "chart"]
     assert a["text_check"] == {"ok": False, "far": ["p1-t3"], "in_other_figure": ["p1-t3"]}
     assert b["text_check"] == {"ok": True}
-    assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1}
+    assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1, "captions_misplaced": 0}
 
 
 def test_a_page_without_a_text_layer_is_read_from_its_picture_and_flagged():
@@ -493,3 +493,20 @@ def test_a_hidden_picture_is_never_shown_to_the_model_and_is_decoration():
     assert "p1-i2" not in fake.sent[0][1]
     assert out["blocks"][-1] == {"type": "decoration", "ids": ["p1-d1", "p1-i2"]}
     assert out["meta"]["coverage"]["first_pass"]["missing"] == 0
+
+
+def test_a_caption_must_lie_by_its_own_picture():
+    page = _page()
+    page["images"].append({"id": "p1-i2", "bbox": [40, 100, 280, 300], "xref": 8, "pixels": [10, 10],
+                           "format": "png", "name": "x8.png"})
+    page["text"][2]["bbox"] = [40, 305, 280, 315]                           # "in every market": under p1-i2
+    labelled = _label(Fake({**GOOD, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "paragraph", "ids": ["p1-t2"]},
+        {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i1"], "caption_ids": ["p1-t3"]},
+        {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i2"], "caption_ids": []},
+        {"type": "header_footer", "ids": ["p1-t4"]},
+        {"type": "decoration", "ids": ["p1-d1"]}]}), page=page)
+    lb.finish(labelled, page)
+    assert labelled["blocks"][2]["caption_check"] == {"ok": False, "misplaced": ["p1-t3"]}
+    assert labelled["meta"]["figures"]["captions_misplaced"] == 1

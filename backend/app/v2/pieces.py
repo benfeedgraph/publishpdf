@@ -92,11 +92,12 @@ def _inside(r: pymupdf.Rect, x: float, y: float, tol: float = 0.05) -> bool:
     return r.x0 - tol <= x <= r.x1 + tol and r.y0 - tol <= y <= r.y1 + tol
 
 
-def _word_lines(page: pymupdf.Page) -> list[list]:
+def _word_lines(page: pymupdf.Page, words: list | None = None) -> list[list]:
     """The page's visible words (pdf.text_layer_words) gathered into the PDF's own lines. The words
     come in the order the lines are read, so each is matched to the next line, from the last one
     matched on, whose box holds its centre."""
-    words, _total, _bad = px.text_layer_words(page)
+    if words is None:
+        words, _total, _bad = px.text_layer_words(page)
     boxes = _line_boxes(page)
     groups: list[list] = []
     k, cur = 0, None
@@ -164,9 +165,9 @@ def _most(values: list, weights: list[int]):
     return next(v for v in values if c[v] == best)       # (first set of the most used: deterministic)
 
 
-def _text_pieces(page: pymupdf.Page, n: int) -> list[dict]:
+def _text_pieces(page: pymupdf.Page, n: int, words: list | None = None) -> list[dict]:
     out = []
-    for line in _join_marks(_word_lines(page)):
+    for line in _join_marks(_word_lines(page, words)):
         for ws in _split(line):
             text = " ".join(w.text for w in ws if w.text)
             if not text.strip():
@@ -476,15 +477,16 @@ def _drawing_pieces(page: pymupdf.Page, n: int) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------
 
-def page_pieces(page: pymupdf.Page, files: dict | None = None) -> dict:
-    """One page's pieces (see the module's description)."""
+def page_pieces(page: pymupdf.Page, files: dict | None = None, words: list | None = None) -> dict:
+    """One page's pieces (see the module's description). `words`: the page's words, when read
+    already (pieces reads them for the whole document first)."""
     n = page.number + 1
     files = {} if files is None else files
     return {
         "page": n,
         "width": _r(page.rect.width),
         "height": _r(page.rect.height),
-        "text": _text_pieces(page, n),
+        "text": _text_pieces(page, n, words),
         "images": _image_pieces(page, n, files),
         "drawings": _drawing_pieces(page, n),
     }
@@ -495,7 +497,14 @@ def pieces(pdf_bytes: bytes) -> list[dict]:
     doc = px.open_pdf(pdf_bytes)
     try:
         files: dict = {}
-        return [page_pieces(doc[i], files) for i in range(doc.page_count)]
+        # the words of every page first: a symbol font's list marks (a bullet the text layer reads as
+        # "z") are told by how the whole document uses the font, as the current extractor tells them
+        read = []
+        for i in range(doc.page_count):
+            p = doc[i]
+            read.append(px.PageData(i + 1, p.rect.width, p.rect.height, "text_layer", px.text_layer_words(p)[0], ""))
+        px.font_marks(read)
+        return [page_pieces(doc[i], files, read[i].words) for i in range(doc.page_count)]
     finally:
         doc.close()
 

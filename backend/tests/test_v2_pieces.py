@@ -166,3 +166,14 @@ def test_a_picture_covered_whole_by_pictures_drawn_over_it_is_marked_hidden():
     assert [im.get("hidden", False) for im in ims] == [True, False, False, False]      # (marked, still a piece)
     with Image.open(io.BytesIO(ims[1]["data"])) as got:
         assert got.convert("RGB").getpixel((5, 5)) == (200, 10, 10)                 # the one on top
+
+
+def test_a_symbol_fonts_bullets_are_read_as_the_list_marks_they_are():
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    for k, item in enumerate(["First point of the list", "Second point", "Third point"]):
+        y = 60 + 20 * k
+        p.insert_text((40, y), "z", fontname="Zapfdingbats", fontsize=8)          # drawn as a bullet
+        p.insert_text((52, y), item, fontname="helv", fontsize=10)
+    texts = [t["text"] for t in pc.pieces(doc.tobytes())[0]["text"]]
+    assert texts == ["\u2022 First point of the list", "\u2022 Second point", "\u2022 Third point"]
