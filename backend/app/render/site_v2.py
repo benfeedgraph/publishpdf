@@ -34,7 +34,7 @@ from markupsafe import Markup
 from app.render import charts_svg, cutouts
 from app.render import crawl_v2
 from app.render import site
-from app.render.site import (ORIGIN_PLACEHOLDER, REPORT_TYPE_LABEL, REPORT_TYPE_TITLE, WEB_CSS, disclaimer_html,
+from app.render.site import (ORIGIN_PLACEHOLDER, REPORT_TYPE_TITLE, WEB_CSS, disclaimer_html,
                              page_css, powered_by_html, report_base_path)
 from app.render import theme as theming
 
@@ -617,67 +617,7 @@ def front_section(doc: dict) -> dict | None:
 # ------------------------------------------------------------------ crawlability
 
 
-def excerpt(s: dict, figures: dict, max_chars: int = 155) -> str:
-    """A section's first words for its meta description: its first paragraph's text up to its
-    first figure (digit-free, as the current site's descriptions)."""
-    for b in s["blocks"]:
-        rs = b.get("runs") if b["type"] == "paragraph" else (b["tree"][0]["runs"] if b["type"] == "list" and b["tree"] else None)
-        if not rs:
-            continue
-        text = ""
-        for r in rs:
-            if "f" in r:
-                break
-            text += r.get("t", "")
-        text = " ".join(text.split()).strip(" ,;:")
-        if len(text) >= 40:
-            return text if len(text) <= max_chars else text[:max_chars].rsplit(" ", 1)[0] + "…"
-    return ""
-
-
-def dataset_name(b: dict, s: dict, figures: dict) -> str:
-    """A chart's or table's name: its own words (digit-free: a number in structured data must be
-    a report label), else its section's heading."""
-    own = charts_svg.wordy(_plain(b["title"] if b["type"] == "chart" else b.get("caption"), figures))
-    return own or s["heading_plain"] or ("Chart" if b["type"] == "chart" else "Table")
-
-
-def jsonld(doc: dict, base: str, page_url: str, page_name: str, description: str, secs: list[dict]) -> str:
-    m = doc["metadata"]
-    figures = doc["figures"]
-    O = ORIGIN_PLACEHOLDER
-    report_id = f"{O}{base}#report"
-    graph = [
-        {"@type": "Organization", "@id": f"{O}/#org", "name": m["company"], "url": f"{O}/"},
-        {"@type": "Report", "@id": report_id,
-         "name": f"{m['company']} {m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]}".replace("  ", " "),
-         "url": f"{O}{base}", "inLanguage": "en", "publisher": {"@id": f"{O}/#org"}, "about": {"@id": f"{O}/#org"},
-         "isBasedOn": f"{O}{base}source.pdf",
-         "encoding": [{"@type": "MediaObject", "encodingFormat": "application/pdf", "contentUrl": f"{O}{base}source.pdf"}]},
-        {"@type": "WebPage", "@id": f"{page_url}#webpage", "url": page_url, "name": page_name,
-         "description": description, "inLanguage": "en", "isPartOf": {"@id": report_id}},
-    ]
-    kind_label = REPORT_TYPE_LABEL[m["report_type"]]
-    for s in secs:
-        for b in s["blocks"]:
-            if b["type"] not in ("chart", "table"):
-                continue
-            pages = [g["page"] for g in b["page_groups"] if g.get("page")] if b["type"] == "table" else [_page_of(b)]
-            pages = [p for p in pages if p]
-            where = f"the section {s['heading_plain']}" if s["heading_plain"] else "the report"
-            what = charts_svg.KIND_NAME.get(b.get("chart_kind"), "Chart").lower() if b["type"] == "chart" else "table"
-            graph.append({
-                "@type": "Dataset", "@id": f"{page_url}#{b['id']}",
-                "name": f"{m['company']} {m.get('period_label', '')} {dataset_name(b, s, figures)}".replace("  ", " "),
-                "description": f"Data of the {what} on {where} of the {m['company']} {m.get('period_label', '')} "
-                               f"{kind_label} PDF, every value as printed in the PDF.".replace("  ", " "),
-                "url": f"{page_url}#{b['id']}", "isPartOf": {"@id": f"{page_url}#webpage"},
-                "isBasedOn": f"{O}{base}source.pdf" + (f"#page={pages[0]}" if pages else ""),
-                "creator": {"@id": f"{O}/#org"},
-                "distribution": [{"@type": "DataDownload", "encodingFormat": "text/csv",
-                                  "contentUrl": f"{O}{base}data/{b['id']}.csv"}],
-            })
-    return json.dumps({"@context": "https://schema.org", "@graph": graph}, ensure_ascii=False).replace("</", "<\\/")
+# (the meta descriptions, alt texts and JSON-LD: crawl_v2)
 
 
 def block_csv(b: dict, figures: dict) -> str:
