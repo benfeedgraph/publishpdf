@@ -36,7 +36,7 @@ import pymupdf
 
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-5"
+PROMPT_VERSION = "label-8"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -102,7 +102,7 @@ PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a pi
 
 Return the page as typed blocks in reading order (the order a reader reads the page). Blocks hold piece ids; never retype a text line.
 
-RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never leave an id out, never put an id in two blocks or twice in one block, never invent an id. Images, shapes and text that carry no content of their own (backgrounds, frames, bands, rules, panels behind text, dividers, decorative pictures) go in a "decoration" block. A shape that is part of a chart, table or diagram (bars, slices, lines, gridlines, axes, cell fills, rules, boxes, arrows) goes in that block's ids.
+RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never leave an id out, never put an id in two blocks or twice in one block, never invent an id. Images, shapes and text that carry no content of their own (backgrounds, frames, bands, rules, panels behind text, dividers, background pictures) go in a "decoration" block. Every image piece that shows something goes in an image block (or the chart, diagram or table it belongs to). A shape that is part of a chart, table or diagram (bars, slices, lines, gridlines, axes, cell fills, rules, boxes, arrows) goes in that block's ids.
 
 Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines.
@@ -110,13 +110,13 @@ Block types:
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
 - kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines).
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value printed on or next to it, its notes. Its data is read in a later step.
-- table: title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); ids = the table's other pieces (rules, fills).
+- table: title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per column; never put two figures of different columns in one cell.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; ids = the diagram's other pieces (arrows, connectors, boxes).
-- image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture (several when a picture is set as tiles), caption_ids = its caption or the text written on it.
-- decoration: ids of pieces without content (see rule 1).
+- image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A logo is a block of its own (logo), not part of a photo strip beside it. Product packs and packshots are product_photo.
+- decoration: ids of pieces without content (see rule 1). A picture that shows something (a photo, a product or pack, a logo, a person, a place) is never decoration, however many there are.
 description: "" unless the kind is other_chart, other_diagram or other_image: then say what it is.
 
-Also give page_title: the page's own title exactly as printed (its lines joined with a space), "" if the page has none; title_ids: those lines (they are also the level-1 heading block); page_role: {", ".join(PAGE_ROLES)} ("statement" for a financial statement page)."""
+Also give page_title: the page's own title exactly as printed (its lines joined with a space), "" if the page has none. The page's title is the main heading of this page's content, not a running header repeated at the top of every page (the report's, chapter's or section's name there is header_footer); title_ids: those lines (they are also the level-1 heading block); page_role: {", ".join(PAGE_ROLES)} ("statement" for a financial statement page)."""
 
 REPAIR_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). Some piece ids were left out or put in more than one block. For EACH id listed under PROBLEM IDS, give the ONE block it belongs to: block = that block's index, or -1 for a new block of type new_type (new_type is used only with -1). Answer for every problem id, once each."""
 
