@@ -84,6 +84,7 @@ TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this 
 REPEAT_AT = 0.03              # share of the page's width and height: "a like place" for a running line
 EDGE = 0.12                   # the page's margins: its outer 12% on any side (a page number at the top or foot)
 HEADING_SIZE = 1.2            # a shown line this many times the page's usual type size is a heading
+OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
 
 
 # ------------------------------------------------------------------ pieces
@@ -1679,6 +1680,7 @@ class Assembler:
                "periods": group.pop("_periods"), "changes": group.pop("_changes")}
         out["_head0"] = group.pop("_head0", Counter())
         out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
+                    "cut": group.get("cut", True),
                     "_head": group.pop("_head")})
         return out
 
@@ -1807,7 +1809,7 @@ class Assembler:
             group["decor_ids"] = [p.id for p in others]
             ids_all += [p.id for p in others]
         group.update({"header_rows": header_rows, "rows": rows,
-                      "source": self._source(n, pieces + texts + others), "crop_bbox": self._crop(ids_all, n),
+                      "source": self._source(n, pieces + texts + others), **dict(zip(("crop_bbox", "cut"), self._cut(ids_all, n, graphic=False))),
                       # (this page's own columns: a header's spans can be read otherwise page to page)
                       "col_labels": labels, "periods": [p.as_json() if p else None for p in periods], "changes": changes})
         if not header_rows and inherit:
@@ -2026,7 +2028,7 @@ class Assembler:
             return None
         out["ids"] = all_ids
         out["source"] = {"page": n, "bbox": _bbox(region) if region else self._source(n, pieces)["bbox"]}
-        out["crop_bbox"] = self._crop(all_ids, n)
+        out["crop_bbox"], out["cut"] = self._cut(all_ids, n)
         return out
 
     def _diagram(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
@@ -2076,17 +2078,53 @@ class Assembler:
         out["ids"] = all_ids
         self._decor(out, others)
         out["source"] = self._source(n, pieces + others)
-        out["crop_bbox"] = self._crop(out["ids"], n)
+        out["crop_bbox"], out["cut"] = self._cut(out["ids"], n)
         return out
 
     def _crop(self, ids: list[str], n: int) -> list[float]:
-        """The area of the page a chart, diagram or table is cut from, as printed: every piece of its
-        own on this page (its drawing, pictures, words, title and notes), but no frame around other
-        blocks' words."""
+        """The area of the page a table's part is cut from: every piece of its own on this page, but
+        no frame around other blocks' words."""
         frames = self._frames(ids, n)
         box = union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n and i not in frames]) \
             or union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n])
         return _bbox(box) if box else [0.0, 0.0, 0.0, 0.0]
+
+    def _cut(self, ids: list[str], n: int, graphic: bool = True) -> tuple[list[float] | None, bool]:
+        """(The area a chart or diagram is cut from, whether to cut it.) The area is its own graphic
+        (pictures and drawn shapes, no frame round other blocks' words) and those of its own words that
+        sit on it or touch it; its words away from it (a far caption or callout) don't stretch it, they
+        are shown as text beside the cut. It is not cut when other blocks' words and pictures fill more
+        than OTHER_SHARE of that area: its pieces are shown as they are. (graphic=False: a table's
+        part, all its own pieces.)"""
+        pp = self.pages[n]["pieces"]
+        own = [pp[i] for i in ids if i in pp]
+        frames = frames_in(ids, pp)
+        if graphic:
+            g = union([p.bbox for p in own if not p.is_text and p.id not in frames])
+            if not g:
+                return None, False
+            parts = [g]
+            for p in own:
+                if p.is_text:
+                    pad = 0.5 * (p.size or (p.bbox[3] - p.bbox[1]))
+                    if p.bbox[0] <= g[2] + pad and p.bbox[2] >= g[0] - pad and p.bbox[1] <= g[3] + pad and p.bbox[3] >= g[1] - pad:
+                        parts.append(p.bbox)
+            box = union(parts)
+        else:
+            box = union([p.bbox for p in own if p.id not in frames]) or union([p.bbox for p in own])
+            if not box:
+                return None, False
+        area = max((box[2] - box[0]) * (box[3] - box[1]), 1e-6)
+        mine = set(ids)
+        other = 0.0
+        for p in pp.values():
+            if p.id in mine or p.kind == "drawing" or not inside(p.center, box, 0.0):
+                continue
+            w = min(p.bbox[2], box[2]) - max(p.bbox[0], box[0])
+            h = min(p.bbox[3], box[3]) - max(p.bbox[1], box[1])
+            if w > 0 and h > 0 and (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]) < area:   # (a backdrop isn't another block)
+                other += w * h
+        return _bbox(box), other <= OTHER_SHARE * area
 
     def _picture_of_text(self, img: Piece, n: int) -> bool:
         """A picture only of words that are also the page's text pieces: the text pieces lying on
