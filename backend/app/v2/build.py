@@ -46,6 +46,10 @@ class V2Unavailable(Exception):
     caller builds it the current way instead."""
 
 
+class V2Scanned(V2Unavailable):
+    """The PDF has no text layer at all: the current extractor reads it with OCR."""
+
+
 def is_v2(schema: dict | None) -> bool:
     return str((schema or {}).get("schema_version") or "").split(".")[0] == SCHEMA_VERSION.split(".")[0]
 
@@ -102,19 +106,7 @@ def image_key(pdf_sha: str, name: str) -> str:
 
 # ------------------------------------------------------------------ extract
 
-REQUEST_SECONDS = 180       # one request to the model may take this long (a dense page's long answer)...
-CALL_SECONDS = 360          # ...and one call, retries included, this long: then the page goes to the fallback
-
-
-def _post(provider: lb.Provider, parts: list, schema: dict, thinking: bool) -> dict:
-    """label._post with a time limit on each request."""
-    if provider.name == "gmi":
-        return lb._from_gmi(lb._http(f"{provider.base}/chat/completions", lb._gmi_body(parts, schema, provider.model),
-                                     {"Authorization": f"Bearer {provider.key}"}, timeout=REQUEST_SECONDS))
-    from app.ai_check import gemini_url
-    from app.config import get_settings
-    return lb._http(gemini_url(provider.key, provider.model, get_settings().gemini_api),
-                    lb._gemini_body(parts, schema, thinking), {"x-goog-api-key": provider.key}, timeout=REQUEST_SECONDS)
+CALL_SECONDS = 360          # one call, its retries included, may take this long: then the next provider
 
 
 def _fits(x: Any, schema: dict) -> bool:
@@ -144,16 +136,16 @@ def _fits(x: Any, schema: dict) -> bool:
 
 
 def app_call(parts: list, schema: dict, *, provider: lb.Provider) -> dict:
-    """One model call as the app makes it: label.call_model's retries within CALL_SECONDS, each
-    request within REQUEST_SECONDS, and an answer that isn't JSON of the asked shape is a failed
-    call (never cached), so the page goes to the fallback provider or to review."""
+    """One model call as the app makes it: label.call_model (each request within its time limit)
+    with its retries within CALL_SECONDS, and an answer that isn't JSON of the asked shape is a
+    failed call (never cached), so the page goes to the fallback provider or to review."""
     t0 = time.monotonic()
 
     def sleep(s: float) -> None:
         if time.monotonic() - t0 + s > CALL_SECONDS:
             raise lb.LabelError(f"no answer within {CALL_SECONDS}s")
         time.sleep(s)
-    resp = lb.call_model(parts, schema, provider=provider, post=_post, sleep=sleep)
+    resp = lb.call_model(parts, schema, provider=provider, sleep=sleep)
     if not _fits(lb._answer(resp), schema):
         raise lb.LabelError("the answer doesn't have the asked shape")
     return resp
@@ -181,31 +173,40 @@ def _label_safely(pdf_bytes: bytes, pages: list[dict], n_pages: int, provider: l
 
 class Meter:
     """Counts the model calls that really went out (a cached answer costs nothing and isn't
-    counted): calls, failures, tokens."""
+    counted), per provider: calls, failures, tokens, seconds spent waiting for answers."""
 
     def __init__(self, call=app_call) -> None:
         self._call = call
         self._lock = threading.Lock()
-        self.calls = self.errors = self.tokens_in = self.tokens_out = self.tokens_thinking = 0
+        self.by: dict[tuple[str, str], dict] = {}
+
+    def _row(self, provider: lb.Provider) -> dict:
+        return self.by.setdefault((provider.name, provider.model), {
+            "provider": provider.name, "model": provider.model, "calls": 0, "errors": 0, "tokens_in": 0,
+            "tokens_out": 0, "tokens_thinking": 0, "call_seconds": 0.0})
 
     def __call__(self, parts: list, schema: dict, *, provider: lb.Provider) -> dict:
+        t = time.monotonic()
         try:
             resp = self._call(parts, schema, provider=provider)
         except Exception:
             with self._lock:
-                self.errors += 1
+                r = self._row(provider)
+                r["errors"] += 1
+                r["call_seconds"] += time.monotonic() - t
             raise
         u = lb._usage(resp)
         with self._lock:
-            self.calls += 1
-            self.tokens_in += u["in"]
-            self.tokens_out += u["out"]
-            self.tokens_thinking += u["thinking"]
+            r = self._row(provider)
+            r["calls"] += 1
+            r["tokens_in"] += u["in"]
+            r["tokens_out"] += u["out"]
+            r["tokens_thinking"] += u["thinking"]
+            r["call_seconds"] += time.monotonic() - t
         return resp
 
-    def as_dict(self) -> dict:
-        return {"calls": self.calls, "errors": self.errors, "tokens_in": self.tokens_in,
-                "tokens_out": self.tokens_out, "tokens_thinking": self.tokens_thinking}
+    def rows(self) -> list[dict]:
+        return [{**r, "call_seconds": round(r["call_seconds"], 2)} for r in self.by.values()]
 
 
 def metadata(meta: dict, pdf_sha: str, page_count: int) -> dict:
@@ -272,7 +273,7 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
     pages = pc.pieces(pdf_bytes)
     no_text = [pg["page"] for pg in pages if not pg["text"]]
     if pages and len(no_text) == len(pages):
-        raise V2Unavailable("the PDF has no text layer (a scanned PDF): read with OCR instead")
+        raise V2Scanned("the PDF has no text layer (a scanned PDF): read with OCR instead")
     images = {im["name"]: im["data"] for pg in pages for im in pg["images"] if im.get("name") and im.get("data")}
     if put_image:
         for name, data in sorted(images.items()):
@@ -286,9 +287,16 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
         try:
             return _label_safely(pdf_bytes, todo, len(pages), p, cache_dir, meter, on_page), usage
         finally:
-            usage.update(meter.as_dict(), seconds=round(time.monotonic() - t, 2))
+            wall = round(time.monotonic() - t, 2)
+            rows = meter.rows()
+            usage.update({k: sum(r[k] for r in rows) for k in ("calls", "errors", "tokens_in", "tokens_out",
+                                                                 "tokens_thinking")},
+                         seconds=wall, by_provider=rows)
             if on_usage:
-                on_usage(usage)
+                # one ledger row per provider that answered (label.py may hand a page to the fallback)
+                for r in rows:
+                    on_usage({**r, "seconds": wall if (r["provider"], r["model"]) == (p.name, p.model)
+                              else r["call_seconds"]})
 
     def failed_of(lps: list[dict]) -> list[int]:
         return [lp["page"] for lp in lps if (lp.get("meta") or {}).get("error")]
@@ -553,14 +561,14 @@ def picture_fids(schema: dict) -> list[str]:
 #  - what people read (the page's text, its <title> and description, every data-fig element): today's
 #    check unchanged, so every number there is a figure's element, character for character;
 #  - the machine-readable copies the renderer generates from the figures (a chart's SVG <desc>, its
-#    marks' <title>, aria-label and alt text, the JSON-LD, report.md): each number in them must be a
+#    marks' <title>, aria-label, alt and title text, the JSON-LD, report.md): each number in them must be a
 #    figure's printed text (or a report label), since they repeat the figures in other words.
 _DESC = re.compile(r"(<desc\b[^>]*>)(.*?)(</desc>)", re.S)
 _SVG = re.compile(r"<svg\b.*?</svg>", re.S)
 _SVG_TITLE = re.compile(r"(<title\b[^>]*>)(.*?)(</title>)", re.S)
-_ATTR = re.compile(r'(\s(?:aria-label|alt)=")([^"]*)(")')
+_ATTR = re.compile(r'(\s(?:aria-label|alt|title)=")([^"]*)(")')
 _JSONLD = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
-_NUMBERISH = re.compile(r"[^\s\"',:;{}\[\]=<>|]*\d[^\s\"',:;{}\[\]=<>|]*")
+_NUMBERISH = re.compile(r"[^\s\"'{}\[\]=<>|]*\d[^\s\"'{}\[\]=<>|]*")    # ("3,288," is one token)
 _EDGE = ",.;:()[]{}\"'*_`“”‘’"
 
 

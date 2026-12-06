@@ -226,6 +226,11 @@ def test_no_model_key_falls_back_to_the_current_build(admin_client, monkeypatch)
         n = s.execute(text("SELECT count(*) FROM audit_log WHERE action = 'pipeline.v2_skipped' "
                            "AND target_id = :v"), {"v": str(vid)}).scalar()
     assert n == 1
+    # ...and Step 1 says so, blocking: the old way of reading is what the new one replaces
+    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
+    said = [i for i in issues if "The new reader failed on this PDF" in i["message"]]
+    assert len(said) == 1 and said[0]["severity"] == "blocking" and "Please report it" in said[0]["message"]
+    assert client.get(_base(t, rid, vid)).json()["status"] == "validation_issues"
 
 
 # ------------------------------------------------------------------ pure: no database
@@ -332,7 +337,7 @@ class Flaky(FakeModel):
 
     def __call__(self, url: str, body: dict, headers: dict, timeout: float = 300) -> dict:
         if "chat/completions" not in url:
-            assert headers.get("x-goog-api-key") == "g-key" and timeout <= v2build.REQUEST_SECONDS
+            assert headers.get("x-goog-api-key") == "g-key" and timeout <= lb.CALL_TIMEOUT
             self.google += 1
             ans = _fake_answer(body)
             return {"candidates": [{"content": {"parts": [{"text": json.dumps(ans)}]}, "finishReason": "STOP"}],
@@ -357,7 +362,10 @@ def test_a_page_the_model_cant_read_goes_to_the_fallback_provider(admin_client, 
     assert schema["schema_version"] == "2.0"
     assert [s["heading_text"] for s in schema["sections"]][:2] == list(TITLES[:2])
     art = json.loads(storage.get(worker_context(t.id), extraction_key(uuid.UUID(vid))))
-    assert art["v2"]["failed_pages"] == [] and art["v2"]["usage_fallback"]["provider"] == "gemini"
+    assert art["v2"]["failed_pages"] == []
+    used = [r["provider"] for r in art["v2"]["usage"]["by_provider"]] + \
+        [r["provider"] for r in (art["v2"].get("usage_fallback") or {}).get("by_provider") or []]
+    assert "gemini" in used
     with db.session(system_context()) as s:
         providers = {r[0] for r in s.execute(text("SELECT provider FROM ai_usage WHERE version_id = :v"), {"v": vid})}
     assert providers == {"gmi", "gemini"}
@@ -407,6 +415,8 @@ def test_a_scanned_pdf_is_read_the_current_way(admin_client, v2_on):  # noqa: F8
         why = s.execute(text("SELECT after->>'reason' FROM audit_log WHERE action = 'pipeline.v2_skipped' "
                              "AND target_id = :v"), {"v": str(vid)}).scalar()
     assert "no text layer" in why
+    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
+    assert [i["severity"] for i in issues if "read with OCR, the old way" in i["message"]] == ["warning"]
 
 
 def test_a_scanned_page_is_a_review_item():
@@ -435,3 +445,19 @@ def test_web_page_check_keeps_what_people_read_strict():
     visible, machine = v2build.web_page_check(shown, {"a/index.html": bad.encode()})
     assert visible == [] and [i.actual for i in machine] == ["13.5"]
     assert "machine-readable copy" in machine[0].message
+    # a printed value with thousands separators, followed by a comma, is one value
+    figures["f3"] = {"id": "f3", "raw": "3,288", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+    sep = ok.replace("South Sep-26.", "South Sep-26, West 3,288, East 3,289.")
+    visible, machine = v2build.web_page_check(shown, {"a/index.html": sep.encode()})
+    assert visible == [] and [i.actual for i in machine] == ["3,289."]
+
+
+def test_the_design_preview_shows_every_page_of_a_v2_report(admin_client, v2_on):  # noqa: F811
+    client, t, _ = admin_client
+    rid, vid = _create(client, t, _pdf())
+    drain()
+    r = client.post(f"/api/tenants/{t.id}/theme/preview", json={"theme": {}, "report_id": rid})
+    assert r.status_code == 200, r.text
+    html = r.text
+    assert all(title in html for title in TITLES[:2]) and "<svg" in html
+    assert 'id="p3"' in html                   # the last page is there too (the old preview drew 3 pages of any report)
