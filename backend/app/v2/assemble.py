@@ -824,9 +824,13 @@ class Assembler:
             notes = out[k + 1:]
             del out[k + 1:]
             if notes:
-                tbl["page_groups"][-1]["notes"] = notes
+                last = tbl["page_groups"][-1]
+                last["notes"] = notes
                 for nb in notes:
                     tbl["ids"] += nb["ids"]
+                last["crop_bbox"] = _bbox(union([last["crop_bbox"]] + [nb["source"]["bbox"] for nb in notes]))
+                if len(tbl["page_groups"]) == 1:
+                    tbl["crop_bbox"] = last["crop_bbox"]
             queue.pop(0)
             group = self._table_group(nxt, n, sec["id"], tbl["id"], tbl, marker)
             tbl["page_groups"].append(group)
@@ -1152,7 +1156,7 @@ class Assembler:
         out = {"id": bid, "type": "table", "columns": group.pop("_ncols"), "col_labels": group.pop("_labels"),
                "unit": group.pop("_unit"), "unit_source": group.pop("_unit_source"), "currency": group.pop("_currency"),
                "periods": group.pop("_periods"), "changes": group.pop("_changes")}
-        out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]),
+        out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
                     "_head": group.pop("_head")})
         return out
 
@@ -1278,7 +1282,7 @@ class Assembler:
             group["decor_ids"] = [p.id for p in others]
             ids_all += [p.id for p in others]
         group.update({"header_rows": header_rows, "rows": rows,
-                      "source": self._source(n, pieces + texts + others)})
+                      "source": self._source(n, pieces + texts + others), "crop_bbox": self._crop(ids_all, n)})
         if not header_rows and inherit:
             group["repeat_header"] = True            # the PDF printed no header here: the first group's is shown
         group.update({"_ids": ids_all, "_ncols": ncols, "_labels": labels, "_unit": unit, "_unit_source": unit_source,

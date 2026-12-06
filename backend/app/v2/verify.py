@@ -13,6 +13,10 @@
 7. own title no content of page N sits under another page's title unless it is a marked
              continuation (a paragraph's page break, a table's page group, a list's or a chart's
              notes' page start) of a block begun on an earlier page
+8. figures'  every chart, diagram and table keeps its own explaining text (title, unit, callouts,
+   text     notes, source): from its own page or a marked continuation (else it fails), next to
+             its own area and inside no other figure's area (else it is listed for review)
+Check 3 also holds each page's blocks (headings too) in the order the page's labels give them.
 
 The checks read the document as the renderer does: every element that shows text is a dict with
 "runs" and "ids" (assemble.py), so each is compared with the pieces it names.
@@ -33,6 +37,7 @@ PERIODS = ("q1", "q2", "q3", "q4", "h1", "h2", "9m", "fy")
 MAX_LISTED = 40
 RUNNING_PAGES = 3      # the same title at the same place on this many pages in a row: a running header?
 RUNNING_AT = 1.0       # points: "the same place"
+NEAR = 0.12            # a figure's text lies within this share of the page's height of its area
 
 
 def elements(x: Any) -> Iterator[dict]:
@@ -224,7 +229,38 @@ def check_ids(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | None,
 # ------------------------------------------------------------------ 3. words in their pages' sections
 
 
-def check_words(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
+def block_order(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | None) -> list[tuple[int, str]]:
+    """(page, problem) for each block (a heading too) shown out of the order its page's labels set
+    the blocks in. A block is placed by its first piece of the page; one carrying on a block of an
+    earlier page (a continuation) is placed by that block."""
+    if labels is None:
+        return []
+    pos: dict[str, int] = {}
+    for n, lp in labels.items():
+        k = 0
+        for b in lp.get("blocks") or []:
+            if b.get("type") in ("header_footer", "decoration"):
+                continue
+            for i in block_ids(b):
+                pos.setdefault(i, k)
+            k += 1
+    seen: dict[int, tuple[int, str]] = {}
+    out = []
+    for sec in doc["sections"]:
+        for b in sec["blocks"]:
+            n = b["source"]["page"]
+            first = next((i for i in b.get("ids") or [] if _page_of(i) == n and i in pos), None)
+            if b["type"] == "page_marker" or first is None:
+                continue
+            k = pos[first]
+            if n in seen and k < seen[n][0]:
+                out.append((n, f"page {n}: {b['type']} {b['id']} shown after {seen[n][1]}, though the page sets it before"))
+            if n not in seen or k >= seen[n][0]:
+                seen[n] = (k, f"{b['type']} {b['id']}")
+    return out
+
+
+def check_words(doc: dict, pages: dict[int, dict], per_page: dict, labels: dict[int, dict] | None = None) -> dict:
     problems: list[str] = []
     figures = doc["figures"]
     pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
@@ -268,6 +304,9 @@ def check_words(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
                 problems.append(f"digit outside a figure: “{r['t'][:40]}”")
             if "f" in r and r["f"] not in figures:
                 problems.append(f"figure {r['f']} referenced but missing")
+    for n, msg in block_order(doc, pages, labels):
+        problems.append(msg)
+        bad_pages[n] += 1
     for n, row in per_page.items():
         row["words_ok"] = bad_pages.get(n, 0) == 0
         if not row["words_ok"]:
@@ -407,6 +446,81 @@ def check_own_titles(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
     return _check(7, "own_title", "Each page's content under its own title (or a marked continuation)", problems, total)
 
 
+# ------------------------------------------------------------------ 8. figures keep their own text
+
+
+def _box_of(ids: list[str], pieces: dict, n: int) -> tuple | None:
+    bs = [pieces[i].bbox for i in ids if i in pieces and pieces[i].page == n]
+    return (min(b[0] for b in bs), min(b[1] for b in bs), max(b[2] for b in bs), max(b[3] for b in bs)) if bs else None
+
+
+def _figure_parts(b: dict, pieces: dict) -> list[dict]:
+    """A chart's, diagram's or table's parts per page: its own area on the page (the drawing and
+    pictures of a chart; a diagram's nodes, drawing and pictures; a table's cells) and the text
+    attached to it, each with the page its marker allows (a note carried from the next page)."""
+    n = b["source"]["page"]
+    out = []
+    if b["type"] == "chart":
+        att = []
+        for key in ("title", "categories", "series", "points", "texts"):
+            for el in elements(b.get(key)):
+                att += [(i, n) for i in el["ids"]]
+        notes = []
+        for nb in b.get("notes") or []:
+            allowed = (nb.get("page_start") or {}).get("page", n)
+            notes += [(i, allowed) for i in nb.get("ids") or []]
+        core = tuple(b["source"]["bbox"])
+        out.append({"page": n, "core": core if core[2] > core[0] else _box_of(b.get("ids") or [], pieces, n),
+                    "attached": att + notes})
+    elif b["type"] == "diagram":
+        node_ids = [i for nd in b.get("nodes") or [] for i in nd.get("ids") or []]
+        own = node_ids + [im["id"] for im in b.get("images") or []] + list(b.get("decor_ids") or [])
+        att = [(i, n) for key in ("title", "texts") for el in elements(b.get(key)) for i in el["ids"]]
+        out.append({"page": n, "core": _box_of(own, pieces, n) or tuple(b["source"]["bbox"]), "attached": att})
+    elif b["type"] == "table":
+        for g in b.get("page_groups") or []:
+            gn = g["page"]
+            cells = [i for r in g.get("header_rows") or [] for c in r for i in c.get("ids") or []] + \
+                    [i for r in g.get("rows") or [] for c in r["cells"] for i in c.get("ids") or []]
+            att = [(i, gn) for el in elements(g.get("caption")) for i in el["ids"]] + \
+                  [(i, gn) for nb in g.get("notes") or [] for i in nb.get("ids") or []]
+            out.append({"page": gn, "core": _box_of(cells, pieces, gn) or tuple(g["source"]["bbox"]), "attached": att})
+    return out
+
+
+def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
+    pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
+    heights = {p["page"]: p.get("height") or 0 for p in doc["pages"]}
+    figs = [(b, part) for sec in doc["sections"] for b in sec["blocks"] for part in _figure_parts(b, pieces)]
+    problems: list[str] = []
+    review: list[str] = []
+    total = 0
+    for b, part in figs:
+        n, core = part["page"], part["core"]
+        others = [o["core"] for ob, o in figs if ob is not b and o["page"] == n and o["core"]]
+        pad = NEAR * heights.get(n, 0)
+        for pid, allowed in part["attached"]:
+            p = pieces.get(pid)
+            if p is None or not p.is_text:
+                continue
+            total += 1
+            if p.page not in (n, allowed):
+                problems.append(f"{b['type']} {b['id']} (page {n}): its text {pid} is from page {p.page}")
+                per_page.setdefault(p.page, {"page": p.page, "problems": []})["problems"].append(f"{pid} attached to a figure of page {n}")
+                continue
+            if p.page != n or not core:
+                continue                                   # a marked continuation on the next page
+            c = p.center
+            near = core[0] - pad <= c[0] <= core[2] + pad and core[1] - pad <= c[1] <= core[3] + pad
+            inside_own = core[0] <= c[0] <= core[2] and core[1] <= c[1] <= core[3]
+            if not near:
+                review.append(f"{b['type']} {b['id']} (page {n}): its text {pid} “{p.text[:40]}” lies away from its area")
+            elif not inside_own and any(o[0] <= c[0] <= o[2] and o[1] <= c[1] <= o[3] for o in others):
+                review.append(f"{b['type']} {b['id']} (page {n}): its text {pid} “{p.text[:40]}” lies inside another figure's area")
+    return _check(8, "figure_text", "Each chart, diagram and table keeps its own text", problems, total,
+                  warnings=review[:MAX_LISTED], review=len(review))
+
+
 # ------------------------------------------------------------------ 6. the existing figure checks
 
 
@@ -515,13 +629,14 @@ def verify(doc: dict, pieces: Any, labelled_pages: list[dict] | None = None, *, 
     per_page: dict[int, dict] = {}
     c1 = check_pages(doc, pages, labels, per_page)
     c2 = check_ids(doc, pages, labels, per_page)
-    c3 = check_words(doc, pages, per_page)
+    c3 = check_words(doc, pages, per_page, labels)
     c4, per_chart, picture = check_charts(doc, pages)
     c5, per_table = check_tables(doc, pages)
     checks = [c1, c2, c3, c4, c5]
     if figure_checks:
         checks.append(check_figures(doc, pages, pdf_bytes, reextract=reextract))
     checks.append(check_own_titles(doc, pages, per_page))
+    checks.append(check_figure_text(doc, pages, per_page))
     m = doc.get("metadata") or {}
     return {"pdf": (m.get("source_pdf") or {}).get("filename"), "pages": len(doc["pages"]), "sections": len(doc["sections"]),
             "section_pages": [{"id": s["id"], "pages": s["pages"], "heading": s.get("heading_text")} for s in doc["sections"]],

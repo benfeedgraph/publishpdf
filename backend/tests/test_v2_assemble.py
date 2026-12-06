@@ -242,6 +242,36 @@ def test_a_title_repeated_at_the_same_place_is_flagged():
     assert "pages 1-4" in _check(report, "pages")["warnings"][0]
 
 
+def test_a_figures_text_from_another_page_fails_verify(demo):
+    pieces, labels, doc = demo
+    report = verify(doc, pieces, labels)
+    assert _check(report, "figure_text")["pass"] and _check(report, "figure_text")["review"] == 0
+    bad = copy.deepcopy(doc)
+    chart = _blocks(bad, "chart")[0]
+    para = bad["sections"][0]["blocks"][-1]                # page 4's paragraph, not a marked continuation
+    chart["texts"] = [{"runs": para["runs"], "ids": para["ids"]}]
+    assert not _check(verify(bad, pieces, labels), "figure_text")["pass"]
+
+
+def test_a_figures_text_far_from_it_is_listed_for_review():
+    pieces, labels, _ = _doc([_page(1, "Sales", [])])
+    pieces[0]["pieces"] += [{"id": "p1-d1", "bbox": [100, 100, 300, 200]}, {"id": "p1-t5", "text": "Source: filings", "bbox": [100, 700, 180, 710]}]
+    labels[0]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1"], "note_ids": ["p1-t5"], "points": []})
+    doc = assemble(pieces, labels, META)
+    fig = _check(verify(doc, pieces, labels), "figure_text")
+    assert fig["pass"] and fig["review"] == 1 and "away from its area" in fig["warnings"][0]
+    assert _blocks(doc, "chart")[0]["crop_bbox"] == [100.0, 100.0, 300.0, 710.0]
+
+
+def test_a_heading_shown_out_of_its_pages_order_fails_verify(demo):
+    pieces, labels, doc = demo
+    bad = copy.deepcopy(doc)
+    blocks = bad["sections"][2]["blocks"]                  # page 8: marker, paragraph, image, paragraph, tiles
+    blocks.insert(1, blocks.pop(3))
+    words = _check(verify(bad, pieces, labels), "words")
+    assert not words["pass"] and any("though the page sets it before" in p for p in words["problems"])
+
+
 def test_page_content_under_another_pages_title_fails_verify(demo):
     pieces, labels, doc = demo
     assert _check(verify(doc, pieces, labels), "own_title")["pass"]
@@ -396,7 +426,8 @@ def test_the_demo_passes_every_check(demo):
     pieces, labels, doc = demo
     report = verify(doc, pieces, labels)
     assert report["pass"], [c["problems"] for c in report["checks"] if not c["pass"]]
-    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures", "own_title"]
+    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures", "own_title",
+                                                    "figure_text"]
     assert report["picture_values"] == [{"page": 3, "chart": _blocks(doc, "chart")[0]["id"], "label": "Q2", "series": None,
                                          "value": "345", "figure": _blocks(doc, "chart")[0]["points"][1]["figure"]}]
     assert _check(report, "tables")["total"] == 21
