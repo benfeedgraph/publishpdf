@@ -81,6 +81,7 @@ TEXT_COVER = 0.8              # text pieces spanning this share of a picture's w
 FULL_LINE = 0.9               # a last line reaching this share of its paragraph's width runs to the edge
 TITLE_SIZE = 0.1              # a line within this share of the titles' type size is set like them
 MIN_TITLED = 3                # pages with titles needed to tell where the document sets its titles
+TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this share of the labelled title's size
 
 
 # ------------------------------------------------------------------ pieces
@@ -409,7 +410,9 @@ class Assembler:
     def _top_title(self, n: int, title_ids: list[str]) -> list[str]:
         """The page's title as the document sets its titles: when the labelled title sits outside
         the titles' band and a line above it, in the band, is set like the titles (their size and
-        weight), that line is the title; the labelled one is a subheading under it."""
+        weight) and is about as prominent as the labelled one (TOP_TITLE_MIN of its size: a small
+        running label or a diagram's column names above a large headline are not its title), that
+        line is the title; the labelled one is a subheading under it."""
         band = self.title_band
         if band is None or not title_ids:
             return title_ids
@@ -418,7 +421,8 @@ class Assembler:
             return title_ids
         like = [p for pid in self.pages[n]["order"] if (p := self.pieces[pid]).is_text and pid not in title_ids
                 and band["lo"] <= p.bbox[1] <= band["hi"] and p.bbox[3] <= first.bbox[1]
-                and abs((p.size or 0) - band["size"]) <= TITLE_SIZE * band["size"] and p.bold == band["bold"]]
+                and abs((p.size or 0) - band["size"]) <= TITLE_SIZE * band["size"] and p.bold == band["bold"]
+                and (p.size or 0) >= TOP_TITLE_MIN * (first.size or 0)]
         if not like:
             return title_ids
         like.sort(key=lambda p: (p.bbox[1], p.bbox[0]))

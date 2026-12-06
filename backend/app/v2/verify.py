@@ -68,6 +68,14 @@ def _check(n: int, key: str, name: str, problems: list[str], total: int, **extra
             "problems": problems[:MAX_LISTED], **extra}
 
 
+_TYPO = str.maketrans({"‘": "'", "’": "'", "‛": "'", "“": '"', "”": '"', "–": "-", "—": "-", "‐": "-", "\u00a0": " "})
+
+
+def same_text(a: str, b: str) -> bool:
+    """Equal text, typed quotes and dashes aside (a label may type ' for the PDF's ’)."""
+    return collapse(a).translate(_TYPO) == collapse(b).translate(_TYPO)
+
+
 def _page_of(pid: str) -> int | None:
     m = re.match(r"^p(\d+)-", pid)
     return int(m.group(1)) if m else None
@@ -122,7 +130,7 @@ def check_pages(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
         if model and not ids:
             ok = False
             problems.append(f"page {n}: title “{model}” has no pieces on the page")
-        elif model and model != printed:
+        elif model and not same_text(model, printed):
             ok = False
             problems.append(f"page {n}: title “{model}” is not the PDF's “{printed}”")
         row["title_ok"] = ok

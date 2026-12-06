@@ -163,6 +163,21 @@ def test_a_top_line_set_like_the_titles_is_the_page_title():
     assert verify(doc, pieces, labels)["pass"]
 
 
+def test_a_small_top_line_above_a_large_title_is_not_the_title():
+    pages = [_page(n, f"Topic {chr(64 + n)}", ["Body."]) for n in range(1, 4)]
+    p4 = _page(4, "A large headline", ["Body."])
+    p4[0]["pieces"][0].update(bbox=[50, 300, 400, 340], size=36)       # the labelled title: large, mid-page
+    p4[0]["pieces"].append({"id": "p4-t9", "text": "Running label", "bbox": [50, 40, 113, 60], "size": 18, "bold": True})
+    p4[1]["blocks"].insert(0, {"type": "label", "ids": ["p4-t9"]})
+    for pg in pages:
+        for p in pg[0]["pieces"]:
+            p.setdefault("bold", p.get("size") == 18)
+    p4[0]["pieces"][0]["bold"] = True
+    _, _, doc = _doc(pages + [p4])
+    assert doc["sections"][3]["heading_text"] == "A large headline"
+    assert doc["pages"][3]["title_source"] == "model"
+
+
 def test_page_content_under_another_pages_title_fails_verify(demo):
     pieces, labels, doc = demo
     assert _check(verify(doc, pieces, labels), "own_title")["pass"]
