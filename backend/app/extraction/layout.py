@@ -2386,6 +2386,15 @@ def _figures_under_headings(blocks: list["TextEl"]) -> None:
                 f.follows = h
                 taken.add(id(h))
                 break
+    # A topic's number in its badge, set level with a heading's first line right before it ("9" |
+    # "R&D and Innovation", _badge_text), is read right after that heading as well: the number goes
+    # with the topic it numbers, never ending the section above.
+    for f in blocks:
+        if f.follows is None and f.kind == "paragraph":
+            h = _badge_text(f, blocks)
+            if h is not None and h.kind == "heading" and id(h) not in taken:
+                f.follows = h
+                taken.add(id(h))
 
 
 FIGURE_LETTERS = 5   # a figure's unit ("cr", "lakh", "mn") has at most this many letters
