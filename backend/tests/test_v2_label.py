@@ -647,3 +647,9 @@ def test_a_legend_nearer_another_charts_picture_is_a_pairing_fault():
         {"type": "chart", "chart_kind": "line", "description": "", "title_ids": [], "ids": ["p1-i2"]},
         {"type": "footnote", "ids": ["p1-t4"]}]}), page=page)
     assert lb.pairing_faults(page, labelled) == [1]
+
+
+def test_a_title_given_without_its_lines_is_bound_to_the_pages_own_lines():
+    page = _page()
+    out = _label(Fake({**GOOD, "title_ids": [], "page_title": "Sales grew in every market"}), page=page)
+    assert out["title_ids"] == ["p1-t2", "p1-t3"] and out["page_title"] == "Sales grew in every market"
