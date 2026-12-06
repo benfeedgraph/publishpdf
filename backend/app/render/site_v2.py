@@ -419,7 +419,7 @@ def _normalise(doc: dict) -> dict:
         blocks = []
         for b in s.get("blocks") or []:
             t = b.get("type")
-            if t in SHOWN_NOWHERE or b.get("taken_into"):
+            if t in SHOWN_NOWHERE:
                 continue
             n_block += 1
             b.setdefault("id", f"b{n_block}")
@@ -464,6 +464,12 @@ def _normalise(doc: dict) -> dict:
                                "change": _runs(x.get("change")), "pics": _pics(x)} for x in b.get("tiles") or []]
             else:
                 log.warning("v2 render: block type %r is not drawn (%s)", b.get("type"), b["id"])
+                continue
+            if b.get("taken_into"):
+                # (shown in the cut of the unit it lies in; kept aside, in its place, for when that
+                # unit isn't cut after all: then it shows as itself — never nothing)
+                b["_at"] = len(blocks)
+                s.setdefault("_taken", []).append(b)
                 continue
             blocks.append(b)
         s["blocks"] = blocks
@@ -896,6 +902,12 @@ V2_CSS = """
 .table-wrap table tbody tr.v2-rep-head>th:first-child{position:sticky;left:0;text-align:left}
 .v2-table td.tl{text-align:left;white-space:normal;min-width:8em}
 .v2-table td.tl,.v2-table tbody th{overflow-wrap:anywhere}
+/* a wide table (six columns or more) runs the page's full width, past the text's measure, so its
+   columns and its row names get room; still wider, it scrolls inside its box (the page never
+   does), and soft shadows at the box's edges show there is more to see */
+.v2-sec .table-wrap.v2-wide{width:min(1040px,calc(100vw - 32px));max-width:none;margin-left:calc(50% - min(520px,50vw - 16px))}
+.v2-wide table tbody th{min-width:12em}
+.table-wrap.v2-table{background:linear-gradient(to right,var(--c-background) 30%,rgba(255,255,255,0)) left center/32px 100% no-repeat local,linear-gradient(to left,var(--c-background) 30%,rgba(255,255,255,0)) right center/32px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.18),rgba(0,0,0,0)) left center/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.18),rgba(0,0,0,0)) right center/12px 100% no-repeat scroll;background-color:var(--c-background)}
 /* charts: drawn from the data, in the theme's colours */
 .v2-chart{margin:1.6em 0 1.9em;display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"cap" "legend" "plot" "notes" "data"}
 .v2-chart>figcaption{display:contents}
@@ -1086,10 +1098,13 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
             continue
         order = {o["id"]: k for k, o in enumerate(blocks)}
         group.sort(key=lambda o: order[o["id"]])
-        lead = group[0]
+        # (the unit stands where its first block that isn't a picture stands: a logo or a photo can
+        # be left out of the page — a running logo, a picture shown already — and the unit with it)
+        lead = next((o for o in group if o.get("type") != "image"), group[0])
         own = [p for o in group for p in pieces(o)] + held
-        for o in group[1:]:
-            o["taken_into"] = lead["id"]
+        for o in group:
+            if o is not lead:
+                o["taken_into"] = lead["id"]
         content = {i for o in blocks if o not in group for i in o.get("ids") or []}
         units[lead["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content,
                                   hf.get(n, set()) | heads, used if used is not None else set())
@@ -1287,6 +1302,22 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
     return files
 
 
+def release_taken(doc: dict) -> list[str]:
+    """Blocks taken into a unit whose cut wasn't made (an empty shell, nothing to cut) go back in
+    their places and show as themselves: what a cut would have shown is never lost. Returns their
+    ids."""
+    cut = {b["id"] for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("cutout")}
+    back: list[str] = []
+    for s in doc.get("sections") or []:
+        taken = s.pop("_taken", [])
+        out = [b for b in taken if b.get("taken_into") not in cut]
+        for k, b in sorted(enumerate(out), key=lambda kb: (kb[1]["_at"], kb[0]), reverse=True):
+            s["blocks"].insert(min(b.pop("_at"), len(s["blocks"])), b)
+            b.pop("taken_into", None)
+            back.append(b["id"])
+    return back
+
+
 def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, logo_src: str | None = None,
                      images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None, pieces=None,
                      text_as_path: bool = True) -> dict[str, bytes]:
@@ -1304,6 +1335,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         units = plan_units(doc, cutouts.page_pieces(pieces))
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
+    release_taken(doc)
     if pdf_bytes:
         # a chart not cut from its page shows as its own pieces (its title, its picture, its words and
         # its values), never redrawn
