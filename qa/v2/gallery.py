@@ -232,7 +232,7 @@ def main():
     ap.add_argument("--index")
     ap.add_argument("--mobile", default="")
     ap.add_argument("--site", default="preview")
-    ap.add_argument("--refacts", action="store_true", help="read the PDF again (then screenshots and checks too)")
+    ap.add_argument("--refacts", action="store_true", help="read the PDF again (then the checks too)")
     ap.add_argument("--reshoot", action="store_true")
     ap.add_argument("--recheck", action="store_true")
     ap.add_argument("--ref")
@@ -246,7 +246,7 @@ def main():
         sys.exit(f"{d.name}: no build to look at ({rj.get('status')}: {rj.get('error')})")
     ensure_facts(d, rj, a.refacts)
     if a.refacts:
-        a.reshoot = True
+        a.recheck = True
     if a.reshoot or not (d / "dom.json").exists():
         mob = a.mobile or default_mobile(d, rj)
         run(["node", str(HERE / "shoot.mjs"), str(d), "--site", a.site] + (["--mobile", mob] if mob else []))
