@@ -8,7 +8,7 @@ facts.json = {"pdf", "pages": [{"page", "w", "h", "lines": [...], "furniture": [
 Each line: text, bbox, size, bold, block, order (content-stream order) and gorder (top-to-bottom,
 left-to-right). Text a reader can't see (invisible render mode, fully transparent, under 1.5 pt)
 is left out. "furniture" = running headers/footers and page numbers: a line in the top or
-bottom 9% of the page whose text (digits ignored) repeats on at least 3 pages, or a bare page
+bottom 12% / 8% of the page whose text (digits ignored) repeats on at least 3 pages, or a bare page
 number there. No drawings are read (memory hazard).
 """
 import json
@@ -89,14 +89,14 @@ band = {}
 for p in pages:
     for i, l in enumerate(p["lines"]):
         y0, y1 = l["bbox"][1], l["bbox"][3]
-        if y1 < p["h"] * 0.09 or y0 > p["h"] * 0.91:
+        if y1 < p["h"] * 0.12 or y0 > p["h"] * 0.92:
             band.setdefault(key(l["text"]), set()).add(p["page"])
 repeat = {k for k, v in band.items() if len(v) >= 3}
 for p in pages:
     fur = []
     for i, l in enumerate(p["lines"]):
         y0, y1 = l["bbox"][1], l["bbox"][3]
-        if y1 < p["h"] * 0.09 or y0 > p["h"] * 0.91:
+        if y1 < p["h"] * 0.12 or y0 > p["h"] * 0.92:
             if key(l["text"]) in repeat or re.fullmatch(r"\d{1,3}", l["text"].strip()):
                 fur.append(i)
     p["furniture"] = fur

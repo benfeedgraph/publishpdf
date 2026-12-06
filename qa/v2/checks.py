@@ -351,6 +351,8 @@ def check_tables(ref_tables: list[dict], R: dict, pdf_text: str) -> dict:
          "page_numbers_in_tables": round(len(page_nums & in_tables) / len(page_nums), 3) if page_nums else None,
          "page_numbers_in_biggest_table": round(biggest / len(page_nums), 3) if page_nums else None,
          "anchor_in_table": R.get("anchorInTable"),
+         "continues": any(t.get("part", 0) > 0 for t in tables),
+         "header_repeated": [t.get("headRepeated") for t in tables if t.get("part", 0) > 0],
          "headers": [" | ".join(t["cells"][0])[:200] if t["cells"] else "" for t in tables]}
     why = []
     if ref_tables and not tables:
@@ -375,11 +377,13 @@ def check_visual(R: dict) -> dict:
             "pass": not why, "why": "; ".join(why)}
 
 
-def title_check(ref_title: str, R: dict | None, page_map_entry: dict | None, regions: dict) -> dict:
+def title_check(ref_title: str, R: dict | None, page_map_entry: dict | None, regions: dict, pdf_text: str = "") -> dict:
     """The page's title is a heading in its region, or (a title repeated over one topic's pages)
     the heading of the web section / web page that holds the page."""
     if not ref_title.strip():
         return {"pass": True, "na": True}
+    if " ".join(toks(ref_title)) not in " ".join(toks(pdf_text)):
+        return {"pass": True, "na": True, "ref": ref_title[:120], "why": "the reference title is not the PDF's own text"}
     heads = [h["text"] for h in (R or {}).get("headings") or []]
     for Rm in regions.values():
         if Rm is not R and Rm.get("page", 1e9) < (R or {}).get("page", 0) and (
@@ -583,7 +587,7 @@ def main():
             pages_out[n] = row
             continue
         hay = " " + " ".join(toks(R.get("text", ""))) + " "
-        row["title"] = title_check(rf.get("title", ""), R, pmap.get(n), regions)
+        row["title"] = title_check(rf.get("title", ""), R, pmap.get(n), regions, P["all_text"])
         row["order"] = check_order(P["lines"], hay)
         mis = {}
         for m, tk in region_toks.items():
@@ -698,10 +702,12 @@ def run_cases(path: Path, pdf_name: str, pages: dict, N: int) -> list[dict]:
                     prev = pages.get(n - 1)
                     t, tp = r["tables"], prev["tables"] if prev else {}
                     same_sec = (r["present"].get("html") == (prev or {}).get("present", {}).get("html"))
-                    joined = t.get("anchor_in_table") or (t["web"] and tp.get("web") and t["headers"][:1] == tp["headers"][-1:])
-                    if not (same_sec and joined):
+                    joined = t.get("anchor_in_table") or t.get("continues") or (t["web"] and tp.get("web") and t["headers"][:1] == tp["headers"][-1:])
+                    rep = all(t.get("header_repeated") or [False]) if t.get("continues") else True
+                    if not (same_sec and joined and rep):
                         fails.append(f"p{n} table_continues: " + ("other web page than p%d" % (n - 1) if not same_sec else
-                                                                  "a new table, not the one from p%d" % (n - 1)))
+                                                                  "a new table, not the one from p%d" % (n - 1) if not joined else
+                                                                  "same table, but its header row is not repeated for this page"))
                 elif k in r and not r[k]["pass"]:
                     fails.append(f"p{n} {k}: {r[k].get('why') or 'fail'}"[:200])
         out.append({"id": c["id"], "complaint": c["complaint"], "pages": c["pages"], "checks": c["checks"],

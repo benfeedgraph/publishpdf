@@ -60,6 +60,7 @@ function extract() {
       return NodeFilter.FILTER_REJECT;
     },
   });
+  const later = {};   // table parts that belong to a page whose anchor sits inside the table
   const pageBg = effBg(main);
   const pageWhite = white(pageBg);
   let tid = 0;
@@ -97,10 +98,28 @@ function extract() {
           attrs: Object.fromEntries([...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => [a.name, a.value.slice(0, 200)])),
           figAttrs: fig ? Object.fromEntries([...fig.attributes].filter((a) => a.name.startsWith("data-") || a.name === "class").map((a) => [a.name, a.value.slice(0, 200)])) : null });
       } else if (tag === "TABLE") {
+        // a table that runs over several PDF pages carries the later pages' anchors on its rows:
+        // each page gets its own part of the table (rows from its anchor to the next one)
         const rows = [...el.rows];
-        cur.tables.push({ box: box(r), rows: rows.length, head: el.tHead ? el.tHead.rows.length : 0, tbodies: el.tBodies.length,
-          cols: Math.max(0, ...rows.map((x) => x.cells.length)), caption: el.caption?.textContent?.trim() || "",
-          cells: rows.slice(0, 400).map((x) => [...x.cells].map((c) => c.textContent.replace(/\s+/g, " ").trim())), el });
+        const head = el.tHead ? el.tHead.rows.length : 0;
+        const parts = [{ page: null, rows: [] }];
+        for (const x of rows) {
+          const a = (x.id && x.id.match(ANCH)) ? x : x.querySelector('[id^="p"]');
+          const m = a && a.id.match(ANCH);
+          if (m && parts[parts.length - 1].rows.length) parts.push({ page: +m[1], rows: [] });
+          else if (m) parts[parts.length - 1].page = +m[1];
+          parts[parts.length - 1].rows.push(x);
+        }
+        parts.forEach((pt, i) => {
+          const rb = pt.rows.map((x) => x.getBoundingClientRect());
+          const u = rb.length ? { left: Math.min(...rb.map((b) => b.left)), top: Math.min(...rb.map((b) => b.top)), width: Math.max(...rb.map((b) => b.right)) - Math.min(...rb.map((b) => b.left)), height: Math.max(...rb.map((b) => b.bottom)) - Math.min(...rb.map((b) => b.top)) } : r;
+          const rec = { box: box(u), rows: pt.rows.length, head: i === 0 ? head : 0, tbodies: el.tBodies.length, part: i, parts: parts.length,
+            headRepeated: i > 0 && pt.rows.slice(0, 2).some((x) => x.textContent.replace(/\s+/g, " ").trim() === rows[0].textContent.replace(/\s+/g, " ").trim()),
+            cols: Math.max(0, ...pt.rows.map((x) => x.cells.length)), caption: i === 0 ? (el.caption?.textContent?.trim() || "") : "",
+            cells: pt.rows.slice(0, 400).map((x) => [...x.cells].map((c) => c.textContent.replace(/\s+/g, " ").trim())), el };
+          if (i === 0 && pt.page == null) cur.tables.push(rec);
+          else (later[pt.page] ||= []).push(rec);
+        });
       } else if (/^H[1-6]$/.test(tag)) {
         cur.headings.push({ level: +tag[1], text: el.textContent.replace(/\s+/g, " ").trim() });
       }
@@ -119,6 +138,7 @@ function extract() {
       for (const x of rs) cur.rects.push({ id, ...box(x), t: t.trim().slice(0, 40) });
     }
   }
+  for (const [n, parts] of Object.entries(later)) { const R = regions.get(+n) || cur; R.tables.push(...parts); }
   // pictures with a white border on a non-white page = a white cut-out box
   const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true });
   for (const R of regions.values()) {
