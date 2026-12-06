@@ -60,6 +60,8 @@ def page_record(labelled: dict, page: dict) -> dict:
     return {
         "page": labelled["page"], "page_title": labelled.get("page_title", ""), "page_role": labelled.get("page_role"),
         "seconds": m.get("seconds"), "cached": m.get("cached"), "error": m.get("error"),
+        "provider": m.get("provider"), "review": m.get("review") or [],
+        "read_from_picture": bool(labelled.get("read_from_picture")),
         "tokens_in": m.get("tokens_in", 0), "tokens_out": m.get("tokens_out", 0),
         "tokens_thinking": m.get("tokens_thinking", 0),
         "pieces": cov.get("total", 0), "assigned_once": cov.get("assigned_once", 0),
@@ -69,6 +71,9 @@ def page_record(labelled: dict, page: dict) -> dict:
         "points_value_id": sum(1 for p in points if p.get("value_id")),
         "points_picture": sum(1 for p in points if not p.get("value_id") and (p.get("value") or "").strip()),
         "points_no_value": sum(1 for p in points if not (p.get("value") or "").strip()),
+        "points_confirmed": sum(1 for p in points if p.get("confirmed_by_second_read")),
+        "points_review": sum(1 for p in points if not p.get("value_id") and (p.get("value") or "").strip()
+                             and not p.get("confirmed_by_second_read")),
         "charts_zero_points": sum(1 for b in charts if not b.get("points")),
         "charts_flagged": sum(1 for b in charts if not (b.get("check") or {}).get("ok", True)),
         "chart_calls": (m.get("charts") or {}).get("calls", 0),
@@ -89,13 +94,15 @@ def page_record(labelled: dict, page: dict) -> dict:
 
 def totals(records: list[dict]) -> dict:
     keys = ["pieces", "assigned_once", "unassigned", "tokens_in", "tokens_out", "tokens_thinking", "charts", "points",
-            "points_value_id", "points_picture", "points_no_value", "charts_zero_points", "charts_flagged", "chart_calls",
+            "points_value_id", "points_picture", "points_no_value", "points_confirmed", "points_review", "charts_zero_points", "charts_flagged", "chart_calls",
             "tables", "table_cells_over_bands_before", "table_cells_over_bands_after", "diagrams",
             "figure_text_far", "figure_text_in_other",
             "images_in_pdf", "image_blocks", "images_as_image",
             "images_in_figures", "images_decoration", "images_other"]
     out = {k: sum(r.get(k) or 0 for r in records) for k in keys}
     out["repaired_pages"] = sum(1 for r in records if r.get("repair"))
+    out["pages_for_review"] = [r["page"] for r in records if r.get("review")]
+    out["pages_read_from_picture"] = [r["page"] for r in records if r.get("read_from_picture")]
     out["failed_pages"] = [r["page"] for r in records if r.get("error")]
     secs = sorted(r["seconds"] or 0 for r in records if not r.get("cached"))
     out["page_seconds_median"] = secs[len(secs) // 2] if secs else None
@@ -156,11 +163,13 @@ def run(pdf_path: str, out_dir: str, cache_dir: str | None, pages: str | None = 
     print(f"{stem}: labelled {summary['pages_labelled']}/{len(todo)} | pieces once {t['assigned_once']}/{t['pieces']} "
           f"unassigned {t['unassigned']} | charts {t['charts']} (0 points {t['charts_zero_points']}, flagged "
           f"{t['charts_flagged']}) points {t['points']} (value_id {t['points_value_id']}, "
-          f"picture {t['points_picture']}, no value {t['points_no_value']}) | images in pdf {t['images_in_pdf']}, "
+          f"picture {t['points_picture']} [second read: confirmed {t['points_confirmed']}, review {t['points_review']}], "
+          f"no value {t['points_no_value']}) | images in pdf {t['images_in_pdf']}, "
           f"as image {t['images_as_image']}, in figures {t['images_in_figures']}, decoration {t['images_decoration']} | "
           f"tables {t['tables']} (cells over two columns: {t['table_cells_over_bands_before']} -> "
           f"{t['table_cells_over_bands_after']}) | figure text far {t['figure_text_far']}, in another figure "
-          f"{t['figure_text_in_other']} | read {read_s:.1f}s label {label_s:.1f}s | tokens {t['tokens_in']}/{t['tokens_out']} thinking {t['tokens_thinking']}",
+          f"{t['figure_text_in_other']} | for review {t['pages_for_review']} (from picture {t['pages_read_from_picture']}) | "
+          f"read {read_s:.1f}s label {label_s:.1f}s | tokens {t['tokens_in']}/{t['tokens_out']} thinking {t['tokens_thinking']}",
           flush=True)
     return summary
 

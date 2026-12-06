@@ -71,6 +71,18 @@ def test_text_lines_keep_their_style_are_cut_at_columns_and_hide_nothing_seen():
     assert "too small to read" not in " ".join(texts)          # under pdf.MIN_VISIBLE_PT: nobody reads it
 
 
+def test_a_tables_nil_dashes_in_two_columns_are_two_pieces():
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    p.insert_text((40, 60), "Government Stock 2030", fontname="helv", fontsize=8.5)
+    p.insert_text((300, 60), "–", fontname="helv", fontsize=8.5)          # nil, nil, a value, a column each
+    p.insert_text((360, 60), "–", fontname="helv", fontsize=8.5)
+    p.insert_text((420, 60), "1,234", fontname="helv", fontsize=8.5)
+    texts = [t["text"] for t in pc.pieces(doc.tobytes())[0]["text"]]
+    assert len(texts) == 4 and texts[0] == "Government Stock 2030" and texts[3] == "1,234"
+    assert len(texts[1]) == 1 and texts[1] == texts[2]                       # (helv reads the dash back as "·")
+
+
 def test_white_text_on_the_white_page_is_left_out():
     doc = pymupdf.open()
     p = doc.new_page(width=600, height=400)

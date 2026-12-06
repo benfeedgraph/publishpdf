@@ -116,13 +116,15 @@ def test_whatever_the_repair_leaves_wrong_is_settled_by_code_never_lost():
     assert out["blocks"][1]["ids"] == ["p1-t2", "p1-t3", "p1-t4"] and all(b["type"] != "header_footer" for b in out["blocks"])
 
 
-def test_a_failed_repair_call_still_settles_the_page():
+def test_a_failed_repair_call_still_settles_the_page(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+
     def call(parts, schema, *, provider):
         if schema is lb.REPAIR_SCHEMA:
             raise lb.LabelError("HTTP 500")
         return _resp({**GOOD, "blocks": GOOD["blocks"][:2]})
     out = lb.finish(_label(call), _page())
-    assert out["meta"]["coverage"]["repair"] == {"error": "HTTP 500"}
+    assert out["meta"]["coverage"]["repair"] == {"error": "gmi: HTTP 500 / gmi: HTTP 500"}   # (tried twice; no fallback key)
     assert out["blocks"][-1] == {"type": "unassigned", "ids": ["p1-t4", "p1-i1", "p1-d1"]}
 
 
@@ -342,3 +344,105 @@ def test_a_figures_text_must_lie_by_it_and_never_in_another_figure():
     assert a["text_check"] == {"ok": False, "far": ["p1-t3"], "in_other_figure": ["p1-t3"]}
     assert b["text_check"] == {"ok": True}
     assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1}
+
+
+def test_a_page_without_a_text_layer_is_read_from_its_picture_and_flagged():
+    page = {"page": 1, "width": 600, "height": 800, "text": [],
+            "images": [{"id": "p1-i1", "bbox": [0, 0, 600, 800], "xref": 4, "pixels": [1200, 1600], "format": "jpeg",
+                        "name": "x4.jpeg"}],
+            "drawings": [{"id": "p1-d1", "bbox": [10, 10, 20, 20], "fill": "#000000", "stroke": None, "paths": 1}]}
+    assert lb.picture_reason(page).startswith("no text layer")
+    seen = []
+
+    def call(parts, schema, *, provider):
+        seen.append(schema is lb.PICTURE_SCHEMA)
+        return _resp({"page_title": "年次報告", "page_role": "content", "blocks": [
+            {"type": "heading", "level": 1, "text": "年次報告"},
+            {"type": "table", "title": "", "header_rows": [{"cells": ["", "2025"]}], "rows": [{"cells": ["売上", "1,234"]}],
+             "notes": ""}]})
+    out = lb.finish(_label(call, page=page), page)
+    assert seen == [True]
+    assert out["page_title"] == "年次報告" and out["read_from_picture"].startswith("no text layer")
+    assert out["meta"]["review"] and out["meta"]["coverage"]["assigned_once"] == 2
+    table = out["blocks"][1]
+    assert table["source"] == "picture" and table["rows"] == [["売上", "1,234"]] and "column_check" not in table
+    assert out["blocks"][-2:] == [
+        {"type": "image", "image_kind": "other_image", "ids": ["p1-i1"],
+         "description": "the page's own pictures (the page was read from its picture)"},
+        {"type": "decoration", "ids": ["p1-d1"]}]
+
+
+def test_a_bad_answer_is_never_cached_and_goes_on_to_the_fallback_provider(tmp_path, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "k2")
+    tried = []
+
+    def call(parts, schema, *, provider):
+        tried.append(provider.name)
+        if provider.name == "gmi":
+            return {"candidates": [{"content": {"parts": [{"text": '{"page_title": "cut off'}]}, "finishReason": "MAX_TOKENS"}]}
+        return _resp(GOOD)
+    out = lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=PROVIDER, cache_dir=str(tmp_path), call=call)
+    assert tried == ["gmi", "gmi", "gemini"]
+    assert out["meta"]["provider"] == "gemini" and out["meta"]["review"] == ["labelled by the fallback provider (gemini)"]
+    cached = [str(p) for p in tmp_path.rglob("*.json")]
+    assert len(cached) == 1 and "gemini-" in cached[0]                       # only the good answer was kept
+
+
+def test_a_page_every_provider_fails_is_flagged_never_dropped(monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=400)
+
+    def call(parts, schema, *, provider):
+        raise lb.LabelError("HTTP 503")
+    out = lb.label(doc.tobytes(), [_page()], provider=PROVIDER, cache_dir="", call=call)[0]
+    assert out["blocks"] == [{"type": "unassigned", "ids": all_ids(_page())}]
+    assert "HTTP 503" in out["meta"]["error"] and out["meta"]["review"]
+
+
+def test_a_very_large_page_is_sent_at_a_bounded_size():
+    doc = pymupdf.open()
+    doc.new_page(width=3370, height=2384)                                    # (A0, landscape)
+    doc.new_page(width=600, height=4000)                                     # (a tall strip)
+    doc.new_page(width=595, height=842)
+    sizes = []
+    for n in range(3):
+        pix = pymupdf.Pixmap(lb.page_jpeg(doc, n))
+        sizes.append((pix.width, pix.height))
+    assert max(sizes[0]) <= lb.IMAGE_MAX_SIDE and sizes[0][0] >= lb.IMAGE_WIDTH
+    assert sizes[1][1] <= lb.IMAGE_MAX_SIDE
+    assert sizes[2][0] == lb.IMAGE_WIDTH
+
+
+def test_values_read_only_from_the_picture_get_a_second_independent_read(tmp_path):
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=400)
+    page = _chart_page()
+    sent = []
+
+    def call(parts, schema, *, provider):
+        if schema is lb.PAGE_SCHEMA:
+            return _resp(CHART_PAGE_ANSWER)
+        if schema is lb.CHART_SCHEMA:
+            return _resp({"charts": [{"title_ids": [], "title": "Sales", "chart_kind": "bar_vertical", "description": "",
+                                      "unit": "", "series": [], "values_printed": True, "label_ids": [], "note_ids": [],
+                                      "piece_ids": ["p1-i1"], "points": [
+                                          {"label": "2023", "series": "", "value": "42", "value_id": "p1-t3"},
+                                          {"label": "2024", "series": "", "value": "−12.5", "value_id": None},
+                                          {"label": "2025", "series": "", "value": "61", "value_id": None},
+                                          {"label": "2026", "series": "", "value": "", "value_id": None}]}]})
+        assert schema is lb.SECOND_SCHEMA
+        sent.append(parts[1]["text"])
+        return _resp({"points": [{"n": 0, "label": "2024", "series": "", "value": "-12.5"},     # agrees (a minus is a minus)
+                                 {"n": 1, "label": "2025", "series": "", "value": "67"}]})     # disagrees
+    pdf = doc.tobytes()                                                        # (one file: tobytes writes a new ID each time)
+    got = lb.label(pdf, [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
+    assert len(sent) == 1 and "0 | 2024 |" in sent[0] and "1 | 2025 |" in sent[0] and "2023" not in sent[0]
+    pts = next(b for b in got["blocks"] if b["type"] == "chart")["points"]
+    assert pts[0].get("value_id") == "p1-t3" and "confirmed_by_second_read" not in pts[0]   # (the text layer prints it)
+    assert pts[1]["confirmed_by_second_read"] is True and "review" not in pts[1]
+    assert pts[2]["review"] is True and pts[2]["second_read"] == "67" and pts[2]["value"] == "61"
+    assert "review" not in pts[3]                                                        # (nothing printed)
+    assert got["meta"]["second_read"] == {"charts": 1, "points": 2, "confirmed": 1, "review": 1, "errors": 0}
+    again = lb.label(pdf, [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
+    assert len(sent) == 1 and again["blocks"] == got["blocks"]                          # (cached like the first read)
