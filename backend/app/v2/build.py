@@ -647,15 +647,19 @@ def picture_fids(schema: dict) -> list[str]:
 
 
 # The web page check on the v2 edition, in two groups:
-#  - what people read (the page's text, its <title> and description, every data-fig element): today's
-#    check unchanged, so every number there is a figure's element, character for character;
-#  - the machine-readable copies the renderer generates from the figures (a chart's SVG <desc>, its
-#    marks' <title>, aria-label, alt and title text, the JSON-LD, report.md): each number in them must be a
+#  - what people read (the page's text, every data-fig element): today's check unchanged, so every
+#    number there is a figure's element, character for character;
+#  - the machine-readable copies the renderer generates from the figures and the pages' words (the
+#    page's <title> and description, a chart's SVG <desc>, its marks' <title>, aria-label, alt and
+#    title text, the JSON-LD, report.md): each number in them must be a
 #    figure's printed text (or a report label), since they repeat the figures in other words.
 _DESC = re.compile(r"(<desc\b[^>]*>)(.*?)(</desc>)", re.S)
 _SVG = re.compile(r"<svg\b.*?</svg>", re.S)
 _SVG_TITLE = re.compile(r"(<title\b[^>]*>)(.*?)(</title>)", re.S)
 _ATTR = re.compile(r'(\s(?:aria-label|alt|title)=")([^"]*)(")')
+# the page's own title and description, written from its headings and words: copies too
+_HEAD_TITLE = re.compile(r"(<head\b.*?<title\b[^>]*>)(.*?)(</title>)", re.S)
+_META = re.compile(r'(<meta\s+(?:name="description"|property="og:(?:title|description)")\s+content=")([^"]*)(")')
 _JSONLD = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
 _NUMBERISH = re.compile(r"[^\s\"'{}\[\]=<>|]*\d[^\s\"'{}\[\]=<>|]*")    # ("3,288," is one token)
 _EDGE = ",.;:()[]{}\"'*_`“”‘’"
@@ -687,6 +691,10 @@ def _from_figures(text: str, known: set[str], longest: list[str]) -> list[str]:
         for r in longest:
             if r in rest:
                 rest = rest.replace(r, " ")
+        # a figure set against a word, as a heading copies it ("Flow1": a note mark): the digits are a figure
+        if has_digit(rest) and all(d in known for d in re.findall(r"\d+(?:[.,]\d+)*", rest)) \
+                and re.fullmatch(r"(?:[^\W\d_]+|\d+(?:[.,]\d+)*|[^\w\s])+", rest.strip()):
+            rest = re.sub(r"\d", "", rest)
         if has_digit(rest):
             bad.append(tok)
     return bad
@@ -734,6 +742,8 @@ def web_page_check(shown: dict, files: dict[str, bytes]) -> tuple[list, list]:
             copies.append(m.group(2))
             return m.group(1) + m.group(3)
 
+        html = _HEAD_TITLE.sub(keep, html, count=1)
+        html = _META.sub(keep, html)
         html = _DESC.sub(keep, html)
         html = _SVG.sub(lambda m: _SVG_TITLE.sub(keep, m.group(0)), html)
         html = _ATTR.sub(keep, html)

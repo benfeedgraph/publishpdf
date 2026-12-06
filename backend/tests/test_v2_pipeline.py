@@ -541,3 +541,17 @@ def test_a_hidden_page_number_is_no_item_hidden_words_are():
     found = v2build.review_items(_doc(secs, [{"page": 1}, {"page": 2}, {"page": 3}]),
                                  {"v2": {"verify": report, "labelled": labelled}})
     assert [(i.severity, i.page) for i in found] == [("blocking", 3)] and "1 line(s)" in found[0].message
+
+
+def test_page_title_and_description_are_data_copies_a_note_mark_against_a_word_is_a_figure():
+    figures = {"f1": {"id": "f1", "raw": "1", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}},
+               "f2": {"id": "f2", "raw": "9M", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}}
+    shown = {"metadata": {"company": "Acme", "fiscal_year": 2027}, "sections": [], "figures": figures}
+    page = ('<html><head><title>9M Free Cash Flow1 · Acme</title>'
+            '<meta name="description" content="Acme: 9M Free Cash Flow1 approaching the level">'
+            '</head><body><h2>9M Free Cash Flow<sup data-fig="f1">1</sup></h2></body></html>')
+    visible, machine = v2build.web_page_check(shown, {"a/x/index.html": page.encode()})
+    assert visible == [] and machine == []
+    bad = page.replace("Flow1 approaching", "Flow7 approaching")
+    visible, machine = v2build.web_page_check(shown, {"a/x/index.html": bad.encode()})
+    assert visible == [] and [i.actual for i in machine] == ["Flow7"]
