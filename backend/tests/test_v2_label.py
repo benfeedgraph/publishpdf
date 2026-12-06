@@ -990,3 +990,55 @@ def test_a_repeated_line_inside_the_content_is_no_running_footer():
     labelled["blocks"][1]["ids"].append("p1-t7")
     running = {"p1-t1", "p1-t5", "p1-t6"}                                    # (all three repeat on other pages)
     assert lb.lone_footers(page, labelled, running) == ["p1-t5"]             # (content above and below it)
+
+
+def test_a_logo_comes_right_before_the_text_of_its_own_row():
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    page = {"page": 1, "width": 600, "height": 400,
+            "text": [t(1, "Recognitions", [40, 10, 300, 22]),
+                     t(2, "Listed in an index", [130, 60, 500, 70]), t(3, "for the tenth year", [130, 72, 500, 82]),
+                     t(4, "Rated a leader", [130, 160, 500, 170])],
+            "images": [{"id": "p1-i1", "bbox": [40, 150, 120, 180], "xref": 5, "pixels": [9, 9], "format": "png", "name": "a.png"},
+                       {"id": "p1-i2", "bbox": [40, 55, 120, 85], "xref": 6, "pixels": [9, 9], "format": "png", "name": "b.png"}],
+            "drawings": []}
+    labelled = lb.normalise({"page_title": "Recognitions", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "image", "image_kind": "logo", "ids": ["p1-i1"], "caption_ids": []},     # (the second row's logo)
+        {"type": "paragraph", "ids": ["p1-t2", "p1-t3"]},
+        {"type": "image", "image_kind": "logo", "ids": ["p1-i2"], "caption_ids": []},     # (the first row's logo)
+        {"type": "paragraph", "ids": ["p1-t4"]}]}, page)
+    assert lb.logo_rows(page, labelled) == 2
+    assert [lb.block_ids(b) for b in labelled["blocks"]] == [["p1-t1"], ["p1-i2"], ["p1-t2", "p1-t3"], ["p1-i1"], ["p1-t4"]]
+    assert lb.logo_rows(page, labelled) == 0                                 # (already in place)
+
+
+def test_a_chart_found_twice_is_one_and_plots_keep_their_own_legends():
+    """Q2 p4's shape: three chart pictures with legend and label pictures by them; two chart areas
+    each read both of the right-hand charts, with the pictures paired wrongly."""
+    im = lambda k, box: {"id": f"p4-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 4, "width": 960, "height": 540,
+            "text": [{"id": "p4-t11", "text": "FY27", "bbox": [839, 346, 861, 358], "size": 11, "bold": False,
+                      "italic": False, "colour": "#000000", "font": "F"},
+                     {"id": "p4-t12", "text": "(%)", "bbox": [135, 146, 150, 157], "size": 11, "bold": False,
+                      "italic": False, "colour": "#000000", "font": "F"}],
+            "images": [im(2, [762, 140, 941, 289]), im(3, [11, 114, 525, 330]), im(4, [27, 320, 254, 345]),
+                       im(5, [708, 273, 782, 300]), im(6, [571, 132, 718, 322]), im(7, [614, 323, 717, 346]),
+                       im(8, [564, 317, 622, 343]), im(9, [784, 325, 908, 344])],
+            "drawings": []}
+    pts = lambda label, series, values: [{"label": label, "series": s, "value": v, "value_id": None}  # noqa: E731
+                                         for s, v in zip(series, values)]
+    india, fy27 = (["2024", "2025", "2026"], ["7.3", "7.2", "7.8"]), (["Aug", "Oct"], ["6.7", "7.1"])
+    chart = lambda title, ids, label, sv: {"type": "chart", "chart_kind": "bar_grouped", "title": title,  # noqa: E731
+                                           "title_ids": [], "ids": ids, "note_ids": [], "series": sv[0],
+                                           "points": pts(label, *sv)}
+    labelled = {"page": 4, "title_ids": [], "blocks": [
+        chart("Real GDP Growth (%)", ["p4-t12", "p4-i3"], "World", (["2025"], ["3.5"])),
+        chart("India*", ["p4-i2"], "India*", india), chart("FY27", ["p4-i4"], "FY27", fy27),
+        chart("", ["p4-i6", "p4-i8"], "India*", india), chart("", ["p4-t11", "p4-i5", "p4-i7", "p4-i9"], "FY27", fy27)]}
+    assert lb.regroup_charts(page, labelled) == {"twins_merged": 2, "pieces_moved": 4}
+    got = {b["title"]: sorted(lb.block_ids(b)) for b in labelled["blocks"]}
+    assert got == {"Real GDP Growth (%)": ["p4-i3", "p4-i4", "p4-t12"],
+                   "India*": ["p4-i5", "p4-i6", "p4-i7", "p4-i8"],
+                   "FY27": ["p4-i2", "p4-i9", "p4-t11"]}
+    assert lb.regroup_charts(page, labelled) is None                         # (settled: nothing more to do)

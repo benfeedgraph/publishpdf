@@ -1366,7 +1366,8 @@ def finish(labelled: dict, page: dict) -> dict:
     (tables.columns: a cell holding two columns' lines is split), check every chart, and record the
     final coverage."""
     meta = labelled.setdefault("meta", {})
-    tidy = {"backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled)}
+    tidy = {"backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled),
+            "logos_by_their_rows": logo_rows(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
     again = settle(labelled, page)
@@ -2007,6 +2008,146 @@ def value_marks(page: dict, labelled: dict) -> list[str]:
     return moved
 
 
+ROW_TEXT = ("paragraph", "label", "caption", "quote", "note")
+
+
+def logo_rows(page: dict, labelled: dict) -> int:
+    """A logo with no caption set at the left of a row of text (an award's or a partner's logo, then
+    its sentence) comes right before that row's text in reading order: the one text block
+    beside it on its row (overlapping half the smaller height, within the chart crop's margin to
+    its right), which no other picture stands beside. Text never moves, only the picture.
+    Returns how many pictures moved."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    m = CHART_MARGIN * min(page["width"], page["height"])
+
+    def area(b: dict, text: bool):
+        return _union([box[i] for i in block_ids(b) if i in box and _is_text(i) == text])
+    pics = [b for b in blocks if b["type"] == "image" and b.get("image_kind") == "logo" and not b.get("caption_ids")
+            and b.get("source") != "picture"]
+    texts = [b for b in blocks if b["type"] in ROW_TEXT]
+    beside: dict[int, list[int]] = {}
+    for p_ in pics:
+        r = area(p_, False)
+        if r is None:
+            continue
+        got = []
+        for t_ in texts:
+            t = area(t_, True)
+            if t is None or t.x0 < r.x1 - 0.25 * r.width:
+                continue
+            if _overlap(r.y0, r.y1, t.y0, t.y1) >= 0.5 * min(r.height, t.height) and t.x0 - r.x1 <= m:
+                got.append((t.x0 - r.x1, id(t_)))
+        if len(got) == 1 or (len(got) > 1 and sorted(got)[0][0] < CLEAR * sorted(got)[1][0]):
+            beside.setdefault(sorted(got)[0][1], []).append(id(p_))
+    moved = 0
+    for tid, ps in beside.items():
+        if len(ps) != 1:
+            continue
+        p_ = next(b for b in labelled["blocks"] if id(b) == ps[0])
+        rest = [b for b in labelled["blocks"] if b is not p_]
+        at = next(k for k, b in enumerate(rest) if id(b) == tid)
+        new = rest[:at] + [p_] + rest[at:]
+        if new != labelled["blocks"] or [id(b) for b in new] != [id(b) for b in labelled["blocks"]]:
+            moved += [id(b) for b in new] != [id(b) for b in labelled["blocks"]]
+            labelled["blocks"][:] = new
+    return moved
+
+
+MAIN_GAP = 3.0              # a chart picture is a plot when it is this many times larger than every smaller one
+
+
+def _same_chart(a: dict, b: dict) -> bool:
+    """Two chart blocks that read the same data: the same series and the same points (category,
+    series, value), at least one of them printed (one chart found twice, from two areas)."""
+    pa = [(p.get("label"), p.get("series"), p.get("value")) for p in a.get("points") or ()]
+    pb = [(p.get("label"), p.get("series"), p.get("value")) for p in b.get("points") or ()]
+    return bool(pa) and pa == pb and list(a.get("series") or []) == list(b.get("series") or [])
+
+
+def regroup_charts(page: dict, labelled: dict) -> dict | None:
+    """By position, after the charts' readings. (1) A chart found twice (two blocks reading the same
+    data) is one block. (2) On a page of several charts drawn as pictures and shapes, when as many
+    pieces stand out as plots (each MAIN_GAP times larger than every smaller piece) as there are
+    charts: each chart keeps the one plot it alone holds; the plots left go to the charts left by
+    where their own text lines are printed (nearest); every smaller piece (a legend, a label
+    picture, a swatch) goes to the chart of the plot it touches or stands nearest to. Text lines
+    and points never move. Returns what was done, or None."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    done: dict = {}
+    charts = [b for b in blocks if b["type"] == "chart" and b.get("source") != "picture"]
+    merged = 0
+    for b in list(charts):
+        twin = next((o for o in charts if o is not b and _same_chart(o, b) and charts.index(o) < charts.index(b)), None)
+        if twin is None:
+            continue
+        keep, gone = (twin, b) if (twin.get("title") or twin.get("title_ids") or not (b.get("title") or b.get("title_ids"))) else (b, twin)
+        values = {p.get("value_id") for p in keep.get("points") or () if p.get("value_id")}
+        extra = [i for i in block_ids(gone) if i not in set(block_ids(keep)) and i not in values]
+        keep["title_ids"] = list(keep.get("title_ids") or []) + [i for i in gone.get("title_ids") or () if i in extra]
+        keep["note_ids"] = list(keep.get("note_ids") or []) + [i for i in gone.get("note_ids") or () if i in extra]
+        rest = set(keep["title_ids"]) | set(keep["note_ids"])
+        keep["ids"] = list(keep.get("ids") or []) + [i for i in extra if i not in rest]
+        if not keep.get("title") and gone.get("title"):
+            keep["title"] = gone["title"]
+        charts.remove(gone)
+        blocks.remove(gone)
+        merged += 1
+    if merged:
+        done["twins_merged"] = merged
+    if len(charts) < 2:
+        return done or None
+    pool = [i for b in charts for i in block_ids(b) if not _is_text(i) and i in box]
+    area = {i: (box[i][2] - box[i][0]) * (box[i][3] - box[i][1]) for i in pool}
+    ranked = sorted(pool, key=lambda i: -area[i])
+    n = len(charts)
+    if len(ranked) <= n or area[ranked[n - 1]] < MAIN_GAP * area[ranked[n]]:
+        return done or None
+    mains = ranked[:n]
+    owner = {i: k for k, b in enumerate(charts) for i in block_ids(b)}
+    plot: dict[int, str] = {}
+    for m in mains:                                   # (a plot its chart alone holds, with no other plot)
+        k = owner[m]
+        if sum(1 for x in mains if owner[x] == k) == 1:
+            plot[k] = m
+    left = [m for m in mains if m not in plot.values()]
+    free = [k for k in range(n) if k not in plot]
+    while left and free:
+        def near(k: int, m: str) -> float:
+            lines = [box[i] for i in block_ids(charts[k]) if _is_text(i) and i in box]
+            return min((_gap(t, box[m]) for t in lines), default=float("inf"))
+        k, m = min(((k, m) for k in free for m in left), key=lambda km: (near(*km), km[0], ranked.index(km[1])))
+        if near(k, m) == float("inf"):
+            k = free[0]
+        plot[k] = m
+        free.remove(k)
+        left.remove(m)
+    if left or free:
+        return done or None
+    home = {m: k for k, m in plot.items()}
+
+    def centre(b):
+        return ((b[0] + b[2]) / 2, (b[1] + b[3]) / 2)
+
+    def dist(i: str, m: str) -> tuple:
+        (ax, ay), (bx, by) = centre(box[i]), centre(box[m])
+        return (_gap(box[i], box[m]), (ax - bx) ** 2 + (ay - by) ** 2)
+    want = {m: home[m] for m in mains}
+    for i in pool:
+        if i not in want:
+            want[i] = home[min(mains, key=lambda m: dist(i, m))]
+    moves = {i: k for i, k in want.items() if owner[i] != k}
+    if not moves:
+        return done or None
+    for i, k in moves.items():
+        _drop(charts[owner[i]], {i})
+    for i, k in sorted(moves.items(), key=lambda x: pool.index(x[0])):
+        charts[k].setdefault("ids", []).append(i)
+    done["pieces_moved"] = len(moves)
+    return done
+
+
 def figure_sig(labelled: dict, page: dict) -> dict:
     """What two readings of a page must agree on: its title, whether it carries on the page before,
     and its figures (each one's type, title and, for charts and diagrams, its pictures and shapes)."""
@@ -2408,6 +2549,12 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                 pages[k]["meta"][key] += usage[u]
     read_charts(lambda b: bool(b.get("from_group")))
+    # one chart found twice is one block; plots, legends and label pictures regrouped by position
+    for k, lp in enumerate(pages):
+        if not lp["meta"].get("error") and not lp.get("read_from_picture"):
+            got = regroup_charts(pieces[k], lp)
+            if got:
+                lp["meta"]["charts_regrouped"] = got
     # a second, independent read of every value read only from a chart's picture
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
