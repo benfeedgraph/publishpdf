@@ -331,6 +331,18 @@ def test_a_running_line_may_be_hidden():
     assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
 
 
+def test_a_running_line_turned_with_a_landscape_page_may_be_hidden():
+    p1 = _page(1, "Topic one", ["Body."])
+    p1[0]["pieces"].append({"id": "p1-t9", "text": "Company Name", "bbox": [62, 780, 120, 790]})
+    p1[1]["blocks"].append({"type": "header_footer", "ids": ["p1-t9"]})
+    p2 = _page(2, "Topic two", ["Body."])
+    p2[0].update(width=800, height=600)
+    p2[0]["pieces"].append({"id": "p2-t9", "text": "Company Name", "bbox": [10, 62, 22, 120]})
+    p2[1]["blocks"].append({"type": "header_footer", "ids": ["p2-t9"]})
+    pieces, labels, doc = _doc([p1, p2])
+    assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
+
+
 def test_a_heading_shown_out_of_its_pages_order_fails_verify(demo):
     pieces, labels, doc = demo
     bad = copy.deepcopy(doc)
