@@ -502,7 +502,8 @@ def _review_only_change(s, ctx: Context, v: ReportVersion, bsha: str) -> bool:
                "agents": validation.with_open_counts(prev.get("agents"), validation.figure_states_of(v.schema_json, found)["by_check"]),
                "consensus": prev.get("consensus"), "unconfirmed_fids": prev.get("unconfirmed_fids"),
                "checked_content_sha": prev["checked_content_sha"], "bundle_sha": bsha,
-               "checks_code": prev.get("checks_code")}
+               "checks_code": prev.get("checks_code"),
+               **{k: prev[k] for k in ("web_page", "second_read") if k in prev}}
     v.validation_summary = summary
     v.validated_schema_sha256, v.validated_bundle_sha256 = v.schema_sha256, bsha
     v.status = "validation_issues" if summary["blocking"] else "needs_review"
