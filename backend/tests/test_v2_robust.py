@@ -132,3 +132,32 @@ def test_a_range_printed_in_the_text_layer_is_not_an_unreadable_number():
     flagged = {i.fid for i in validation.check_low_confidence({"figures": figs}, 0.95)}
     assert flagged == {"f2", "f3"}          # a misread stays flagged; an OCR read stays flagged
 
+
+# ------------------------------------------------------------------ the image re-read's wider crops
+
+def test_the_re_read_tries_a_wider_crop_before_disagreeing(monkeypatch):
+    # A thin "1" at the edge of the tight crop is lost ("17" read "7": AR narrative p3, in a
+    # display face); a crop reaching a little to either side reads it. The match stays exact.
+    import pymupdf
+    from PIL import Image
+
+    from app import validation
+    from app.extraction import ocr
+
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=800)
+    fig = {"id": "f1", "raw": "17", "kind": "number", "method": "text_layer", "status": "active",
+           "source": {"page": 1, "bbox": [100.0, 105.0, 111.0, 125.0]}}
+    # each crop as an image 10 px per point of its width, so the reader can tell a wide one
+    monkeypatch.setattr(ocr, "render", lambda page, dpi, clip=None: Image.new("L", (int(clip.width * 10), 50), 255))
+    monkeypatch.setattr(ocr, "dark_on_light", lambda im: im)
+    tight = (11 + 2 * 3) * 10
+    monkeypatch.setattr(ocr, "read_batch", lambda ims: ["7"] * len(ims))
+    monkeypatch.setattr(ocr, "ocr_image", lambda im, psm=7, upscale=1: ("17" if im.width > tight + 5 else "7", 0.9))
+    reads = validation.reextraction_reads([fig], doc, 1)["f1"]
+    assert reads[-1] == "17" and all(r == "7" for r in reads[:-1])      # only the wide crop read it
+    assert validation.reextraction_matches("17", reads[-1], "number")
+    # a figure the wider crop still reads otherwise keeps its disagreement
+    monkeypatch.setattr(ocr, "ocr_image", lambda im, psm=7, upscale=1: ("18" if im.width > tight + 5 else "7", 0.9))
+    reads = validation.reextraction_reads([fig], doc, 1)["f1"]
+    assert not any(validation.reextraction_matches("17", r, "number") for r in reads)
