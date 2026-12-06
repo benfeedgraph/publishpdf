@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-22"
+PROMPT_VERSION = "label-24"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -129,7 +129,7 @@ SECOND_PROMPT = """You check the values of ONE chart, cut from a page of a PDF. 
 
 PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a picture and the list of every piece our code read from that page: its text lines (ids ending -t#), its images (-i#) and its drawn shapes (-d#), each with its box. Boxes are x0,y0,x1,y1 on a 0-1000 scale of the page's width and height, from the top-left corner, so you can find each piece on the picture.
 
-Return the page as typed blocks in reading order (the order a reader reads the page). On a page set in columns or side-by-side panels, read each column whole before the next: a column's heading, then its own text and items, then the next column's heading (never two columns' headings back to back). Text at the top of the first column, before the page's first new heading or card, carries on from the page before: it comes first. A card (a number, a title and its parts, such as a description, an impact and actions) is read whole, its title then its own parts, before the next card. Blocks hold piece ids; never retype a text line.
+Return the page as typed blocks in reading order (the order a reader reads the page). On a page set in columns or side-by-side panels, read each column whole before the next: a column's heading, then its own text and items, then the next column's heading (never two columns' headings back to back). Text at the top of the first column, before the page's first new heading or card, carries on from the page before: it comes first. A card (a number, a title and its parts, such as a description, an impact and actions) is read whole, its title then its own parts, before the next card. Every heading, card title or panel title comes BEFORE its own text, items, tiles and pictures, never after them; a panel's picture, logo and caption stay with that panel's heading. Blocks hold piece ids; never retype a text line.
 
 RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never leave an id out, never put an id in two blocks or twice in one block, never invent an id. Images, shapes and text that carry no content of their own (backgrounds, frames, bands, rules, panels behind text, dividers, background pictures) go in a "decoration" block. Every image piece that shows something goes in an image block (or the chart, diagram or table it belongs to). A shape that is part of a chart, table or diagram (bars, slices, lines, gridlines, axes, cell fills, rules, boxes, arrows) goes in that block's ids.
 
@@ -139,7 +139,7 @@ Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines. A subtitle or tagline set next to or under the page's title (often in the same title bar, in another colour) is a heading of its own (level 2), placed right after the title block in reading order (wherever it is printed in the title bar): never decoration, never header_footer, never left out, never moved to the end.
 - paragraph, note, footnote, caption, quote (a pull quote: a line from the text set again large, in a box or in colour), disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page; a date, place or name printed on a cover or divider page is content, a paragraph): ids = the block's text lines in reading order. A source line ("Source: ..."), a note starting with *, #, ^, a number or a letter, or a note that explains an abbreviation ("ABC: what it stands for") is a footnote, even when set at the page's foot next to the page number, never header_footer.
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
-- kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). One coloured box or callout is one tile, with all its lines; a tile's ids keep the order they are printed in, top to bottom (a small word printed above the number, such as "Over" or "Nearly", comes before it). Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
+- kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines, with any qualifier printed under or beside the number, such as "(cumulative)" or "over the last 5 years"). One coloured box or callout is one tile, with all its lines; a tile's ids keep the order they are printed in, top to bottom (a small word printed above the number, such as "Over" or "Nearly", comes before it). A tile belongs to the group whose coloured box or panel it sits in. Tiles set in groups under their own headings are one kpi_tiles block per group, placed right after its heading (a group's heading, then its tiles, then the next group's heading), never all headings first.
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Assign every picture and shape to a chart by WHERE it sits on the page picture: a chart's picture is the one directly under its own title, in the same column (on a page with several charts, look at each title and take the picture right below it, never the one under another title). Its legend (a small picture or lines naming the series) belongs to the chart it sits under or beside, never a neighbour's, and is never an image or logo block. A frame, panel or background box that encloses other blocks (a box round bullet points) is decoration, never part of a chart. A picture of bars, lines or numbers is a chart's picture, never decoration. Its data is read in a later step.
 - table (figures set in rows and columns, even a small grid without rules, such as two columns of growth figures under two headings): title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per printed column (under each year, for example, both its "Number" and its "Amount" columns); never put two figures of different columns in one cell. Each printed line that has its own values, and each sub-heading line (a group's name such as "Quoted" or a lender's name), is its own row: a sub-heading row has empty cells in the value columns. A label wrapped onto two lines is one row.
 - diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). A model or framework drawn as connected boxes or shapes with their words (inputs feeding activities feeding outcomes, stages joined by arrows or lines, a central idea with its parts around it) is ONE diagram block with its nodes in reading order, even when its boxes hold numbers, short lists or figures: never split into KPI tiles, lists and paragraphs. Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
@@ -160,7 +160,7 @@ The area may hold MORE THAN ONE chart (charts side by side or stacked, or a smal
 - chart_kind: {", ".join(CHART_KINDS)}; description: "" unless other_chart.
 - unit: as printed ("%", "Rs cr", ...), "" if none. series: the legend's names in order ([] for a single series).
 - values_printed: true if the chart prints its values as data labels (numbers on or next to its bars, markers, slices or segments; axis ticks don't count).
-- points: first fix the chart's slots: its categories (the category labels as printed: when they are listed text lines, copy those lines exactly) and its series (the legend's names exactly as printed). Then give one point per slot that has a value PRINTED on the chart as a data label (a number on or next to a bar, a marker, a slice or a segment), in order (category by category, each category's series in legend order): label, series, value exactly as printed (sign, decimals, % as printed). If a listed text line prints that value, value_id is that line's id; if the value is printed only inside the picture, read it there and set value_id to null. A slot whose printed value you can't read: value "" (never guess). NEVER estimate a value from a bar's length or a line's height, and never list a point that has no printed value: a line or area chart whose line carries no printed values (a daily or monthly series) has NO points (values_printed false); its axis ticks are not values.
+- points: first fix the chart's slots: its categories (the category labels as printed: when they are listed text lines, copy those lines exactly) and its series (the legend's names exactly as printed). Then give one point per slot that has a value PRINTED on the chart as a data label (a number on or next to a bar, a marker, a slice or a segment), in order (category by category, each category's series in legend order): label, series, value exactly as printed (sign, decimals, % as printed). Bind each value to its slot BY POSITION: the category whose label is under it, beside it or on its row, and the series by its colour or its place in the legend order. If a listed text line prints that value, value_id is that line's id (the line at that slot's place, whose text is exactly the value) and the value is that line's text: a value printed as a listed line is NEVER read from the picture. Only a value printed inside the picture and in no listed line is read there, with value_id null. A slot whose printed value you can't read: value "" (never guess). NEVER estimate a value from a bar's length or a line's height, and never list a point that has no printed value: a line or area chart whose line carries no printed values (a daily or monthly series) has NO points (values_printed false); its axis ticks are not values.
 - label_ids: the chart's other text lines (category labels, axis ticks, legend entries, unit).
 - note_ids: the chart's notes, source line, and the callouts or annotations printed on or beside it (a growth figure, "~3.2x", an arrow's text). Only this chart's own text: a line that explains another chart in the area is not this chart's.
 - piece_ids: the listed pictures and shapes (ids ending -i# or -d#) that draw THIS chart: the picture directly under its title, its bars, lines, axes and legend. Leave out a picture that sits under another chart's title.
@@ -562,6 +562,25 @@ def _drop(b: dict, gone: set[str], first_kept: bool = False) -> None:
             p["value_id_dropped"] = True
 
 
+def _title_lines(title: str, page: dict) -> list[str]:
+    """The page's own lines that print a title the model gave without naming its lines: one line,
+    or a run of lines one after another in the PDF's order, whose text (white space aside) is the
+    title. [] when no such lines are found (a title printed only in a picture)."""
+    want = "".join(title.split()).lower()
+    if not want:
+        return []
+    lines = page["text"]
+    for a in range(len(lines)):
+        got = ""
+        for b in range(a, min(len(lines), a + 6)):
+            got += "".join(lines[b]["text"].split()).lower()
+            if got == want:
+                return [t["id"] for t in lines[a:b + 1]]
+            if not want.startswith(got):
+                break
+    return []
+
+
 def normalise(answer: dict, page: dict) -> dict:
     """The model's answer in the spec's labelled-page shape: rows as lists of cells (lists of ids),
     nodes as lists of ids; ids not on the page dropped; an id a block names twice kept once (a value
@@ -590,7 +609,7 @@ def normalise(answer: dict, page: dict) -> dict:
         if not block_ids(b):
             continue
         blocks.append(b)
-    title_ids = [i for i in answer.get("title_ids") or () if i in known]
+    title_ids = [i for i in answer.get("title_ids") or () if i in known] or _title_lines(answer.get("page_title") or "", page)
     # (the page's title is its title lines' own text, never the model's retyping: a number "Q7." or a
     # separator "|" it leaves out would make it differ from the PDF)
     text = {t["id"]: t["text"] for t in page["text"]}
@@ -919,8 +938,9 @@ def flag_unread(block: dict) -> int:
 
 
 def _picture_points(block: dict) -> list[dict]:
-    """A chart's points whose printed value was read only from the picture (no text line prints it)."""
-    return [p for p in block.get("points") or () if (p.get("value") or "").strip() and not p.get("value_id")]
+    """A chart's points with a printed value: the second read checks each slot's value, those read
+    from the picture and those a text line prints alike (a value bound to the wrong slot shows)."""
+    return [p for p in block.get("points") or () if (p.get("value") or "").strip()]
 
 
 def second_job(page: dict, labelled: dict, k: int, doc: pymupdf.Document) -> dict | None:
@@ -960,6 +980,34 @@ def apply_second(block: dict, answer: dict | None) -> tuple[int, int]:
             p["review"] = True
             review += 1
     return confirmed, review
+
+
+def bind_values(page: dict, block: dict) -> int:
+    """A point's value_id must print exactly its value. One that doesn't is bound to the chart's one
+    unused line that does; with none (or several), its value_id is dropped and the point flagged
+    for review. Returns how many points were rebound or flagged."""
+    text = {t["id"]: t["text"] for t in page["text"]}
+    mine = [i for i in block_ids(block) if i in text]
+    # (a binding that holds keeps its line; every wrong one lets its line go before any is rebound)
+    taken = {p.get("value_id") for p in block.get("points") or ()
+             if p.get("value_id") and _same_value(text.get(p["value_id"], ""), p.get("value") or "")}
+    n = 0
+    for p in block.get("points") or ():
+        vid = p.get("value_id")
+        if not vid or _same_value(text.get(vid, ""), p.get("value") or ""):
+            continue
+        n += 1
+        free = [i for i in mine if i not in taken and _same_value(text[i], p.get("value") or "")]
+        if len(free) == 1:
+            taken.discard(vid)
+            p["value_id"] = free[0]
+            taken.add(free[0])
+            p["value_id_rebound"] = True
+        else:
+            p["value_id"] = None
+            p["value_id_mismatch"] = vid
+            p["review"] = True
+    return n
 
 
 def _number(text: str) -> bool:
@@ -1216,6 +1264,7 @@ def finish(labelled: dict, page: dict) -> dict:
     flagged = 0
     for b in labelled["blocks"]:
         if b["type"] == "chart" and b.get("source") != "picture":
+            bind_values(page, b)
             b["check"] = check_chart(page, b, labelled["blocks"])
             flagged += not b["check"]["ok"]
     meta.setdefault("charts", {})["flagged"] = flagged
@@ -1356,10 +1405,19 @@ def pairing_faults(page: dict, labelled: dict) -> list[int]:
     art = {k: _union([box[i] for i in block_ids(blocks[k]) if i in box and not _is_text(i)
                       and not (_framer(page, blocks[k], blocks))(box[i])]) for k in charts}
     m = CHART_MARGIN * min(page["width"], page["height"])
+    # each chart's main picture (its largest), and its other pictures (legends, insets)
+    def area(b):
+        return (b[2] - b[0]) * (b[3] - b[1])
+    pics = {k: [i for i in block_ids(blocks[k]) if i in box and "-i" in i] for k in charts}
+    main = {k: max(pics[k], key=lambda i: area(box[i])) if pics[k] else None for k in charts}
     bad = []
     for k in charts:
         if art[k] is None:
             bad.append(k)
+            continue
+        if main[k] and any(_gap(box[i], box[main[j]]) < _gap(box[i], box[main[k]])
+                           for i in pics[k] if i != main[k] for j in charts if j != k and main[j]):
+            bad.append(k)                       # (a legend nearer another chart's picture than its own)
             continue
         title = _union([box[i] for i in blocks[k].get("title_ids") or () if i in box])
         if title is None:
@@ -1530,12 +1588,12 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         faults = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                   for bad in [pairing_faults(pieces[k], lp)] if bad}
 
-        def repair_pairs(k: int):
+        def repair_pairs(k: int, kind: str = "pairs"):
             charts = [i for i, b in enumerate(pages[k]["blocks"]) if b["type"] == "chart"]
             text = pair_text(pieces[k], pages[k], charts)
             img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
             try:
-                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], "pairs", PAIR_PROMPT + text),
+                resp, _c, _p = _call_chain(cache_dir, (sha, pieces[k]["page"], kind, PAIR_PROMPT + text),
                                            [{"text": PAIR_PROMPT}, {"text": text}, img], PAIR_SCHEMA,
                                            provider=provider, call=call)
                 return k, charts, _answer(resp), _usage(resp)
@@ -1600,6 +1658,18 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             pages[k]["blocks"][job["k"]]["chart_pass_error"] = ans["error"]
         else:
             merge_chart(pages[k], job["k"], ans["answer"], job["allowed"])
+    # the charts as the close reading cut them (one block may have held several): paired again where
+    # a chart's title or legend lies nearer another chart's picture than its own
+    after = {k: bad for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+             for bad in [pairing_faults(pieces[k], lp)] if bad}
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, charts, answer, usage in ex.map(lambda k: repair_pairs(k, "pairs-after"), sorted(after)):
+            apply_pairing(pages[k], pieces[k], answer, charts)
+            meta = pages[k]["meta"]
+            meta["pairing_after_charts"] = {"faults_before": len(after[k]),
+                                            "faults_after": len(pairing_faults(pieces[k], pages[k]))}
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
     # a second, independent read of every value read only from a chart's picture
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:

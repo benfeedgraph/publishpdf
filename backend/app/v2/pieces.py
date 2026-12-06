@@ -170,11 +170,55 @@ def _most(values: list, weights: list[int]):
     return next(v for v in values if c[v] == best)       # (first set of the most used: deterministic)
 
 
-def _text_pieces(page: pymupdf.Page, n: int, words: list | None = None) -> list[dict]:
+def mark_glyphs(doc: pymupdf.Document) -> dict[int, list[tuple]]:
+    """Where (per page, the character boxes) a symbol font draws a list mark set right against its
+    item's first word ("zBuild" where the page shows "• Build"): a font the whole document uses for
+    nothing but one and the same letter, always opening its line, on two lines or more, draws
+    marks (the rule pdf.font_marks reads a mark set apart by; here for one glued to its word)."""
+    uses: dict[str, list[tuple]] = {}
+    m_cache: dict[int, object] = {}
+    for pno in range(doc.page_count):
+        page = doc[pno]
+        m = px.upright(page)
+        raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
+        for block in raw["blocks"]:
+            for line in block.get("lines", ()):
+                first = True
+                for span in line["spans"]:
+                    for ch in span["chars"]:
+                        if ch["c"].isspace():
+                            continue
+                        b = pymupdf.Rect(ch["bbox"])
+                        uses.setdefault(span["font"], []).append((pno, first, ch["c"], b if m is None else b * m))
+                        first = False
+        m_cache[pno] = m
+    out: dict[int, list[tuple]] = {}
+    for us in uses.values():
+        chars = {u[2] for u in us}
+        if len(us) >= 2 and len(chars) == 1 and next(iter(chars)).isalpha() and all(u[1] for u in us):
+            for pno, _first, _c, b in us:
+                out.setdefault(pno, []).append((b.x0, b.y0, b.x1, b.y1))
+    return out
+
+
+def _unglue(text: str, box, marks: list[tuple]) -> str:
+    """A line opened by a mark glyph glued to its first word reads as the mark and its words."""
+    if not marks or not text[:1].isalpha() or text.startswith(px.LIST_BULLET):
+        return text
+    x0, y0, x1, y1 = box
+    for b in marks:
+        if abs(b[0] - x0) <= 0.5 and b[1] >= y0 - 0.5 and b[3] <= y1 + 0.5:
+            return px.LIST_BULLET + " " + text[1:].lstrip()
+    return text
+
+
+def _text_pieces(page: pymupdf.Page, n: int, words: list | None = None, marks: list | None = None) -> list[dict]:
     out = []
     for line in _join_marks(_word_lines(page, words)):
         for ws in _split(line):
             text = " ".join(w.text for w in ws if w.text)
+            text = _unglue(text, (min(w.bbox[0] for w in ws), min(w.bbox[1] for w in ws),
+                                  max(w.bbox[2] for w in ws), max(w.bbox[3] for w in ws)), marks or [])
             if not text.strip():
                 continue
             wt = [max(1, len(w.text)) for w in ws]
@@ -315,12 +359,33 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         r = pymupdf.Rect(info["bbox"])
         shown_all.append((r if m is None else r * m) & page.rect)
     see_through = [_see_through(doc, info) for info in infos]
+    # where each picture is painted in the page's paint order, and the opaque filled shapes painted
+    # after it (a panel set over a picture hides it)
+    try:
+        log = page.get_bboxlog()
+        order = [i for i, (kind, _b) in enumerate(log) if kind == "fill-image"]
+    except Exception:  # noqa: BLE001
+        order = []
+    if len(order) != len(infos):
+        order = []
+    fills: list[tuple[int, pymupdf.Rect]] = []
+    if order:
+        def take(d: dict) -> None:
+            if d.get("fill") is not None and "f" in (d.get("type") or "") and (d.get("fill_opacity") or 1.0) >= 1.0:
+                r = pymupdf.Rect(d["rect"])
+                fills.append((int(d.get("seqno") or 0), r if m is None else r * m))
+        page.get_cdrawings(callback=take)
     for at, info in enumerate(infos):
         shown = shown_all[at]
         if shown.is_empty or shown.width < MIN_IMAGE_PT or shown.height < MIN_IMAGE_PT:
             continue
-        over = [shown_all[j] for j in range(at + 1, len(infos)) if not see_through[j] and not shown_all[j].is_empty
-                and shown_all[j].intersects(shown)]
+        # covered whole by what is painted after it: opaque pictures, the same picture again (a stacked
+        # copy, see-through or not: the copy shows the same), opaque filled shapes
+        over = [shown_all[j] for j in range(at + 1, len(infos)) if not shown_all[j].is_empty
+                and shown_all[j].intersects(shown)
+                and (not see_through[j] or (info.get("digest") and infos[j].get("digest") == info.get("digest")))]
+        if order:
+            over += [r for seq, r in fills if seq > order[at] and r.intersects(shown)]
         hidden = bool(over) and _covered(shown, over)
         xref = int(info.get("xref") or 0)
         k = len(out) + 1
@@ -506,7 +571,8 @@ def _drawing_pieces(page: pymupdf.Page, n: int) -> list[dict]:
 
 # ---------------------------------------------------------------------------------------------
 
-def page_pieces(page: pymupdf.Page, files: dict | None = None, words: list | None = None) -> dict:
+def page_pieces(page: pymupdf.Page, files: dict | None = None, words: list | None = None,
+                marks: list | None = None) -> dict:
     """One page's pieces (see the module's description). `words`: the page's words, when read
     already (pieces reads them for the whole document first)."""
     n = page.number + 1
@@ -515,7 +581,7 @@ def page_pieces(page: pymupdf.Page, files: dict | None = None, words: list | Non
         "page": n,
         "width": _r(page.rect.width),
         "height": _r(page.rect.height),
-        "text": _text_pieces(page, n, words),
+        "text": _text_pieces(page, n, words, marks),
         "images": _image_pieces(page, n, files),
         "drawings": _drawing_pieces(page, n),
     }
@@ -533,7 +599,8 @@ def pieces(pdf_bytes: bytes) -> list[dict]:
             p = doc[i]
             read.append(px.PageData(i + 1, p.rect.width, p.rect.height, "text_layer", px.text_layer_words(p)[0], ""))
         px.font_marks(read)
-        return [page_pieces(doc[i], files, read[i].words) for i in range(doc.page_count)]
+        glued = mark_glyphs(doc)
+        return [page_pieces(doc[i], files, read[i].words, glued.get(i)) for i in range(doc.page_count)]
     finally:
         doc.close()
 
