@@ -32,6 +32,7 @@ import re
 from markupsafe import Markup
 
 from app.render import charts_svg, cutouts
+from app.render import crawl_v2
 from app.render import site
 from app.render.site import (ORIGIN_PLACEHOLDER, REPORT_TYPE_LABEL, REPORT_TYPE_TITLE, WEB_CSS, disclaimer_html,
                              page_css, powered_by_html, report_base_path)
@@ -1154,15 +1155,14 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         # (the report's period as the site names it elsewhere: "Q2 FY27", "FY2026")
         fy = m.get("fiscal_year_label") or f"FY{m['fiscal_year']}"
         m["period_label"] = fy if m.get("period") in (None, "fy") else f"{m['period'].upper()} {fy}"
+    crawl_v2.fill_alt(doc)          # every picture's alt text, from its page's own words
     base = report_base_path(m)
     figures = doc["figures"]
     sections = doc["sections"]
-    type_label = REPORT_TYPE_LABEL[m["report_type"]]
     title = f"{m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]} · {m['company']}".strip()
     href = lambda rel: f"{ORIGIN_PLACEHOLDER}{base}{rel}"  # noqa: E731
     front = front_section(doc)
-    lead = next((t for t in (excerpt(s, figures) for s in sections) if t), "")
-    desc = f"{m['company']} {m.get('period_label', '')} {type_label}" + (f": {lead}" if lead else "")
+    used: set[str] = set()          # each web page's description is its own sections' words, none repeated
     css = Markup(page_css(theme) + WEB_CSS + "}" + chart_vars(theme) + V2_CSS)
     inline = {p for s in sections for p in s["inline_pages"]}
     for s in sections:
@@ -1199,28 +1199,28 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     if chs:
         nav = [{"slug": c["slug"], "title": c["title"], "href": href(c["slug"] + "/")} for c in chs]
         home_secs = [front] if front else []
+        desc = crawl_v2.describe(home_secs, doc, used, more=[n["title"] for n in nav])
         files[base.lstrip("/") + "index.html"] = tmpl.render(
             **common, mode="home", nav=nav, current=None, start_href=nav[0]["href"], prev=None, next=None,
             page_title=title, canonical_path=base, description=desc,
-            jsonld=Markup(jsonld(doc, base, href(""), title, desc, home_secs))).encode()
+            jsonld=Markup(crawl_v2.jsonld(doc, base, href(""), title, desc, home_secs))).encode()
         by_id = common["sections_by_id"]
         for i, c in enumerate(chs):
-            st = by_id[c["start_id"]]
-            ex = excerpt(st, figures) or next((excerpt(by_id[x], figures) for x in c["section_ids"] if excerpt(by_id[x], figures)), "")
-            sdesc = (f"{m['company']} {m.get('period_label', '')} {type_label}" + (f": {ex}" if ex else f": {c['title']}"))[:300]
+            sdesc = crawl_v2.describe([by_id[x] for x in c["section_ids"]], doc, used)
             ptitle = f"{c['title']} · {title}"
             url = href(c["slug"] + "/")
             files[base.lstrip("/") + c["slug"] + "/index.html"] = tmpl.render(
                 **common, mode="section", nav=nav, current=c, start_href=None,
                 prev=(nav[i - 1] if i > 0 else None), next=(nav[i + 1] if i + 1 < len(chs) else None),
                 page_title=ptitle, canonical_path=base + c["slug"] + "/", description=sdesc,
-                jsonld=Markup(jsonld(doc, base, url, ptitle, sdesc, [by_id[x] for x in c["section_ids"]]))).encode()
+                jsonld=Markup(crawl_v2.jsonld(doc, base, url, ptitle, sdesc, [by_id[x] for x in c["section_ids"]]))).encode()
     else:
         first = next((s for s in sections if s is not front), None)
+        desc = crawl_v2.describe(sections, doc, used)
         files[base.lstrip("/") + "index.html"] = tmpl.render(
             **common, mode="full", nav=None, current=None, start_href=f"#{first['slug']}" if first else None,
             prev=None, next=None, page_title=title, canonical_path=base, description=desc,
-            jsonld=Markup(jsonld(doc, base, href(""), title, desc, sections))).encode()
+            jsonld=Markup(crawl_v2.jsonld(doc, base, href(""), title, desc, sections))).encode()
     for k in [k for k in files if k.endswith(".html")]:
         files[k] = site._with_emphasis_css(files[k], theme)
     files[base.lstrip("/") + "report.md"] = render_markdown_v2(doc, base).encode()
@@ -1239,7 +1239,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
             files[base.lstrip("/") + path] = images[key]
         elif images and path in images:
             files[base.lstrip("/") + path] = images[path]
-    return files
+    return crawl_v2.finish(files, base)     # every Dataset's address is an element of its page
 
 
 def _mark_light(x, light: set[str]) -> None:

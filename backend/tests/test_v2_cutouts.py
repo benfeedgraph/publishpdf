@@ -145,8 +145,10 @@ def test_a_callout_inside_the_chart_is_shown_in_it_and_nowhere_else(built):
     assert "<p>Costs rose sharply in the year as input prices went up.</p>" in page
     assert "<p>Revenue grew in the second quarter.</p>" in page
     # the chart's title is in the cut, not again as text of the page (its only other copies: the
-    # cut's <title> and <desc>, the values table folded under it, the structured data)
-    shown = re.sub(r"<details\b.*?</details>|<script\b.*?</script>|<title\b.*?</title>|<desc\b.*?</desc>", "", page, flags=re.S)
+    # cut's <title> and <desc>, the values table folded under it, the structured data, the page's
+    # meta description and image alt texts)
+    shown = re.sub(r"<details\b.*?</details>|<script\b.*?</script>|<title\b.*?</title>|<desc\b.*?</desc>|<meta\b[^>]*>"
+                   r"|\salt=\"[^\"]*\"", "", page, flags=re.S)
     assert shown.count("Revenue by quarter") == 1 and "Revenue by quarter" in _svg(shown)
 
 
