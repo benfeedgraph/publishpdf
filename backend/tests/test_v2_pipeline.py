@@ -549,7 +549,7 @@ def test_page_title_and_description_are_data_copies_a_note_mark_against_a_word_i
     shown = {"metadata": {"company": "Acme", "fiscal_year": 2027}, "sections": [], "figures": figures}
     page = ('<html><head><title>9M Free Cash Flow1 · Acme</title>'
             '<meta name="description" content="Acme: 9M Free Cash Flow1 approaching the level">'
-            '</head><body><h2>9M Free Cash Flow<sup data-fig="f1">1</sup></h2></body></html>')
+            '</head><body><h2><span data-fig="f2">9M</span> Free Cash Flow<sup data-fig="f1">1</sup></h2></body></html>')
     visible, machine = v2build.web_page_check(shown, {"a/x/index.html": page.encode()})
     assert visible == [] and machine == []
     bad = page.replace("Flow1 approaching", "Flow7 approaching")
