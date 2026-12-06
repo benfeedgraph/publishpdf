@@ -461,3 +461,23 @@ def test_the_design_preview_shows_every_page_of_a_v2_report(admin_client, v2_on)
     html = r.text
     assert all(title in html for title in TITLES[:2]) and "<svg" in html
     assert 'id="p3"' in html                   # the last page is there too (the old preview drew 3 pages of any report)
+
+
+def test_values_both_reads_agree_on_are_checked_others_are_notes():
+    fig = lambda fid, raw: {"id": fid, "raw": raw, "method": "picture", "status": "active",  # noqa: E731
+                            "source": {"page": 4, "bbox": [0, 0, 10, 10]}}
+    doc = _doc([{"id": "s1", "pages": [4], "heading_ids": [], "heading_text": "", "blocks": [
+        {"id": "b1", "type": "chart", "source": {"page": 4, "bbox": [0, 0, 10, 10]},
+         "categories": [{"name": "World"}, {"name": "US"}], "series": [{"name": "2025"}],
+         "points": [{"category": 0, "series": 0, "value": "3.5", "figure": "f1", "source": "picture"},
+                    {"category": 1, "series": 0, "value": "2.3", "figure": "f2", "source": "picture"}]}]}],
+               [{"page": 4}], {"f1": fig("f1", "3.5"), "f2": fig("f2", "2.3")})
+    art = {"v2": {"labelled": [{"page": 4, "blocks": [{"type": "chart", "points": [
+        {"label": "World", "series": "2025", "value": "3.5", "value_id": None, "confirmed_by_second_read": True},
+        {"label": "US", "series": "2025", "value": "2.3", "value_id": None, "review": True, "second_read": "2.8"}]}]}]}}
+    assert v2build.second_reads(doc, art) == {"f1": "confirmed", "f2": ("review", "2.8")}
+    notes = v2build.review_items(doc, art)
+    assert [(i.fid, i.expected, i.actual) for i in notes] == [("f2", "2.8", "2.3")]
+    assert "a second reading gave “2.8”" in notes[0].message
+    # read once only (no second reading recorded): still a note
+    assert [i.fid for i in v2build.review_items(doc, None)] == ["f1", "f2"]

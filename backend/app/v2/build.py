@@ -433,6 +433,57 @@ def _sections_of(schema: dict) -> dict[int, list[dict]]:
     return out
 
 
+def _norm(x: Any) -> str:
+    return re.sub(r"\s+", " ", str(x or "")).strip().lower()
+
+
+def second_reads(schema: dict, artifact: dict | None) -> dict[str, Any]:
+    """For each chart value read off a picture, how its second, independent reading went (label.py
+    apply_second): "confirmed" (the same value), or ("review", the second value or None). Found by
+    the point's page, label, series and value in the labelled pages the extract stage kept; a value
+    not found there has no entry (it stays a note)."""
+    by_key: dict[tuple, list] = {}
+    by_value: dict[tuple, list] = {}
+    for lp in ((artifact or {}).get("v2") or {}).get("labelled") or []:
+        for b in lp.get("blocks") or []:
+            if b.get("type") != "chart":
+                continue
+            for p in b.get("points") or []:
+                if p.get("value_id"):
+                    continue
+                if p.get("confirmed_by_second_read"):
+                    state: Any = "confirmed"
+                elif p.get("review") or "second_read" in p:
+                    state = ("review", p.get("second_read"))
+                else:
+                    continue
+                n, v = lp.get("page"), _norm(p.get("value"))
+                by_key.setdefault((n, _norm(p.get("label")), _norm(p.get("series")), v), []).append(state)
+                by_value.setdefault((n, v), []).append(state)
+    out: dict[str, Any] = {}
+    if not by_key:
+        return out
+    figures = schema.get("figures") or {}
+    for sec in schema.get("sections") or []:
+        for b in sec.get("blocks") or []:
+            if b.get("type") != "chart":
+                continue
+            cats, sers = b.get("categories") or [], b.get("series") or []
+            n = (b.get("source") or {}).get("page")
+            for pt in b.get("points") or []:
+                fid = pt.get("figure")
+                if not fid or fid in out or pt.get("source") == "text_layer" or fid not in figures:
+                    continue
+                ci, si = pt.get("category"), pt.get("series")
+                cat = cats[ci].get("name") if isinstance(ci, int) and ci < len(cats) else ""
+                ser = sers[si].get("name") if isinstance(si, int) and si < len(sers) else ""
+                v = _norm(pt.get("value") or figures[fid].get("raw"))
+                hits = by_key.get((n, _norm(cat), _norm(ser), v)) or by_value.get((n, v))
+                if hits:
+                    out[fid] = hits.pop(0)
+    return out
+
+
 def review_items(schema: dict, artifact: dict | None) -> list:
     """The v2 checks' findings as Step 1 items (validation.Issue)."""
     from app.validation import Issue
@@ -441,8 +492,10 @@ def review_items(schema: dict, artifact: dict | None) -> list:
     info = {p["page"]: p for p in schema.get("pages") or []}
     held = _sections_of(schema)
 
-    # A chart value no text of the PDF prints was read off the picture: a person (or the AI
-    # double-check) reads it again before it counts as checked.
+    # A chart value no text of the PDF prints was read off the picture. Read twice, independently
+    # (label.py's second read): the same value both times is checked; a different one, or none, is
+    # a note for a person to read it against the PDF, with both readings.
+    reads = second_reads(schema, artifact)
     seen: set[str] = set()
     for s in schema.get("sections") or []:
         for b in s.get("blocks") or []:
@@ -456,12 +509,18 @@ def review_items(schema: dict, artifact: dict | None) -> list:
                 if f.get("status", "active") != "active":
                     continue
                 seen.add(fid)
+                state = reads.get(fid)
+                if state == "confirmed":
+                    continue
                 where = " / ".join(x for x in (f.get("row_label"), f.get("col_label")) if x)
+                second = (f"; a second reading gave “{state[1]}”" if state[1] else "; a second reading found no value") \
+                    if isinstance(state, tuple) else ""
                 issues.append(Issue("low_confidence", "warning",
-                                    "Chart value read from the chart's picture (no text in the PDF prints it): "
-                                    f"read it again against the PDF{f' ({where})' if where else ''}.",
+                                    "Chart value read from the chart's picture (no text in the PDF prints it)"
+                                    f"{second}: read it against the PDF{f' ({where})' if where else ''}.",
                                     fid, f["source"]["page"], f.get("section_id") or s.get("id"),
-                                    f["source"].get("bbox"), actual=f.get("raw")))
+                                    f["source"].get("bbox"), expected=state[1] if isinstance(state, tuple) else None,
+                                    actual=f.get("raw")))
 
     # A page with a title of its own whose content sits under another page's title: from the
     # sections (a page joined to a section whose heading isn't its title) and from verify's
@@ -514,6 +573,20 @@ def review_items(schema: dict, artifact: dict | None) -> list:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {n}: {k} of its words or lines aren't in its own section, in order, as printed. "
                                 "Compare it with the PDF.", None, n, sid))
+        hidden = [x for x in row.get("problems") or [] if x.startswith("text hidden: ")]
+        if hidden:
+            issues.append(Issue("completeness", "blocking",
+                                f"Page {n}: {len(hidden)} line(s) of its text aren't on the web page (treated as a running "
+                                "header, page number or decoration). Compare it with the PDF.", None, n, sid))
+        unread = [x for x in row.get("problems") or [] if "whose labels couldn't be read" in x]
+        if unread:
+            issues.append(Issue("completeness", "warning",
+                                f"Page {n}: {unread[0]}. Compare it with the PDF.", None, n, sid))
+        if "page has no usable labels: its text kept unlabelled, for review" in (row.get("problems") or []) and \
+                n not in (((artifact or {}).get("v2") or {}).get("failed_pages") or []):
+            issues.append(Issue("completeness", "blocking",
+                                f"Page {n}: the AI's reading of it couldn't be used; its text is on the web page without "
+                                "its structure. Compare it with the PDF.", None, n, sid))
         moved = [x for x in row.get("problems") or [] if " attached to a figure of page " in x]
         if moved:
             issues.append(Issue("completeness", "blocking",
@@ -690,9 +763,14 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
                              for a in summary.get("agents") or []]
     issues = validation.merge_figure_duplicates(issues + page + review_items(schema, artifact))
     pics = picture_fids(schema)
-    # no check confirms a value read off a picture: until a person does, it counts as not confirmed
-    summary["unconfirmed_fids"] = sorted(set(summary.get("unconfirmed_fids") or []) | set(pics))
+    reads = second_reads(schema, artifact)
+    twice = {fid for fid in pics if reads.get(fid) == "confirmed"}
+    # a value read off a picture counts as confirmed (by one check) only when its second, independent
+    # reading gave the same value; until then, or until a person confirms it, it is not confirmed
+    summary["unconfirmed_fids"] = sorted(set(summary.get("unconfirmed_fids") or []) | (set(pics) - twice))
     cons = dict(summary.get("consensus") or {"3+": 0, "2": 0, "1": 0, "0": 0})
-    cons["0"] = cons.get("0", 0) + len(pics)
+    cons["0"] = cons.get("0", 0) + len(pics) - len(twice)
+    cons["1"] = cons.get("1", 0) + len(twice)
     summary["consensus"] = cons
+    summary["second_read"] = {"picture_values": len(pics), "confirmed": len(twice)}
     return issues, summary
