@@ -156,8 +156,8 @@ def test_setting_on_reads_labels_assembles_renders_and_checks(admin_client, v2_o
     schema = client.get(_base(t, rid, vid) + "/schema").json()
     assert schema["schema_version"] == "2.0"
     # one model call per page, and one close reading per chart; sent as GMI's API takes them
-    kinds = [next(iter(b["response_format"]["json_schema"]["schema"]["properties"])) for b in v2_on.requests]
-    assert kinds.count("page_title") == 3 and kinds.count("charts") == 1
+    props = [b["response_format"]["json_schema"]["schema"]["properties"] for b in v2_on.requests]
+    assert sum("page_title" in p for p in props) == 3 and sum("charts" in p for p in props) == 1
     assert all(b["model"] == "fake/model-1" and b["temperature"] == 0 for b in v2_on.requests)
     # one section per new title; the repeated title joins the section before
     assert [s["pages"] for s in schema["sections"]] == [[1], [2, 3]]
