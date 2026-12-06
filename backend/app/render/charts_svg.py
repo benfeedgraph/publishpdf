@@ -669,7 +669,8 @@ def values_table(b: dict, figures: dict) -> dict:
         cells = []
         for si in range(len(m.series)):
             cell = m.cells.get((ci, si))
-            cells.append({"runs": cell.runs if cell else [], "picture": bool(cell and cell.picture)})
-        rows.append({"label": c["runs"], "cells": cells})
+            cells.append({"runs": cell.runs if cell else [], "picture": bool(cell and cell.picture and cell.runs)})
+        if any(x["runs"] for x in cells):          # (a category with no value read is no row of values)
+            rows.append({"label": c["runs"], "cells": cells})
     return {"columns": cols, "rows": rows, "multi": len(m.series) > 1,
             "picture": any(c.picture for c in m.cells.values())}
