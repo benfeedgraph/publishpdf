@@ -3064,21 +3064,29 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
     def lh(t: Element) -> float:
         return (t.bbox[3] - t.bbox[1]) / max(1, t.lines)
 
-    def fits(t: Element, k: int, ref: float) -> bool:
-        p = pictures[k]
+    def cut(k: int, t: Element) -> tuple:
+        """Picture `k` as its crop will show it beside text `t`: an edge that runs into the text a
+        little (a pack shot's box past the first line of its caption, a photo's box past the
+        caption it overlaps) is pulled back to clear it (_trim), so the picture ends where its
+        crop does. A line set well inside the picture leaves it whole (_trim)."""
+        return _trim(pictures[k], [t.bbox])
+
+    def fits(t: Element, k: int, ref: float | None) -> bool:
+        p = cut(k, t)
+        ref = p[3] if ref is None else ref
         pw = p[2] - p[0]
         across = min(t.bbox[2], p[2]) - max(t.bbox[0], p[0])
         cx = (t.bbox[0] + t.bbox[2]) / 2
         # (centred on it: its middle within the picture's middle half, or across half of it)
         # (it may be wider than a slim picture, but never reaches under another picture of the
         # row — one sharing half the shorter one's height — : a passage running on under the
-        # next picture is no caption of this one)
+        # next picture is no caption of this one; each picture as its crop shows it, `cut`)
         return (abs(cx - (p[0] + p[2]) / 2) <= 0.25 * pw or across >= 0.5 * pw) \
             and not any(j != k and o[1] < top(t) and o[3] < t.bbox[3] and o[0] < t.bbox[2] and t.bbox[0] < o[2]
                         and min(o[3], p[3]) - max(o[1], p[1]) >= 0.5 * min(o[3] - o[1], p[3] - p[1])
-                        for j, o in enumerate(pictures)) \
+                        for j, o in ((j, cut(j, t)) for j in range(len(pictures)))) \
             and -0.5 * lh(t) <= top(t, p) - ref <= 2 * lh(t) \
-            and not _apart(p, t.bbox, fills, pictures)
+            and not _apart(pictures[k], t.bbox, fills, pictures)
 
     # (a caption is a few lines: CAPTION_MAX_LINES, or one more when it is set within the picture's
     # width and in one type size on the page itself, under a picture taller than it — a name over a
@@ -3108,8 +3116,9 @@ def _captions_under(pictures: list[tuple], texts: list[Element], fills: list[tup
         if _heads_items(t, all_texts if all_texts is not None else texts):
             continue
         for k, p in enumerate(pictures):
-            if k in skip or not fits(t, k, p[3]) or not short(t, p):
+            if k in skip or not fits(t, k, None) or not short(t, p):
                 continue
+            p = cut(k, t)
             if any(j != k and o[0] < min(p[2], t.bbox[2]) and max(p[0], t.bbox[0]) < o[2]
                    and p[3] - 1 <= o[1] and o[3] <= top(t) + 1 for j, o in enumerate(pictures)):
                 continue                         # another picture between them
