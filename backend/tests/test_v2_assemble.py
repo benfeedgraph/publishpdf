@@ -888,7 +888,8 @@ def test_a_band_or_panel_behind_a_chart_title_is_not_its_graphic():
 # ------------------------------------------------------------------ a note's table over pages, its caption repeated
 
 
-def _note_page(n: int, caption: str | None, rows: list[str], *, title: str | None = None, lead: list[tuple[str, str]] = ()):
+def _note_page(n: int, caption: str | None, rows: list[str], *, title: str | None = None, lead: list[tuple[str, str]] = (),
+               base: int = 10):
     pieces, labels = _page(n, title, [])
     ps, blocks, k, y = pieces["pieces"], labels["blocks"], 20, 60
     for typ, txt in lead:                                    # lines printed above the table
@@ -911,7 +912,7 @@ def _note_page(n: int, caption: str | None, rows: list[str], *, title: str | Non
     for r, name in enumerate(rows):
         y += 16
         cells = []
-        for c, txt in enumerate([name, str(10 + r), str(9 + r)]):
+        for c, txt in enumerate([name, str(base + r), str(base - 1 + r)]):
             k += 1
             ps.append({"id": f"p{n}-t{k}", "text": txt, "bbox": [50 + 150 * c, y, 90 + 150 * c, y + 12]})
             cells.append([f"p{n}-t{k}"])
@@ -935,7 +936,7 @@ def test_a_notes_table_goes_on_under_its_repeated_caption_and_running_title():
 
 def test_a_table_under_another_notes_caption_is_a_new_table():
     pages = [_note_page(1, "8. Inventories", ["Raw materials"], title="Notes to the Accounts"),
-             _note_page(2, "9. Current Investments", ["Bond A"])]
+             _note_page(2, "9. Current Investments", ["Bond A"], base=40)]
     _, _, doc = _doc(pages)
     assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [1, 1]
 
@@ -963,3 +964,50 @@ def test_a_figure_whose_area_holds_other_blocks_is_not_cut():
     diagram = _blocks(doc, "diagram")[0]
     assert diagram["cut"] is False
     assert any("not cut" in w for w in _check(verify(doc, pieces, labels), "figure_text")["warnings"])
+
+
+def test_a_running_footer_set_as_a_paragraph_above_the_table_doesnt_break_it():
+    pages = []
+    for n, (cap, rows) in enumerate([("9. Current Investments", ["Bond A"]), (None, ["Bond B"]), (None, ["Bond C"])], start=1):
+        pg = _note_page(n, cap, rows, title="Notes to the Accounts" if n == 1 else None,
+                        lead=[("paragraph", f"{150 + n} REPORT AND ACCOUNTS ITC")] if n > 1 else ())
+        for p in pg[0]["pieces"]:                       # the footer line sits at the same place on every page
+            if p["text"].endswith("REPORT AND ACCOUNTS ITC"):
+                p["bbox"] = [50, 770, 250, 782]
+        if n == 1:                                       # page 1 prints it too, labelled a running line
+            pg[0]["pieces"].append({"id": "p1-t90", "text": "151 REPORT AND ACCOUNTS ITC", "bbox": [50, 770, 250, 782]})
+            pg[1]["blocks"].append({"type": "header_footer", "ids": ["p1-t90"]})
+        pages.append(pg)
+    pieces, labels, doc = _doc(pages)
+    tables = _blocks(doc, "table")
+    assert len(tables) == 1 and [g["page"] for g in tables[0]["page_groups"]] == [1, 2, 3]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_a_table_whose_note_name_is_a_heading_goes_on_under_its_repeated_caption():
+    pages = [_note_page(1, None, ["Bond A"], title="Notes to the Accounts", lead=[("heading", "9. Current Investments")]),
+             _note_page(2, "9. Current Investments (Contd.)", ["Bond B"])]
+    pieces, labels, doc = _doc(pages)
+    assert [[g["page"] for g in t["page_groups"]] for t in _blocks(doc, "table")] == [[1, 2]]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_a_total_carried_over_and_brought_forward_joins_and_its_split_fails_verify():
+    p1 = _note_page(1, "Holdings", ["Bond A", "Carried over"], title="Notes to the Accounts")
+    p2 = _note_page(2, None, ["Brought forward", "Bond B"])
+    for p in p2[0]["pieces"]:                           # a header of other words: only the rows tell
+        if p["text"].startswith("As at"):
+            p["text"] = p["text"].replace("As at", "Balance")
+    # page 2's first row prints the numbers page 1's last row printed (11 and 10)
+    firsts = {c[0] for c in p2[1]["blocks"][-1]["rows"][0][1:]}
+    for p in p2[0]["pieces"]:
+        if p["id"] in firsts:
+            p["text"] = "11" if p["bbox"][0] < 300 else "10"
+    pieces, labels, doc = _doc([p1, p2])
+    assert [[g["page"] for g in t["page_groups"]] for t in _blocks(doc, "table")] == [[1, 2]]
+    bad = copy.deepcopy(doc)
+    t = _blocks(bad, "table")[0]
+    second = {**t, "id": t["id"] + "x", "page_groups": [t["page_groups"].pop()]}
+    sec = bad["sections"][0]["blocks"]
+    sec.insert(sec.index(t) + 1, second)
+    assert not _check(verify(bad, pieces, labels), "tables")["pass"]
