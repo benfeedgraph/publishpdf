@@ -259,7 +259,9 @@ def split(page: list[Piece], own: list[Piece], clip, content, hidden=(), used=()
             if p.id in gone or _area(_inter(p.bbox, clip)) <= 0:
                 continue
             backdrop = any(_on(q, p) for q in own if _content(q))
-            if p.kind in ("drawing", "image") and not backdrop:
+            # (a frame: a shape or a plain picture — a fill, a shade; a photo is never one: it stays
+            # the composition's, even when the words laid on it are another block's)
+            if (p.kind == "drawing" or (p.kind == "image" and p.data.get("plain"))) and not backdrop:
                 held = [q for q in seen if _on(q, p)]
                 if held and all(q.id in gone for q in held):
                     gone[p.id] = p          # another block's panel: it goes with its words
@@ -385,16 +387,22 @@ def _blank_image(doc: pymupdf.Document, xref: int) -> None:
     doc.update_stream(xref, b" ", compress=False)
 
 
-def _shape_rects(shown: list[Piece], gone: list[Piece], clip) -> list[tuple]:
+def _shape_rects(shown: list[Piece], gone: list[Piece], clip, pictures: bool = False) -> list[tuple]:
     """The boxes of the removed shapes in the cut (each a little wider than its piece), except where
-    a shown shape lies partly among one (its paths could not be told apart)."""
+    a shown shape lies partly among one (its paths could not be told apart). With `pictures`, also
+    the boxes of the removed pictures nothing shown lies on: what lies within one (a shade or a
+    gradient laid over a photo shown elsewhere) goes with it."""
     shown_draws = [p.bbox for p in shown if p.kind == "drawing"]
+    things = [p for p in shown if _content(p)]
     out = []
     for p in gone:
-        if p.kind != "drawing" or _area(_inter(p.bbox, clip)) <= 0:
+        if _area(_inter(p.bbox, clip)) <= 0:
             continue
         r = (p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)
-        if not any(_area(_inter(s, r)) > 0 and not _inside(r, s, 0.0) for s in shown_draws):
+        if p.kind == "drawing":
+            if not any(_area(_inter(s, r)) > 0 and not _inside(r, s, 0.0) for s in shown_draws):
+                out.append(r)
+        elif p.kind == "image" and pictures and _content(p) and not any(_centre_in(q, r) for q in things):
             out.append(r)
     return out
 
@@ -403,7 +411,8 @@ def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
     """drop_shape(box) for prune_svg: a shape lying within a removed shape's box is left out (as
     MuPDF's covered-path redaction would, but exactly: that redaction skips paths when several of
     its boxes overlap)."""
-    rects = [(r[0] - clip[0], r[1] - clip[1], r[2] - clip[0], r[3] - clip[1]) for r in _shape_rects(shown, gone, clip)]
+    rects = [(r[0] - clip[0], r[1] - clip[1], r[2] - clip[0], r[3] - clip[1])
+             for r in _shape_rects(shown, gone, clip, pictures=True)]
     if not rects:
         return None
     return lambda b: any(_inside(b, r, 0.0) for r in rects)
@@ -744,7 +753,7 @@ def prune_svg(svg: str, w: float, h: float, drop_glyph=None, drop_shape=None, la
         else:
             return True
         bb = _apply(m, b)
-        if drop_shape is not None and tag in ("path", "rect") and drop_shape(bb):
+        if drop_shape is not None and tag in ("path", "rect", "image") and drop_shape(bb):
             return False
         inside = bb[2] >= view[0] and bb[0] <= view[2] and bb[3] >= view[1] and bb[1] <= view[3]
         if inside and tag == "image" and label_image is not None:
