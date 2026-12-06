@@ -536,3 +536,28 @@ def test_an_image_block_of_several_pictures_is_one_figure_laid_out_as_printed():
     assert root.find(SVG + "title").text == "Farmers at a collection centre"
     assert fig.index("</svg>") < fig.index("<figcaption>A collection centre run with farmer producer groups</figcaption>")
     assert not validation.check_bundle(doc, files)
+
+
+def test_blocks_taken_into_a_unit_that_isnt_cut_show_as_themselves():
+    # a unit's cut can fail (an empty shell, nothing left to cut): the blocks it took in come back
+    # in their places, never nothing; with the cut made, they stay in it and nowhere else
+    doc = load("deck.json")
+    s0 = next(s for s in doc["sections"] if sum(b["type"] != "page_marker" for b in s["blocks"]) >= 3)
+    content = [b for b in s0["blocks"] if b["type"] != "page_marker"]
+    lead, took = content[0], content[1:3]
+    for b in took:
+        b["taken_into"] = lead["id"]
+    order = [b["id"] for b in s0["blocks"]]
+    for cut in (False, True):
+        n = site_v2.normalise(doc)
+        s = next(x for x in n["sections"] if x["id"] == s0["id"])
+        assert not {b["id"] for b in took} & {b["id"] for b in s["blocks"]}
+        if cut:
+            next(b for b in s["blocks"] if b["id"] == lead["id"])["cutout"] = {"svg": "", "kind": "svg"}
+        back = site_v2.release_taken(n)
+        ids = [b["id"] for b in s["blocks"]]
+        if cut:
+            assert back == [] and not {b["id"] for b in took} & set(ids)
+        else:
+            assert sorted(back) == sorted(b["id"] for b in took)
+            assert [i for i in order if i in ids] == ids            # back in their own places

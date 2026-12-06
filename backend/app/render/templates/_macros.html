@@ -97,7 +97,7 @@
 
 {%- macro v2_table(b, figures, section) -%}
 {%- set g0 = b.page_groups[0] %}
-<div class="table-wrap v2-table" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
+<div class="table-wrap v2-table{% if b.ncols >= 6 %} v2-wide{% endif %}" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
 <table id="{{ b.id }}"{% if b.page_groups|length > 1 %} data-pages="{{ b.page_groups|map(attribute='page')|join(' ') }}"{% endif %}{% if b.data_unit %} data-unit="{{ b.data_unit }}"{% endif %}>
 <caption id="{{ b.id }}-cap"{% if not b.caption and not b.unit %} class="cap-sr"{% endif %}>
   {%- if b.caption %}<span class="cap-title">{{ runs(b.caption, figures) }}</span>{% elif section.heading %}<span class="cap-title sr-only">{{ runs(section.heading, figures) }}</span>{% endif %}

@@ -664,12 +664,19 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
 # ------------------------------------------------------------------ 9. no text hidden without reason
 
 
-def check_hidden_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
-    """Text shown nowhere (labelled header_footer or decoration) must be a running line or a bare
-    page number (assemble.RunningLines); anything else hidden fails. Text the labels called a running
-    line but assemble showed (no other page repeats it) is listed for review."""
-    from app.v2.assemble import RunningLines
-    lines = RunningLines(pages)
+def check_hidden_text(doc: dict, pages: dict[int, dict], per_page: dict, labels: dict | None = None) -> dict:
+    """Text shown nowhere (labelled header_footer or decoration) must be a running line or a page's
+    number, outside its page's content area (assemble.RunningLines, the content area read from the
+    labels as assemble reads it); anything else hidden fails. Text the labels called a running line
+    but assemble showed (no other page repeats it, or it lies in the content area) is listed for
+    review."""
+    from app.v2.assemble import HIDDEN, RunningLines
+    if labels:
+        hidden = {n: {i for b in lp.get("blocks") or [] if isinstance(b, dict) and b.get("type") in HIDDEN
+                      for i in block_ids(b)} for n, lp in labels.items()}
+    else:
+        hidden = {p["page"]: set(p.get("header_footer_ids") or []) | set(p.get("decoration_ids") or []) for p in doc["pages"]}
+    lines = RunningLines(pages, hidden)
     problems: list[str] = []
     review: list[str] = []
     total = 0
@@ -866,7 +873,7 @@ def verify(doc: dict, pieces: Any, labelled_pages: list[dict] | None = None, *, 
     checks.append(_safe(8, "figure_text", "Each chart, diagram and table keeps its own text",
                         lambda: check_figure_text(doc, pages, per_page)))
     checks.append(_safe(9, "hidden_text", "No text hidden without reason (running lines and page numbers only)",
-                        lambda: check_hidden_text(doc, pages, per_page)))
+                        lambda: check_hidden_text(doc, pages, per_page, labels)))
     for p in doc.get("pages") or []:
         errs = p.get("block_errors") or []
         lp = p.get("label_problems") or {}

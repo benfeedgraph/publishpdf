@@ -84,6 +84,7 @@ MIN_TITLED = 3                # pages with titles needed to tell where the docum
 TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this share of the labelled title's size
 REPEAT_AT = 0.03              # share of the page's width and height: "a like place" for a running line
 EDGE = 0.12                   # the page's margins: its outer 12% on any side (a page number at the top or foot)
+PAGE_NO_LEN = 6               # a page's number, in any numbering, is a lone token at most this long
 HEADING_SIZE = 1.2            # a shown line this many times the page's usual type size is a heading
 OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
 
@@ -372,14 +373,22 @@ def _running_key(text: str) -> str:
 
 
 class RunningLines:
-    """Which text pieces are running lines — the only text that may be shown nowhere: the same
-    words (digits aside) at a like place on another page (or its mirror on a facing page), or in the
-    margins of this page and of another (a footer turned with a landscape page); or a bare page
-    number at the page's top or bottom edge."""
+    """Which text pieces are running lines — the only text that may be shown nowhere. A running
+    line lies outside its page's content area (above, below or beside all the page's other shown
+    text) and repeats: the same words (digits aside) at a like place on another page (or its mirror
+    on a facing page), or in the margins of this page and of another (a footer turned with a
+    landscape page), the line there outside that page's content area too; or it is a page's number:
+    a bare number at the page's top or bottom edge, or a lone short token in the margin where other
+    pages print a lone short token of their own at a like place or its mirror ("xiv", "xv"). A
+    repeated line inside the content area (a chart's note printed again next to a like chart) is
+    shown. `hidden`: per page, the pieces labelled to be shown nowhere (they make no content area);
+    without it the content area isn't known and isn't asked."""
 
-    def __init__(self, pages: dict[int, dict]):
+    def __init__(self, pages: dict[int, dict], hidden: dict[int, set[str]] | None = None):
         self.size = {n: (pg.get("width") or 0, pg.get("height") or 0) for n, pg in pages.items()}
-        self.where: dict[str, list[tuple[int, float, float]]] = {}
+        self.where: dict[str, list[tuple[int, float, float, "Piece"]]] = {}
+        self.tokens: list[tuple[int, float, float, "Piece"]] = []      # lone short tokens in a page's margin
+        self.shown: dict[int, list["Piece"]] | None = None if hidden is None else {}
         for n, pg in pages.items():
             w, h = self.size[n]
             if not w or not h:
@@ -387,21 +396,48 @@ class RunningLines:
             for pid in pg["order"]:
                 q = pg["pieces"][pid]
                 if q.is_text and q.text.strip():
-                    self.where.setdefault(_running_key(q.text), []).append((n, q.center[0] / w, q.center[1] / h))
+                    self.where.setdefault(_running_key(q.text), []).append((n, q.center[0] / w, q.center[1] / h, q))
+                    if self._token(q, w, h):
+                        self.tokens.append((n, q.center[0] / w, q.center[1] / h, q))
+                    if self.shown is not None and pid not in hidden.get(n, ()):
+                        self.shown.setdefault(n, []).append(q)
+
+    @staticmethod
+    def _token(q: "Piece", w: float, h: float) -> bool:
+        t = q.text.strip()
+        cx, cy = q.center[0] / w, q.center[1] / h
+        return len(t) <= PAGE_NO_LEN and not any(ch.isspace() for ch in t) and min(cx, 1 - cx, cy, 1 - cy) <= EDGE
+
+    def outside(self, q: "Piece") -> bool:
+        """The line lies above, below or beside all its page's other shown text."""
+        if self.shown is None:
+            return True
+        others = [o.bbox for o in self.shown.get(q.page, ()) if o.id != q.id]
+        if not others:
+            return True
+        b, t = q.bbox, 0.5
+        return b[3] <= min(o[1] for o in others) + t or b[1] >= max(o[3] for o in others) - t \
+            or b[2] <= min(o[0] for o in others) + t or b[0] >= max(o[2] for o in others) - t
 
     def running(self, q: "Piece") -> bool:
         w, h = self.size.get(q.page, (0, 0))
         if not w or not h or not q.text.strip():
             return not q.text.strip()
         cx, cy = q.center[0] / w, q.center[1] / h
+        if re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text)) and (cy <= EDGE or cy >= 1 - EDGE):
+            return True
+        if not self.outside(q):
+            return False
 
         def margin(x: float, y: float) -> bool:
             return min(x, 1 - x, y, 1 - y) <= EDGE
-        if any(m != q.page and ((abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT))
-                                or (margin(cx, cy) and margin(x, y)))
-               for m, x, y in self.where.get(_running_key(q.text), [])):
+
+        def like(x: float, y: float) -> bool:
+            return abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT)
+        if any(m != q.page and (like(x, y) or (margin(cx, cy) and margin(x, y))) and self.outside(o)
+               for m, x, y, o in self.where.get(_running_key(q.text), [])):
             return True
-        return bool(re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text))) and (cy <= EDGE or cy >= 1 - EDGE)
+        return self._token(q, w, h) and any(m != q.page and like(x, y) and self.outside(o) for m, x, y, o in self.tokens)
 
 
 def frames_in(ids: list[str], page_pieces: dict) -> set[str]:
@@ -508,7 +544,9 @@ class Assembler:
         self._hidden_ids: dict[int, set[str]] = {}       # pieces shown nowhere (header_footer, decoration), per page
         self._lead_placed: set[int] = set()
         self.title_band = self._title_band()
-        self.running = RunningLines(self.pages)
+        self.running = RunningLines(self.pages, {n: {i for b in lp.get("blocks") or [] if isinstance(b, dict)
+                                                     and b.get("type") in HIDDEN for i in block_ids(b)}
+                                                 for n, lp in self.labels.items()})
 
     def _title_band(self) -> dict | None:
         """Where and how the document sets its pages' titles: the band (from the top, in points)
@@ -935,6 +973,8 @@ class Assembler:
             return []
         last = prev[-1]
         lt = last.get("type")
+        if self._page_number_like(nxt, n) or self._page_number_like(last, pn):
+            return []                                    # (a page's number carries nothing on)
         if t in PARA_ROLES and lt == t and self._carries_on(last, pn, nxt, n):
             return [nxt]
         if t == "list" and lt == "list" and bool(nxt.get("ordered")) == bool(last.get("ordered")):
@@ -1234,6 +1274,8 @@ class Assembler:
         if prev.get("_last_page") != n - 1 or prev["type"] == "page_marker":
             return False
         forced = nxt.get("continues_previous") is True     # (the label says it carries on)
+        if self._page_number_like(nxt, n) or self._page_number_like(prev, prev.get("_tail_page") or n - 1):
+            return False                                 # (a page's number carries nothing on)
         if prev["type"] == "paragraph" and t in PARA_ROLES and (prev.get("role") == t or forced) \
                 and (forced or self._carries_on(prev["_tail"], prev["_tail_page"], nxt, n)):
             queue.pop(0)
@@ -1278,6 +1320,15 @@ class Assembler:
             prev["_last_page"] = n
             return True
         return False
+
+    def _page_number_like(self, b: dict, n: int) -> bool:
+        """A block the labels called page furniture, shown only because it couldn't be proved a
+        running line, that is a lone short token (a page's number in its own numbering): it joins
+        nothing."""
+        if not b.get("unhidden"):
+            return False
+        t = self._text([i for i in b.get("ids") or [] if isinstance(i, str)], n).strip()
+        return bool(t) and len(t) <= PAGE_NO_LEN and not any(ch.isspace() for ch in t)
 
     def _carries_on(self, prev_lb: dict, prev_page: int, nxt: dict, n: int) -> bool:
         """A paragraph cut mid-sentence at the page's end, carried on by the next page's first one:
