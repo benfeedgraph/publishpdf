@@ -115,3 +115,49 @@ def test_a_bullet_line_keeps_its_words_exact_boxes(monkeypatch):
     assert attach_words(data, pieces) == (1, 1)
     got = {w.text: w.bbox for w in pieces[0]["text"][0]["words"]}
     assert got["98"] == (314.7, 609.8, 325.8, 620.0)
+
+
+# ------------------------------------------------------------------ a printed range of two numbers
+
+def test_a_range_printed_in_the_text_layer_is_not_an_unreadable_number():
+    from app import validation
+    assert validation.printed_range("8-10") and validation.printed_range("30-60")
+    assert validation.printed_range("(0.618-0.829)") and validation.printed_range("3–25")
+    assert not validation.printed_range("55-00") and not validation.printed_range("10-10")
+    assert not validation.printed_range("1,2,3") and not validation.printed_range("12-")
+    figs = {k: {"id": k, "raw": raw, "method": method, "unparsed_numeric": True, "kind": "identifier",
+                "status": "active", "confidence": 1.0, "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+            for k, raw, method in (("f1", "8-10", "text_layer"), ("f2", "55-00", "text_layer"),
+                                   ("f3", "45-55", "ocr"))}
+    flagged = {i.fid for i in validation.check_low_confidence({"figures": figs}, 0.95)}
+    assert flagged == {"f2", "f3"}          # a misread stays flagged; an OCR read stays flagged
+
+
+# ------------------------------------------------------------------ the image re-read's wider crops
+
+def test_the_re_read_tries_a_wider_crop_before_disagreeing(monkeypatch):
+    # A thin "1" at the edge of the tight crop is lost ("17" read "7": AR narrative p3, in a
+    # display face); a crop reaching a little to either side reads it. The match stays exact.
+    import pymupdf
+    from PIL import Image
+
+    from app import validation
+    from app.extraction import ocr
+
+    doc = pymupdf.open()
+    doc.new_page(width=600, height=800)
+    fig = {"id": "f1", "raw": "17", "kind": "number", "method": "text_layer", "status": "active",
+           "source": {"page": 1, "bbox": [100.0, 105.0, 111.0, 125.0]}}
+    # each crop as an image 10 px per point of its width, so the reader can tell a wide one
+    monkeypatch.setattr(ocr, "render", lambda page, dpi, clip=None: Image.new("L", (int(clip.width * 10), 50), 255))
+    monkeypatch.setattr(ocr, "dark_on_light", lambda im: im)
+    tight = (11 + 2 * 3) * 10
+    monkeypatch.setattr(ocr, "read_batch", lambda ims: ["7"] * len(ims))
+    monkeypatch.setattr(ocr, "ocr_image", lambda im, psm=7, upscale=1: ("17" if im.width > tight + 5 else "7", 0.9))
+    reads = validation.reextraction_reads([fig], doc, 1)["f1"]
+    assert reads[-1] == "17" and all(r == "7" for r in reads[:-1])      # only the wide crop read it
+    assert validation.reextraction_matches("17", reads[-1], "number")
+    # a figure the wider crop still reads otherwise keeps its disagreement
+    monkeypatch.setattr(ocr, "ocr_image", lambda im, psm=7, upscale=1: ("18" if im.width > tight + 5 else "7", 0.9))
+    reads = validation.reextraction_reads([fig], doc, 1)["f1"]
+    assert not any(validation.reextraction_matches("17", r, "number") for r in reads)

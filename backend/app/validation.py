@@ -202,6 +202,7 @@ def reextraction_matches(raw: str, read: str, kind: str) -> bool:
 
 REREAD_DPIS = (300, 600)
 EDGE_KEEP = 0.8        # points kept either side of a figure's box when cutting it out for OCR
+WIDE_SIDES = (0.25, 0.5)  # the last re-reads' side margins, as shares of the line's height
 BATCH = 40
 
 
@@ -237,11 +238,13 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     the same for the same document."""
     figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
 
-    def crop(f: dict, dpi: int, loose: bool = False):
+    def crop(f: dict, dpi: int, loose: bool = False, side: float = 0.0):
         """Tight crop around the figure's own text line. Extra vertical padding pulls in
         the neighbouring line or a table rule, which OCR then reads as part of the
         figure; the white border added before OCR provides the margin instead.
-        Wrapped figures are read line by line and stitched together."""
+        Wrapped figures are read line by line and stitched together. With `side`, the crop
+        reaches that share of the line's height to either side and nothing is painted out:
+        a thin first or last glyph ("1") at the edge of a tight crop is often lost."""
         page = doc[f["source"]["page"] - 1]
         boxes = f["source"].get("parts") or [f["source"]["bbox"]]
         ims = []
@@ -249,13 +252,14 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
             x0 += _prefix_offset(f["raw"], x0, x1) if len(boxes) == 1 else 0
             h = y1 - y0
             vpad = 0.4 * h if loose else min(1.2, 0.12 * h)
-            clip = pymupdf.Rect(x0 - 3, y0 - vpad, x1 + 3, y1 + vpad) & page.rect
+            hpad = max(3.0, side * h)
+            clip = pymupdf.Rect(x0 - hpad, y0 - vpad, x1 + hpad, y1 + vpad) & page.rect
             im = ocr.dark_on_light(ocr.render(page, dpi, clip))
             # Only the figure's own glyphs: a neighbour's edge inside the side padding
             # ("480 001" -> "1001") is painted out. The exact-match rule is unchanged.
             k = dpi / 72
             keep0, keep1 = int(max(0.0, x0 - EDGE_KEEP - clip.x0) * k), int(min(clip.width, x1 + EDGE_KEEP - clip.x0) * k)
-            if 0 < keep0 or keep1 < im.width:
+            if not side and (0 < keep0 or keep1 < im.width):
                 from PIL import ImageDraw
                 draw = ImageDraw.Draw(im)
                 if keep0 > 0:
@@ -306,8 +310,10 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
         (REREAD_DPIS[1], 7, 1, False),
         (ocr.CROP_DPI, 7, 1, True),    # looser crop, in case the text box is clipped
     ]
-    for dpi, psm, up, loose in attempts:
-        pending = [(f, crop(f, dpi, loose)) for f in figs if not ok(f)
+    # wider crops, nothing painted out: a thin edge glyph the tight crop loses ("17" read "7")
+    wide = [(ocr.CROP_DPI, 7, 1, False, WIDE_SIDES[0]), (ocr.CROP_DPI, 7, 1, False, WIDE_SIDES[1])]
+    for dpi, psm, up, loose, *side in attempts + wide:
+        pending = [(f, crop(f, dpi, loose, *side)) for f in figs if not ok(f)
                    and (psm != 10 or len(re.sub(r"\D", "", f["raw"])) == 1)]
         if not pending:
             continue
@@ -1076,6 +1082,19 @@ def _where_on_page(bbox, width, height) -> str | None:
 # ------------------------------------------------------------------ 7. low confidence
 
 
+_RANGE = re.compile(r"^\(?([^\s()\-–]+)\s?[-–]\s?([^\s()\-–]+)\)?%?$")
+
+
+def printed_range(raw: str) -> bool:
+    """A span of two numbers, the smaller first ("8-10", "30-60", "(0.618-0.829)"): printed as text
+    it is two numbers, not one that couldn't be read. ("55-00", smaller last, is not a span.)"""
+    m = _RANGE.match(raw.strip())
+    if not m:
+        return False
+    a, b = try_parse_number(m.group(1)), try_parse_number(m.group(2))
+    return bool(a and b and a.value is not None and b.value is not None and a.value < b.value)
+
+
 # A low-confidence OCR value still needs a person unless an independent re-read of the
 # same spot agreed with it exactly — and even then not when the first read was a guess.
 AUTO_CLEAR_MIN_CONFIDENCE = 0.5
@@ -1093,6 +1112,8 @@ def check_low_confidence(schema: dict, threshold: float, reread_ok: set[str] | N
             checked.add(f["id"])
         if f.get("unparsed_numeric") and YEAR_RANGE.match(f["raw"].strip()):
             continue          # a span of years (tenure, financial year) — flagged by older extractions
+        if f.get("unparsed_numeric") and f.get("method") == "text_layer" and printed_range(f["raw"]):
+            continue          # a span of two numbers the text layer prints ("8-10" years): no misread
         if f.get("unparsed_numeric"):
             issues.append(_fig_issue("low_confidence", "blocking", f,
                                      "This looks like a number but couldn't be read as one. Check and correct it.",
