@@ -106,8 +106,12 @@ def types_of(it: dict) -> set[str]:
     return set(t if isinstance(t, list) else [t])
 
 
-def audit(site: Path, doc: dict, facts: dict) -> dict:
-    info = json.loads((site / "_render.json").read_text())
+def audit(site: Path, doc: dict, facts: dict, info: dict | None = None, origin: str | None = None,
+          exists=None) -> dict:
+    """`info` {"base", "files"[, "metadata"]} (default: <site>/_render.json, written by the render
+    script); `origin`: what the pages' links start with (default: read off the canonical links);
+    `exists(path)`: whether a bundle file is served (default: it is in info["files"])."""
+    info = info or json.loads((site / "_render.json").read_text())
     base = info["base"].lstrip("/")
     html = sorted(k for k in info["files"] if k.endswith(".html") and k.startswith(base))
     pages = {k: parse(site / k) for k in html}
@@ -116,8 +120,9 @@ def audit(site: Path, doc: dict, facts: dict) -> dict:
         for c in p.canonical:
             if c and c.startswith("http") and c.endswith("/" + k[: -len("index.html")]):
                 origin_of[k] = c[: len(c) - len(k[: -len("index.html")])].rstrip("/")
-    origin = next(iter(origin_of.values()), "")
+    origin = origin if origin is not None else next(iter(origin_of.values()), "")
     files = set(info["files"])
+    exists = exists or (lambda path: path in files)
     if info.get("metadata"):            # the metadata the render used (the app's build adds labels)
         doc = {**doc, "metadata": info["metadata"]}
     allowed = allowed_tokens(doc)
@@ -212,7 +217,7 @@ def audit(site: Path, doc: dict, facts: dict) -> dict:
     c_bad = []
     for k, p in pages.items():
         want = f"{origin}/{k[: -len('index.html')]}"
-        if len(p.canonical) != 1 or not (p.canonical[0] or "").startswith("http") or p.canonical[0] != want:
+        if len(p.canonical) != 1 or p.canonical[0] != want or (origin.startswith("http") and not want.startswith("http")):
             c_bad.append(f"{k}: {p.canonical[:2]}")
     out["4_canonical"] = {"bad": c_bad[:8], "pass": not c_bad}
 
@@ -272,7 +277,7 @@ def audit(site: Path, doc: dict, facts: dict) -> dict:
             ds_n += 1
             u = urllib.parse.urlparse(it.get("url") or "")
             why = []
-            if f"{u.scheme}://{u.netloc}{u.path}" != here:
+            if (it.get("url") or "").split("#", 1)[0] != here:
                 why.append("url not this page")
             if not u.fragment or u.fragment not in p.ids:
                 why.append(f"anchor #{u.fragment} missing")
@@ -284,7 +289,7 @@ def audit(site: Path, doc: dict, facts: dict) -> dict:
                 why.append("no distribution")
             for x in dist:
                 cu = urllib.parse.urlparse(x.get("contentUrl") or "")
-                if cu.path[len(root_path):].lstrip("/") not in files:
+                if not exists(cu.path[len(root_path):].lstrip("/")):
                     why.append(f"file {cu.path} missing")
             if why:
                 ds_bad.append(f"{k}#{u.fragment}: {', '.join(why)}")
@@ -324,12 +329,38 @@ def audit(site: Path, doc: dict, facts: dict) -> dict:
     out["7_alt"] = {"ok": im_ok, "of": im_n, "bad": im_bad[:8], "pass": im_ok == im_n}
 
     # 8: sitemap
+    if not (site / "sitemap.xml").exists():
+        out["8_sitemap"] = {"listed": None, "of": len(html), "na": "no sitemap.xml (an app preview)", "pass": True}
+        return out
     sm = (site / "sitemap.xml").read_text() if (site / "sitemap.xml").exists() else ""
     locs = {urllib.parse.urlparse(x).path for x in re.findall(r"<loc>([^<]+)</loc>", sm)}
     not_listed = [k for k in html if f"{root_path}/{k[: -len('index.html')]}" not in locs]
     out["8_sitemap"] = {"listed": len(html) - len(not_listed), "of": len(html), "not_listed": not_listed[:6],
                         "pass": not not_listed}
     return out
+
+
+def audit_run(d: Path) -> dict:
+    """An app build saved by run_app.py: its preview pages (the root copy aside), its schema.json, its
+    PDF facts; bundle files (a Dataset's CSV) are asked of the app with the run's session."""
+    import urllib.request
+    run = json.loads((d / "run.json").read_text())
+    site = "published" if sum(1 for p in run.get("published_pages") or [] if p.get("file")) else "preview"
+    pages = [p for p in run.get(f"{site}_pages") or [] if p.get("file") and p.get("path")]
+    base = min((p["path"] for p in pages), key=len)
+    root = run[f"{site}_root"]
+    cookie = {"Cookie": f"ppdf_session={run.get('token')}", "x-ppdf-csrf": "1"}
+
+    def exists(path: str) -> bool:
+        try:
+            req = urllib.request.Request(run["api"] + root + "/" + path, headers=cookie, method="GET")
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status == 200
+        except Exception:  # noqa: BLE001
+            return False
+    info = {"base": base, "files": [p["file"] for p in pages]}
+    return audit(d / "site" / site, json.loads((d / "schema.json").read_text()),
+                 json.loads((d / "pdf" / "facts.json").read_text()), info=info, origin=root, exists=exists)
 
 
 def line(name: str, r: dict) -> str:
@@ -343,19 +374,23 @@ def line(name: str, r: dict) -> str:
         f"{f('5_description')} bad {r['5_description']['n_bad']}/{r['html_pages']}",
         f"{f('6_jsonld')} DS {r['6_jsonld']['datasets_ok']}/{r['6_jsonld']['datasets']}, w/o {r['6_jsonld']['charts_tables_without_dataset']}, ld bad {len(r['6_jsonld']['bad'])}",
         f"{f('7_alt')} {r['7_alt']['ok']}/{r['7_alt']['of']}",
-        f"{f('8_sitemap')} {r['8_sitemap']['listed']}/{r['8_sitemap']['of']}",
+        f"{f('8_sitemap')} {r['8_sitemap']['listed']}/{r['8_sitemap']['of']}" if r["8_sitemap"]["listed"] is not None else "n/a sitemap",
     ])
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("site")
-    ap.add_argument("--doc", required=True)
-    ap.add_argument("--facts", required=True)
+    ap.add_argument("site", help="a rendered site dir, or with --run a harness run dir (run_app.py)")
+    ap.add_argument("--run", action="store_true", help="audit an app build saved by run_app.py (its preview pages)")
+    ap.add_argument("--doc")
+    ap.add_argument("--facts")
     ap.add_argument("--json")
     ap.add_argument("--name", default="")
     a = ap.parse_args()
-    r = audit(Path(a.site), json.loads(Path(a.doc).read_text()), json.loads(Path(a.facts).read_text()))
+    if a.run:
+        r = audit_run(Path(a.site))
+    else:
+        r = audit(Path(a.site), json.loads(Path(a.doc).read_text()), json.loads(Path(a.facts).read_text()))
     if a.json:
         Path(a.json).write_text(json.dumps(r, indent=1, ensure_ascii=False))
     print(line(a.name or Path(a.site).name, r))
