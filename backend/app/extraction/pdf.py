@@ -1181,6 +1181,23 @@ CHART_MARKS = 3    # a vector chart has this many filled marks at least (_chart_
 SERIES_LEVEL = 1.5  # pt: marks whose feet (or left ends) lie this close stand on one line
 
 
+PASSAGE_INSIDE = 0.5   # a passage with less than this share of its box inside a chart's margin lies outside it
+
+
+def _passages(page: pymupdf.Page) -> list[pymupdf.Rect]:
+    """The boxes of the text layer's blocks of two lines or more holding words (two letters or
+    more): passages of the page's text."""
+    out = []
+    try:
+        for b in page.get_text("dict")["blocks"]:
+            lines = [ln for ln in b.get("lines", ()) if any(sum(ch.isalpha() for ch in sp["text"]) >= 2 for sp in ln["spans"])]
+            if len(lines) >= 2:
+                out.append(pymupdf.Rect(b["bbox"]))       # (the text layer's own space, as _word_lines)
+    except Exception:  # noqa: BLE001 - no passages known: the margin stays as it was
+        return []
+    return out
+
+
 def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]]:
     """Groups of >=3 filled, coloured shapes (bars, pie slices) = likely vector chart.
 
@@ -1250,13 +1267,19 @@ def _chart_regions(page: pymupdf.Page) -> list[tuple[float, float, float, float]
             if merged:
                 break
     out = []
+    passages = _passages(page) if any(n >= CHART_MARKS for n in counts) else []
     for g, n in zip(groups, counts):
         if n >= CHART_MARKS:
             e = (g + (-10, -30, 10, 30)) & page.rect
             # The margin taken round the marks (for their values, axis and name) stops at a band
             # of words beside them (a caption bar, a heading bar): the band is the page's, and a
-            # cut-out never shows a slice of it emptied of its words.
-            for b in bands:
+            # cut-out never shows a slice of it emptied of its words. So it does at a passage of the
+            # page's text that the margin only reaches into — a block of two lines or more lying
+            # mostly outside it, its lines running across the whole margin and past it on both
+            # sides (the lines of an intro over a brand's logo, of the paragraph under it): those
+            # are the page's lines, never a cut-out's.
+            for b in bands + [r for r in passages if r.x0 < e.x0 and r.x1 > e.x1
+                              and (r & e).get_area() < PASSAGE_INSIDE * r.get_area()]:
                 if not b.intersects(e) or b.intersects(g):
                     continue
                 if b.y1 <= g.y0:
