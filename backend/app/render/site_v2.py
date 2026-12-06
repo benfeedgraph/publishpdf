@@ -362,6 +362,26 @@ def _image(b: dict, figures: dict) -> dict:
     return b
 
 
+GROUP_SCALE = 1.6         # a group of pictures is shown at most this many CSS px per PDF point
+
+
+def picture_group(files: list[dict]) -> dict | None:
+    """Pictures of one image block (a product photo with its brand's logo badge) laid out as they sit
+    on the page: {"w", "h", "items": [{"file", "x", "y", "w", "h"}]} in points from the group's
+    top-left corner, for an SVG of the group that scales as one. None for a single picture or
+    pictures without their places."""
+    boxes = [im for im in files if im.get("bbox") and im["bbox"][2] > im["bbox"][0] and im["bbox"][3] > im["bbox"][1]]
+    if len(files) < 2 or len(boxes) != len(files):
+        return None
+    x0 = min(im["bbox"][0] for im in boxes)
+    y0 = min(im["bbox"][1] for im in boxes)
+    x1 = max(im["bbox"][2] for im in boxes)
+    y1 = max(im["bbox"][3] for im in boxes)
+    items = [{"file": im["file"], "x": round(im["bbox"][0] - x0, 2), "y": round(im["bbox"][1] - y0, 2),
+              "w": round(im["bbox"][2] - im["bbox"][0], 2), "h": round(im["bbox"][3] - im["bbox"][1], 2)} for im in boxes]
+    return {"w": round(x1 - x0, 2), "h": round(y1 - y0, 2), "max": round((x1 - x0) * GROUP_SCALE), "items": items}
+
+
 def normalise(doc: dict) -> dict:
     """A copy of the document with every block in one regular shape, ids, slugs and each
     section's reading plan (where its page markers and anchors go)."""
@@ -927,6 +947,7 @@ V2_CSS = """
 .v2-d-texts,.v2c-texts{display:flex;flex-wrap:wrap;gap:2px 14px;margin:.6em 0 0;font-size:.84em;color:var(--c-muted)}
 .v2-img-many{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.v2-img-many figcaption{flex-basis:100%}
 .v2-img-o{display:block}
+.v2-img-group svg{display:block;height:auto;max-width:100%}
 .v2-list li{margin:.32em 0}.v2-list li::marker{color:var(--c-link)}
 /* tables: one <table>; each page group's header rows again at its top, as the PDF prints them */
 .table-wrap.v2-table{box-shadow:none;border-radius:10px}
@@ -1028,6 +1049,7 @@ def chart_view(b: dict, figures: dict) -> dict:
 
 site._ENV.globals["chart_view"] = chart_view
 site._ENV.globals["values_table"] = charts_svg.values_table
+site._ENV.globals["picture_group"] = picture_group
 
 
 # ------------------------------------------------------------------ charts and diagrams as the PDF prints them
@@ -1153,8 +1175,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             continue
         # (a photo, a logo or an icon is the PDF's own picture file, never a cut: only a shape with
         # words on it — a banner, a chevron, a box and its label — is cut as printed)
-        if b.get("cut") is False:
-            continue          # (assemble found other blocks filling its area: its pieces show as they are)
+        # (assemble's "cut": false — other blocks' words fill much of its area — is advice only: those
+        # words are removed from the cut, and the cut's own checks, here and in cutouts, decide)
         picture = b.get("type") == "image" and b.get("image_kind") not in PICTURE_FILES
         if b.get("type") == "image" and not picture:
             continue
