@@ -37,7 +37,7 @@ import pymupdf
 from app.v2 import tables
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-8"
+PROMPT_VERSION = "label-9"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -82,10 +82,11 @@ BLOCK_SCHEMA = {"anyOf": [
     _obj({"type": _one_of(["kpi_tiles"]), "tiles": _arr(_obj({"value_ids": _IDS, "label_ids": _IDS}))}),
     _obj({"type": _one_of(["chart"]), "chart_kind": _one_of(CHART_KINDS), "description": _STR, "title_ids": _IDS,
           "ids": _IDS}),
-    _obj({"type": _one_of(["table"]), "title_ids": _IDS, "header_rows": _ROWS, "rows": _ROWS, "ids": _IDS}),
+    _obj({"type": _one_of(["table"]), "title_ids": _IDS, "header_rows": _ROWS, "rows": _ROWS, "note_ids": _IDS,
+          "ids": _IDS}),
     _obj({"type": _one_of(["diagram"]), "diagram_kind": _one_of(DIAGRAM_KINDS), "description": _STR,
           "title_ids": _IDS, "nodes": _arr(_obj({"ids": _IDS})), "edges": _arr(_obj({"from": _INT, "to": _INT})),
-          "ids": _IDS}),
+          "note_ids": _IDS, "ids": _IDS}),
     _obj({"type": _one_of(["image"]), "image_kind": _one_of(IMAGE_KINDS), "description": _STR, "ids": _IDS,
           "caption_ids": _IDS}),
 ]}
@@ -105,14 +106,16 @@ Return the page as typed blocks in reading order (the order a reader reads the p
 
 RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never leave an id out, never put an id in two blocks or twice in one block, never invent an id. Images, shapes and text that carry no content of their own (backgrounds, frames, bands, rules, panels behind text, dividers, background pictures) go in a "decoration" block. Every image piece that shows something goes in an image block (or the chart, diagram or table it belongs to). A shape that is part of a chart, table or diagram (bars, slices, lines, gridlines, axes, cell fills, rules, boxes, arrows) goes in that block's ids.
 
+RULE 2: every chart, table and diagram holds ALL the text that explains it: its title, its unit, the numbers and short texts printed on or beside it (values, callouts, growth figures, annotations), its notes and its source line. On a page with two figures, each keeps its own text: text explaining one figure never goes to another figure, and never floats off as a paragraph or footnote of the page. When unsure which figure a line explains, give it to the nearest figure on the page.
+
 Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines.
 - paragraph, note, footnote, caption, quote, disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page): ids = the block's text lines in reading order. A source line ("Source: ...") or a note starting with *, #, ^, a number or a letter is a footnote, even when set at the page's foot, never header_footer.
 - list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
 - kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines).
-- chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value printed on or next to it, its notes. Its data is read in a later step.
-- table: title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per column; never put two figures of different columns in one cell.
-- diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; ids = the diagram's other pieces (arrows, connectors, boxes).
+- chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value and callout printed on or next to it, its notes and source lines (RULE 2). Its data is read in a later step.
+- table: title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); note_ids = its notes and source lines (RULE 2); ids = the table's other pieces (rules, fills). Every column of the table is its own column: a header set over sub-columns (a year over "Number" and "Amount") is a header row of its own, its cell followed by empty cells over the other sub-columns, and the sub-column names are the next header row. Every row has one cell per column; never put two figures of different columns in one cell.
+- diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title_ids, nodes in reading order (each node's ids: its text lines, and its own icon or image), edges between nodes by node index (from, to) when arrows or lines connect them; note_ids = its notes and source lines (RULE 2); ids = the diagram's other pieces (arrows, connectors, boxes). Shapes set in a pattern (hexagons, a honeycomb, a circle or ring of boxes, cards joined by lines or arrows) are ONE diagram (framework_boxes, cycle, hub_and_spoke, or other_diagram with a description), kept as one unit with ALL their words: each shape's words are one node.
 - image (image_kind: {", ".join(IMAGE_KINDS)}): ids = the image pieces of one picture, or of one strip or grid of pictures shown together (a row of 12 product packs is ONE image block holding all 12 ids), caption_ids = its caption (the line or lines set right under or beside it that describe it) or the text written on it. A logo is a block of its own (logo), not part of a photo strip beside it. Product packs and packshots are product_photo.
 - decoration: ids of pieces without content (see rule 1). A picture that shows something (a photo, a product or pack, a logo, a person, a place) is never decoration, however many there are.
 description: "" unless the kind is other_chart, other_diagram or other_image: then say what it is.
@@ -131,7 +134,7 @@ The area may hold MORE THAN ONE chart (charts side by side or stacked, or a smal
 - values_printed: true if the chart prints its values as numbers (on or next to its bars, points, slices or segments).
 - points: EVERY data point of the chart, in order (category by category, each category's series in legend order): label (the category as printed: a year, a quarter, a country, a segment), series (its legend name, "" for a single series), value exactly as printed (sign, decimals, %, as printed). If a listed text line prints that value, value_id is that line's id; if the value is printed only inside the picture, read it from the picture and set value_id to null. NEVER estimate a value from a bar's length or a line's height: a point with no printed value gets value "" and value_id null (still list it, with its label and series).
 - label_ids: the chart's other text lines (category labels, axis ticks, legend entries, unit).
-- note_ids: the chart's notes, source lines or callouts.
+- note_ids: the chart's notes, source line, and the callouts or annotations printed on or beside it (a growth figure, "~3.2x", an arrow's text). Only this chart's own text: a line that explains another chart in the area is not this chart's.
 - piece_ids: the listed pictures and shapes (ids ending -i# or -d#) that draw this chart.
 Use each listed id at most once, and only ids from the lists."""
 
@@ -621,14 +624,82 @@ def plot_area(page: dict, block: dict, blocks: list[dict]) -> pymupdf.Rect | Non
     shape that frames text of other blocks (a panel round the page's text is no part of the plot)."""
     box = _boxes(page)
     ids = block_ids(block)
-    mine = set(ids)
-    others = [box[t["id"]] for t in page["text"] if t["id"] not in mine and any(t["id"] in block_ids(o)
-              for o in blocks if o is not block and o["type"] != "chart")]
+    frames = _framer(page, block, blocks)
+    plot = [box[i] for i in ids if i in box and not _is_text(i) and not frames(box[i])]
+    return _union(plot) or _union([box[i] for i in ids if i in box])
+
+
+def _framer(page: dict, block: dict, blocks: list[dict]):
+    """A test: does a box frame text of the page's other (non-chart) blocks?"""
+    box = _boxes(page)
+    mine = set(block_ids(block))
+    held = {i for o in blocks if o is not block and o["type"] != "chart" for i in block_ids(o)}
+    others = [box[t["id"]] for t in page["text"] if t["id"] not in mine and t["id"] in held]
 
     def frames(b) -> bool:
         return any(b[0] <= (t[0] + t[2]) / 2 <= b[2] and b[1] <= (t[1] + t[3]) / 2 <= b[3] for t in others)
-    plot = [box[i] for i in ids if i in box and "-t" not in i and not frames(box[i])]
-    return _union(plot) or _union([box[i] for i in ids if i in box])
+    return frames
+
+
+FIGURES = ("chart", "table", "diagram")
+
+
+def figure_area(page: dict, block: dict, blocks: list[dict]) -> pymupdf.Rect | None:
+    """Where a figure itself is: a chart's plot (plot_area); a table's cells, a diagram's nodes, with
+    their own shapes (never one framing other blocks' text). Its explaining text (title, notes,
+    callouts) is not part of it: that is what attach_check looks at."""
+    if block["type"] == "chart":
+        return plot_area(page, block, blocks)
+    box = _boxes(page)
+    frames = _framer(page, block, blocks)
+    core = [i for row in (block.get("header_rows") or []) + (block.get("rows") or []) for c in row for i in c]
+    core += [i for n in block.get("nodes") or () for i in n]
+    core += [i for i in block.get("ids") or () if not _is_text(i)]
+    got = [box[i] for i in core if i in box and (_is_text(i) or not frames(box[i]))]
+    return _union(got) or _union([box[i] for i in block_ids(block) if i in box])
+
+
+def _gap(a, b) -> float:
+    """How far apart two boxes are (0 when they touch or overlap)."""
+    return max(0.0, max(a[0], b[0]) - min(a[2], b[2]), max(a[1], b[1]) - min(a[3], b[3]))
+
+
+def _inside(b, r) -> bool:
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    return r.x0 <= cx <= r.x1 and r.y0 <= cy <= r.y1
+
+
+def figure_areas(page: dict, blocks: list[dict]) -> dict[int, pymupdf.Rect]:
+    return {k: r for k, b in enumerate(blocks) if b["type"] in FIGURES for r in [figure_area(page, b, blocks)] if r}
+
+
+def explaining_text(block: dict) -> list[str]:
+    """A figure's text that explains it rather than makes it: every text line of a chart; a
+    table's or diagram's title, notes and loose lines (not its cells or nodes)."""
+    if block["type"] == "chart":
+        return [i for i in block_ids(block) if _is_text(i)]
+    return [i for key in ("title_ids", "note_ids", "ids") for i in block.get(key) or () if _is_text(i)]
+
+
+def attach_check(page: dict, k: int, blocks: list[dict], areas: dict[int, pymupdf.Rect]) -> dict:
+    """A figure's explaining text lies inside or next to its own area (within the chart crop's
+    margin), and none of it inside another figure's area."""
+    box = _boxes(page)
+    own = areas.get(k)
+    m = CHART_MARGIN * min(page["width"], page["height"])
+    far, other = [], []
+    for i in explaining_text(blocks[k]):
+        b = box[i]
+        if own is not None and _gap(b, own) > m:
+            far.append(i)
+        if not (own is not None and _inside(b, own)) and any(_inside(b, r) for j, r in areas.items() if j != k):
+            other.append(i)
+    out = {"ok": not far and not other}
+    if far:
+        out["far"] = far
+    if other:
+        out["in_other_figure"] = other
+    return out
 
 
 def chart_jpeg(doc: pymupdf.Document, number: int, region: pymupdf.Rect) -> bytes:
@@ -645,16 +716,23 @@ def _owner(blocks: list[dict]) -> dict[str, int]:
 def chart_lines(page: dict, labelled: dict, k: int, region: pymupdf.Rect) -> list[dict]:
     """The text lines a chart's focused look may use: those set inside its crop that are the
     chart's own, or held by a plain text block (never the page's title, another chart or a table)."""
-    owner = _owner(labelled["blocks"])
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
     title = set(labelled.get("title_ids") or ())
+    areas = figure_areas(page, blocks)
     out = []
     for t in page["text"]:
         x, y = (t["bbox"][0] + t["bbox"][2]) / 2, (t["bbox"][1] + t["bbox"][3]) / 2
         if not (region.x0 <= x <= region.x1 and region.y0 <= y <= region.y1):
             continue
         o = owner.get(t["id"])
-        if o == k or (t["id"] not in title and (o is None or labelled["blocks"][o]["type"] in CLAIMABLE)):
+        if o == k:
             out.append(t)
+        elif t["id"] not in title and (o is None or blocks[o]["type"] in CLAIMABLE):
+            # (a line explains the figure nearest to it: never one the next chart stands closer to)
+            near = min((_gap(t["bbox"], r) for r in areas.values()), default=0.0)
+            if k not in areas or _gap(t["bbox"], areas[k]) <= near:
+                out.append(t)
     return out
 
 
@@ -862,6 +940,14 @@ def finish(labelled: dict, page: dict) -> dict:
             b["check"] = check_chart(page, b, labelled["blocks"])
             flagged += not b["check"]["ok"]
     meta.setdefault("charts", {})["flagged"] = flagged
+    areas = figure_areas(page, labelled["blocks"])
+    far = other = 0
+    for k, b in enumerate(labelled["blocks"]):
+        if b["type"] in FIGURES:
+            b["text_check"] = got = attach_check(page, k, labelled["blocks"], areas)
+            far += len(got.get("far", ()))
+            other += len(got.get("in_other_figure", ()))
+    meta["figures"] = {"text_far": far, "text_in_other_figure": other}
     return labelled
 
 
