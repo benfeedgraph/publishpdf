@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 
 import pymupdf
 
+from app.v2 import tables
 from app.v2.pieces import all_ids
 
 PROMPT_VERSION = "label-8"
@@ -837,7 +838,9 @@ def chart_pass(job: dict, *, sha: str, provider: Provider, cache_dir: str | None
 
 def finish(labelled: dict, page: dict) -> dict:
     """After the charts are read: settle again (a chart only moves lines, so this changes nothing
-    unless something went wrong), check every chart, and record the final coverage."""
+    unless something went wrong), set every table's columns from where its lines are printed
+    (tables.columns: a cell holding two columns' lines is split), check every chart, and record the
+    final coverage."""
     meta = labelled.setdefault("meta", {})
     again = settle(labelled, page)
     cov = meta.setdefault("coverage", {"total": len(all_ids(page))})
@@ -846,6 +849,13 @@ def finish(labelled: dict, page: dict) -> dict:
     unassigned = sum(len(block_ids(b)) for b in labelled["blocks"] if b["type"] == "unassigned")
     cov.update({"assigned_once": final["once"] - unassigned, "unassigned": unassigned,
                 "missing": len(final["missing"]), "doubled": len(final["doubled"])})
+    before = after = 0
+    for b in labelled["blocks"]:
+        if b["type"] == "table":                # (its columns from where its lines are printed: tables.py)
+            b["column_check"] = got = tables.columns(b, page)
+            before += got["cells_over_bands_before"]
+            after += got["cells_over_bands_after"]
+    meta["tables"] = {"cells_over_bands_before": before, "cells_over_bands_after": after}
     flagged = 0
     for b in labelled["blocks"]:
         if b["type"] == "chart":
