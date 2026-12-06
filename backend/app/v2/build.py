@@ -771,7 +771,8 @@ def web_page_check(shown: dict, files: dict[str, bytes]) -> tuple[list, list]:
         copies: list[str] = []
 
         def keep(m: re.Match) -> str:
-            copies.append(m.group(2))
+            import html as _html
+            copies.append(_html.unescape(m.group(2)))     # (as a reader gets it: "&#39;" is an apostrophe)
             return m.group(1) + m.group(3)
 
         html = _HEAD_TITLE.sub(keep, html, count=1)

@@ -437,6 +437,7 @@ def test_web_page_check_keeps_what_people_read_strict():
           '<svg><title>North: 12.5</title><desc>North 12.5, South Sep-26.</desc></svg>'
           '<img alt="Sep-26 chart" src="x.png">'
           '<script type="application/ld+json">{"name": "values 12.5"}</script></body></html>')
+    ok = ok.replace('<img alt="Sep-26 chart"', '<img alt="Sep-26 chart, the company&#39;s own"')
     visible, machine = v2build.web_page_check(shown, {"a/index.html": ok.encode(),
                                                      "a/report.md": b'```chart {"value":"12.5","label":"Sep-26"}```'})
     assert visible == [] and machine == []
