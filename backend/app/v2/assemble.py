@@ -414,6 +414,8 @@ class Assembler:
         self.piece_figs: dict[str, list[str]] = {}
         self.page_info: dict[int, dict] = {}
         self._bn = 0
+        self._pending_lead: dict[int, list[dict]] = {}   # a page's top that was to carry on, but didn't join
+        self._lead_placed: set[int] = set()
         self.title_band = self._title_band()
 
     def _title_band(self) -> dict | None:
@@ -845,6 +847,12 @@ class Assembler:
                "source": {"page": tp.n if tp is not None else first_page, "bbox": src_bbox}, "blocks": []}
         out["slug"] = _slug(out["heading_text"]) or f"page-{first_page}"
         for plan, blocks, join in s.parts:
+            if join == "new_title_after_lead" and plan.n not in self._lead_placed:
+                # what was to carry on didn't join after all: the whole page is this section's
+                blocks = self._pending_lead.pop(plan.n, []) + blocks
+                join = "new_title"
+            if not self._part(out, plan, blocks, join):
+                continue                                 # (nothing of this page went here)
             if plan.n not in out["pages"]:
                 out["pages"].append(plan.n)
             info = self.page_info[plan.n]
@@ -852,10 +860,11 @@ class Assembler:
             info["join"] = info["join"] or join
             if join.startswith("new_title_after"):
                 info["join"] = "split"
-            self._part(out, plan, blocks, join)
         return out
 
-    def _part(self, sec: dict, plan: _Plan, blocks: list[dict], join: str) -> None:
+    def _part(self, sec: dict, plan: _Plan, blocks: list[dict], join: str) -> bool:
+        """The page's blocks into the section; False when nothing of it went here (a page's top
+        that was to carry on the section before, but doesn't join: it stays with its own title)."""
         n = plan.n
         marker: dict = {"page": n}
         if join == "same_title" and plan.title_ids:
@@ -874,12 +883,18 @@ class Assembler:
             except Exception as e:  # noqa: BLE001 - not joined; the page's blocks follow as they are
                 self.page_info[n].setdefault("block_errors", []).append({"type": "continuation", "error": str(e)[:160]})
                 placed = False
+        if join == "lead":
+            if not placed:
+                self._pending_lead[n] = queue            # (it goes to the page's own section)
+                return False
+            self._lead_placed.add(n)
         if not placed:
             out.append(self._marker_block(sec["id"], n, marker))
         for b in queue:
             blk = self.block(b, n, sec["id"])
             if blk:
                 out.append(blk)
+        return True
 
     def _marker_block(self, sec_id: str, n: int, marker: dict) -> dict:
         pg = self.pages[n]
