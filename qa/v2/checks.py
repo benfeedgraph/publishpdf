@@ -668,9 +668,18 @@ def main():
     # on one of its lines (3+ letters each, one of 4+) that no other page has both of. A pair, not
     # a single word, so a button's "Download" never counts as page 5's "download".
     page_toks = {n: set(toks(P["all_text"])) for n, P in pdf.items()}
+    # a page also "has" a word its text layer prints glued to others (no spaces): letters-only match
+    page_letters = {n: "".join(toks(P["all_text"])) for n, P in pdf.items()}
+
+    class Has:
+        def __init__(self, n):
+            self.t, self.l = page_toks[n], page_letters[n]
+
+        def __contains__(self, w):
+            return w in self.t or (len(w) >= 3 and w in self.l)
     unique = defaultdict(set)
     for n, P in pdf.items():
-        others = [page_toks[m] for m in pdf if m != n]
+        others = [Has(m) for m in pdf if m != n]
         for line in P["all_text"].split("\n"):
             t = toks(line)
             for x in t:
@@ -738,7 +747,10 @@ def main():
             if " ".join(toks(l["text"])) in shown_heads:
                 repeated.update(words(l["text"]))
         pc = pc - repeated
-        shown_w = {w: c - wc[w] for w, c in pc.items() if c > wc[w] and w not in joined}
+        # a PDF page whose text layer has no spaces ("thecompanyisrequired") is matched letters-only
+        web_letters = "".join(rt)
+        shown_w = {w: c - wc[w] for w, c in pc.items() if c > wc[w] and w not in joined
+                   and not (len(w) >= 6 and w in web_letters)}
         hc = Counter(words(R.get("hidden", "")))      # screen-reader-only text: in the HTML, but not shown as text
         miss_w = {w: c - hc[w] for w, c in shown_w.items() if c > hc[w]}
         hidden_only = sum(shown_w.values()) - sum(miss_w.values())
