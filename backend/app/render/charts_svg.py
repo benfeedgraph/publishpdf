@@ -635,9 +635,9 @@ def describe(m: Model) -> str:
     couldn't be marked as the document's figure); the values are printed on it and in its table."""
     kind = KIND_NAME.get(m.kind, "Chart")
     title = wordy(m.title)
-    cats = [wordy(c["name"]) for c in m.cats]
-    cats = [c for c in cats if c]
-    series = [wordy(s["name"]) for s in m.series if wordy(s["name"])]
+    # (a name that loses a word to a number is left out whole: "2010-19 average" isn't "average")
+    cats = [c["name"] for c in m.cats if c["name"] and wordy(c["name"]) == " ".join(c["name"].split())]
+    series = [s["name"] for s in m.series if s["name"] and wordy(s["name"]) == " ".join(s["name"].split())]
     out = kind + (f": {title}" if title else "") + "."
     if series and len(m.series) > 1:
         out += " Series: " + ", ".join(series) + "."
