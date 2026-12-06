@@ -123,7 +123,7 @@ def detail(k: str, v: dict) -> str | None:
         s = f"in order {v['score']:.0%} of {v['lines_found']} lines (best of PDF orders: {v['by']})"
         if v.get("out_of_order"):
             s += " — out of order: " + " / ".join(html.escape(x[:50]) for x in v["out_of_order"][:4])
-        return s if not v["pass"] else None
+        return s if not v["pass"] else (s + " (passes: up to 10% of lines may be out of order)" if v.get("out_of_order") else None)
     if k in ("charts", "diagrams"):
         parts = []
         for c in v.get("items") or []:

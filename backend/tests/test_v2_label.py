@@ -231,11 +231,15 @@ def test_label_runs_pages_then_charts_without_the_network(tmp_path):
     pages = [_chart_page(), _chart_page()]
     pages[1] = json.loads(json.dumps(pages[0]).replace('"p1-', '"p2-'))
     pages[1]["page"] = 2
+    pages[1]["text"][0]["text"] = "Outlook"                                   # (its own title, not a running header)
     answers = {1: CHART_PAGE_ANSWER, 2: json.loads(json.dumps(CHART_PAGE_ANSWER).replace('"p1-', '"p2-'))}
     calls = []
 
     def call(parts, schema, *, provider):
         n = int(parts[1]["text"].split("PAGE ")[1].split()[0].rstrip(","))
+        if schema is lb.SECOND_SCHEMA:
+            calls.append((n, "second"))
+            return _resp({"points": [{"n": 0, "label": "A", "series": "", "value": "42"}]})
         calls.append((n, "chart" if schema is lb.CHART_SCHEMA else "page"))
         if schema is lb.CHART_SCHEMA:
             return _resp({"charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "",
@@ -245,12 +249,12 @@ def test_label_runs_pages_then_charts_without_the_network(tmp_path):
         return _resp(answers[n])
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)
     assert [p["page"] for p in got] == [1, 2]
-    assert sorted(calls) == [(1, "chart"), (1, "page"), (2, "chart"), (2, "page")]
+    assert sorted(calls) == [(1, "chart"), (1, "page"), (1, "second"), (2, "chart"), (2, "page"), (2, "second")]
     for p in got:
         assert p["meta"]["coverage"]["assigned_once"] == 6 and p["meta"]["charts"]["calls"] == 1
-        assert p["meta"]["tokens_in"] == 200
+        assert p["meta"]["tokens_in"] == 300                                   # (page, chart, second read)
     again = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)   # all from the disk cache
-    assert len(calls) == 4 and again[0]["meta"]["cached"] and again[0]["blocks"] == got[0]["blocks"]
+    assert len(calls) == 6 and again[0]["meta"]["cached"] and again[0]["blocks"] == got[0]["blocks"]
 
 
 def test_rate_limits_are_retried_with_waits_and_other_errors_are_not():
@@ -438,17 +442,19 @@ def test_values_read_only_from_the_picture_get_a_second_independent_read(tmp_pat
             return _resp({"assign": []})
         assert schema is lb.SECOND_SCHEMA
         sent.append(parts[1]["text"])
-        return _resp({"points": [{"n": 0, "label": "2024", "series": "", "value": "-12.5"},     # agrees (a minus is a minus)
-                                 {"n": 1, "label": "2025", "series": "", "value": "67"}]})     # disagrees
+        return _resp({"points": [{"n": 0, "label": "2023", "series": "", "value": "42"},       # agrees (a text value)
+                                 {"n": 1, "label": "2024", "series": "", "value": "-12.5"},    # agrees (a minus is a minus)
+                                 {"n": 2, "label": "2025", "series": "", "value": "67"}]})     # disagrees
     pdf = doc.tobytes()                                                        # (one file: tobytes writes a new ID each time)
     got = lb.label(pdf, [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
-    assert len(sent) == 1 and "0 | 2024 |" in sent[0] and "1 | 2025 |" in sent[0] and "2023" not in sent[0]
+    assert len(sent) == 1 and "0 | 2023 |" in sent[0] and "1 | 2024 |" in sent[0] and "2 | 2025 |" in sent[0]
+    assert "2026" not in sent[0]                                                         # (nothing printed: not read)
     pts = next(b for b in got["blocks"] if b["type"] == "chart")["points"]
-    assert pts[0].get("value_id") == "p1-t3" and "confirmed_by_second_read" not in pts[0]   # (the text layer prints it)
+    assert pts[0].get("value_id") == "p1-t3" and pts[0]["confirmed_by_second_read"] is True   # (its slot checked too)
     assert pts[1]["confirmed_by_second_read"] is True and "review" not in pts[1]
     assert pts[2]["review"] is True and pts[2]["second_read"] == "67" and pts[2]["value"] == "61"
     assert pts[3]["review"] is True and pts[3]["unread"] is True                        # (printed, but not read: flagged)
-    assert got["meta"]["second_read"] == {"charts": 1, "points": 2, "confirmed": 1, "review": 1, "errors": 0, "unread": 1}
+    assert got["meta"]["second_read"] == {"charts": 1, "points": 3, "confirmed": 2, "review": 1, "errors": 0, "unread": 1}
     again = lb.label(pdf, [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
     assert len(sent) == 1 and again["blocks"] == got["blocks"]                          # (cached like the first read)
 
@@ -521,6 +527,7 @@ def test_a_footer_line_found_on_no_other_page_goes_back_for_relabelling(tmp_path
     pdf = doc.tobytes()
     p1, p2 = _page(1), _page(2)
     p2["text"][3]["text"] = "Page 2"                                       # (a running footer: same place, its number aside)
+    p2["text"][0]["text"] = "Outlook"                                       # (its own title)
     p1["text"].append({"id": "p1-t5", "text": "Source: annual survey", "bbox": [40, 360, 300, 370], "size": 8,
                        "bold": False, "italic": False, "colour": "#000000", "font": "F"})
     p1["text"].append({"id": "p1-t6", "text": "| 1 |", "bbox": [560, 380, 590, 392], "size": 8,
@@ -616,3 +623,62 @@ def test_captions_given_to_the_wrong_picture_are_paired_again(tmp_path):
     assert [b.get("caption_ids") for b in got["blocks"][1:3]] == [["p1-t2"], ["p1-t3"]]
     assert got["meta"]["captions"] == {"faults_before": 2, "faults_after": 0}
     assert got["meta"]["figures"]["captions_misplaced"] == 0
+
+
+def test_a_value_bound_to_a_line_that_prints_another_value_is_rebound_or_flagged():
+    page = _chart_page()
+    page["text"].append({"id": "p1-t5", "text": "45", "bbox": [440, 200, 460, 212], "size": 10, "bold": False,
+                         "italic": False, "colour": "#000000", "font": "F"})
+    block = {"type": "chart", "chart_kind": "bar_vertical", "title_ids": [], "ids": ["p1-i1", "p1-t5"], "note_ids": [],
+             "points": [{"label": "a", "series": "", "value": "45", "value_id": "p1-t3"},     # p1-t3 prints "42"
+                        {"label": "b", "series": "", "value": "50", "value_id": "p1-t5"}]}   # p1-t5 prints "45"
+    assert lb.bind_values(page, block) == 2
+    a, b = block["points"]
+    assert a["value_id"] == "p1-t5" and a["value_id_rebound"] is True                  # the line that prints 45
+    assert b["value_id"] is None and b["value_id_mismatch"] == "p1-t5" and b["review"] is True
+
+
+def test_a_legend_nearer_another_charts_picture_is_a_pairing_fault():
+    page = _two_charts_page()
+    page["images"].append({"id": "p1-i3", "bbox": [330, 285, 450, 295], "xref": 9, "pixels": [9, 9],
+                           "format": "png", "name": "c.png"})                           # a legend under chart B
+    labelled = _label(Fake({**TWO, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": ["p1-t2"], "ids": ["p1-i1", "p1-i3"]},
+        {"type": "paragraph", "ids": ["p1-t3"]},
+        {"type": "chart", "chart_kind": "line", "description": "", "title_ids": [], "ids": ["p1-i2"]},
+        {"type": "footnote", "ids": ["p1-t4"]}]}), page=page)
+    assert lb.pairing_faults(page, labelled) == [1]
+
+
+def test_a_title_given_without_its_lines_is_bound_to_the_pages_own_lines():
+    page = _page()
+    out = _label(Fake({**GOOD, "title_ids": [], "page_title": "Sales grew in every market"}), page=page)
+    assert out["title_ids"] == ["p1-t2", "p1-t3"] and out["page_title"] == "Sales grew in every market"
+
+
+def test_a_title_that_is_a_running_header_is_asked_again():
+    doc = pymupdf.open()
+    for _ in range(3):
+        doc.new_page(width=600, height=400)
+    pdf = doc.tobytes()
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    for n, pg in enumerate(pages, 1):
+        pg["page"] = n
+        pg["text"][0]["text"] = "Notes to the Statements"                    # the same top line on every page
+        pg["text"][1]["text"] = f"{n + 8}. Investments"
+    asked = []
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
+        if schema is lb.TITLE_SCHEMA:
+            asked.append(n)
+            return _resp({"title_ids": [f"p{n}-t2"] if n != 3 else []})
+        if schema is lb.REPAIR_SCHEMA:
+            return _resp({"assign": []})
+        return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
+    got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
+    assert sorted(asked) == [1, 2, 3]
+    assert [g["page_title"] for g in got] == ["9. Investments", "10. Investments", ""]
+    assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
+    assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)

@@ -269,8 +269,14 @@ def unit_orders(lines: list[dict]) -> dict[str, list[dict]]:
         ls = sorted(ls, key=lambda l: l["order"])
         units.append({"bbox": [min(l["bbox"][0] for l in ls), min(l["bbox"][1] for l in ls),
                                max(l["bbox"][2] for l in ls), max(l["bbox"][3] for l in ls)], "lines": ls})
-    for pref in ("wide", "cols", "rows"):
-        out[f"units-{pref}"] = [l for u in xycut(units, pref) for l in u["lines"]]
+    # unit readings only where the page is made of titled units (cards, tiles, titled tables): a
+    # block whose first line is set apart (bold over plain text, or larger), at least 3 of them
+    def titled(ls):
+        return len(ls) >= 2 and ((ls[0]["bold"] and not all(x["bold"] for x in ls))
+                                 or ls[0]["size"] > max(x["size"] for x in ls[1:]) + 0.4)
+    if sum(1 for u in units if titled(u["lines"])) >= 3:
+        for pref in ("wide", "cols", "rows"):
+            out[f"units-{pref}"] = [l for u in xycut(units, pref) for l in u["lines"]]
     return out
 
 
