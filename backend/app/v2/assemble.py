@@ -45,7 +45,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
-from app.extraction.numbers import has_digit
+from app.extraction.numbers import has_digit, try_parse_number
 from app.extraction.pdf import PageData, Word
 from app.extraction.schema_builder import (
     Builder,
@@ -67,6 +67,8 @@ HIDDEN = ("header_footer", "decoration")
 PARA_ROLES = ("paragraph", "note", "footnote", "caption", "quote", "disclaimer", "label")
 NOTE_ROLES = ("note", "footnote")
 PHOTO_KINDS = ("photo", "product_photo")
+# running body text: what a page may print before its new title to finish the topic before
+BODY_TYPES = ("paragraph", "note", "footnote", "quote", "disclaimer", "list", "table")
 PICTURE_KINDS = PHOTO_KINDS + ("map_image", "qr_code")   # never a mere picture of text
 
 _ID = re.compile(r"^p(\d+)-(t|img|i|d)(\d+)$")
@@ -302,6 +304,25 @@ def _mark_value(word: str) -> int | None:
     return None
 
 
+def same_value(value: str, raw: str) -> bool:
+    """A chart value as the model gives it is the figure printed: the same characters, or the
+    same number ("3.5" for a label printed "3.5%", "-5" for "(5)")."""
+    value, raw = (value or "").strip(), (raw or "").strip()
+    if not value or not raw:
+        return False
+    if squash(value) == squash(raw):
+        return True
+    a, b = try_parse_number(value), try_parse_number(raw)
+    return a is not None and b is not None and a.value_str == b.value_str and a.negative == b.negative
+
+
+def prints_value(words: list[Word], text: str, value: str) -> bool:
+    """The piece prints this value: its whole text, or one of its figures."""
+    if same_value(value, text):
+        return True
+    return any(r.token is not None and same_value(value, r.token.raw) for r in tokenize(words).runs)
+
+
 def _cut_mid_sentence(text: str) -> bool:
     t = text.rstrip()
     if not t:
@@ -422,7 +443,7 @@ class Assembler:
     @staticmethod
     def _image_ref(p: Piece) -> dict:
         d = p.data
-        return {"id": p.id, "file": d.get("file") or d.get("path") or d.get("key"), "xref": d.get("xref"),
+        return {"id": p.id, "file": d.get("file") or d.get("path") or d.get("key") or d.get("name"), "xref": d.get("xref"),
                 "bbox": _bbox(p.bbox)}
 
     def _texts_of(self, ids: list[str], page: int) -> list[Piece]:
@@ -540,10 +561,14 @@ class Assembler:
                 cur.parts.append((plan, plan.content, "same_title"))
                 cur.titles.append(plan.title_text)
             else:
+                # running text the page prints before its new title finishes the topic before;
+                # pictures, labels and headings above the title belong to the new one
                 lead = plan.content[:plan.title_at] if plan.title_at else []
-                if lead:
-                    cur.parts.append((plan, lead, "lead"))
-                    new(plan, plan.content[plan.title_at:], "new_title_after_lead")
+                body = [k for k, b in enumerate(lead) if b.get("type") in BODY_TYPES and self._texts_of(block_ids(b), plan.n)]
+                if body:
+                    cut = body[-1] + 1
+                    cur.parts.append((plan, plan.content[:cut], "lead"))
+                    new(plan, plan.content[cut:], "new_title_after_lead")
                 else:
                     new(plan, plan.content, "new_title")
         return secs
@@ -869,6 +894,13 @@ class Assembler:
         if not items_in and b.get("ids"):
             items_in = [{"ids": [i]} for i in b["ids"]]
         items, all_ids, pieces = [], [], []
+        title = None
+        if _ids_of(b.get("title_ids")):
+            title, oth = self.element(_ids_of(b.get("title_ids")), n, sec_id, bid, role="heading", emphasis=False)
+            if title:
+                all_ids += title["ids"]
+                pieces += self._texts_of(title["ids"], n)
+            all_ids += [p.id for p in oth]
         for it in items_in:
             ids = _ids_of(it)
             texts, others = self.take_all(ids, n, bid)
@@ -903,7 +935,8 @@ class Assembler:
             pieces += texts
         if not items:
             return None
-        out = {"id": bid, "type": "list", "ordered": ordered, "start": self._list_start(b, n) if ordered else None,
+        out = {"id": bid, "type": "list", **({"title": title} if title else {}), "ordered": ordered,
+               "start": self._list_start(b, n) if ordered else None,
                "items": items, "ids": all_ids, "source": self._source(n, pieces + others)}
         if ordered and out["start"] is None:
             out["start"] = 1
@@ -1179,7 +1212,14 @@ class Assembler:
         if unit:
             out["unit"] = unit if not has_digit(unit) else {"model_runs": self.model_runs(unit, n, sec_id, region, role="chart_axis", table_id=bid)}
         points_in = [p for p in b.get("points") or [] if isinstance(p, dict)]
-        value_ids = {str(p.get("value_id")) for p in points_in if p.get("value_id")}
+        # a point's value_id holds only when that piece prints the value
+        good: dict[int, str] = {}
+        for k, p in enumerate(points_in):
+            vid = str(p.get("value_id")) if p.get("value_id") else None
+            piece = self.pieces.get(vid or "")
+            if piece and piece.page == n and piece.is_text and prints_value(piece.words, piece.text, str(p.get("value") or "")):
+                good[k] = vid  # type: ignore[assignment]
+        value_ids = set(good.values())
         free = [p for p in self._texts_of(ids, n) if p.id not in self.used and p.id not in value_ids]
         # series and categories: the chart's own words where it prints them, else the model's reading
         series_names = [str(s) for s in b.get("series") or []]
@@ -1206,36 +1246,52 @@ class Assembler:
         out["categories"] = [entry(c, "chart_axis") for c in cat_names]
         out["series"] = [entry(s, "chart_axis") for s in series_names]
         points = []
-        for p in points_in:
+        for k, p in enumerate(points_in):
             lab = str(p.get("label") if p.get("label") is not None else "")
             ser = str(p["series"]) if p.get("series") not in (None, "") else None
             val = str(p.get("value") if p.get("value") is not None else "")
             pt: dict = {"category": cat_names.index(lab), "series": series_names.index(ser) if ser is not None else None,
                         "value": val}
-            vid = str(p.get("value_id")) if p.get("value_id") else None
+            vid = good.get(k)
+            claimed = str(p.get("value_id")) if p.get("value_id") else None
+            if claimed and vid is None:
+                # the label named a piece that doesn't print the value: the chart piece that does, if any
+                pt["labelled_value_id"] = claimed
+                hit = next((q for q in free if q.id not in self.used and prints_value(q.words, q.text, val)), None)
+                if hit is not None:
+                    free.remove(hit)
+                    vid = hit.id
             el = None
             if vid:
                 el, _ = self.element([vid], n, sec_id, bid, role="chart_label", emphasis=False, table_id=bid,
                                      row_label=lab or None, col_label=ser)
             if el:
                 figs = [x["f"] for x in el["runs"] if "f" in x]
-                fid = next((f for f in figs if self.b.figures[f]["raw"] == val), figs[0] if figs else None)
+                fid = next((f for f in figs if same_value(val, self.b.figures[f]["raw"])), figs[0] if figs else None)
                 pt.update({"figure": fid, "source": "text_layer", "value_id": vid, **el})
                 all_ids += el["ids"]
                 pieces += self._texts_of(el["ids"], n)
             elif vid and self.piece_figs.get(vid):
                 figs = self.piece_figs[vid]
-                fid = next((f for f in figs if self.b.figures[f]["raw"] == val), figs[0])
+                fid = next((f for f in figs if same_value(val, self.b.figures[f]["raw"])), figs[0])
                 pt.update({"figure": fid, "source": "text_layer", "value_id": vid, "shared": True})
             else:
                 runs = self.model_runs(val, n, sec_id, region, role="chart_label", table_id=bid,
                                        row_label=lab or None, col_label=ser)
                 fid = next((x["f"] for x in runs if "f" in x), None)
                 pt.update({"figure": fid, "source": "picture", "value_id": None, "model_runs": runs})
-                if vid:
-                    pt["value_id_unknown"] = vid           # named a piece that prints nothing usable
             points.append(pt)
         out["points"] = points
+        # its notes and source lines, as the model marks them
+        note_ids = _ids_of(b.get("note_ids"))
+        if note_ids:
+            el, oth = self.element(note_ids, n, sec_id, bid, role="text")
+            if el:
+                out["notes"] = [{"id": f"{bid}n{n}", "type": "paragraph", "role": "note", **el,
+                                 "source": self._source(n, self._texts_of(el["ids"], n))}]
+                all_ids += el["ids"]
+                pieces += self._texts_of(el["ids"], n)
+            all_ids += [p.id for p in oth]
         # every other word on the chart (axis ticks, a legend, a callout, data labels no point names)
         texts = []
         for p in self._texts_of(ids, n):

@@ -22,7 +22,7 @@ from collections import Counter
 from typing import Any, Iterator
 
 from app.extraction.numbers import has_digit
-from app.v2.assemble import block_ids, collapse, normalise_pieces, squash
+from app.v2.assemble import block_ids, collapse, normalise_pieces, same_value, squash
 
 SKIP_KEYS = ("runs", "marker", "model_runs", "heading")
 REPORT_TYPES = ("quarterly_results", "investor_presentation", "annual_report", "other")
@@ -252,7 +252,7 @@ def check_charts(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict], l
             if b["type"] != "chart":
                 continue
             row = {"chart": b["id"], "page": b["source"]["page"], "kind": b.get("chart_kind"), "points": 0,
-                   "text_layer": 0, "picture": 0, "mismatches": [], "labels_from_picture": 0}
+                   "text_layer": 0, "picture": 0, "mismatches": [], "rematched": 0, "labels_from_picture": 0}
             cats, sers = b.get("categories") or [], b.get("series") or []
             row["labels_from_picture"] = sum(1 for c in cats + sers if c.get("from_picture") and c.get("name"))
             for pt in b.get("points") or []:
@@ -260,12 +260,22 @@ def check_charts(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict], l
                 total += 1
                 cat = cats[pt["category"]]["name"] if pt.get("category") is not None and pt["category"] < len(cats) else ""
                 ser = sers[pt["series"]]["name"] if pt.get("series") is not None and pt["series"] < len(sers) else None
+                claimed = pt.get("labelled_value_id")
+                if claimed:
+                    # the label's value_id doesn't print the value (the document shows the piece
+                    # that does, or the value as read from the picture)
+                    printed = pieces[claimed].text if claimed in pieces else "(no such piece)"
+                    fix = f"traced to {pt['value_id']}" if pt.get("value_id") else "shown as read from the picture"
+                    msg = f"{b['id']} (page {row['page']}) {cat}/{ser}: value “{pt['value']}” but {claimed} prints “{printed}”; {fix}"
+                    row["mismatches"].append(msg)
+                    problems.append(msg)
+                    row["rematched"] += 1 if pt.get("value_id") else 0
                 if pt.get("source") == "text_layer":
                     row["text_layer"] += 1
                     vid = pt.get("value_id")
                     f = figures.get(pt.get("figure") or "", {})
                     printed = pieces[vid].text if vid in pieces else ""
-                    if not (pt["value"] == f.get("raw") or squash(pt["value"]) == squash(printed)):
+                    if not (same_value(pt["value"], f.get("raw") or "") or squash(pt["value"]) == squash(printed)):
                         msg = f"{b['id']} (page {row['page']}) {cat}/{ser}: value “{pt['value']}” but {vid} prints “{printed}”"
                         row["mismatches"].append(msg)
                         problems.append(msg)
@@ -458,9 +468,12 @@ def markdown(report: dict) -> str:
     out += ["", "## Pages with problems", ""]
     out += [f"- p{p['page']} ({', '.join(p.get('section_ids') or [])}): {'; '.join(p['problems'])}" for p in bad] or ["- none"]
     if report["per_chart"]:
-        out += ["", "## Charts", "", "| Chart | Page | Kind | Points | Text layer | Picture | Mismatches |", "|---|---|---|---|---|---|---|"]
+        out += ["", "## Charts", "", "Points traced to the text layer, read from the picture (to be read again), and label "
+                "value_ids that don't print their value (re-traced to the piece that does, else shown as picture-read).", "",
+                "| Chart | Page | Kind | Points | Text layer | Picture | Bad value_id | Re-traced |", "|---|---|---|---|---|---|---|---|"]
         for c in report["per_chart"]:
-            out.append(f"| {c['chart']} | {c['page']} | {c['kind']} | {c['points']} | {c['text_layer']} | {c['picture']} | {len(c['mismatches'])} |")
+            out.append(f"| {c['chart']} | {c['page']} | {c['kind']} | {c['points']} | {c['text_layer']} | {c['picture']} | "
+                       f"{len(c['mismatches'])} | {c['rematched']} |")
     if report["per_table"]:
         out += ["", "## Tables", "", "| Table | Pages | Columns | Rows | Cells traced |", "|---|---|---|---|---|"]
         for t in report["per_table"]:

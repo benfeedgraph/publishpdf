@@ -363,6 +363,32 @@ def test_every_digit_is_a_figure(demo):
     assert any("digit outside a figure" in p for p in _check(verify(bad, pieces, labels), "words")["problems"])
 
 
+def test_a_value_id_on_the_wrong_piece_is_traced_to_the_right_one():
+    pieces, labels, _ = _doc([_page(1, "Sales", [])])
+    pieces[0]["pieces"] += [{"id": "p1-d1", "bbox": [100, 100, 400, 300]},
+                            {"id": "p1-t5", "text": "FY26", "bbox": [150, 305, 180, 317]},
+                            {"id": "p1-t6", "text": "3,288", "bbox": [150, 200, 190, 212]}]
+    labels[0]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1", "p1-t5", "p1-t6"],
+                                "points": [{"label": "FY26", "value": "3,288", "value_id": "p1-t5"}]})
+    doc = assemble(pieces, labels, META)
+    pt = _blocks(doc, "chart")[0]["points"][0]
+    assert (pt["value_id"], pt["labelled_value_id"], pt["source"]) == ("p1-t6", "p1-t5", "text_layer")
+    assert doc["figures"][pt["figure"]]["raw"] == "3,288"
+    assert _blocks(doc, "chart")[0]["categories"][0]["ids"] == ["p1-t5"]       # the label stays the label
+    report = verify(doc, pieces, labels)
+    assert _check(report, "words")["pass"] and not _check(report, "charts")["pass"]   # the label error is reported
+
+
+def test_a_picture_above_a_new_title_stays_with_it():
+    p1 = _page(1, "Overview", ["One."])
+    p2 = _page(2, "Strategy", ["Two."])
+    p2[0]["pieces"].append({"id": "p2-i1", "bbox": [500, 10, 560, 40], "file": "logo.png"})
+    p2[1]["blocks"].insert(0, {"type": "image", "image_kind": "logo", "ids": ["p2-i1"]})
+    _, _, doc = _doc([p1, p2])
+    assert [s["pages"] for s in doc["sections"]] == [[1], [2]]
+    assert any(b["type"] == "image" for b in doc["sections"][1]["blocks"])
+
+
 def test_a_chart_value_that_is_not_its_piece_fails_verify(demo):
     pieces, labels, _ = demo
     labels = copy.deepcopy(labels)
