@@ -213,16 +213,22 @@ def frame_strip(b, W: float, H: float) -> bool:
     return across or down
 
 
-def corner_mark(b: tuple, W: float, H: float, others: list | tuple = ()) -> bool:
+def corner_mark(b: tuple, W: float, H: float, others: list | tuple = (), frames: list | tuple = ()) -> bool:
     """A page-corner brand mark (see CORNER_MARK_SHARE). Shared with the extractor
     (schema_builder._logo_pictures) so text pages leave it out too. The template's mark stands
     alone in its corner: a small picture set in a row or column with another picture of its kind
     (`others`, the page's other pictures) set out of the corner is one of a set — a grid of brand
     logos that reaches from the page's content into the margin band — and is content. (Pictures
-    that all sit in the corner, a few packs drawn there, are judged as before.)"""
+    that all sit in the corner, a few packs drawn there, are judged as before.) So is one set inside
+    a panel the page draws round its content (`frames`, drawn_frames) with other pictures of the
+    page in it: the last brand of a panel of brands, set low in its corner of the slide — the
+    template's mark stands outside the content's panels."""
     out = [o for o in others if not _in_corner(o, W, H)]
+    framed = any(_inside(b, f, pad=1.0) and any(tuple(o) != tuple(b) and f[0] <= (o[0] + o[2]) / 2 <= f[2]
+                                                and f[1] <= (o[1] + o[3]) / 2 <= f[3] for o in others)
+                 for f in frames)
     return (b[2] - b[0]) * (b[3] - b[1]) <= CORNER_MARK_SHARE * W * H and _in_corner(b, W, H) \
-        and not in_a_set(b, out) and not in_a_run(b, out) and not _key_under_picture(b, out)
+        and not in_a_set(b, out) and not in_a_run(b, out) and not _key_under_picture(b, out) and not framed
 
 
 # A key is drawn across the picture it explains (a colour scale laid along a map's foot): at least
@@ -601,7 +607,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         if (x1 - x0) * (y1 - y0) >= SPECK_SHARE * W * H and not frame_strip((x0, y0, x1, y1), W, H):
             boxes.append([x0, y0, x1, y1])
     # (a corner mark stands alone: one set among other pictures is one of a set, in_a_set)
-    boxes = [b for b in boxes if not corner_mark(tuple(b), W, H, boxes)]
+    page_frames = drawn_frames(page)
+    boxes = [b for b in boxes if not corner_mark(tuple(b), W, H, boxes, page_frames)]
     # A page-sized image with smaller pictures set on top of it is the slide template's
     # background, not a picture: as a picture it would swallow every word on the page. (The
     # extractor reads it the same way, extraction/pdf._classify.) A full-page photo with nothing
@@ -778,11 +785,21 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # that overlaps it (a round photo set on the banner's end) is a picture of its own: joined to
     # the banner first, it went with it. (An icon on the box — line art in one ink, _one_ink — is
     # the box's own, and goes with it as before.)
+    # (...unless the box is one of a set of cards from one template, _alike, and a like card holds
+    # its own picture in the same place — its middle within ALIKE of the card's size from where that
+    # card's picture sits: the slot each card fills with its badge. A seal drawn in one ink in the
+    # slot where the other cards hold their logos is the card's badge as theirs are.)
     photos0 = photo_boxes(page)
-    grounds = [b for b in boxes if layout.reads_as_prose(_lines_inside(b, text_blocks))
-               and not any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos0)
-               and any(o is not b and _overlap(b, o) > 0 and _area(o) < _area(b) and not _lines_inside(o, text_blocks)
-                       and _one_ink(page, o) is False for o in boxes)]
+    prose = [b for b in boxes if layout.reads_as_prose(_lines_inside(b, text_blocks))
+             and not any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos0)]
+
+    def on_box(b) -> list:
+        return [o for o in boxes if o is not b and _overlap(b, o) > 0 and _area(o) < _area(b) and not _lines_inside(o, text_blocks)]
+    inked = {id(o) for b in prose for o in on_box(b) if _one_ink(page, o) is False}
+
+    grounds = [b for b in prose if any(id(o) in inked for o in on_box(b))
+               or any(_alike(b, b2) and any(id(o2) in inked and _same_slot(o, b, o2, b2) for o2 in on_box(b2))
+                      for o in on_box(b) for b2 in prose if b2 is not b)]
     boxes = [b for b in boxes if not any(b is g for g in grounds)]
     merged = _merge(boxes)
     tiled = _abutting(merged, [t["bbox"] for t in text_blocks])
@@ -4739,6 +4756,13 @@ ALIKE = 0.1      # boxes of one set (cards from one template): each side within 
 SET_MIN = 3      # a set of cards is three or more in one column or row (two alike boxes may be a pair)
 
 
+def _same_slot(o, b, o2, b2) -> bool:
+    """Picture `o` sits on card `b` where `o2` sits on card `b2`: their middles at the same place
+    from each card's top left corner, within ALIKE of the card's width and height."""
+    return abs(((o[0] + o[2]) / 2 - b[0]) - ((o2[0] + o2[2]) / 2 - b2[0])) <= ALIKE * (b[2] - b[0]) \
+        and abs(((o[1] + o[3]) / 2 - b[1]) - ((o2[1] + o2[3]) / 2 - b2[1])) <= ALIKE * (b[3] - b[1])
+
+
 def _alike(a, b) -> bool:
     """Two boxes of one set: the same size (width and height each within ALIKE of the larger) and
     set in one column (left edges within ALIKE of the width) or one row (tops within ALIKE of the
@@ -4994,6 +5018,9 @@ def _like_nodes(fills: list[tuple], nodes: list[tuple], texts: list[tuple[tuple,
 
 RING_MIN = 4          # a wheel of segments: four or more
 RING_SPREAD = 0.35    # each segment's middle about as far from the wheel's middle as the others'
+RING_GUTTER = 0.1     # a half wheel's segments stand at most this share of a segment's side apart
+HALF_RING_SPREAD = 0.15   # ...each one's middle as far from the hub as the others' within this share: the
+                          # wedges' arcs on one circle (a grid's boxes stand at two distances from any point)
 
 
 def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
@@ -5005,6 +5032,7 @@ def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
     def touch(a, b) -> bool:
         return _overlap(a, b) > 0 and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0)
     seen: set = set()
+    used: set = set()
     out = []
     for n in nodes:
         if n in seen:
@@ -5035,8 +5063,65 @@ def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
         gaps = [b - a for a, b in zip(angles, angles[1:])] + [angles[0] + 2 * math.pi - angles[-1]]
         if max(gaps) <= 1.5 * 2 * math.pi / len(chain):
             out.append(u)
+            used.update(chain)
             if segments is not None:
                 segments.extend(chain)
+    return out + _half_rings([n for n in nodes if n not in used], segments)
+
+
+def _half_rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
+    """Labelled segments of a half wheel ("Consumer Experience" / "Supply Chain & Manufacturing" /
+    "Insights Platform" / "Employee Engagement" round a half disc): segments alike in size (by
+    TILE_SIZE_MATCH), set close (overlapping, or no more than RING_GUTTER of a segment's side
+    apart: the white seam between two wedges), RING_MIN or more, round a hub at the middle of one
+    side of their union (the half disc's flat side) that lies in none of them — each one's middle
+    about as far from it as the others' (within HALF_RING_SPREAD), going round half the circle from it:
+    reaching each end of the half circle within an even share of it, no step between neighbours
+    wider than half again that share. One drawing, as the union of their boxes, its labels laid
+    on it; a row of boxes, a grid or an arch of tabs is none (their middles stand at uneven
+    distances from any such hub)."""
+    import math
+
+    def near(a, b) -> bool:
+        side = min(a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1])
+        return max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]) <= RING_GUTTER * side
+    seen: set = set()
+    out = []
+    for n in nodes:
+        if n in seen:
+            continue
+        chain, todo = [], [n]
+        while todo:
+            x = todo.pop()
+            if x in seen:
+                continue
+            seen.add(x)
+            chain.append(x)
+            todo += [y for y in nodes if y not in seen and near(x, y)]
+        areas = [_area(c) for c in chain]
+        if len(chain) < RING_MIN or min(areas) < (1 - TILE_SIZE_MATCH) * max(areas):
+            continue
+        u = (min(c[0] for c in chain), min(c[1] for c in chain), max(c[2] for c in chain), max(c[3] for c in chain))
+        cx, cy = (u[0] + u[2]) / 2, (u[1] + u[3]) / 2
+        share = math.pi / len(chain)
+        for px, py in ((cx, u[3]), (cx, u[1]), (u[0], cy), (u[2], cy)):
+            if any(c[0] < px < c[2] and c[1] < py < c[3] for c in chain):
+                continue
+            mids = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2) for c in chain]
+            d = [((mx - px) ** 2 + (my - py) ** 2) ** 0.5 for mx, my in mids]
+            mean = sum(d) / len(d)
+            if mean <= 0 or any(abs(x - mean) > HALF_RING_SPREAD * mean for x in d):
+                continue
+            # angles round the hub, measured from the direction of the union's middle
+            toward = math.atan2(cy - py, cx - px)
+            angles = sorted((math.atan2(my - py, mx - px) - toward + math.pi) % (2 * math.pi) - math.pi
+                            for mx, my in mids)
+            steps = [b - a for a, b in zip(angles, angles[1:])]
+            if angles[0] <= -math.pi / 2 + share and angles[-1] >= math.pi / 2 - share and max(steps) <= 1.5 * share:
+                out.append(u)
+                if segments is not None:
+                    segments.extend(chain)
+                break
     return out
 
 
