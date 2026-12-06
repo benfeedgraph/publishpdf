@@ -57,7 +57,7 @@ function extract() {
     const tables = conts.flatMap((c) => c.matches("table") ? [c] : [...c.querySelectorAll("table")]);
     tables.forEach((t) => { t.dataset.v2harnessValues = "1"; });   // a chart's values table, not a page table
     const dec = el.closest("[data-bbox]");
-    const bb = dec ? dec.getAttribute("data-bbox").split(/[ ,]+/).map(Number) : null;
+    const bb = dec ? (dec.getAttribute("data-bbox").match(/-?\d+(?:\.\d+)?/g) || []).map(Number) : null;   // "x0 y0 x1 y1", "x0,y0,..." or "[x0, y0, ...]"
     R.cuts.push({ i: R.cuts.length, kind, box: box(r), src: kind === "img" ? (el.getAttribute("src") || "").split("/").pop() : null,
       declared: bb && bb.length === 4 && bb.every(Number.isFinite) ? { page: +(dec.getAttribute("data-page") || 0) || null, bbox: bb } : null,
       svgText: kind === "svg" ? [...el.querySelectorAll("text")].map((t) => t.textContent.trim()).filter(Boolean).join(" ").slice(0, 4000) : "",
@@ -171,6 +171,7 @@ function extract() {
     } else {
       const t = node.textContent;
       if (!t.trim()) continue;
+      if (node.parentElement.closest("[data-nocheck]")) continue;   // e.g. a page marker "Page 4" that is also the anchor
       const rg = document.createRange(); rg.selectNodeContents(node);
       const rs = [...rg.getClientRects()].filter((x) => x.width > 1 && x.height > 1);
       if (!rs.length) continue;
