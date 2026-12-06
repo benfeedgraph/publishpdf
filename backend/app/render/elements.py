@@ -4697,6 +4697,9 @@ def _like_nodes(fills: list[tuple], nodes: list[tuple], texts: list[tuple[tuple,
 
 RING_MIN = 4          # a wheel of segments: four or more
 RING_SPREAD = 0.35    # each segment's middle about as far from the wheel's middle as the others'
+RING_GUTTER = 0.1     # a half wheel's segments stand at most this share of a segment's side apart
+HALF_RING_SPREAD = 0.15   # ...each one's middle as far from the hub as the others' within this share: the
+                          # wedges' arcs on one circle (a grid's boxes stand at two distances from any point)
 
 
 def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
@@ -4708,6 +4711,7 @@ def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
     def touch(a, b) -> bool:
         return _overlap(a, b) > 0 and not _inside(a, b, pad=1.0) and not _inside(b, a, pad=1.0)
     seen: set = set()
+    used: set = set()
     out = []
     for n in nodes:
         if n in seen:
@@ -4738,8 +4742,65 @@ def _rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
         gaps = [b - a for a, b in zip(angles, angles[1:])] + [angles[0] + 2 * math.pi - angles[-1]]
         if max(gaps) <= 1.5 * 2 * math.pi / len(chain):
             out.append(u)
+            used.update(chain)
             if segments is not None:
                 segments.extend(chain)
+    return out + _half_rings([n for n in nodes if n not in used], segments)
+
+
+def _half_rings(nodes: list[tuple], segments: list | None = None) -> list[tuple]:
+    """Labelled segments of a half wheel ("Consumer Experience" / "Supply Chain & Manufacturing" /
+    "Insights Platform" / "Employee Engagement" round a half disc): segments alike in size (by
+    TILE_SIZE_MATCH), set close (overlapping, or no more than RING_GUTTER of a segment's side
+    apart: the white seam between two wedges), RING_MIN or more, round a hub at the middle of one
+    side of their union (the half disc's flat side) that lies in none of them — each one's middle
+    about as far from it as the others' (within HALF_RING_SPREAD), going round half the circle from it:
+    reaching each end of the half circle within an even share of it, no step between neighbours
+    wider than half again that share. One drawing, as the union of their boxes, its labels laid
+    on it; a row of boxes, a grid or an arch of tabs is none (their middles stand at uneven
+    distances from any such hub)."""
+    import math
+
+    def near(a, b) -> bool:
+        side = min(a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1])
+        return max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]) <= RING_GUTTER * side
+    seen: set = set()
+    out = []
+    for n in nodes:
+        if n in seen:
+            continue
+        chain, todo = [], [n]
+        while todo:
+            x = todo.pop()
+            if x in seen:
+                continue
+            seen.add(x)
+            chain.append(x)
+            todo += [y for y in nodes if y not in seen and near(x, y)]
+        areas = [_area(c) for c in chain]
+        if len(chain) < RING_MIN or min(areas) < (1 - TILE_SIZE_MATCH) * max(areas):
+            continue
+        u = (min(c[0] for c in chain), min(c[1] for c in chain), max(c[2] for c in chain), max(c[3] for c in chain))
+        cx, cy = (u[0] + u[2]) / 2, (u[1] + u[3]) / 2
+        share = math.pi / len(chain)
+        for px, py in ((cx, u[3]), (cx, u[1]), (u[0], cy), (u[2], cy)):
+            if any(c[0] < px < c[2] and c[1] < py < c[3] for c in chain):
+                continue
+            mids = [((c[0] + c[2]) / 2, (c[1] + c[3]) / 2) for c in chain]
+            d = [((mx - px) ** 2 + (my - py) ** 2) ** 0.5 for mx, my in mids]
+            mean = sum(d) / len(d)
+            if mean <= 0 or any(abs(x - mean) > HALF_RING_SPREAD * mean for x in d):
+                continue
+            # angles round the hub, measured from the direction of the union's middle
+            toward = math.atan2(cy - py, cx - px)
+            angles = sorted((math.atan2(my - py, mx - px) - toward + math.pi) % (2 * math.pi) - math.pi
+                            for mx, my in mids)
+            steps = [b - a for a, b in zip(angles, angles[1:])]
+            if angles[0] <= -math.pi / 2 + share and angles[-1] >= math.pi / 2 - share and max(steps) <= 1.5 * share:
+                out.append(u)
+                if segments is not None:
+                    segments.extend(chain)
+                break
     return out
 
 
