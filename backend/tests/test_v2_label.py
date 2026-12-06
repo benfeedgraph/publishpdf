@@ -1,0 +1,344 @@
+"""v2 step 2: the model's labels checked and settled by code (app/v2/label.py), with a fake model.
+
+  - every piece id ends in exactly one block: ids left out or used twice go to one repair call that
+    lists only them; what is still wrong after it is settled by code (an "unassigned" block; a
+    doubled id kept in its first block), never lost silently;
+  - ids the model invents are dropped; the spec's shapes (rows of cells, node id lists) come out;
+  - a chart's focused reading takes its title and values from the lines in its crop, moving them
+    out of plain blocks, never from the page's title or another chart; the chart check flags
+    numbers in its plot left unused and printed numbers with no points;
+  - responses are cached on disk, rate limits are retried, both providers' requests are well formed.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import urllib.error
+
+import pymupdf
+
+from app.v2 import label as lb
+from app.v2.pieces import all_ids
+
+PROVIDER = lb.Provider("gmi", "test-model", "secret-key", "https://example.invalid/v1", 2)
+
+
+def _page(n: int = 1) -> dict:
+    t = lambda k, text, y: {"id": f"p{n}-t{k}", "text": text, "bbox": [40, y, 300, y + 12], "size": 10,  # noqa: E731
+                            "bold": False, "italic": False, "colour": "#000000", "font": "Helvetica"}
+    return {"page": n, "width": 600, "height": 400,
+            "text": [t(1, "Results", 20), t(2, "Sales grew", 60), t(3, "in every market", 74), t(4, "Page 1", 380)],
+            "images": [{"id": f"p{n}-i1", "bbox": [320, 100, 560, 300], "xref": 5, "pixels": [100, 80],
+                        "format": "png", "name": "x5.png"}],
+            "drawings": [{"id": f"p{n}-d1", "bbox": [0, 0, 600, 400], "fill": "#ffffff", "stroke": None, "paths": 1}]}
+
+
+def _resp(answer: dict, tin: int = 100, tout: int = 20) -> dict:
+    return {"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}],
+            "usageMetadata": {"promptTokenCount": tin, "candidatesTokenCount": tout, "thoughtsTokenCount": 0}}
+
+
+class Fake:
+    """A model that answers each kind of call from a script, and records what it was sent."""
+
+    def __init__(self, page_answer: dict, repair_answer: dict | None = None, chart_answer: dict | None = None):
+        self.page_answer, self.repair_answer, self.chart_answer = page_answer, repair_answer, chart_answer
+        self.sent: list[tuple[str, str]] = []
+
+    def __call__(self, parts, schema, *, provider):
+        kind = {id(lb.PAGE_SCHEMA): "page", id(lb.REPAIR_SCHEMA): "repair", id(lb.CHART_SCHEMA): "chart"}[id(schema)]
+        self.sent.append((kind, parts[1]["text"]))
+        return _resp({"page": self.page_answer, "repair": self.repair_answer, "chart": self.chart_answer}[kind])
+
+
+def _label(fake: Fake, page: dict | None = None, **kw) -> dict:
+    page = page or _page()
+    return lb.label_page(page, 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=fake, **kw)
+
+
+GOOD = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+    {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+    {"type": "paragraph", "ids": ["p1-t2", "p1-t3"]},
+    {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i1"], "caption_ids": []},
+    {"type": "header_footer", "ids": ["p1-t4"]},
+    {"type": "decoration", "ids": ["p1-d1"]}]}
+
+
+def test_a_page_covered_once_needs_no_repair():
+    fake = Fake(GOOD)
+    out = _label(fake)
+    assert [k for k, _ in fake.sent] == ["page"]
+    cov = out["meta"]["coverage"]
+    assert cov["first_pass"] == {"once": 6, "missing": 0, "doubled": 0, "invented": 0} and cov["repair"] is None
+    assert out["page_title"] == "Results" and out["title_ids"] == ["p1-t1"]
+    assert "description" not in out["blocks"][2]                 # ("" says nothing)
+    assert out["meta"]["tokens_in"] == 100 and out["meta"]["tokens_thinking"] == 0
+
+
+def test_missing_and_doubled_ids_go_to_one_repair_call_that_lists_only_them():
+    first = {**GOOD, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "paragraph", "ids": ["p1-t2", "p1-t3", "p1-t4"]},          # the footer doubled...
+        {"type": "header_footer", "ids": ["p1-t4"]},
+        {"type": "decoration", "ids": ["p1-d1", "p1-x9"]}]}                 # ...the image left out, an id invented
+    repair = {"assign": [{"id": "p1-t4", "block": 2, "new_type": "paragraph"},
+                         {"id": "p1-i1", "block": -1, "new_type": "image"}]}
+    fake = Fake(first, repair)
+    out = _label(fake)
+    assert [k for k, _ in fake.sent] == ["page", "repair"]
+    problems = fake.sent[1][1].split("PROBLEM IDS")[1]
+    assert "p1-i1" in problems and "p1-t4" in problems and "p1-t2 " not in problems and "p1-d1" not in problems
+    cov = out["meta"]["coverage"]
+    assert cov["first_pass"] == {"once": 4, "missing": 1, "doubled": 1, "invented": 1}
+    assert cov["repair"] == {"missing": 0, "doubled": 0, "cached": False}
+    assert cov["unassigned"] == 0 and cov["doubles_kept_first"] == 0
+    blocks = out["blocks"]
+    assert blocks[1]["ids"] == ["p1-t2", "p1-t3"] and blocks[2]["ids"] == ["p1-t4"]
+    assert {"type": "image", "ids": ["p1-i1"], "image_kind": "other_image"} in blocks
+    assert all("p1-x9" not in lb.block_ids(b) for b in blocks)
+    lb.finish(out, _page())
+    assert out["meta"]["coverage"]["assigned_once"] == 6
+
+
+def test_whatever_the_repair_leaves_wrong_is_settled_by_code_never_lost():
+    first = {**GOOD, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "paragraph", "ids": ["p1-t2", "p1-t3", "p1-t4"]},
+        {"type": "header_footer", "ids": ["p1-t4"]}]}                        # image and backdrop left out
+    fake = Fake(first, {"assign": [{"id": "p1-t4", "block": 0, "new_type": "paragraph"}]})   # a block that never held it
+    out = lb.finish(_label(fake), _page())
+    cov = out["meta"]["coverage"]
+    assert cov["unassigned"] == 2 and cov["doubles_kept_first"] == 1
+    assert cov["assigned_once"] == 4 and cov["missing"] == 0 and cov["doubled"] == 0
+    left = [b for b in out["blocks"] if b["type"] == "unassigned"]
+    assert left == [{"type": "unassigned", "ids": ["p1-i1", "p1-d1"]}]
+    assert out["blocks"][1]["ids"] == ["p1-t2", "p1-t3", "p1-t4"] and all(b["type"] != "header_footer" for b in out["blocks"])
+
+
+def test_a_failed_repair_call_still_settles_the_page():
+    def call(parts, schema, *, provider):
+        if schema is lb.REPAIR_SCHEMA:
+            raise lb.LabelError("HTTP 500")
+        return _resp({**GOOD, "blocks": GOOD["blocks"][:2]})
+    out = lb.finish(_label(call), _page())
+    assert out["meta"]["coverage"]["repair"] == {"error": "HTTP 500"}
+    assert out["blocks"][-1] == {"type": "unassigned", "ids": ["p1-t4", "p1-i1", "p1-d1"]}
+
+
+def test_tables_and_diagrams_come_out_in_the_specs_shape():
+    page = _page()
+    answer = {**GOOD, "blocks": [
+        {"type": "table", "title_ids": ["p1-t1"], "ids": ["p1-d1"],
+         "header_rows": [{"cells": [{"ids": []}, {"ids": ["p1-t2"]}]}],
+         "rows": [{"cells": [{"ids": ["p1-t3"]}, {"ids": ["p1-t4", "p1-t3"]}]}]},    # p1-t3 twice in the table
+        {"type": "diagram", "diagram_kind": "process_steps", "description": "", "title_ids": [],
+         "nodes": [{"ids": ["p1-i1"]}], "edges": [], "ids": []}]}
+    out = lb.normalise(answer, page)
+    table, diagram = out["blocks"]
+    assert table["header_rows"] == [[[], ["p1-t2"]]] and table["rows"] == [[["p1-t3"], ["p1-t4"]]]
+    assert diagram["nodes"] == [["p1-i1"]]
+    assert lb.coverage(all_ids(page), out["blocks"])["doubled"] == {}
+
+
+CHART_PAGE_ANSWER = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+    {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+    {"type": "paragraph", "ids": ["p1-t2"]},                                  # the chart's title, read as text
+    {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": [], "ids": ["p1-i1", "p1-t3"]},
+    {"type": "header_footer", "ids": ["p1-t4"]},
+    {"type": "decoration", "ids": ["p1-d1"]}]}
+
+
+def _chart_page() -> dict:
+    page = _page()
+    page["text"][1]["bbox"] = [320, 84, 500, 96]                              # "Sales grew": over the chart
+    page["text"][2].update(text="42", bbox=[400, 200, 420, 212])             # a value printed on the chart
+    return page
+
+
+def test_a_charts_focused_reading_takes_its_title_and_values_from_its_crop():
+    page = _chart_page()
+    chart = {"charts": [{"title_ids": ["p1-t2", "p1-t1"], "title": "Sales grew", "chart_kind": "bar_vertical",
+                         "description": "", "unit": "%", "series": [], "values_printed": True,
+                         "points": [{"label": "2025", "series": "", "value": "42", "value_id": "p1-t3"},
+                                    {"label": "2026", "series": "", "value": "45", "value_id": None}],
+                         "label_ids": ["p1-t4"], "note_ids": [], "piece_ids": ["p1-i1", "p1-d1"]}]}
+    labelled = _label(Fake(CHART_PAGE_ANSWER))
+    region = lb.chart_region(page, labelled["blocks"][2])
+    lines = lb.chart_lines(page, labelled, 2, region)
+    assert [t["id"] for t in lines] == ["p1-t2", "p1-t3"]                     # never the page title or the footer
+    lb.merge_chart(labelled, 2, chart, {t["id"] for t in lines})
+    lb.finish(labelled, page)
+    b = next(blk for blk in labelled["blocks"] if blk["type"] == "chart")
+    assert b["title_ids"] == ["p1-t2"] and b["title"] == "Sales grew"          # the page's title stays the page's
+    assert b["points"][0]["value_id"] == "p1-t3" and b["points"][1]["value_id"] is None
+    assert b["ids"] == ["p1-i1"] and b["check"] == {"ok": True}
+    assert all(blk["type"] != "paragraph" for blk in labelled["blocks"])      # its only line moved to the chart
+    assert labelled["meta"]["coverage"]["assigned_once"] == 6
+
+
+def test_a_block_holding_two_charts_comes_out_as_two_in_its_place():
+    page = _chart_page()
+    page["images"].append({"id": "p1-i2", "bbox": [320, 310, 560, 390], "xref": 6, "pixels": [90, 40],
+                           "format": "png", "name": "x6.png"})
+    answer = {**CHART_PAGE_ANSWER, "blocks": [dict(b, ids=b["ids"] + ["p1-i2"]) if b["type"] == "chart" else b
+                                              for b in CHART_PAGE_ANSWER["blocks"]]}
+    labelled = _label(Fake(answer), page=page)
+    k = next(i for i, b in enumerate(labelled["blocks"]) if b["type"] == "chart")
+    region = lb.chart_region(page, labelled["blocks"][k])
+    allowed = {t["id"] for t in lb.chart_lines(page, labelled, k, region)}
+    two = {"charts": [
+        {"title_ids": [], "title": "A", "chart_kind": "bar_vertical", "description": "", "unit": "", "series": [],
+         "values_printed": True, "points": [{"label": "x", "series": "", "value": "42", "value_id": "p1-t3"}],
+         "label_ids": [], "note_ids": [], "piece_ids": ["p1-i1", "p1-i9"]},          # (an id not its own: ignored)
+        {"title_ids": ["p1-t2"], "title": "Sales grew", "chart_kind": "pie", "description": "", "unit": "%",
+         "series": [], "values_printed": False, "points": [{"label": "y", "series": "", "value": "", "value_id": None}],
+         "label_ids": [], "note_ids": [], "piece_ids": ["p1-i2", "p1-i1"]}]}             # (p1-i1 is the first's)
+    lb.merge_chart(labelled, k, two, allowed)
+    lb.finish(labelled, page)
+    charts = [b for b in labelled["blocks"] if b["type"] == "chart"]
+    assert [c["title"] for c in charts] == ["A", "Sales grew"] and [c["chart_kind"] for c in charts] == ["bar_vertical", "pie"]
+    assert charts[0]["ids"] == ["p1-i1"] and charts[1]["ids"] == ["p1-i2"] and charts[1]["title_ids"] == ["p1-t2"]
+    assert labelled["meta"]["coverage"]["assigned_once"] == 7 and labelled["meta"]["coverage"]["doubled"] == 0
+
+
+def test_the_chart_check_flags_unused_numbers_and_printed_numbers_without_points():
+    page = _chart_page()
+    labelled = _label(Fake({**CHART_PAGE_ANSWER, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "paragraph", "ids": ["p1-t2", "p1-t3"]},                    # the value "42" read as a paragraph
+        {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": [], "ids": ["p1-i1"]},
+        {"type": "header_footer", "ids": ["p1-t4"]},
+        {"type": "decoration", "ids": ["p1-d1"]}]}))
+    lb.finish(labelled, page)
+    assert labelled["blocks"][2]["check"] == {"ok": False, "unused_numbers": ["p1-t3"]}
+    page2 = _chart_page()
+    labelled = _label(Fake(CHART_PAGE_ANSWER))
+    lb.finish(labelled, page2)
+    assert labelled["blocks"][2]["check"] == {"ok": False, "no_points": True}
+
+
+def test_label_runs_pages_then_charts_without_the_network(tmp_path):
+    doc = pymupdf.open()
+    for _ in range(2):
+        doc.new_page(width=600, height=400)
+    pdf = doc.tobytes()
+    pages = [_chart_page(), _chart_page()]
+    pages[1] = json.loads(json.dumps(pages[0]).replace('"p1-', '"p2-'))
+    pages[1]["page"] = 2
+    answers = {1: CHART_PAGE_ANSWER, 2: json.loads(json.dumps(CHART_PAGE_ANSWER).replace('"p1-', '"p2-'))}
+    calls = []
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0].rstrip(","))
+        calls.append((n, "chart" if schema is lb.CHART_SCHEMA else "page"))
+        if schema is lb.CHART_SCHEMA:
+            return _resp({"charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "",
+                                      "unit": "", "series": [], "values_printed": True, "label_ids": [], "note_ids": [],
+                                      "piece_ids": [f"p{n}-i1"],
+                                      "points": [{"label": "A", "series": "", "value": "42", "value_id": f"p{n}-t3"}]}]})
+        return _resp(answers[n])
+    got = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)
+    assert [p["page"] for p in got] == [1, 2]
+    assert sorted(calls) == [(1, "chart"), (1, "page"), (2, "chart"), (2, "page")]
+    for p in got:
+        assert p["meta"]["coverage"]["assigned_once"] == 6 and p["meta"]["charts"]["calls"] == 1
+        assert p["meta"]["tokens_in"] == 200
+    again = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)   # all from the disk cache
+    assert len(calls) == 4 and again[0]["meta"]["cached"] and again[0]["blocks"] == got[0]["blocks"]
+
+
+def test_rate_limits_are_retried_with_waits_and_other_errors_are_not():
+    waits, tries = [], []
+
+    def post(provider, parts, schema, thinking):
+        tries.append(thinking)
+        if len(tries) < 3:
+            raise urllib.error.HTTPError("u", 429, "busy", {}, io.BytesIO(b'{"retryDelay": "7s"} secret-key'))
+        return {"ok": True}
+    assert lb.call_model([], {}, provider=PROVIDER, post=post, sleep=waits.append) == {"ok": True}
+    assert len(waits) == 2 and all(w >= 7 for w in waits)
+
+    def refused(provider, parts, schema, thinking):
+        raise urllib.error.HTTPError("u", 403, "no", {}, io.BytesIO(b"denied for secret-key"))
+    try:
+        lb.call_model([], {}, provider=PROVIDER, post=refused, sleep=waits.append)
+        raise AssertionError("a refusal is not retried")
+    except lb.LabelError as e:
+        assert "403" in str(e) and "secret-key" not in str(e)               # the key is never repeated
+
+
+def test_the_providers_requests_are_well_formed():
+    parts = [{"text": "hello"}, {"inline_data": {"mime_type": "image/jpeg", "data": "QUJD"}}]
+    body = lb._gmi_body(parts, lb.PAGE_SCHEMA, "google/model")
+    assert body["temperature"] == 0 and body["model"] == "google/model"
+    assert body["messages"][0]["content"][1] == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}}
+    schema = body["response_format"]["json_schema"]["schema"]
+    assert schema["type"] == "object" and schema["additionalProperties"] is False
+    assert list(schema["properties"]) == ["page_title", "title_ids", "page_role", "blocks"]
+    chart = lb.json_schema(lb.CHART_SCHEMA)["properties"]["charts"]["items"]["properties"]["points"]["items"]["properties"]["value_id"]
+    assert chart == {"type": ["string", "null"]}
+    g = lb._gemini_body(parts, lb.PAGE_SCHEMA, True)["generationConfig"]
+    assert g["temperature"] == 0 and g["thinkingConfig"] == {"thinkingLevel": "minimal"}
+    resp = lb._from_gmi({"choices": [{"message": {"content": '{"a": 1}'}, "finish_reason": "stop"}],
+                         "usage": {"prompt_tokens": 10, "completion_tokens": 4,
+                                   "completion_tokens_details": {"reasoning_tokens": 0}}})
+    assert lb._answer(resp) == {"a": 1} and lb._usage(resp) == {"in": 10, "out": 4, "thinking": 0}
+
+
+def test_the_provider_is_a_setting(monkeypatch):
+    monkeypatch.setenv("GMI_API_KEY", "k1")
+    monkeypatch.setenv("GEMINI_API_KEY", "k2")
+    monkeypatch.delenv("V2_PROVIDER", raising=False)
+    monkeypatch.delenv("GMI_MODEL", raising=False)
+    p = lb.provider_from_env()
+    assert (p.name, p.in_flight, p.model) == ("gmi", 8, "google/gemini-3.5-flash-lite")
+    assert "k1" not in repr(p)
+    monkeypatch.setenv("V2_PROVIDER", "gemini")
+    assert lb.provider_from_env().in_flight == 4
+
+
+def _two_charts_page() -> dict:
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10, "bold": False,  # noqa: E731
+                              "italic": False, "colour": "#000000", "font": "F"}
+    return {"page": 1, "width": 600, "height": 400,
+            "text": [t(1, "Results", [40, 10, 200, 22]),
+                     t(2, "Revenue (Rs cr)", [40, 60, 200, 72]),            # chart A's title
+                     t(3, "CAGR 12%", [330, 60, 420, 72]),                 # a callout over chart B
+                     t(4, "Source: annual report", [40, 300, 220, 310])],  # chart A's source
+            "images": [{"id": "p1-i1", "bbox": [40, 80, 280, 280], "xref": 5, "pixels": [10, 10], "format": "png", "name": "a.png"},
+                       {"id": "p1-i2", "bbox": [320, 80, 560, 280], "xref": 6, "pixels": [10, 10], "format": "png", "name": "b.png"}],
+            "drawings": []}
+
+
+TWO = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+    {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+    {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": ["p1-t2"], "ids": ["p1-i1"]},
+    {"type": "paragraph", "ids": ["p1-t3"]},
+    {"type": "chart", "chart_kind": "line", "description": "", "title_ids": [], "ids": ["p1-i2"]},
+    {"type": "footnote", "ids": ["p1-t4"]}]}
+
+
+def test_a_chart_may_take_only_the_lines_it_stands_nearest_to():
+    page = _two_charts_page()
+    labelled = _label(Fake(TWO), page=page)
+    region = pymupdf.Rect(0, 0, 600, 400)                                  # (a crop reaching over both charts)
+    a = [t["id"] for t in lb.chart_lines(page, labelled, 1, region)]
+    b = [t["id"] for t in lb.chart_lines(page, labelled, 3, region)]
+    assert a == ["p1-t2", "p1-t4"] and b == ["p1-t3"]                     # B's callout never goes to A; never the page title
+
+
+def test_a_figures_text_must_lie_by_it_and_never_in_another_figure():
+    page = _two_charts_page()
+    labelled = _label(Fake({**TWO, "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]},
+        {"type": "chart", "chart_kind": "bar_vertical", "description": "", "title_ids": ["p1-t2"],
+         "ids": ["p1-i1", "p1-t3"]},                                         # B's callout given to A
+        {"type": "chart", "chart_kind": "line", "description": "", "title_ids": [], "ids": ["p1-i2"]},
+        {"type": "footnote", "ids": ["p1-t4"]}]}), page=page)
+    page["images"][1]["bbox"] = [320, 50, 560, 280]                         # (B's plot reaches over its callout)
+    lb.finish(labelled, page)
+    a, b = [blk for blk in labelled["blocks"] if blk["type"] == "chart"]
+    assert a["text_check"] == {"ok": False, "far": ["p1-t3"], "in_other_figure": ["p1-t3"]}
+    assert b["text_check"] == {"ok": True}
+    assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1}
