@@ -3569,7 +3569,10 @@ def _titles_over_pass(pictures: list[tuple], texts: list[Element], frames: list,
             if t.lines > 2 or len(t.text.split()) > TITLE_MAX_WORDS or t.meta.get("bg") or is_bullet(t) or t.size >= largest - 0.1 \
                     or not t.safe:
                 continue
-            within = p[0] - 2 <= tb[0] and tb[2] <= p[2] + 0.2 * (p[2] - p[0])
+            # (within its width: starting over it, at most a fifth of its width past its right edge;
+            # a line starting past its right edge shares none of its width — a unit key, "(₹ cr.)",
+            # set beside a chart's top-right corner — and is set beside it, not over it)
+            within = p[0] - 2 <= tb[0] < p[2] and tb[2] <= p[2] + 0.2 * (p[2] - p[0])
             # (or centred over it: its middle in the picture's middle third — a column's name set
             # wider than the icon under it)
             w3 = (p[2] - p[0]) / 3
