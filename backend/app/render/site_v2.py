@@ -1166,9 +1166,10 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # isn't cut: the block shows as itself (a picture, its words)
         if not _has_content(whole):
             continue
-        # (any unit but a chart — whose drawn bars are its content — whose words and pictures cover
-        # little of it is a frame, a band or a box with bullet marks: not cut)
-        if b.get("type") != "chart" and _content_share(whole, clip) < SHELL_SHARE:
+        # (any unit but a chart — whose drawn bars are its content — whose filled shapes mostly hold
+        # none of its words — an empty bar, a box with only a bullet mark — is a shell: not cut. A
+        # framework of boxes, each holding its words, is cut however little of it the words cover.)
+        if b.get("type") != "chart" and not _fills_hold_words(whole, clip):
             continue
         for o in blocks:
             if o["id"] in taken:
@@ -1181,6 +1182,22 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
 
 
 SHELL_SHARE = 0.2     # a shape-and-words cut whose words and pictures cover less than this share of it is a shell
+HOLDING_SHARE = 0.5   # a unit whose filled shapes hold its words in fewer than this share of them is a shell
+FILL_MIN = 0.005      # a filled shape this share of the cut or more counts as one of its boxes
+
+
+def _fills_hold_words(own: list, clip) -> bool:
+    """Whether a unit's filled shapes (its boxes, bars, bands and shape pictures) hold its words: at
+    least HOLDING_SHARE of them have one of its words (letters or digits) inside. A unit with no
+    filled shapes holds its words if it has any word or real picture at all."""
+    words = [p for p in own if p.kind == "text" and any(ch.isalnum() for ch in str(p.data.get("text") or ""))]
+    a = cutouts._area(clip)
+    fills = [p for p in own if a > 0 and cutouts._area(p.bbox) >= FILL_MIN * a
+             and ((p.kind == "drawing" and p.data.get("fill")) or (p.kind == "image" and p.data.get("plain")))]
+    if not fills:
+        return _has_content(own)
+    holding = sum(1 for f in fills if any(cutouts._centre_in(w, f.bbox) for w in words))
+    return holding >= HOLDING_SHARE * len(fills)
 
 
 def _content_share(own: list, clip) -> float:
