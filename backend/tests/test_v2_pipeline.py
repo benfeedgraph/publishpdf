@@ -26,8 +26,8 @@ TITLES = ("Quarterly Highlights", "Segment Revenue", "Segment Revenue")
 
 def _pdf() -> bytes:
     """Three pages: a titled page with a paragraph and a bar chart whose values are printed nowhere
-    (they can only be read off the picture); a titled page with a small table; the same title again
-    (it carries the topic on)."""
+    (they can only be read off the picture); a titled page with a small table; the same title again,
+    set lower (it carries the topic on)."""
     from reportlab.lib.pagesizes import landscape, A4
     from reportlab.pdfgen import canvas
     buf = io.BytesIO()
@@ -43,10 +43,11 @@ def _pdf() -> bytes:
     c.setFillColorRGB(0, 0, 0)
     c.showPage()
     for n in (1, 2):
+        top = 60 + 60 * (n - 1)              # (the title again, set lower: no running header)
         c.setFont("Helvetica-Bold", 22)
-        c.drawString(40, H - 60, TITLES[n])
+        c.drawString(40, H - top, TITLES[n])
         c.setFont("Helvetica", 11)
-        y = H - 110
+        y = H - top - 50
         for label, a, b in (("Consumer", "812.40", "760.15"), ("Industrial", "422.16", "401.90")):
             c.drawString(40, y, label)
             c.drawRightString(330, y, a)
