@@ -1142,8 +1142,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
                 content[i] = o["id"]
             if o.get("taken_into") or o["id"] in units or o.get("type") not in TAKEN_TYPES:
                 continue
-            if o.get("type") == "image" and o.get("image_kind") in PICTURE_FILES:
-                continue          # (a photo stays its own picture file, shown once, as itself)
+            # (a photo lying wholly inside the cut is taken in and shown there, once, as printed —
+            # the lead's decision; one crossing its edge or outside stays its own picture file)
             all_ids = o.get("ids") or []
             if all_ids and all(_id_page(i) == n for i in all_ids):
                 cand[o["id"]] = [on_page[i] for i in all_ids if i in on_page]
@@ -1181,6 +1181,13 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         own += frames
         units[b["id"]] = _unit(n, own, pp[n], clip, content, hf.get(n, set()) | heads, used)
         units[b["id"]]["page_w"] = page_rect[2] - page_rect[0]
+    # each photo taken into a cut is named there by its own alt text (digit-free, as every name)
+    for o in blocks:
+        t = o.get("taken_into")
+        if t in units and o.get("type") == "image":
+            alt = charts_svg.wordy(o.get("alt") or "")
+            for i in o.get("ids") or []:
+                units[t].setdefault("alts", {})[i] = alt
     return units
 
 
@@ -1276,7 +1283,8 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                         if (f.get("source") or {}).get("page") == n and f.get("raw") and f["source"].get("bbox")]
                 c = cutouts.cut(src, n, u["own"], u["others"], uid=f"{b['id']}-cut", title=title, desc=desc,
                                 text_as_path=text_as_path, figures=figs, page=u.get("pieces"),
-                                content=u.get("content"), hidden=u.get("hidden"), used=claimed)
+                                content=u.get("content"), hidden=u.get("hidden"), used=claimed,
+                                alts=u.get("alts") or {})
                 if c is None:
                     b["cut_empty"] = True
                     continue
