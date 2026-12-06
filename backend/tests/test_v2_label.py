@@ -158,11 +158,11 @@ def _chart_page() -> dict:
 
 def test_a_charts_focused_reading_takes_its_title_and_values_from_its_crop():
     page = _chart_page()
-    chart = {"title_ids": ["p1-t2", "p1-t1"], "title": "Sales grew", "chart_kind": "bar_vertical", "description": "",
-             "unit": "%", "series": [], "values_printed": True,
-             "points": [{"label": "2025", "series": "", "value": "42", "value_id": "p1-t3"},
-                        {"label": "2026", "series": "", "value": "45", "value_id": None}],
-             "label_ids": ["p1-t4"], "note_ids": []}
+    chart = {"charts": [{"title_ids": ["p1-t2", "p1-t1"], "title": "Sales grew", "chart_kind": "bar_vertical",
+                         "description": "", "unit": "%", "series": [], "values_printed": True,
+                         "points": [{"label": "2025", "series": "", "value": "42", "value_id": "p1-t3"},
+                                    {"label": "2026", "series": "", "value": "45", "value_id": None}],
+                         "label_ids": ["p1-t4"], "note_ids": [], "piece_ids": ["p1-i1", "p1-d1"]}]}
     labelled = _label(Fake(CHART_PAGE_ANSWER))
     region = lb.chart_region(page, labelled["blocks"][2])
     lines = lb.chart_lines(page, labelled, 2, region)
@@ -175,6 +175,31 @@ def test_a_charts_focused_reading_takes_its_title_and_values_from_its_crop():
     assert b["ids"] == ["p1-i1"] and b["check"] == {"ok": True}
     assert all(blk["type"] != "paragraph" for blk in labelled["blocks"])      # its only line moved to the chart
     assert labelled["meta"]["coverage"]["assigned_once"] == 6
+
+
+def test_a_block_holding_two_charts_comes_out_as_two_in_its_place():
+    page = _chart_page()
+    page["images"].append({"id": "p1-i2", "bbox": [320, 310, 560, 390], "xref": 6, "pixels": [90, 40],
+                           "format": "png", "name": "x6.png"})
+    answer = {**CHART_PAGE_ANSWER, "blocks": [dict(b, ids=b["ids"] + ["p1-i2"]) if b["type"] == "chart" else b
+                                              for b in CHART_PAGE_ANSWER["blocks"]]}
+    labelled = _label(Fake(answer), page=page)
+    k = next(i for i, b in enumerate(labelled["blocks"]) if b["type"] == "chart")
+    region = lb.chart_region(page, labelled["blocks"][k])
+    allowed = {t["id"] for t in lb.chart_lines(page, labelled, k, region)}
+    two = {"charts": [
+        {"title_ids": [], "title": "A", "chart_kind": "bar_vertical", "description": "", "unit": "", "series": [],
+         "values_printed": True, "points": [{"label": "x", "series": "", "value": "42", "value_id": "p1-t3"}],
+         "label_ids": [], "note_ids": [], "piece_ids": ["p1-i1", "p1-i9"]},          # (an id not its own: ignored)
+        {"title_ids": ["p1-t2"], "title": "Sales grew", "chart_kind": "pie", "description": "", "unit": "%",
+         "series": [], "values_printed": False, "points": [{"label": "y", "series": "", "value": "", "value_id": None}],
+         "label_ids": [], "note_ids": [], "piece_ids": ["p1-i2", "p1-i1"]}]}             # (p1-i1 is the first's)
+    lb.merge_chart(labelled, k, two, allowed)
+    lb.finish(labelled, page)
+    charts = [b for b in labelled["blocks"] if b["type"] == "chart"]
+    assert [c["title"] for c in charts] == ["A", "Sales grew"] and [c["chart_kind"] for c in charts] == ["bar_vertical", "pie"]
+    assert charts[0]["ids"] == ["p1-i1"] and charts[1]["ids"] == ["p1-i2"] and charts[1]["title_ids"] == ["p1-t2"]
+    assert labelled["meta"]["coverage"]["assigned_once"] == 7 and labelled["meta"]["coverage"]["doubled"] == 0
 
 
 def test_the_chart_check_flags_unused_numbers_and_printed_numbers_without_points():
@@ -208,9 +233,10 @@ def test_label_runs_pages_then_charts_without_the_network(tmp_path):
         n = int(parts[1]["text"].split("PAGE ")[1].split()[0].rstrip(","))
         calls.append((n, "chart" if schema is lb.CHART_SCHEMA else "page"))
         if schema is lb.CHART_SCHEMA:
-            return _resp({"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "", "unit": "",
-                          "series": [], "values_printed": True, "label_ids": [], "note_ids": [],
-                          "points": [{"label": "A", "series": "", "value": "42", "value_id": f"p{n}-t3"}]})
+            return _resp({"charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "",
+                                      "unit": "", "series": [], "values_printed": True, "label_ids": [], "note_ids": [],
+                                      "piece_ids": [f"p{n}-i1"],
+                                      "points": [{"label": "A", "series": "", "value": "42", "value_id": f"p{n}-t3"}]}]})
         return _resp(answers[n])
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir=str(tmp_path), call=call)
     assert [p["page"] for p in got] == [1, 2]
@@ -250,7 +276,7 @@ def test_the_providers_requests_are_well_formed():
     schema = body["response_format"]["json_schema"]["schema"]
     assert schema["type"] == "object" and schema["additionalProperties"] is False
     assert list(schema["properties"]) == ["page_title", "title_ids", "page_role", "blocks"]
-    chart = lb.json_schema(lb.CHART_SCHEMA)["properties"]["points"]["items"]["properties"]["value_id"]
+    chart = lb.json_schema(lb.CHART_SCHEMA)["properties"]["charts"]["items"]["properties"]["points"]["items"]["properties"]["value_id"]
     assert chart == {"type": ["string", "null"]}
     g = lb._gemini_body(parts, lb.PAGE_SCHEMA, True)["generationConfig"]
     assert g["temperature"] == 0 and g["thinkingConfig"] == {"thinkingLevel": "minimal"}

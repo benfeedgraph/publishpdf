@@ -36,7 +36,7 @@ import pymupdf
 
 from app.v2.pieces import all_ids
 
-PROMPT_VERSION = "label-4"
+PROMPT_VERSION = "label-5"
 DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
@@ -91,12 +91,12 @@ BLOCK_SCHEMA = {"anyOf": [
 PAGE_SCHEMA = _obj({"page_title": _STR, "title_ids": _IDS, "page_role": _one_of(PAGE_ROLES), "blocks": _arr(BLOCK_SCHEMA)})
 REPAIR_TYPES = ["heading", *PLAIN_TYPES, "image"]
 REPAIR_SCHEMA = _obj({"assign": _arr(_obj({"id": _STR, "block": _INT, "new_type": _one_of(REPAIR_TYPES)}))})
-CHART_SCHEMA = _obj({
+CHART_SCHEMA = _obj({"charts": _arr(_obj({
     "title_ids": _IDS, "title": _STR, "chart_kind": _one_of(CHART_KINDS), "description": _STR, "unit": _STR,
     "series": _arr(_STR), "values_printed": _BOOL,
     "points": _arr(_obj({"label": _STR, "series": _STR, "value": _STR, "value_id": {"type": "STRING", "nullable": True}})),
-    "label_ids": _IDS, "note_ids": _IDS,
-})
+    "label_ids": _IDS, "note_ids": _IDS, "piece_ids": _IDS,
+}))})
 
 PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a picture and the list of every piece our code read from that page: its text lines (ids ending -t#), its images (-i#) and its drawn shapes (-d#), each with its box. Boxes are x0,y0,x1,y1 on a 0-1000 scale of the page's width and height, from the top-left corner, so you can find each piece on the picture.
 
@@ -106,8 +106,8 @@ RULE 1, the most important: EVERY listed id goes in exactly ONE block. Never lea
 
 Block types:
 - heading: level (1 = the page's own title, 2 = a section heading, 3 = a sub-heading), ids = its lines.
-- paragraph, note, footnote, caption, quote, disclaimer, label (a short standalone label or tag), header_footer (only what repeats at a page's edge on every page: page or slide numbers, the document's or publisher's name, a running header): ids = the block's text lines in reading order. Source lines and notes marked *, #, 1 or a are footnote or note, even at the page's foot.
-- list: ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
+- paragraph, note, footnote, caption, quote, disclaimer, label (a short standalone label or tag), header_footer (ONLY page or slide numbers and the running header or footer repeated on every page): ids = the block's text lines in reading order. A source line ("Source: ...") or a note starting with *, #, ^, a number or a letter is a footnote, even when set at the page's foot, never header_footer.
+- list: lines that start with a list mark (a bullet, a dash, an arrow, or 1. a) i)) are list items, never a paragraph. ordered (true for numbered or lettered lists), start (the first number, 1 if unnumbered), items: one per list item, each with its ids (the item's mark and its lines) and level (1 = top level, 2 = nested).
 - kpi_tiles: big numbers set as tiles or callouts with a short label: tiles, each with value_ids (the number's lines) and label_ids (its label's lines).
 - chart (chart_kind: {", ".join(CHART_KINDS)}): ONE block per chart (charts side by side or stacked are separate blocks, each with its own title). title_ids = the chart's own title lines (printed above or beside it); ids = all its other pieces: its picture or shapes, axis labels and ticks, legend, category labels, every value printed on or next to it, its notes. Its data is read in a later step.
 - table: title_ids, header_rows and rows, each row as cells in order, each cell with its ids (an empty cell has ids []); ids = the table's other pieces (rules, fills).
@@ -120,9 +120,9 @@ Also give page_title: the page's own title exactly as printed (its lines joined 
 
 REPAIR_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). Some piece ids were left out or put in more than one block. For EACH id listed under PROBLEM IDS, give the ONE block it belongs to: block = that block's index, or -1 for a new block of type new_type (new_type is used only with -1). Answer for every problem id, once each."""
 
-CHART_PROMPT = f"""You read ONE chart of a PDF page. You get a picture of the chart's area, cut from the page at high resolution, and the text lines our code read inside that area, with ids and boxes (x0,y0,x1,y1 on a 0-1000 scale of the picture's width and height). The area may also show the edges of other content: use only what belongs to this chart.
+CHART_PROMPT = f"""You read the chart in one area of a PDF page. You get a picture of the area, cut from the page at high resolution, the text lines our code read inside it, and the pictures and shapes that draw the chart, with ids and boxes (x0,y0,x1,y1 on a 0-1000 scale of the picture's width and height). The area may also show the edges of other content: use only what belongs to the chart.
 
-Return:
+The area may hold MORE THAN ONE chart (charts side by side or stacked, or a small chart beside a big one, each with its own categories, legend or title): then return each chart separately, in reading order. For each chart return:
 - title_ids: the chart's own title lines (above or beside the chart); [] if none is among the listed lines.
 - title: the chart's title as printed: its title lines' text, or read from the picture when it is printed only there; "" if it has none.
 - chart_kind: {", ".join(CHART_KINDS)}; description: "" unless other_chart.
@@ -131,7 +131,8 @@ Return:
 - points: EVERY data point of the chart, in order (category by category, each category's series in legend order): label (the category as printed: a year, a quarter, a country, a segment), series (its legend name, "" for a single series), value exactly as printed (sign, decimals, %, as printed). If a listed text line prints that value, value_id is that line's id; if the value is printed only inside the picture, read it from the picture and set value_id to null. NEVER estimate a value from a bar's length or a line's height: a point with no printed value gets value "" and value_id null (still list it, with its label and series).
 - label_ids: the chart's other text lines (category labels, axis ticks, legend entries, unit).
 - note_ids: the chart's notes, source lines or callouts.
-Use each listed id at most once, and only ids from the list."""
+- piece_ids: the listed pictures and shapes (ids ending -i# or -d#) that draw this chart.
+Use each listed id at most once, and only ids from the lists."""
 
 
 class LabelError(Exception):
@@ -656,61 +657,88 @@ def chart_lines(page: dict, labelled: dict, k: int, region: pymupdf.Rect) -> lis
     return out
 
 
+def _is_text(i: str) -> bool:
+    return re.fullmatch(r"p\d+-t\d+", i) is not None
+
+
 def describe_chart(page: dict, block: dict, region: pymupdf.Rect, lines: list[dict]) -> str:
     w, h = region.width or 1, region.height or 1
-    out = [f"PAGE {page['page']}, one chart ({block.get('chart_kind') or 'chart'} by a first look).",
+
+    def box(b) -> str:
+        return ",".join(str(int(round(v))) for v in (1000 * (b[0] - region.x0) / w, 1000 * (b[1] - region.y0) / h,
+                                                     1000 * (b[2] - region.x0) / w, 1000 * (b[3] - region.y0) / h))
+    out = [f"PAGE {page['page']}, a chart area ({block.get('chart_kind') or 'chart'} by a first look).",
            "TEXT LINES IN THIS AREA (id | box | type size | style | text):"]
     for t in lines:
-        b = t["bbox"]
-        box = ",".join(str(int(round(v))) for v in (1000 * (b[0] - region.x0) / w, 1000 * (b[1] - region.y0) / h,
-                                                     1000 * (b[2] - region.x0) / w, 1000 * (b[3] - region.y0) / h))
         style = " ".join(x for x in ("bold" if t["bold"] else "", "italic" if t["italic"] else "", t["colour"]) if x)
-        out.append(f"{t['id']} | {box} | {t['size']:g} | {style} | {t['text']}")
+        out.append(f"{t['id']} | {box(t['bbox'])} | {t['size']:g} | {style} | {t['text']}")
     if not lines:
         out.append("(none: every value is printed in the picture, if at all)")
+    out.append("PICTURES AND SHAPES OF THE CHART (id | box | what):")
+    shapes = {p["id"]: p for kind in ("images", "drawings") for p in page[kind]}
+    own = [i for i in block_ids(block) if i in shapes]
+    for i in own:
+        p = shapes[i]
+        what = f"picture {p['pixels'][0]}x{p['pixels'][1]}" if "pixels" in p else f"shapes fill {p['fill'] or '-'} stroke {p['stroke'] or '-'}"
+        out.append(f"{i} | {box(p['bbox'])} | {what}")
+    if not own:
+        out.append("(none)")
     return "\n".join(out)
 
 
 def merge_chart(labelled: dict, k: int, answer: dict, allowed: set[str]) -> None:
-    """Put a chart's focused reading into its block. Its text lines come from `allowed` only; a line
-    it takes from a plain text block leaves that block; the chart's pieces it doesn't name stay in
-    its ids, so nothing is lost or doubled."""
+    """Put the focused reading of a chart block into the page: one chart block per chart it found
+    (the first in the block's place, the others right after it). Text lines come from `allowed`
+    only (a line taken from a plain text block leaves it); pictures and shapes only from the block
+    itself; whatever of the block no chart names stays with the first chart, so nothing is lost or
+    doubled. Merge a page's chart blocks from the last to the first (the ones after k move)."""
     blocks = labelled["blocks"]
     b = blocks[k]
     owner = _owner(blocks)
     used: set[str] = set()
+    own = block_ids(b)
+    own_set = set(own)
 
-    def take(ids) -> list[str]:
+    def take(ids, shapes: bool = False) -> list[str]:
         out = []
         for i in ids or ():
-            if i in allowed and i not in used and (owner.get(i) in (None, k) or blocks[owner[i]]["type"] in CLAIMABLE):
+            if not isinstance(i, str) or i in used or _is_text(i) == shapes:
+                continue
+            ok = i in own_set if shapes else (i in allowed and (owner.get(i) in (None, k) or blocks[owner[i]]["type"] in CLAIMABLE))
+            if ok:
                 used.add(i)
                 out.append(i)
         return out
-    title = take(answer.get("title_ids"))
-    points = []
-    for p in answer.get("points") or ():
-        vid = p.get("value_id")
-        got = take([vid]) if vid else []
-        pt = {"label": p.get("label") or "", "series": p.get("series") or "", "value": p.get("value") or "",
-              "value_id": got[0] if got else None}
-        if vid and not got:
-            pt["value_id_dropped"] = True           # (an id it may not use, or one used already)
-        points.append(pt)
-    labels = take(answer.get("label_ids"))
-    notes = take(answer.get("note_ids"))
+    made = []
+    for c in answer.get("charts") or ():
+        title = take(c.get("title_ids"))
+        points = []
+        for p in c.get("points") or ():
+            vid = p.get("value_id")
+            got = take([vid]) if vid else []
+            pt = {"label": p.get("label") or "", "series": p.get("series") or "", "value": p.get("value") or "",
+                  "value_id": got[0] if got else None}
+            if vid and not got:
+                pt["value_id_dropped"] = True       # (an id it may not use, or one used already)
+            points.append(pt)
+        shapes = take(c.get("piece_ids"), shapes=True)
+        labels = take(c.get("label_ids"))
+        notes = take(c.get("note_ids"))
+        nb = {"type": "chart", "chart_kind": c.get("chart_kind") or b.get("chart_kind") or "other_chart",
+              "title_ids": title, "title": c.get("title") or "", "unit": c.get("unit") or "",
+              "series": list(c.get("series") or []), "values_printed": bool(c.get("values_printed")),
+              "points": points, "note_ids": notes, "ids": shapes + labels}
+        if c.get("description"):
+            nb["description"] = c["description"]
+        made.append(nb)
+    if not made:
+        made = [{"type": "chart", "chart_kind": b.get("chart_kind") or "other_chart", "title_ids": [], "title": "",
+                 "unit": "", "series": [], "values_printed": False, "points": [], "note_ids": [], "ids": []}]
     for j, o in enumerate(blocks):
         if j != k:
             _drop(o, used)
-    rest = [i for i in block_ids(b) if i not in used]
-    b.update({"chart_kind": answer.get("chart_kind") or b.get("chart_kind") or "other_chart",
-              "title_ids": title, "title": answer.get("title") or "", "unit": answer.get("unit") or "", "series": list(answer.get("series") or []),
-              "values_printed": bool(answer.get("values_printed")), "points": points, "note_ids": notes,
-              "ids": rest + labels})
-    if answer.get("description"):
-        b["description"] = answer["description"]
-    else:
-        b.pop("description", None)
+    made[0]["ids"] = [i for i in own if i not in used] + made[0]["ids"]
+    blocks[k:k + 1] = made
 
 
 def _number(text: str) -> bool:
@@ -871,7 +899,8 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
 
     with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
         answers = list(ex.map(read, jobs))
-    for (k, job), ans in zip(jobs, answers):
+    # (a page's charts from the last to the first: a chart block cut into several moves the ones after it)
+    for (k, job), ans in sorted(zip(jobs, answers), key=lambda x: (x[0][0], -x[0][1]["k"])):
         meta = pages[k]["meta"]
         ch = meta.setdefault("charts", {"calls": 0, "seconds": 0.0, "errors": 0, "cached": 0})
         ch["calls"] += 1
