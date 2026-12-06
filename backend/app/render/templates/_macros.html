@@ -93,7 +93,7 @@
 <tr{% if cls %} class="{{ cls }}"{% endif %}{% if anchor %} id="p{{ anchor }}"{% endif %}>{% if r.pad > 0 %}<th scope="col" class="corner"{% if r.pad > 1 %} colspan="{{ r.pad }}"{% endif %}></th>{% endif %}{% for c in r.cells %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
 {%- endmacro -%}
 
-{%- macro v2_pics(ps) -%}{% for p in ps %}<img class="v2-pic" src="{{ base_path }}{{ p.file }}" alt="{{ p.alt or '' }}" loading="lazy" decoding="async">{% endfor %}{%- endmacro -%}
+{%- macro v2_pics(ps) -%}{% for p in ps %}<img class="v2-pic{% if p.light %} v2-on-dark{% endif %}" src="{{ base_path }}{{ p.file }}" alt="{{ p.alt or '' }}" loading="lazy" decoding="async">{% endfor %}{%- endmacro -%}
 
 {%- macro v2_table(b, figures, section) -%}
 {%- set g0 = b.page_groups[0] %}

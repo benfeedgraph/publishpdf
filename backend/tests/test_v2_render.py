@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from app import validation
 from app.render import charts_svg, site, site_v2
 from app.render import theme as theming
 
@@ -163,6 +164,10 @@ def test_every_value_in_the_svg_is_a_figure_printed_exactly_and_labels_come_from
         root = svg_tree(b, deck)
         vals = set(texts(root, "val"))
         assert vals and vals <= raws, (b["chart_kind"], vals - raws)
+        # each value printed on the chart is its figure: data-fig, its text exactly the figure's
+        for t in root.iter(SVG + "text"):
+            if "val" in (t.get("class") or "").split():
+                assert deck["figures"][t.get("data-fig")]["raw"] == "".join(t.itertext())
         # bars, lines of one or two series, pies: every value is on the chart
         if b["chart_kind"] != "bar_stacked":
             assert vals == raws, (b["chart_kind"], raws - vals)
@@ -186,16 +191,14 @@ def test_gdp_chart_bars_are_to_scale_with_every_value_and_the_title_and_desc_fro
     root = svg_tree(b, deck)
     bars = [r for r in root.iter(SVG + "rect") if "bar" in r.get("class", "")]
     assert len(bars) == 13
-    per = []
-    for r in bars:
-        val = float(r.find(SVG + "title").text.split(": ")[1].split(" ")[0])
-        per.append(float(r.get("height")) / val)
+    cells = [c for _, c in sorted(m.cells.items())]            # (bars are drawn category by category)
+    per = [float(r.get("height")) / c.num for r, c in zip(bars, cells)]
     assert max(per) - min(per) < 0.05 * max(per)          # every bar's length is its value, to scale
     assert root.find(SVG + "title").text == "Real GDP Growth (%)"
     desc = root.find(SVG + "desc").text
-    for (cat, ser), raw in want.items():
-        assert f"{cat} {raw}" in desc
-    assert "Read from the chart image" in desc and "India* 7.8" in desc.split("Read from the chart image")[1]
+    # (no number in <title> or <desc>: one there couldn't be marked as the document's figure)
+    assert not any(ch.isdigit() for ch in desc) and "World, US, Euro Area, EMDE, China, India, India*" in desc
+    assert "read from the chart image" in desc
 
 
 def test_negative_values_go_the_other_way_from_zero(deck):
@@ -203,8 +206,9 @@ def test_negative_values_go_the_other_way_from_zero(deck):
     root = svg_tree(b, deck)
     base = next(e for e in root.iter(SVG + "line") if "base" in e.get("class", ""))
     zx = float(base.get("x1").rstrip("%"))
-    for r in root.iter(SVG + "rect"):
-        raw = r.find(SVG + "title").text.split(": ")[1]
+    m = charts_svg.model(b, deck["figures"])
+    for r, (_, c) in zip(root.iter(SVG + "rect"), sorted(m.cells.items())):
+        raw = c.raw
         x, w = float(r.get("x").rstrip("%")), float(r.get("width").rstrip("%"))
         if raw in ("-2.4", "(0.6)"):
             assert abs(x + w - zx) < 0.01 and x < zx
@@ -212,8 +216,10 @@ def test_negative_values_go_the_other_way_from_zero(deck):
             assert abs(x - zx) < 0.01
     line = svg_tree(chart(deck, "line"), deck)
     zy = float(next(e for e in line.iter(SVG + "line") if "base" in e.get("class", "")).get("y1"))
-    for c in line.iter(SVG + "circle"):
-        assert (float(c.get("cy")) > zy) == ("-0.8" in c.find(SVG + "title").text)
+    lm = charts_svg.model(chart(deck, "line"), deck["figures"])
+    order = [lm.cells[(ci, si)] for si in range(len(lm.series)) for ci in range(len(lm.cats)) if (ci, si) in lm.cells]
+    for c, cell in zip(line.iter(SVG + "circle"), order):
+        assert (float(c.get("cy")) > zy) == (cell.raw == "-0.8")
 
 
 def test_values_read_from_the_picture_are_marked(deck, deck_files):
@@ -467,3 +473,17 @@ def test_the_assemble_demo_document_renders_whole():
     t = re.search(r'<table id="s2b11".*?</table>', page, re.S).group()
     assert len(re.findall(r"<tbody", t)) == 3 and t.count('class="v2-rep-head"') == 2
     assert '<span class="pa" id="p2"></span>' in re.search(r"<p>Revenue for the year.*?</p>", page, re.S).group()
+
+
+# ------------------------------------------------------------------ the site's own page checks
+
+
+@pytest.mark.parametrize("name", ["deck.json", "statements.json", "assembled_demo.json"])
+def test_the_rendered_bundle_passes_the_sites_page_checks(name):
+    """validation.check_bundle: every number on a page sits in an element marking it as the
+    document's figure, with exactly its printed text; no number in titles, descriptions, alt text,
+    structured data or report.md that isn't a figure or a report label."""
+    doc = load(name)
+    files = site_v2.render_report_v2(doc, theme=THEME, images=pictures())
+    issues = validation.check_bundle(doc, files)
+    assert not issues, [(i.message, i.actual) for i in issues[:8]]

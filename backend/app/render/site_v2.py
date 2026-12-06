@@ -21,6 +21,7 @@ The site shell (header, footer, sidebar, hero, theme) is the one the current web
 
 from __future__ import annotations
 
+import contextvars
 import copy
 import csv
 import io
@@ -30,7 +31,7 @@ import re
 
 from markupsafe import Markup
 
-from app.render import charts_svg
+from app.render import charts_svg, cutouts
 from app.render import site
 from app.render.site import (ORIGIN_PLACEHOLDER, REPORT_TYPE_LABEL, REPORT_TYPE_TITLE, WEB_CSS, disclaimer_html,
                              page_css, powered_by_html, report_base_path)
@@ -46,6 +47,11 @@ SHOWN_NOWHERE = ("header_footer", "decoration")
 # names the bundle uses itself: a section's page never takes one
 RESERVED = {"data", "images", "report", "source", "figures", "fonts", "index"}
 GALLERY_KINDS = ("logo", "icon", "product_photo", "photo", "illustration", "qr_code", "other_image")
+# the same picture file printed on this many pages or more is page furniture (a running logo, a
+# footer band): it is shown nowhere, as the page's header and footer aren't
+RUNNING_PICTURE_PAGES = 3
+LIGHT_PICTURE = 0.8       # a picture whose drawn pixels average this light (0-1), on a see-through
+LIGHT_SEE_THROUGH = 0.05  # ground covering at least this share of it, is drawn on the dark hero colour
 
 
 # ------------------------------------------------------------------ the document, made regular
@@ -91,14 +97,72 @@ def bundle_path(key: str | None) -> str | None:
     return key if key.startswith("images/") else "images/" + key.rsplit("/", 1)[-1]
 
 
+# the running pictures of the document being normalised (normalise sets them; safe across threads)
+_RUNNING: contextvars.ContextVar[frozenset] = contextvars.ContextVar("v2_running_pictures", default=frozenset())
+
+
 def _pics(x: dict, alt: str = "") -> list[dict]:
-    """The PDF's own pictures an element carries (a logo in a card, an icon on a tile)."""
-    out = []
+    """The PDF's own pictures an element carries (a logo in a card, an icon on a tile), less the
+    pictures that run on page after page."""
+    out: list[dict] = []
     for im in x.get("images") or []:
         f = im.get("file") if isinstance(im, dict) else im
-        if f:
-            out.append({"file": bundle_path(f), "key": f, "alt": alt})
+        box = im.get("bbox") if isinstance(im, dict) else None
+        if not f or str(f) in _RUNNING.get():
+            continue
+        # the same picture drawn again over itself (a PDF that stacks one picture two or three
+        # times) is shown once
+        if any(o["key"] == f and _overlap(o.get("bbox"), box) for o in out):
+            continue
+        out.append({"file": bundle_path(f), "key": f, "alt": alt, "bbox": box})
     return out
+
+
+def _overlap(a, b) -> bool:
+    """Two boxes overlapping (either unknown: assume they do)."""
+    if not a or not b:
+        return True
+    return min(a[2], b[2]) > max(a[0], b[0]) and min(a[3], b[3]) > max(a[1], b[1])
+
+
+def running_pictures(doc: dict) -> set[str]:
+    """Picture files the document shows on RUNNING_PICTURE_PAGES pages or more."""
+    pages: dict[str, set] = {}
+
+    def walk(x, page):
+        if isinstance(x, dict):
+            for im in x.get("images") or []:
+                f = im.get("file") if isinstance(im, dict) else im
+                if f:
+                    pages.setdefault(str(f), set()).add(page)
+            for v in x.values():
+                if isinstance(v, (dict, list)):
+                    walk(v, page)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, page)
+    for s in doc.get("sections") or []:
+        for b in s.get("blocks") or []:
+            walk(b, _page_of(b))
+    return {f for f, ps in pages.items() if len(ps) >= RUNNING_PICTURE_PAGES}
+
+
+def light_picture(data: bytes) -> bool:
+    """A picture drawn in light colours on a see-through ground (a white logo made for a dark
+    band): invisible on a light page, so it is shown on a dark ground."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            im = im.convert("RGBA")
+            im.thumbnail((64, 64))
+            px = list(im.getdata())
+    except Exception:  # noqa: BLE001 - an unreadable picture is shown as it is
+        return False
+    drawn = [(r, g, b) for r, g, b, a in px if a > 128]
+    if not drawn or len(drawn) > (1 - LIGHT_SEE_THROUGH) * len(px):
+        return False
+    lum = sum(0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in drawn) / (255 * len(drawn))
+    return lum >= LIGHT_PICTURE
 
 
 def _list_tree(items: list[dict], page: int | None) -> list[dict]:
@@ -203,6 +267,12 @@ def _diagram(b: dict) -> dict:
         if a is not None and z is not None:
             edges.append({"a": a, "z": z, "from": nodes[a]["title"] or nodes[a]["runs"],
                           "to": nodes[z]["title"] or nodes[z]["runs"], "label": _runs(e.get("label"))})
+    # connections that branch out as a tree (a board over its committees, a group over its
+    # businesses) are drawn as that tree, nested lists in the nodes' order
+    tree = _edge_tree(nodes, edges) if kind != "cycle" else None
+    if tree is not None:
+        b["layout"], b["tree"] = "tree", tree
+        edges = [e for e in edges if e["label"]]
     # connections are listed in words where the order of the steps doesn't already say them: a
     # labelled connection, or one that isn't simply "this step to the next"
     chain = b["layout"] == "steps" and all(e["z"] == e["a"] + 1 or (kind == "cycle" and e["z"] == 0) for e in edges)
@@ -212,13 +282,41 @@ def _diagram(b: dict) -> dict:
     return b
 
 
+def _edge_tree(nodes: list[dict], edges: list[dict]) -> list[dict] | None:
+    """The nodes as a tree when the connections make one that branches (every node with at most
+    one node over it, no loops, some node over two or more): [{"node", "children"}], roots and
+    children in the nodes' order. None otherwise."""
+    parent: dict[int, int] = {}
+    for e in edges:
+        if e["a"] == e["z"] or parent.get(e["z"], e["a"]) != e["a"]:
+            return None
+        parent[e["z"]] = e["a"]
+    kids: dict[int, list[int]] = {}
+    for z, a in parent.items():
+        kids.setdefault(a, []).append(z)
+    if not any(len(v) >= 2 for v in kids.values()):
+        return None
+    for k in range(len(nodes)):                 # no loops
+        seen, x = set(), k
+        while x in parent:
+            if x in seen:
+                return None
+            seen.add(x)
+            x = parent[x]
+
+    def build(k: int) -> dict:
+        return {"node": nodes[k], "runs": nodes[k]["runs"] or nodes[k]["title"],
+                "children": [build(z) for z in sorted(kids.get(k, []))]}
+    return [build(k) for k in range(len(nodes)) if k not in parent]
+
+
 def _chart(b: dict, figures: dict) -> dict:
     b["title"] = _runs(b.get("title"))
     b["unit"] = _runs(b.get("unit"))
     unit, title = _plain(b["unit"], figures), _plain(b["title"], figures)
     b["unit_shown"] = bool(unit) and unit not in title
-    b["notes"] = [{"runs": _runs(n), "start": _start_page(n) if isinstance(n, dict) else None, "anchor": None}
-                  for n in b.get("notes") or []]
+    b["notes"] = [{"runs": _runs(n), "start": _start_page(n) if isinstance(n, dict) else None, "anchor": None,
+                   "page": _page_of(n) if isinstance(n, dict) else None} for n in b.get("notes") or []]
     b["texts"] = [_runs(t) for t in b.get("texts") or []]
     pics = _pics(b)
     key = b.get("image") or b.get("file") or (pics[0]["key"] if pics else None)
@@ -230,7 +328,7 @@ def _chart(b: dict, figures: dict) -> dict:
 def _image(b: dict, figures: dict) -> dict:
     b["caption"] = _runs(b.get("caption"))
     b["overlay"] = [_runs(o) for o in b.get("overlay") or []]
-    b["alt"] = b.get("alt") or _plain(b["caption"], figures)
+    b["alt"] = charts_svg.wordy(b.get("alt") or _plain(b["caption"], figures))
     files = _pics(b, b["alt"])
     if not files and (b.get("file") or b.get("image")):
         k = b.get("file") or b.get("image")
@@ -243,6 +341,14 @@ def normalise(doc: dict) -> dict:
     """A copy of the document with every block in one regular shape, ids, slugs and each
     section's reading plan (where its page markers and anchors go)."""
     doc = copy.deepcopy(doc)
+    token = _RUNNING.set(frozenset(running_pictures(doc)))
+    try:
+        return _normalise(doc)
+    finally:
+        _RUNNING.reset(token)
+
+
+def _normalise(doc: dict) -> dict:
     figures = doc.setdefault("figures", {})
     for fid, f in figures.items():
         f.setdefault("id", fid)
@@ -252,6 +358,7 @@ def normalise(doc: dict) -> dict:
     used: set[str] = set(RESERVED)
     n_block = 0
     anchored: set[int] = set()
+    shown: dict[tuple, list] = {}
     for si, s in enumerate(doc.get("sections") or []):
         s.setdefault("id", f"s{si + 1}")
         s["heading"] = _runs(s.get("heading"))
@@ -266,7 +373,7 @@ def normalise(doc: dict) -> dict:
         blocks = []
         for b in s.get("blocks") or []:
             t = b.get("type")
-            if t in SHOWN_NOWHERE:
+            if t in SHOWN_NOWHERE or b.get("taken_into"):
                 continue
             n_block += 1
             b.setdefault("id", f"b{n_block}")
@@ -299,7 +406,12 @@ def normalise(doc: dict) -> dict:
                 _diagram(b)
             elif t == "image":
                 _image(b, figures)
-                if not b["files"] and not b["caption"]:
+                # (a picture this page already shows at the same place: the PDF stacked it again)
+                b["files"] = [im for im in b["files"]
+                              if not any(_overlap(im.get("bbox"), o) for o in shown.get((_page_of(b), im["key"]), []))]
+                for im in b["files"]:
+                    shown.setdefault((_page_of(b), im["key"]), []).append(im.get("bbox"))
+                if not b["files"] and not b["caption"] and not b["overlay"]:
                     continue
             elif t == "kpi_tiles":
                 b["tiles"] = [{"value": _runs(x.get("value")), "label": _runs(x.get("label")),
@@ -498,9 +610,10 @@ def excerpt(s: dict, figures: dict, max_chars: int = 155) -> str:
 
 
 def dataset_name(b: dict, s: dict, figures: dict) -> str:
-    if b["type"] == "chart":
-        return _plain(b["title"], figures) or s["heading_plain"] or "Chart"
-    return _plain(b.get("caption"), figures) or s["heading_plain"] or "Table"
+    """A chart's or table's name: its own words (digit-free: a number in structured data must be
+    a report label), else its section's heading."""
+    own = charts_svg.wordy(_plain(b["title"] if b["type"] == "chart" else b.get("caption"), figures))
+    return own or s["heading_plain"] or ("Chart" if b["type"] == "chart" else "Table")
 
 
 def jsonld(doc: dict, base: str, page_url: str, page_name: str, description: str, secs: list[dict]) -> str:
@@ -525,7 +638,7 @@ def jsonld(doc: dict, base: str, page_url: str, page_name: str, description: str
                 continue
             pages = [g["page"] for g in b["page_groups"] if g.get("page")] if b["type"] == "table" else [_page_of(b)]
             pages = [p for p in pages if p]
-            where = (f"page {pages[0]}" if len(pages) == 1 else f"pages {pages[0]}–{pages[-1]}") if pages else "the PDF"
+            where = f"the section {s['heading_plain']}" if s["heading_plain"] else "the report"
             what = charts_svg.KIND_NAME.get(b.get("chart_kind"), "Chart").lower() if b["type"] == "chart" else "table"
             graph.append({
                 "@type": "Dataset", "@id": f"{page_url}#{b['id']}",
@@ -534,7 +647,7 @@ def jsonld(doc: dict, base: str, page_url: str, page_name: str, description: str
                                f"{kind_label} PDF, every value as printed in the PDF.".replace("  ", " "),
                 "url": f"{page_url}#{b['id']}", "isPartOf": {"@id": f"{page_url}#webpage"},
                 "isBasedOn": f"{O}{base}source.pdf" + (f"#page={pages[0]}" if pages else ""),
-                "creator": {"@id": f"{O}/#org"}, "license": f"{O}{base}source.pdf",
+                "creator": {"@id": f"{O}/#org"},
                 "distribution": [{"@type": "DataDownload", "encodingFormat": "text/csv",
                                   "contentUrl": f"{O}{base}data/{b['id']}.csv"}],
             })
@@ -570,21 +683,32 @@ def block_csv(b: dict, figures: dict) -> str:
 
 
 def _md(runs, figures: dict) -> str:
-    out = []
+    """Runs as Markdown text, each figure as printed, set apart by a space from a sign or word
+    printed against it ("₹ 21,256", "+ 8.4%"), so every number in the file is a figure as it stands."""
+    out: list[str] = []
     for r in runs or []:
         if "f" in r:
             f = figures.get(r["f"])
-            out.append(f["raw"] if f else "")
+            raw = f["raw"] if f else ""
+            if out and out[-1] and not out[-1][-1].isspace():
+                out.append(" ")
+            out.append(raw)
+            out.append("\0")                    # (a mark: the figure ends here)
         elif "t" in r:
-            out.append(r["t"])
-    return "".join(out).replace("|", "\\|")
+            t = r["t"]
+            if out and out[-1] == "\0":
+                out.pop()
+                if t and not t[0].isspace() and t[0] not in ",;:.!?":
+                    t = " " + t
+            out.append(t)
+    return "".join(x for x in out if x != "\0").replace("|", "\\|")
 
 
 def chart_json(b: dict, figures: dict) -> dict:
     """A chart as data, for report.md's fenced `chart` block: the plan's shape, a point per
     category with each series' value as printed."""
     m = charts_svg.model(b, figures)
-    names = [s["name"] or f"series {i + 1}" for i, s in enumerate(m.series)]
+    names = [s["name"] or ("value" if len(m.series) == 1 else f"series {chr(97 + i)}") for i, s in enumerate(m.series)]
     points = []
     for ci, c in enumerate(m.cats):
         p = {"label": c["name"]}
@@ -611,8 +735,6 @@ def render_markdown_v2(doc: dict, base: str) -> str:
     for s in doc["sections"]:
         out += [f"## {_md(s['heading'], f) or s['slug']}", ""]
         for it in s["plan"]:
-            if it["marker"] and it["anchor"]:
-                out += [f"<a id=\"p{it['marker']}\"></a>", ""]
             for b in it.get("gallery") or ([it["b"]] if it["b"] else []):
                 out += _md_block(b, f, base)
     return "\n".join(out) + "\n"
@@ -636,7 +758,7 @@ def _md_block(b: dict, f: dict, base: str) -> list[str]:
 
         def walk(nodes, depth, ordered, start):
             for k, n in enumerate(nodes):
-                mark = (f"{start + k}." if ordered else "-") if not n["marker"] else "-"
+                mark = "-"            # (a number of our own is no figure of the PDF; its own marks are kept)
                 own = (_md(n["marker"], f) + " ") if n["marker"] else ""
                 lines.append("   " * depth + f"{mark} {own}{_md(n['runs'], f)}")
                 walk(n["children"], depth + 1, n["ordered"], 1)
@@ -682,7 +804,7 @@ def _md_block(b: dict, f: dict, base: str) -> list[str]:
             lines += [f"**{_md(b['title'], f)}**", ""]
         for k, n in enumerate(b["nodes"]):
             bits = [x for x in (_md(n["title"], f), _md(n["runs"], f)) if x]
-            lines.append(f"{k + 1}. " + ": ".join(bits) if b["layout"] == "steps" else "- " + ": ".join(bits))
+            lines.append("- " + ": ".join(bits))
             lines += [f"   - {_md(i, f)}" for i in n["items"]]
         for e in b["edge_list"]:
             lines.append(f"- {_md(e['from'], f)} → {_md(e['to'], f)}" + (f": {_md(e['label'], f)}" if e["label"] else ""))
@@ -695,7 +817,7 @@ def _md_block(b: dict, f: dict, base: str) -> list[str]:
         out += [_md(o, f) for o in b["overlay"]]
         return out + [""]
     if t == "kpi_tiles":
-        return [f"- **{_md(x['value'], f)}** {_md(x['label'], f)}" + (f" ({_md(x['change'], f)})" if x["change"] else "")
+        return [f"- **{_md(x['value'], f)}** {_md(x['label'], f)}" + (f" · {_md(x['change'], f)}" if x["change"] else "")
                 for x in b["tiles"]] + [""]
     return []
 
@@ -737,8 +859,8 @@ def chart_colors(theme: dict) -> list[tuple[str, str]]:
     c = theme["colors"]
     bg, pri, sec = c["background"], c["primary"], c["secondary"]
     mix = theming._mix
-    cols = [pri, mix(pri, bg, 0.45), sec, mix(sec, bg, 0.5), mix(pri, sec, 0.5), c["muted"], mix(pri, bg, 0.72),
-            mix(sec, bg, 0.72)]
+    cols = [pri, mix(pri, bg, 0.45), sec, mix(sec, bg, 0.5), mix(pri, bg, 0.75), c["muted"], mix(pri, sec, 0.5),
+            mix(sec, bg, 0.75)]
     ink = lambda col: "#FFFFFF" if theming.contrast("#FFFFFF", col) >= theming.contrast(c["text"], col) else c["text"]  # noqa: E731
     return [(col, ink(col)) for col in cols]
 
@@ -771,9 +893,9 @@ V2_CSS = """
 .v2-pm-t{text-transform:none;letter-spacing:0;font-weight:500}
 .v2-list{margin:0 0 1em;padding-left:1.45em}.v2-list .v2-list{margin:.3em 0 .2em}
 .v2-list.v2-marked{list-style:none;padding-left:0}.v2-marked .v2-marked{padding-left:1.6em}
-.v2-marked>li{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:.55em}
-.v2-marked>li>:not(.v2-li-m):not(.pa){grid-column:2}
-.v2-li-m{color:var(--c-link);font-variant-numeric:tabular-nums;min-width:1.1em}
+.v2-marked>li{display:flex;gap:.55em;align-items:baseline}
+.v2-li-m{flex:none;color:var(--c-link);font-variant-numeric:tabular-nums;min-width:1.1em}
+.v2-li-b{flex:1 1 auto;min-width:0}.v2-li-m:empty::before{content:"•"}
 .v2-pic{display:inline-block;vertical-align:middle;max-height:2.2em;width:auto;margin:0 .5em .2em 0}
 .v2-gcap{margin-left:.8em;font-weight:600;color:var(--c-text)}
 .v2-note-row>td{text-align:left!important;white-space:normal!important;font-size:.84em;color:var(--c-muted)}
@@ -822,6 +944,11 @@ V2_CSS = """
 .v2c .mk{stroke:var(--c-background);stroke-width:2}
 .v2c .lead{fill:none;stroke:var(--c-muted);stroke-width:1}
 .v2c rect:hover,.v2c path.sl:hover,.v2c circle:hover{opacity:.82}
+/* charts, diagrams and picture tables as the PDF prints them, cut from their page */
+.v2-unit{margin:1.6em 0 1.9em}
+.v2-cut-box{min-width:0}
+.v2-cut{display:block;height:auto;margin:0 auto}
+.v2-unit .v2c-note{margin:.5em 0 0;font-size:.82em;line-height:1.5;color:var(--c-muted)}
 /* diagrams: steps in order, or boxes, in reading order (nothing placed over anything) */
 .v2-diagram{margin:1.5em 0}
 .v2-d-title{display:block;font-family:var(--font-heading);font-weight:700;margin:0 0 .7em}
@@ -840,11 +967,14 @@ V2_CSS = """
 .v2-d-pyramid .v2-boxes{grid-template-columns:minmax(0,1fr);justify-items:center}
 .v2-d-pyramid .v2-box{width:calc(45% + 55% * var(--i) / var(--d));text-align:center}
 .v2-tree,.v2-tree ul{list-style:none;margin:0;padding-left:1.2em;border-left:2px solid var(--c-primary-line)}
-.v2-tree{padding-left:.9em}.v2-tree li{margin:.4em 0}
+.v2-tree{padding-left:.9em}.v2-tree li{margin:.45em 0}
+.v2-tree .v2-node{display:inline-block;padding:6px 12px;border:1px solid var(--c-border);border-left:3px solid var(--c-primary);border-radius:8px;background:var(--c-surface)}
+.v2-tree .v2-node p{margin:0}
 .v2-edges{margin:.8em 0 0;padding-left:1.2em;font-size:.9em;color:var(--c-muted)}
 /* images: the PDF's own picture files */
 .v2-img{margin:1.4em 0}
-.v2-img img{max-width:100%;height:auto;border-radius:10px}
+.v2-img img{max-width:100%;height:auto;max-height:min(75vh,560px);width:auto;border-radius:10px}
+.v2-img img.v2-on-dark,.v2-pic.v2-on-dark{background:var(--c-hero-a);padding:10px 14px;border-radius:8px;box-sizing:content-box}
 .v2-img-logo img,.v2-img-icon img,.v2-img-qr_code img{border-radius:0}
 .v2-img-logo img{max-height:96px;width:auto}.v2-img-icon img{max-height:56px;width:auto}
 .v2-img figcaption{margin-top:.5em;font-size:.88em;color:var(--c-muted);line-height:1.5}
@@ -868,14 +998,137 @@ def chart_view(b: dict, figures: dict) -> dict:
 
 
 site._ENV.globals["chart_view"] = chart_view
+site._ENV.globals["values_table"] = charts_svg.values_table
+
+
+# ------------------------------------------------------------------ charts and diagrams as the PDF prints them
+
+UNIT_TYPES = ("chart", "diagram")
+# blocks a chart or diagram takes in when they lie wholly inside it (its callouts, the words in its
+# boxes); a text table, another chart or diagram always stays a block of its own
+TAKEN_TYPES = ("paragraph", "heading", "list", "kpi_tiles", "image", "other") + PARA_ROLES
+
+
+def _id_page(pid: str) -> int | None:
+    m = re.match(r"^p(\d+)-", str(pid))
+    return int(m.group(1)) if m else None
+
+
+def _picture_table(b: dict) -> bool:
+    """A table the PDF prints as a picture: no words in any cell."""
+    if b.get("type") != "table":
+        return False
+    for g in b.get("page_groups") or [b]:
+        for r in (g.get("rows") or []) + [{"cells": h} for h in (g.get("header_rows") or [])]:
+            cells = r.get("cells") if isinstance(r, dict) else r
+            if any(_runs(c.get("runs") if isinstance(c, dict) else c) for c in cells or []):
+                return False
+    return any(str(i).split("-")[1].startswith("i") for i in b.get("ids") or [] if "-" in str(i))
+
+
+def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
+    """{block id: {"page", "own", "others"}} for every chart, diagram and picture table cut from its
+    page (cutouts): its own pieces on its page — its title, callouts and notes printed there
+    included — plus every other block lying wholly inside it (marked `taken_into`, shown in the cut
+    and nowhere else); "others" are the page's pieces to remove from the cut (another block's, the
+    page's header and footer, the section's heading), never its decoration."""
+    deco = {p.get("page"): set(p.get("decoration_ids") or []) for p in doc.get("pages") or []}
+    blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
+    units: dict[str, dict] = {}
+    for b in blocks:
+        n = _page_of(b)
+        if not n or n not in pp or not (b.get("type") in UNIT_TYPES or _picture_table(b)):
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+        if not own:
+            continue
+        page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
+        for pg in doc.get("pages") or []:
+            if pg.get("page") == n and pg.get("width"):
+                page_rect = (0.0, 0.0, float(pg["width"]), float(pg["height"]))
+        cand = {}
+        for o in blocks:
+            if o is b or o.get("taken_into") or o["id"] in units or o.get("type") not in TAKEN_TYPES:
+                continue
+            ids = o.get("ids") or []
+            if ids and all(_id_page(i) == n for i in ids):
+                cand[o["id"]] = [on_page[i] for i in ids if i in on_page]
+        clip, taken = cutouts.unit_of(own, cand, page_rect)
+        if not clip:
+            continue
+        for o in blocks:
+            if o["id"] in taken:
+                o["taken_into"] = b["id"]
+                own += cand[o["id"]]
+        mine = {p.id for p in own}
+        others = [p for p in pp[n] if p.id not in mine and p.id not in deco.get(n, set())]
+        units[b["id"]] = {"page": n, "own": own, "others": others}
+    return units
+
+
+def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -> dict[str, bytes]:
+    """Each unit cut from its page (b["cut"]); returns the picture files the cuts point at."""
+    import pymupdf
+    files: dict[str, bytes] = {}
+    figures = doc["figures"]
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
+        for s in doc["sections"]:
+            for b in s["blocks"]:
+                u = units.get(b["id"])
+                if not u:
+                    continue
+                # (an SVG's <title> and <desc> carry no number: one there couldn't be marked as the
+                # document's figure; the numbers are the cut's own text and the values table)
+                if b["type"] == "chart":
+                    title = charts_svg.wordy(_plain(b["title"], figures))
+                    desc = charts_svg.describe(charts_svg.model(b, figures))
+                elif b["type"] == "diagram":
+                    title = charts_svg.wordy(_plain(b["title"], figures) or s["heading_plain"])
+                    desc = " · ".join(t for t in (charts_svg.wordy(_plain(n["title"] or n["runs"], figures)) for n in b["nodes"]) if t)
+                else:
+                    title, desc = charts_svg.wordy(_plain(b.get("caption"), figures) or s["heading_plain"]), ""
+                n = u["page"]
+                figs = [(fid, f["raw"], tuple(f["source"]["bbox"])) for fid, f in figures.items()
+                        if (f.get("source") or {}).get("page") == n and f.get("raw") and f["source"].get("bbox")]
+                c = cutouts.cut(src, n, u["own"], u["others"], uid=f"{b['id']}-cut", title=title, desc=desc,
+                                text_as_path=text_as_path, figures=figs)
+                if c is None:
+                    continue
+                if c.missed:
+                    log.warning("v2 render: %s numbers in the cut of %s found no figure", c.missed, b["id"])
+                words = charts_svg.wordy(" ".join(p.data.get("text", "") for p in u["own"] if p.kind == "text"))
+                b["cut"] = {"kind": c.kind, "svg": c.svg, "w": c.width, "h": c.height, "title": title, "desc": desc,
+                            "missed": c.missed, "alt": words[:300] or title, "page": n,
+                            "bbox": ",".join(f"{v:.2f}" for v in c.clip),
+                            "file": bundle_path(c.file) if c.file else None, "key": c.file,
+                            "max": round(c.width * cutouts.MAX_SCALE)}
+                files.update(c.files)
+    return files
 
 
 def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, logo_src: str | None = None,
-                     images: dict[str, bytes] | None = None) -> dict[str, bytes]:
+                     images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None, pieces=None,
+                     text_as_path: bool = False) -> dict[str, bytes]:
     """All files for one v2 report version, keyed by path relative to the site root (as
-    site.render_report). `images`: the PDF's own picture files, by the keys the image blocks name."""
+    site.render_report). `images`: the PDF's own picture files, by the keys the image and piece
+    records name. With `pdf_bytes` and `pieces` (app/v2/pieces.py's pages, or the labelled pages
+    carrying them), charts, diagrams and picture tables are shown as the PDF prints them: cut from
+    their own page with their own title, callouts and notes (cutouts; `text_as_path` sets their words
+    as outlines instead of text). Without them (a document with no PDF at hand) charts are drawn
+    from their data (charts_svg) and diagrams set as steps or boxes."""
+    units: dict = {}
+    if pdf_bytes and pieces:
+        doc = copy.deepcopy(doc)
+        units = plan_units(doc, cutouts.page_pieces(pieces))
     doc = normalise(doc)
+    cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
     m = doc["metadata"]
+    m["period"] = m.get("period") or "fy"          # (a report not tied to a quarter or half: the year's)
+    if not m.get("period_label"):
+        # (the report's period as the site names it elsewhere: "Q2 FY27", "FY2026")
+        fy = m.get("fiscal_year_label") or f"FY{m['fiscal_year']}"
+        m["period_label"] = fy if m.get("period") in (None, "fy") else f"{m['period'].upper()} {fy}"
     base = report_base_path(m)
     figures = doc["figures"]
     sections = doc["sections"]
@@ -887,6 +1140,10 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     desc = f"{m['company']} {m.get('period_label', '')} {type_label}" + (f": {lead}" if lead else "")
     css = Markup(page_css(theme) + WEB_CSS + "}" + chart_vars(theme) + V2_CSS)
     inline = {p for s in sections for p in s["inline_pages"]}
+    for s in sections:
+        for b in s["blocks"]:
+            if b.get("cut") and b["cut"]["svg"]:
+                b["cut"]["svg"] = Markup(b["cut"]["svg"].replace("{base}", href("")))
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=css, company=m["company"],
         report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=href(""),
@@ -900,6 +1157,9 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         front=front, cover_title=front["heading"] if front else None, inline_anchors=inline,
         sections_by_id={s["id"]: s for s in sections},
     )
+    # light pictures on see-through grounds get the dark ground they were drawn for
+    light = {path for key, path in picture_files(doc) if images and light_picture(images.get(key) or images.get(path) or b"")}
+    _mark_light(doc, light)
     tmpl = site._ENV.get_template("web_v2.html")
     files: dict[str, bytes] = {}
     chs = chapters(doc, front["id"] if front else None)
@@ -938,13 +1198,26 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         for b in s["blocks"]:
             if b["type"] in ("chart", "table"):
                 files[base.lstrip("/") + f"data/{b['id']}.csv"] = block_csv(b, figures).encode()
-    # the PDF's own picture files the pages show
+    # the PDF's own picture files the pages show (and those the cuts point at)
+    for path, data in cut_files.items():
+        files[base.lstrip("/") + path] = data
     for key, path in picture_files(doc):
         if images and key in images:
             files[base.lstrip("/") + path] = images[key]
         elif images and path in images:
             files[base.lstrip("/") + path] = images[path]
     return files
+
+
+def _mark_light(x, light: set[str]) -> None:
+    if isinstance(x, dict):
+        if "file" in x and "key" in x:
+            x["light"] = x["file"] in light
+        for v in x.values():
+            _mark_light(v, light)
+    elif isinstance(x, list):
+        for v in x:
+            _mark_light(v, light)
 
 
 def picture_files(doc: dict) -> list[tuple[str, str]]:
@@ -965,6 +1238,8 @@ def picture_files(doc: dict) -> list[tuple[str, str]]:
             walk(b)
             if b["type"] == "chart" and b.get("image") and b.get("image_key"):
                 out.setdefault(str(b["image_key"]), b["image"])
+            if (b.get("cut") or {}).get("key"):
+                out.setdefault(str(b["cut"]["key"]), b["cut"]["file"])
     return sorted(out.items())
 
 

@@ -96,6 +96,13 @@ class Cell:
     num: float | None           # its normalised value (None: a dash, a word, nothing to draw)
     picture: bool               # read from the chart's picture, not printed as text in the PDF
     runs: list = field(default_factory=list)
+    fid: str | None = None      # the figure printing it, when its runs are that one figure
+
+
+def wordy(text: str) -> str:
+    """Text with every word holding a digit left out: for places that can't mark a number as the
+    document's figure (an SVG <title> or <desc>, alt text, a description)."""
+    return " ".join(w for w in str(text or "").split() if not any(ch.isdigit() for ch in w))
 
 
 @dataclass
@@ -123,6 +130,11 @@ def _value(runs, figures: dict) -> tuple[str, float | None]:
     return raw, None
 
 
+def _fig_map(runs, figures: dict) -> dict:
+    """{printed string: figure id} of a label's figures."""
+    return {figures[r["f"]]["raw"]: r["f"] for r in runs or [] if isinstance(r, dict) and "f" in r and r["f"] in figures}
+
+
 def _num(raw: str) -> float | None:
     try:
         v = raw.replace(",", "").replace("−", "-").strip().rstrip("%")
@@ -143,13 +155,14 @@ def model(b: dict, figures: dict) -> Model:
     series = []
     for s in b.get("series") or []:
         sk = (s.get("kind") if isinstance(s, dict) else None) or "bar"
-        series.append({"runs": as_runs(s), "name": plain(as_runs(s), figures), "kind": sk})
+        series.append({"runs": as_runs(s), "name": plain(as_runs(s), figures), "kind": sk, "figs": _fig_map(as_runs(s), figures)})
     if kind == "combo_bar_line" and len(series) > 1 and not any(s["kind"] == "line" for s in series):
         # (a bar-and-line chart that doesn't say which series is the line: the last one, as drawn
         # over the bars in a legend's usual order)
         series[-1]["kind"] = "line"
     by_name = {s["name"]: i for i, s in enumerate(series)}
-    cats: list[dict] = [{"name": plain(as_runs(c), figures), "runs": as_runs(c)} for c in b.get("categories") or []]
+    cats: list[dict] = [{"name": plain(as_runs(c), figures), "runs": as_runs(c), "figs": _fig_map(as_runs(c), figures)}
+                        for c in b.get("categories") or []]
     at: dict[str, int] = {c["name"]: i for i, c in enumerate(cats)}
     cells: dict = {}
     for p in b.get("points") or []:
@@ -159,7 +172,7 @@ def model(b: dict, figures: dict) -> Model:
             name = plain(lab, figures)
             if name not in at:
                 at[name] = len(cats)
-                cats.append({"name": name, "runs": lab})
+                cats.append({"name": name, "runs": lab, "figs": _fig_map(lab, figures)})
             ci = at[name]
         si = p.get("series")
         if isinstance(si, bool) or si is None:
@@ -168,10 +181,10 @@ def model(b: dict, figures: dict) -> Model:
             key = plain(as_runs(si), figures)
             if key not in by_name:
                 by_name[key] = len(series)
-                series.append({"runs": as_runs(si), "name": key, "kind": "bar"})
+                series.append({"runs": as_runs(si), "name": key, "kind": "bar", "figs": _fig_map(as_runs(si), figures)})
             si = by_name[key]
         while si >= len(series):
-            series.append({"runs": [], "name": "", "kind": "bar"})
+            series.append({"runs": [], "name": "", "kind": "bar", "figs": {}})
         f = figures.get(p["figure"]) if p.get("figure") else None
         val = p.get("value")
         if f:
@@ -191,9 +204,11 @@ def model(b: dict, figures: dict) -> Model:
             raw, num = _value(vruns, figures)
             if num is None and vruns and not any("f" in r for r in vruns):
                 num = _num(raw)
-        cells[(ci, si)] = Cell(raw, num, (p.get("source") or "text_layer") == "picture", vruns)
+        one = [r["f"] for r in vruns if "f" in r]
+        fid = one[0] if len(one) == 1 and figures.get(one[0], {}).get("raw") == raw else None
+        cells[(ci, si)] = Cell(raw, num, (p.get("source") or "text_layer") == "picture", vruns, fid)
     if not series:
-        series = [{"runs": [], "name": "", "kind": "bar"}]
+        series = [{"runs": [], "name": "", "kind": "bar", "figs": {}}]
     return Model(kind, plain(as_runs(b.get("title")), figures), plain(as_runs(b.get("unit")), figures),
                  cats, series, cells)
 
@@ -239,10 +254,17 @@ def wrap(s: str, width_px: float, size: float = FONT, max_lines: int = 3) -> lis
     return lines or [""]
 
 
-def _lines_text(lines: list[str], x: str, y: float, cls: str, anchor: str = "middle") -> str:
+def _marked(line: str, figs: dict | None) -> str:
+    """A label's line with each word that is one of its figures marked as that figure."""
+    if not figs:
+        return _e(line)
+    return " ".join(f'<tspan data-fig="{_e(figs[w])}">{_e(w)}</tspan>' if w in figs else _e(w) for w in line.split(" "))
+
+
+def _lines_text(lines: list[str], x: str, y: float, cls: str, anchor: str = "middle", figs: dict | None = None) -> str:
     if len(lines) == 1:
-        return f'<text class="{cls}" x="{x}" y="{_n(y)}" text-anchor="{anchor}">{_e(lines[0])}</text>'
-    spans = "".join(f'<tspan x="{x}" dy="{0 if i == 0 else LINE_H}">{_e(t)}</tspan>' for i, t in enumerate(lines))
+        return f'<text class="{cls}" x="{x}" y="{_n(y)}" text-anchor="{anchor}">{_marked(lines[0], figs)}</text>'
+    spans = "".join(f'<tspan x="{x}" dy="{0 if i == 0 else LINE_H}">{_marked(t, figs)}</tspan>' for i, t in enumerate(lines))
     return f'<text class="{cls}" x="{x}" y="{_n(y)}" text-anchor="{anchor}">{spans}</text>'
 
 
@@ -250,11 +272,15 @@ def _val_cls(c: Cell, extra: str = "") -> str:
     return "val" + (" pic" if c.picture else "") + (f" {extra}" if extra else "")
 
 
+def _fa(c: Cell) -> str:
+    """A value label's figure: data-fig (its text is exactly the figure's printed string)."""
+    return f' data-fig="{_e(c.fid)}"' if c.fid else ""
+
+
 def _tip(m: Model, ci: int, si: int, c: Cell) -> str:
-    who = m.cats[ci]["name"]
-    if len([s for s in m.series if s["name"]]) > 1 or (m.series[si]["name"] and m.kind in ("pie", "donut")):
-        who += f", {m.series[si]['name']}"
-    return f"<title>{_e(who)}: {_e(c.raw)}{' (read from the chart image)' if c.picture else ''}</title>"
+    """(No tooltip: a number in an SVG <title> can't be marked as the document's figure; the value
+    is printed on the chart and in its table.)"""
+    return ""
 
 
 def _scale(lo: float, hi: float, top: float, height: float):
@@ -295,13 +321,13 @@ def _category_axis(m: Model, slot: float, y: float) -> tuple[list[str], float]:
         for ci, c in enumerate(m.cats):
             x = 1 + slot * (ci + 0.5)
             out.append(f'<svg x="{_p(x)}" y="{_n(y)}" overflow="visible"><text class="cat" transform="rotate(-40)" '
-                       f'text-anchor="end" dy=".7em">{_e(c["name"])}</text></svg>')
+                       f'text-anchor="end" dy=".7em">{_marked(c["name"], c.get("figs"))}</text></svg>')
         return out, longest * 0.66 + 14
     nl = 1
     for ci, c in enumerate(m.cats):
         lines = wrap(c["name"], slot_px, size)
         nl = max(nl, len(lines))
-        out.append(_lines_text(lines, _p(1 + slot * (ci + 0.5)), y + FONT, "cat sm" if size == SMALL else "cat"))
+        out.append(_lines_text(lines, _p(1 + slot * (ci + 0.5)), y + FONT, "cat sm" if size == SMALL else "cat", figs=c.get("figs")))
     return out, nl * LINE_H + 6
 
 
@@ -333,7 +359,7 @@ def _line_marks(m: Model, sis: list[int], x_of, y_of, height: float, area: bool,
             marks.append(f'<circle class="mk s{slot}" cx="{_p(x)}" cy="{_n(y)}" r="4">{_tip(m, ci, si, c)}</circle>')
             if label_all or k == len(pts) - 1:
                 below = c.num < 0
-                marks.append(f'<text class="{_val_cls(c)}" x="{_p(x)}" y="{_n(y + 16 if below else y - 9)}" '
+                marks.append(f'<text class="{_val_cls(c)}"{_fa(c)} x="{_p(x)}" y="{_n(y + 16 if below else y - 9)}" '
                              f'text-anchor="middle">{_e(c.raw)}</text>')
     return paths, marks
 
@@ -427,19 +453,19 @@ def _columns(m: Model, uid: str) -> tuple[list[str], float]:
             cx = x + bw / 2
             if stacked:
                 if h >= size + 4:
-                    body.append(f'<text class="{_val_cls(c, f"in k{slot_c}")}" x="{_p(cx)}" y="{_n((y0 + y1) / 2 + size * 0.35)}" '
+                    body.append(f'<text class="{_val_cls(c, f"in k{slot_c}")}"{_fa(c)} x="{_p(cx)}" y="{_n((y0 + y1) / 2 + size * 0.35)}" '
                                 f'text-anchor="middle">{_e(c.raw)}</text>')
                 continue
             vcls = _val_cls(c)
             if fit in ("fit", "small", "both"):
                 ty = y0 - 5 if c.num >= 0 else y1 + FONT + 3
-                body.append(f'<text class="{vcls}{" sm" if fit == "small" else " wd" if fit == "both" else ""}" '
+                body.append(f'<text class="{vcls}{" sm" if fit == "small" else " wd" if fit == "both" else ""}"{_fa(c)} '
                             f'x="{_p(cx)}" y="{_n(ty)}" text-anchor="middle">{_e(c.raw)}</text>')
             if turned:
                 # (a narrow column: the value turned along its bar, over its end)
                 up = c.num >= 0
                 body.append(f'<svg class="{"tn" if fit == "both" else "tu"}" x="{_p(cx)}" y="{_n(y0 - 4 if up else y1 + 4)}" '
-                            f'overflow="visible"><text class="{vcls}" transform="rotate(-90)" text-anchor="{"start" if up else "end"}" '
+                            f'overflow="visible"><text class="{vcls}"{_fa(c)} transform="rotate(-90)" text-anchor="{"start" if up else "end"}" '
                             f'dy=".35em" style="font-size:{SMALL}px">{_e(c.raw)}</text></svg>')
         if stacked:
             # a segment too short for its value inside it has the value in the table and its tooltip
@@ -485,7 +511,7 @@ def _rows(m: Model) -> tuple[list[str], float]:
         bars_h = S * (ROW_BAR + 3) - 3
         by = y + (row_h - bars_h) / 2
         ty = y + row_h / 2 - (len(lines) - 1) * LINE_H / 2 + FONT * 0.35
-        body.append(_lines_text(lines, "0", ty, "cat", "start"))
+        body.append(_lines_text(lines, "0", ty, "cat", "start", figs=c.get("figs")))
         for k, si in enumerate(sis):
             cell = cells.get((ci, si))
             if cell is None:
@@ -495,10 +521,10 @@ def _rows(m: Model) -> tuple[list[str], float]:
             body.append(f'<rect class="bar s{si % SLOTS}" x="{_p(x0)}" y="{_n(yy)}" width="{_p(max(x1 - x0, 0.2))}" '
                         f'height="{ROW_BAR}" rx="2">{_tip(m, ci, si, cell)}</rect>')
             if cell.num >= 0:
-                body.append(f'<svg x="{_p(x1)}" y="{_n(yy + ROW_BAR / 2)}" overflow="visible"><text class="{_val_cls(cell)}" '
+                body.append(f'<svg x="{_p(x1)}" y="{_n(yy + ROW_BAR / 2)}" overflow="visible"><text class="{_val_cls(cell)}"{_fa(cell)} '
                             f'x="5" dy=".35em" text-anchor="start">{_e(cell.raw)}</text></svg>')
             else:
-                body.append(f'<svg x="{_p(x0)}" y="{_n(yy + ROW_BAR / 2)}" overflow="visible"><text class="{_val_cls(cell)}" '
+                body.append(f'<svg x="{_p(x0)}" y="{_n(yy + ROW_BAR / 2)}" overflow="visible"><text class="{_val_cls(cell)}"{_fa(cell)} '
                             f'x="-5" dy=".35em" text-anchor="end">{_e(cell.raw)}</text></svg>')
         y += row_h
     body.append(f'<line class="base" x1="{_p(zx)}" x2="{_p(zx)}" y1="2" y2="{_n(y)}"/>')
@@ -566,11 +592,11 @@ def _pies(m: Model) -> tuple[list[str], float] | None:
                 ex, ey = (r + 2) * math.sin(mid), -(r + 2) * math.cos(mid)
                 tx = lx + (6 if side == 1 else -6)
                 out.append(f'<path class="lead" d="M{_n(ex)},{_n(ey)} L{_n(lx)},{_n(ly)} L{_n(tx - (2 if side == 1 else -2))},{_n(ly)}"/>')
-                out.append(f'<text class="{_val_cls(c)}" x="{_n(tx)}" y="{_n(ly + FONT * 0.35)}" '
+                out.append(f'<text class="{_val_cls(c)}"{_fa(c)} x="{_n(tx)}" y="{_n(ly + FONT * 0.35)}" '
                            f'text-anchor="{"start" if side == 1 else "end"}">{_e(c.raw)}</text>')
         name = ""
         if named:
-            name = (f'<text class="cat ser" x="0" y="{_n(r + 34)}" text-anchor="middle">{_e(m.series[si]["name"])}</text>')
+            name = (f'<text class="cat ser" x="0" y="{_n(r + 34)}" text-anchor="middle">{_marked(m.series[si]["name"], m.series[si].get("figs"))}</text>')
         body.append(f'<svg x="{_p(cx)}" y="{_n(cy)}" overflow="visible">{"".join(parts)}{"".join(out)}{name}</svg>')
     return body, rows * cell_h + 4
 
@@ -579,23 +605,22 @@ def _pies(m: Model) -> tuple[list[str], float] | None:
 
 
 def describe(m: Model) -> str:
-    """The chart's values in words, for <desc> (screen readers, search engines)."""
+    """The chart in words for <desc>: its kind, title and categories, digit-free (a number there
+    couldn't be marked as the document's figure); the values are printed on it and in its table."""
     kind = KIND_NAME.get(m.kind, "Chart")
-    named = [s for s in m.series if s["name"]]
-    parts = []
-    for si, s in enumerate(m.series):
-        vals = [f"{m.cats[ci]['name']} {c.raw}".strip() for ci in range(len(m.cats))
-                if (c := m.cells.get((ci, si))) is not None and c.raw]
-        if not vals:
-            continue
-        parts.append((f"{s['name']}: " if s["name"] and len(named) > 1 or (s["name"] and m.kind in ("pie", "donut")) else "")
-                     + ", ".join(vals))
-    out = f"{kind}" + (f" of {m.title}" if m.title else "") + (f", values in {m.unit}" if m.unit else "") + ". "
-    out += "; ".join(parts) + "." if parts else ""
-    pic = [f"{m.cats[ci]['name']} {c.raw}" for (ci, si), c in sorted(m.cells.items()) if c.picture]
-    if pic:
-        out += " Read from the chart image (not printed as text in the PDF): " + ", ".join(pic) + "."
-    return out.strip()
+    title = wordy(m.title)
+    cats = [wordy(c["name"]) for c in m.cats]
+    cats = [c for c in cats if c]
+    series = [wordy(s["name"]) for s in m.series if wordy(s["name"])]
+    out = kind + (f": {title}" if title else "") + "."
+    if series and len(m.series) > 1:
+        out += " Series: " + ", ".join(series) + "."
+    if cats:
+        out += " " + ("Parts" if m.kind in ("pie", "donut") else "Categories") + ": " + ", ".join(cats) + "."
+    out += " The values are in the table under the chart"
+    if any(c.picture for c in m.cells.values()):
+        out += "; those marked were read from the chart image"
+    return out + "."
 
 
 def chart_svg(b: dict, figures: dict, uid: str | None = None) -> Markup | None:
@@ -613,7 +638,7 @@ def chart_svg(b: dict, figures: dict, uid: str | None = None) -> Markup | None:
         body, h = _rows(m)
     else:
         body, h = _columns(m, uid)
-    title = m.title + (f" ({m.unit})" if m.unit and m.unit not in m.title else "")
+    title = wordy(m.title + (f" ({m.unit})" if m.unit and m.unit not in m.title else ""))
     return Markup(
         f'<svg xmlns="http://www.w3.org/2000/svg" class="v2c v2c-{m.kind}" width="100%" height="{_n(h)}" role="img" '
         f'aria-labelledby="{_e(uid)}-t {_e(uid)}-d" focusable="false">'
