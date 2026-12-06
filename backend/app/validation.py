@@ -1076,6 +1076,19 @@ def _where_on_page(bbox, width, height) -> str | None:
 # ------------------------------------------------------------------ 7. low confidence
 
 
+_RANGE = re.compile(r"^\(?([^\s()\-–]+)\s?[-–]\s?([^\s()\-–]+)\)?%?$")
+
+
+def printed_range(raw: str) -> bool:
+    """A span of two numbers, the smaller first ("8-10", "30-60", "(0.618-0.829)"): printed as text
+    it is two numbers, not one that couldn't be read. ("55-00", smaller last, is not a span.)"""
+    m = _RANGE.match(raw.strip())
+    if not m:
+        return False
+    a, b = try_parse_number(m.group(1)), try_parse_number(m.group(2))
+    return bool(a and b and a.value is not None and b.value is not None and a.value < b.value)
+
+
 # A low-confidence OCR value still needs a person unless an independent re-read of the
 # same spot agreed with it exactly — and even then not when the first read was a guess.
 AUTO_CLEAR_MIN_CONFIDENCE = 0.5
@@ -1093,6 +1106,8 @@ def check_low_confidence(schema: dict, threshold: float, reread_ok: set[str] | N
             checked.add(f["id"])
         if f.get("unparsed_numeric") and YEAR_RANGE.match(f["raw"].strip()):
             continue          # a span of years (tenure, financial year) — flagged by older extractions
+        if f.get("unparsed_numeric") and f.get("method") == "text_layer" and printed_range(f["raw"]):
+            continue          # a span of two numbers the text layer prints ("8-10" years): no misread
         if f.get("unparsed_numeric"):
             issues.append(_fig_issue("low_confidence", "blocking", f,
                                      "This looks like a number but couldn't be read as one. Check and correct it.",

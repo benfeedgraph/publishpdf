@@ -115,3 +115,20 @@ def test_a_bullet_line_keeps_its_words_exact_boxes(monkeypatch):
     assert attach_words(data, pieces) == (1, 1)
     got = {w.text: w.bbox for w in pieces[0]["text"][0]["words"]}
     assert got["98"] == (314.7, 609.8, 325.8, 620.0)
+
+
+# ------------------------------------------------------------------ a printed range of two numbers
+
+def test_a_range_printed_in_the_text_layer_is_not_an_unreadable_number():
+    from app import validation
+    assert validation.printed_range("8-10") and validation.printed_range("30-60")
+    assert validation.printed_range("(0.618-0.829)") and validation.printed_range("3–25")
+    assert not validation.printed_range("55-00") and not validation.printed_range("10-10")
+    assert not validation.printed_range("1,2,3") and not validation.printed_range("12-")
+    figs = {k: {"id": k, "raw": raw, "method": method, "unparsed_numeric": True, "kind": "identifier",
+                "status": "active", "confidence": 1.0, "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+            for k, raw, method in (("f1", "8-10", "text_layer"), ("f2", "55-00", "text_layer"),
+                                   ("f3", "45-55", "ocr"))}
+    flagged = {i.fid for i in validation.check_low_confidence({"figures": figs}, 0.95)}
+    assert flagged == {"f2", "f3"}          # a misread stays flagged; an OCR read stays flagged
+
