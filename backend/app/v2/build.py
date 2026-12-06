@@ -795,6 +795,188 @@ def web_page_check(shown: dict, files: dict[str, bytes]) -> tuple[list, list]:
     return visible, machine
 
 
+# ------------------------------------------------------------------ nothing lost, nothing doubled
+
+
+_SKIP = {"runs", "marker", "model_runs", "heading", "repeats", "page_start", "breaks"}
+_LEFT_OUT_CLASSES = ("chart-data", "v2-data", "doc-note", "web-actions", "web-eyebrow", "web-hero-kind")
+
+
+def _words(text: str) -> list[str]:
+    import unicodedata
+    return re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", text).casefold().replace("_", " ")).split()
+
+
+def _text_elements(x: Any):
+    """Every element of a block that shows the PDF's own text pieces ({"runs", "ids"} with ids), in
+    order; a page marker's repeated running lines aside (shown quietly, as site chrome)."""
+    if isinstance(x, dict):
+        if isinstance(x.get("runs"), list) and x.get("ids"):
+            yield x
+        for k, v in x.items():
+            if k not in _SKIP:
+                yield from _text_elements(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _text_elements(v)
+
+
+def document_words(schema: dict) -> list[tuple[int, str, list[str], str]]:
+    """(page, the element's text, its words, its section's id) for every heading and element of
+    the document that shows the PDF's own text pieces, in document order (table header rows aside:
+    the web page repeats them over each page's rows, by design)."""
+    from app.v2.verify import runs_text
+    figures = schema.get("figures") or {}
+    out = []
+    for s in schema.get("sections") or []:
+        if s.get("heading_ids") and s.get("heading"):
+            t = runs_text(s["heading"], figures)
+            out.append((_page_of_id(s["heading_ids"][0]) or 0, t, _words(t), s.get("id")))
+        for b in s.get("blocks") or []:
+            if b.get("type") in ("page_marker", "header_footer", "decoration"):
+                continue
+            src = {k: v for k, v in b.items() if k != "header_rows"}
+            if b.get("type") == "table":
+                src["page_groups"] = [{k: v for k, v in g.items() if k != "header_rows"} for g in b.get("page_groups") or []]
+            for el in _text_elements(src):
+                t = runs_text(el["runs"], figures)
+                out.append((_page_of_id(el["ids"][0]) or (b.get("source") or {}).get("page") or 0, t, _words(t),
+                            s.get("id")))
+    return out
+
+
+def section_files(schema: dict, files: dict[str, bytes]) -> dict[str, str]:
+    """Which built web page holds each section (as the v2 renderer lays a report out)."""
+    from app.render import site, site_v2
+    doc = site_v2.normalise(schema)
+    base = site.report_base_path(doc["metadata"]).lstrip("/")
+    front = site_v2.front_section(doc)
+    chs = site_v2.chapters(doc, front["id"] if front else None)
+    out = {s["id"]: base + "index.html" for s in doc["sections"]}
+    for c in chs or []:
+        for sid in c["section_ids"]:
+            out[sid] = base + c["slug"] + "/index.html"
+    return {sid: f for sid, f in out.items() if f in files}
+
+
+def site_text(files: dict[str, bytes]) -> str:
+    """The report's content as a reader (or a crawler) gets it from every web page: the article's
+    visible text and the cut figures' text layers, without the site's chrome (navigation, page
+    markers, notes), the charts' values tables, scripts, titles and descriptions."""
+    import html.parser
+
+    class Scan(html.parser.HTMLParser):
+        VOID = {"br", "img", "meta", "link", "hr", "input", "source", "col", "wbr", "area", "base", "image", "path",
+                "use", "rect", "circle", "line", "polyline", "polygon", "ellipse", "stop"}
+
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.stack: list[bool] = []      # each open element: is its content left out?
+            self.inside = 0                  # depth inside <article>
+            self.parts: list[str] = []
+
+        INLINE = {"span", "a", "strong", "em", "b", "i", "u", "sup", "sub", "data", "tspan", "small", "abbr", "mark",
+                  "code", "s", "q", "cite", "time", "bdi", "bdo", "wbr"}
+
+        def handle_starttag(self, tag, attrs):
+            if tag not in self.INLINE:
+                self.parts.append(" ")         # (a block's text never runs into the next block's)
+            if tag in self.VOID:
+                return
+            a = dict(attrs)
+            cls = (a.get("class") or "").split()
+            out = (tag in ("script", "style", "title", "desc", "nav", "template") or "data-nocheck" in a
+                   or any(c in cls for c in _LEFT_OUT_CLASSES))
+            self.stack.append(out or bool(self.stack and self.stack[-1]))
+            if tag == "article":
+                self.inside += 1
+
+        def handle_startendtag(self, tag, attrs):
+            pass
+
+        def handle_endtag(self, tag):
+            if tag not in self.INLINE:
+                self.parts.append(" ")
+            if tag in self.VOID or not self.stack:
+                return
+            self.stack.pop()
+            if tag == "article":
+                self.inside -= 1
+
+        def handle_data(self, data):
+            if self.inside > 0 and not (self.stack and self.stack[-1]):
+                self.parts.append(data)
+
+    out = []
+    for name in sorted(files):
+        if name.endswith(".html"):
+            sc = Scan()
+            sc.feed(files[name].decode("utf-8", "replace"))
+            out.append("".join(sc.parts))
+    return " \n ".join(out)
+
+
+def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
+    """Nothing lost, nothing doubled, on the built web pages: every word of every element the
+    document shows (its PDF's own text pieces) is on the web page that holds its section, as text or
+    in a cut's text layer; an element of five words or more found on the site more often than the
+    document has it is doubled. One blocking item per PDF page that lost words (naming some), one per
+    doubled element. (A table's header rows are left out: the web page repeats them by design.)"""
+    from collections import Counter
+    from app.validation import Issue
+    doc = document_words(schema)
+    where = section_files(schema, files)
+    texts = {f: site_text({f: files[f]}) for f in set(where.values())}
+    have = {f: Counter(_words(t)) for f, t in texts.items()}
+    flat = {f: " " + " ".join(_words(t)) + " " for f, t in texts.items()}
+    lost: dict[int, list[str]] = {}
+    total: Counter = Counter()
+    for f in texts:
+        mine = [(page, ws) for page, _, ws, sid in doc if where.get(sid) == f]
+        need = Counter(w for _, ws in mine for w in ws)
+        short = {w: n - have[f][w] for w, n in need.items() if n > have[f][w]}
+        for page, ws in mine:
+            total[page] += len(ws)
+            for w in ws:
+                if short.get(w, 0) > 0:
+                    short[w] -= 1
+                    lost.setdefault(page, []).append(w)
+    issues = []
+    for page, ws in sorted(lost.items()):
+        sample = " ".join(sorted(set(ws), key=lambda w: (-len(w), w))[:6])
+        issues.append(Issue("completeness", "blocking",
+                            f"Page {page}: {len(ws)} of its {total[page]} words aren't on the web page "
+                            f"(e.g. “{sample}”). Compare it with the PDF.", None, page or None, None,
+                            expected=str(total[page]), actual=str(total[page] - len(ws))))
+    # doubled: on its own web page (blocking), or only across the site's pages (a note: a heading a
+    # contents page also lists, a statement's signatures on each statement)
+    site = " ".join(flat[f] for f in sorted(flat))
+    counts = Counter(" " + " ".join(ws) + " " for _, _, ws, sid in doc if sid in where and len(ws) >= 5)
+    per_file = Counter((where[sid], " " + " ".join(ws) + " ") for _, _, ws, sid in doc if sid in where and len(ws) >= 5)
+    seen: set[str] = set()
+    for page, text, ws, sid in doc:
+        if sid not in where or len(ws) < 5:
+            continue
+        key = " " + " ".join(ws) + " "
+        if key in seen:
+            continue
+        seen.add(key)
+        f = where[sid]
+        here, want_here = flat[f].count(key), per_file[(f, key)]
+        got, want = site.count(key), counts[key]
+        if here > want_here:
+            issues.append(Issue("completeness", "blocking",
+                                f"Page {page}: “{text.strip()[:80]}” is on its web page {here} times, "
+                                f"{want_here} in the PDF. Compare it with the PDF.", None, page or None, None,
+                                expected=str(want_here), actual=str(here)))
+        elif got > want:
+            issues.append(Issue("completeness", "warning",
+                                f"Page {page}: “{text.strip()[:80]}” is on the web pages {got} times, "
+                                f"{want} in the PDF. Compare it with the PDF.", None, page or None, None,
+                                expected=str(want), actual=str(got)))
+    return issues
+
+
 def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str, bytes] | None, *,
                 threshold: float, progress=None, reextract: bool = True) -> tuple[list, dict]:
     """(issues, summary) as validation.run_all gives them, for a v2 document."""
@@ -810,8 +992,11 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
         shown = {**view, "metadata": schema["metadata"], "figures": schema["figures"]}
         visible, machine = web_page_check(shown, files)
         rendered = visible + machine
-        summary["web_page"] = {"visible": len(visible), "machine_readable": len(machine)}
-        page = rendered + validation.check_text_on_site(view, pdf_bytes, files)
+        once = page_text_check(schema, files)
+        summary["web_page"] = {"visible": len(visible), "machine_readable": len(machine),
+                               "lost_or_doubled": len(once)}
+        rendered_once = once
+        page = rendered + rendered_once + validation.check_text_on_site(view, pdf_bytes, files)
         now = {a["key"]: a for a in validation._agent_summary(
             shown, rendered, {}, {}, validation._page_counts(artifact, files), ran={"rendered_page": True})}
         summary["agents"] = [now["rendered_page"] if a["key"] == "rendered_page" else a
