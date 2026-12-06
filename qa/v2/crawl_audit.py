@@ -198,7 +198,9 @@ def audit(site: Path, doc: dict, facts: dict, info: dict | None = None, origin: 
             wt = toks(s["heading_text"])
             hit = [t in own or (i + 1 < len(wt) and t + wt[i + 1] in own) or (i > 0 and wt[i - 1] + t in own)
                    for i, t in enumerate(wt)]
-            is_own = sum(hit) >= 0.9 * len(wt)
+            # (a page with no text layer, a cover set as one picture: its title was read off the
+            # picture and can't be matched against text here)
+            is_own = sum(hit) >= 0.9 * len(wt) or not ft
             if want not in heads_on[k] or not is_own:
                 sec_bad.append(f"{sid} p{first}: {s['heading_text'][:60]!r}" + ("" if want in heads_on[k] else " not a heading")
                                + ("" if is_own else " not the PDF's text"))
