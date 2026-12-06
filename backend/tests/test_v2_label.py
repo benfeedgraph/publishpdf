@@ -661,10 +661,10 @@ def test_a_title_given_without_its_lines_is_bound_to_the_pages_own_lines():
 
 def test_a_title_that_is_a_running_header_is_asked_again():
     doc = pymupdf.open()
-    for _ in range(3):
+    for _ in range(4):
         doc.new_page(width=600, height=400)
     pdf = doc.tobytes()
-    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3, 4)]
     for n, pg in enumerate(pages, 1):
         pg["page"] = n
         pg["text"][0]["text"] = "Notes to the Statements"                    # the same top line on every page
@@ -676,13 +676,13 @@ def test_a_title_that_is_a_running_header_is_asked_again():
         if schema is lb.TITLE_SCHEMA:
             asked.append(n)
             assert "ALSO AT THE SAME PLACE ON PAGES:" in parts[1]["text"]
-            return _resp({"running_header": n != 2, "title_ids": [f"p{n}-t2"] if n == 1 else []})
+            return _resp({"running_header": n != 2, "title_ids": [f"p{n}-t2"] if n in (1, 4) else []})
         if schema is lb.REPAIR_SCHEMA:
             return _resp({"assign": []})
         return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
-    assert sorted(asked) == [1, 2, 3]
-    assert [g["page_title"] for g in got] == ["9. Investments", "Notes to the Statements", ""]   # (p2: its own, kept)
+    assert sorted(asked) == [1, 2, 3, 4]
+    assert [g["page_title"] for g in got] == ["9. Investments", "Notes to the Statements", "", "12. Investments"]   # (p2 kept)
     assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
     assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
     assert got[1]["meta"]["title_repeats"].startswith("kept") and "title_was_running_header" not in got[1]["meta"]
@@ -697,3 +697,24 @@ def test_a_new_block_goes_where_its_lines_are_printed_not_where_the_stream_has_t
     lb._insert(labelled, page, [{"type": "footnote", "ids": ["p1-t5"]}])
     types = [b["type"] for b in labelled["blocks"]]
     assert types.index("footnote") > types.index("paragraph") and types[0] == "heading"
+
+
+def test_a_title_carried_over_three_slides_is_never_asked_about():
+    doc = pymupdf.open()
+    for _ in range(3):
+        doc.new_page(width=600, height=400)
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    for n, pg in enumerate(pages, 1):
+        pg["page"] = n
+        pg["text"][0]["text"] = "Key Highlights"
+    asked = []
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
+        if schema is lb.TITLE_SCHEMA:
+            asked.append(n)
+        if schema is lb.REPAIR_SCHEMA:
+            return _resp({"assign": []})
+        return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
+    got = lb.label(doc.tobytes(), pages, provider=PROVIDER, cache_dir="", call=call)
+    assert asked == [] and [g["page_title"] for g in got] == ["Key Highlights"] * 3
