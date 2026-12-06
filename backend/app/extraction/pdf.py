@@ -4,6 +4,7 @@ usable and from OCR otherwise. Also finds image regions and vector-chart regions
 from __future__ import annotations
 
 import re
+import struct
 import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal
@@ -78,6 +79,8 @@ class PageData:
     # boxes nobody sees: filled in the white of the paper, unstroked, on bare paper (a spreadsheet's
     # white cell fills) — none frames anything (_blank_boxes)
     blank_boxes: list[tuple[float, float, float, float]] = field(default_factory=list)
+    # the fonts the document draws symbols in, not text (symbol_fonts): a digit set in one is an icon
+    symbol_fonts: frozenset[str] = frozenset()
 
 
 class PdfError(Exception):
@@ -1427,6 +1430,11 @@ def read_pages(doc: pymupdf.Document, numbers: list[int] | None = None, *, worke
             results[n] = PageData(n + 1, page.rect.width, page.rect.height, "ocr", words, reason, [], [],
                                   logo_regions=_logo_regions(page))
     font_marks([results[n] for n in numbers if results[n].method != "ocr"])
+    # (the fonts the document draws symbols in: a digit set in one is an icon — noise.icon_font_words)
+    symbols = symbol_fonts(doc)
+    for n in numbers:
+        if results[n].method != "ocr":
+            results[n].symbol_fonts = symbols
     return [results[n] for n in numbers]
 
 
@@ -1482,3 +1490,113 @@ def font_marks(pages: list["PageData"]) -> None:
     for pd in pages:
         if any(len(w.text) == 1 and private_use(w.text) for w in pd.words):
             pd.words = [w for w in pd.words if not (len(w.text) == 1 and private_use(w.text))]
+
+
+_FD_SYMBOLIC, _FD_NONSYMBOLIC = 1 << 2, 1 << 5     # PDF font descriptor flags (PDF 32000 table 121)
+
+
+def symbol_fonts(doc: pymupdf.Document) -> frozenset[str]:
+    """The fonts the document draws symbols in, not text (a tick, a phone, an arrow, a square
+    bullet), by their names as spans carry them. Decided by how the document uses each font and by
+    the font's own program, never by its name. A font is one when, over the whole document,
+      * it sets no word of two letters or digits or more: only lone glyphs; and
+      * it draws none of the characters the text layer names for them: each is a private-use code
+        (an icon font's own) or one the font's program keeps no glyph for under that character's
+        Unicode code (a symbol font files its glyphs under codes of its own: its character map is
+        a symbol map, or it has none). A font the file does not carry is one when its descriptor
+        flags it Symbolic.
+    A font that sets words, or one that draws the very characters it is named for (a text face
+    used only for a "•", a chart's axis face used only for digits), is a text face. A digit set in
+    a symbol font is an icon, never a number (noise.icon_font_words); its glyphs stay in the page's
+    artwork, never re-set in a text face (render.pages). Remembered on the document."""
+    cached = getattr(doc, "_symbol_fonts", None)
+    if cached is None:
+        cached = _symbol_fonts(doc)
+        try:
+            doc._symbol_fonts = cached
+        except Exception:  # noqa: BLE001 - no place to keep it: worked out each time
+            pass
+    return cached
+
+
+def _symbol_fonts(doc: pymupdf.Document) -> frozenset[str]:
+    chars: dict[str, set[str]] = {}
+    worded: set[str] = set()
+    xrefs: dict[str, set[int]] = {}
+    for page in doc:
+        try:
+            blocks = page.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)["blocks"]
+            fonts = page.get_fonts(full=True)
+        except Exception:  # noqa: BLE001 - a page we can't read tells nothing of its fonts
+            continue
+        for f in fonts:
+            xrefs.setdefault(glyphs.font_key(str(f[3])), set()).add(f[0])
+        for sp in (sp for b in blocks for ln in b.get("lines", ()) for sp in ln["spans"]):
+            # (a control character is never printed: it is no glyph of the font's)
+            shown = [w for w in ("".join(c for c in t if unicodedata.category(c) != "Cc") for t in sp["text"].split()) if w]
+            if any(sum(c.isalnum() for c in w) >= 2 for w in shown):
+                worded.add(sp["font"])
+            chars.setdefault(sp["font"], set()).update(c for w in shown for c in w)
+    out = set()
+    for name, cs in chars.items():
+        if name in worded or not cs:
+            continue
+        programs = [p for x in sorted(xrefs.get(glyphs.font_key(name), ())) if (p := _program(doc, x)) is not None]
+        if programs:
+            if all(private_use(c) or not any(has(ord(c)) for has in programs) for c in cs):
+                out.add(name)
+        elif any(_descriptor_flags(doc, x) & (_FD_SYMBOLIC | _FD_NONSYMBOLIC) == _FD_SYMBOLIC
+                 for x in xrefs.get(glyphs.font_key(name), ())):
+            out.add(name)
+    return frozenset(out)
+
+
+def _program(doc: pymupdf.Document, xref: int):
+    """The embedded font program's glyph lookup by Unicode code (has_glyph), or None when the file
+    carries no program for the font (or one MuPDF can't open). A TrueType program whose character
+    map holds no Unicode subtable — only a symbol map, (3, 0) — looks up nothing by Unicode."""
+    try:
+        program = doc.extract_font(xref)[3] or b""
+        if not program:
+            return None
+        font = pymupdf.Font(fontbuffer=program)
+    except Exception:  # noqa: BLE001
+        return None
+    if program[:4] in (b"\x00\x01\x00\x00", b"true") and not _unicode_cmap(program):
+        return lambda cp: 0
+    return font.has_glyph
+
+
+def _unicode_cmap(program: bytes) -> bool:
+    """Whether a TrueType program's character map holds a Unicode subtable (platform 0, or
+    Windows Unicode BMP / full: (3, 1), (3, 10))."""
+    try:
+        for i in range(struct.unpack(">H", program[4:6])[0]):
+            tag, _, off, _ = struct.unpack(">4sIII", program[12 + 16 * i: 28 + 16 * i])
+            if tag == b"cmap":
+                n = struct.unpack(">H", program[off + 2: off + 4])[0]
+                subs = [struct.unpack(">HH", program[off + 4 + 8 * j: off + 8 + 8 * j]) for j in range(n)]
+                return any(p == 0 or (p, e) in ((3, 1), (3, 10)) for p, e in subs)
+    except struct.error:
+        pass
+    return False
+
+
+def _descriptor_flags(doc: pymupdf.Document, xref: int) -> int:
+    """The /Flags of a font's descriptor (a composite font's: its descendant's); 0 when none."""
+    try:
+        kind, val = doc.xref_get_key(xref, "FontDescriptor")
+        if kind != "xref":
+            kind, val = doc.xref_get_key(xref, "DescendantFonts")
+            if kind == "xref":
+                val = doc.xref_object(int(val.split()[0]), compressed=True)
+            head = val.strip("[] ").split()
+            if len(head) < 3 or head[2] != "R":
+                return 0
+            kind, val = doc.xref_get_key(int(head[0]), "FontDescriptor")
+        if kind != "xref":
+            return 0
+        t, v = doc.xref_get_key(int(val.split()[0]), "Flags")
+        return int(v) if t == "int" else 0
+    except Exception:  # noqa: BLE001 - a descriptor we can't read declares nothing
+        return 0

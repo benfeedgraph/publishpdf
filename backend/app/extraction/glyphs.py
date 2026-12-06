@@ -200,7 +200,7 @@ def _drawn_as(font_program: bytes, chars: set[str], level=None) -> dict[str, str
     return out
 
 
-def _key(font_name: str) -> str:
+def font_key(font_name: str) -> str:
     """A font's name without its subset tag, spaces or hyphens: the text layer reports the font
     program's own name ("Arimo-Regular") where the page's font list has the PDF's ("ABCDEF+Arimo Regular")."""
     return "".join(c for c in font_name.split("+", 1)[-1].lower() if c.isalnum())
@@ -221,7 +221,7 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
         return {}
     by_name: dict[str, list[int]] = {}
     for f in fonts:
-        by_name.setdefault(_key(str(f[3])), []).append(f[0])
+        by_name.setdefault(font_key(str(f[3])), []).append(f[0])
     programs: dict[int, bytes] = {}
 
     def program_of(xref: int) -> bytes:
@@ -236,14 +236,14 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
 
     def page_level() -> float | None:
         if not level:
-            level.append(agreement([(pr, used.get(n, set())) for n in used for x in by_name.get(_key(n), [])
+            level.append(agreement([(pr, used.get(n, set())) for n in used for x in by_name.get(font_key(n), [])
                                     if (pr := program_of(x))]))
         return level[0]
 
     out: dict[str, dict[str, str]] = {}
     for name, chars in want.items():
         reads: list[dict[str, str]] = []
-        for xref in by_name.get(_key(name), []):
+        for xref in by_name.get(font_key(name), []):
             program = program_of(xref)
             if program:
                 reads.append(drawn_as(program, chars, page_level))

@@ -184,7 +184,9 @@ def test_text_layer_pages_are_not_touched_by_ocr_rules():
 
 
 def test_digits_in_an_icon_font_are_dropped():
-    p = page(1, [word("8", 50, 100, font="Wingdings-Regular"), word("8", 80, 100, font="Helvetica")])
+    # (which fonts the document draws symbols in is read from the document: pdf.symbol_fonts)
+    p = page(1, [word("8", 50, 100, font="IconFace"), word("8", 80, 100, font="TextFace")],
+             symbol_fonts=frozenset({"IconFace"}))
     assert noise.icon_font_words(p) == {id(p.words[0])}
 
 
