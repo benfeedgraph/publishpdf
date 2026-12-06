@@ -407,10 +407,11 @@ def _blank_image(doc: pymupdf.Document, xref: int) -> None:
 
 
 def _shape_rects(shown: list[Piece], gone: list[Piece], clip, pictures: bool = False) -> list[tuple]:
-    """The boxes of the removed shapes in the cut (each a little wider than its piece), except where
-    a shown shape lies partly among one (its paths could not be told apart). With `pictures`, also
-    the boxes of the removed pictures nothing shown lies on: what lies within one (a shade or a
-    gradient laid over a photo shown elsewhere) goes with it."""
+    """[(box, guards)]: the boxes of the removed shapes in the cut (each a little wider than its
+    piece), each with the boxes of the shown shapes lying partly among it (a path within one of
+    those could be theirs: it stays). With `pictures`, also the boxes of the removed pictures nothing
+    shown lies on: what lies within one (a shade or a gradient laid over a photo shown elsewhere)
+    goes with it."""
     shown_draws = [p.bbox for p in shown if p.kind == "drawing"]
     things = [p for p in shown if _content(p)]
     out = []
@@ -419,22 +420,23 @@ def _shape_rects(shown: list[Piece], gone: list[Piece], clip, pictures: bool = F
             continue
         r = (p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)
         if p.kind == "drawing":
-            if not any(_area(_inter(s, r)) > 0 and not _inside(r, s, 0.0) for s in shown_draws):
-                out.append(r)
+            guards = [g for g in shown_draws if _area(_inter(g, r)) > 0 and not _inside(r, g, 0.0)]
+            out.append((r, [(g[0] - 0.5, g[1] - 0.5, g[2] + 0.5, g[3] + 0.5) for g in guards]))
         elif p.kind == "image" and pictures and _content(p) and not any(_centre_in(q, r) for q in things):
-            out.append(r)
+            out.append((r, []))
     return out
 
 
 def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
-    """drop_shape(box) for prune_svg: a shape lying within a removed shape's box is left out (as
-    MuPDF's covered-path redaction would, but exactly: that redaction skips paths when several of
-    its boxes overlap)."""
-    rects = [(r[0] - clip[0], r[1] - clip[1], r[2] - clip[0], r[3] - clip[1])
-             for r in _shape_rects(shown, gone, clip, pictures=True)]
+    """drop_shape(box) for prune_svg: a shape lying within a removed shape's box, and within no
+    shown shape's box partly among it, is left out (as MuPDF's covered-path redaction would, but
+    exactly: that redaction skips paths when several of its boxes overlap)."""
+    ox, oy = clip[0], clip[1]
+    move = lambda r: (r[0] - ox, r[1] - oy, r[2] - ox, r[3] - oy)  # noqa: E731
+    rects = [(move(r), [move(g) for g in guards]) for r, guards in _shape_rects(shown, gone, clip, pictures=True)]
     if not rects:
         return None
-    return lambda b: any(_inside(b, r, 0.0) for r in rects)
+    return lambda b: any(_inside(b, r, 0.0) and not any(_inside(b, g, 0.0) for g in guards) for r, guards in rects)
 
 
 def cleaned_page(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone: list[Piece], *,
@@ -495,7 +497,7 @@ def cleaned_page(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone
     # shown shape lies partly among them; one box at a time where boxes overlap (MuPDF skips a
     # covered path when several overlapping boxes are applied together)
     if words:
-        rects = _shape_rects(shown, near, clip)
+        rects = [r for r, guards in _shape_rects(shown, near, clip) if not guards]
         free = [r for r in rects if not any(q is not r and _area(_inter(q, r)) > 0 for q in rects)]
         _redact(page, free, graphics=True)
         for r in rects:
@@ -1006,6 +1008,7 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
     <tspan data-fig> holding exactly its figure's printed string: the page's figures lying in the
     piece, in reading order. Returns (the layer's markup, numbers that found no figure)."""
     out, missed = [], 0
+    printed = {p.id: tuple(p.bbox) for p in texts}       # (figures are found in a piece's own box)
     boxes = _apart([p for p in texts if " ".join(str(p.data.get("text") or "").split())])
     for p in sorted(boxes, key=lambda q: (q.bbox[1], q.bbox[0])):
         text = " ".join(str(p.data.get("text") or "").split())
@@ -1017,7 +1020,8 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
         # (the layer's words stay inside their piece's box: their type no taller than it allows,
         # so a layer word never reaches into the line above or below)
         size = min(float(p.data.get("size") or 10), (w if upright else h) * LAYER_FILL)
-        inside = sorted([f for f in figures if _inside(f[2], p.bbox, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
+        own_box = printed.get(p.id, p.bbox)
+        inside = sorted([f for f in figures if _inside(f[2], own_box, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
         # the piece's figures in reading order, each found in its text from where the last ended (a
         # figure may be several words: "Q2 FY25")
         parts, at, spans = [], 0, []
