@@ -57,7 +57,7 @@ def _label(fake: Fake, page: dict | None = None, **kw) -> dict:
     return lb.label_page(page, 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=fake, **kw)
 
 
-GOOD = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "blocks": [
+GOOD = {"page_title": "Results", "title_ids": ["p1-t1"], "page_role": "content", "continues_previous": False, "blocks": [
     {"type": "heading", "level": 1, "ids": ["p1-t1"]},
     {"type": "paragraph", "ids": ["p1-t2", "p1-t3"]},
     {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i1"], "caption_ids": []},
@@ -217,6 +217,9 @@ def test_the_chart_check_flags_unused_numbers_and_printed_numbers_without_points
     page2 = _chart_page()
     labelled = _label(Fake(CHART_PAGE_ANSWER))
     lb.finish(labelled, page2)
+    assert labelled["blocks"][2]["check"] == {"ok": True}                    # (a number in its ids may be a tick)
+    labelled["blocks"][2]["values_printed"] = True                         # (its reading says values are printed)
+    lb.finish(labelled, page2)
     assert labelled["blocks"][2]["check"] == {"ok": False, "no_points": True}
 
 
@@ -277,7 +280,7 @@ def test_the_providers_requests_are_well_formed():
     assert body["messages"][0]["content"][1] == {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64,QUJD"}}
     schema = body["response_format"]["json_schema"]["schema"]
     assert schema["type"] == "object" and schema["additionalProperties"] is False
-    assert list(schema["properties"]) == ["page_title", "title_ids", "page_role", "blocks"]
+    assert list(schema["properties"]) == ["page_title", "title_ids", "page_role", "continues_previous", "blocks"]
     chart = lb.json_schema(lb.CHART_SCHEMA)["properties"]["charts"]["items"]["properties"]["points"]["items"]["properties"]["value_id"]
     assert chart == {"type": ["string", "null"]}
     g = lb._gemini_body(parts, lb.PAGE_SCHEMA, True)["generationConfig"]
@@ -442,7 +445,51 @@ def test_values_read_only_from_the_picture_get_a_second_independent_read(tmp_pat
     assert pts[0].get("value_id") == "p1-t3" and "confirmed_by_second_read" not in pts[0]   # (the text layer prints it)
     assert pts[1]["confirmed_by_second_read"] is True and "review" not in pts[1]
     assert pts[2]["review"] is True and pts[2]["second_read"] == "67" and pts[2]["value"] == "61"
-    assert "review" not in pts[3]                                                        # (nothing printed)
-    assert got["meta"]["second_read"] == {"charts": 1, "points": 2, "confirmed": 1, "review": 1, "errors": 0}
+    assert pts[3]["review"] is True and pts[3]["unread"] is True                        # (printed, but not read: flagged)
+    assert got["meta"]["second_read"] == {"charts": 1, "points": 2, "confirmed": 1, "review": 1, "errors": 0, "unread": 1}
     again = lb.label(pdf, [page], provider=PROVIDER, cache_dir=str(tmp_path), call=call)[0]
     assert len(sent) == 1 and again["blocks"] == got["blocks"]                          # (cached like the first read)
+
+
+def test_a_page_that_carries_on_says_so_on_its_first_block():
+    out = _label(Fake({**GOOD, "continues_previous": True}))
+    assert out["continues_previous"] is True and out["blocks"][0]["continues_previous"] is True
+    assert "continues_previous" not in _label(Fake(GOOD))["blocks"][0]
+
+
+def test_the_page_title_is_its_title_lines_own_text():
+    page = _page()
+    page["text"][0]["text"] = "Q7. Results"
+    out = _label(Fake({**GOOD, "page_title": "Results"}), page=page)       # (the model left the number out)
+    assert out["page_title"] == "Q7. Results"
+    out = _label(Fake({**GOOD, "title_ids": [], "page_title": "A title only in the picture"}), page=page)
+    assert out["page_title"] == "A title only in the picture"
+
+
+def test_a_shape_the_charts_close_reading_says_is_no_chart_is_decoration():
+    page = _chart_page()
+    page["drawings"].append({"id": "p1-d2", "bbox": [30, 50, 590, 110], "fill": None, "stroke": "#1f3864", "paths": 1})
+    answer = {**CHART_PAGE_ANSWER, "blocks": [dict(b, ids=b["ids"] + ["p1-d2"]) if b["type"] == "chart" else b
+                                              for b in CHART_PAGE_ANSWER["blocks"]]}
+    labelled = _label(Fake(answer), page=page)
+    k = next(i for i, b in enumerate(labelled["blocks"]) if b["type"] == "chart")
+    one = {"not_chart_ids": ["p1-d2"],
+           "charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "", "unit": "",
+                       "series": [], "values_printed": True, "label_ids": [], "note_ids": [], "piece_ids": ["p1-i1"],
+                       "points": [{"label": "a", "series": "", "value": "42", "value_id": "p1-t3"}]}]}
+    lb.merge_chart(labelled, k, one, {"p1-t3"})
+    lb.finish(labelled, page)
+    chart = next(b for b in labelled["blocks"] if b["type"] == "chart")
+    assert chart["ids"] == ["p1-i1"] and "p1-d2" in next(b for b in labelled["blocks"] if b["type"] == "decoration")["ids"]
+    assert labelled["meta"]["coverage"]["assigned_once"] == 7
+
+
+def test_a_hidden_picture_is_never_shown_to_the_model_and_is_decoration():
+    page = _page()
+    page["images"].append({"id": "p1-i2", "bbox": [320, 100, 560, 300], "xref": 7, "pixels": [100, 80],
+                           "format": "png", "name": "x7.png", "hidden": True})
+    fake = Fake(GOOD)
+    out = _label(fake, page=page)
+    assert "p1-i2" not in fake.sent[0][1]
+    assert out["blocks"][-1] == {"type": "decoration", "ids": ["p1-d1", "p1-i2"]}
+    assert out["meta"]["coverage"]["first_pass"]["missing"] == 0

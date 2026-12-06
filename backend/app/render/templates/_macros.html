@@ -116,7 +116,7 @@
 {%- endif %}
 {%- for r in reps %}{{ v2_head_row(r, figures, 'v2-rep-head', g.anchor if loop.first else none) }}{% endfor %}
 {%- for row in g.rows %}
-<tr>{% if row.label is not none %}<th scope="row">{{ runs(row.label, figures) }}</th>{% endif %}{% for c in row.cells %}{% if loop.first and row.label is none and b.row_headers %}<th scope="row"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</th>{% else %}<td{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</td>{% endif %}{% endfor %}</tr>
+<tr>{% if row.label is not none %}<th scope="row">{{ runs(row.label, figures) }}</th>{% endif %}{% for c in row.cells %}{% if loop.first and row.label is none and b.row_headers %}<th scope="row"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</th>{% else %}<td{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}{% if c.tl %} class="tl"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</td>{% endif %}{% endfor %}</tr>
 {%- endfor %}
 {%- for n in g.notes %}
 <tr class="v2-note-row"><td colspan="{{ b.ncols }}">{{ runs(n, figures) }}</td></tr>

@@ -153,3 +153,16 @@ def test_many_small_shapes_are_cut_into_a_bounded_number_of_pieces():
     assert len(page["drawings"]) <= pc.MAX_DRAWINGS
     assert sum(d["paths"] for d in page["drawings"]) == 401
     assert any(d["bbox"] == [0, 0, 600, 400] and d["paths"] == 1 for d in page["drawings"])
+
+
+def test_a_picture_covered_whole_by_pictures_drawn_over_it_is_marked_hidden():
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    p.insert_image(pymupdf.Rect(40, 40, 140, 120), stream=_png((10, 10, 200)))       # a copy...
+    p.insert_image(pymupdf.Rect(40, 40, 140, 120), stream=_png((200, 10, 10)))       # ...covered by this one
+    p.insert_image(pymupdf.Rect(300, 40, 400, 120), stream=_png((10, 200, 10)))      # partly under the next
+    p.insert_image(pymupdf.Rect(350, 40, 450, 120), stream=_png((90, 90, 90)))
+    ims = pc.pieces(doc.tobytes())[0]["images"]
+    assert [im.get("hidden", False) for im in ims] == [True, False, False, False]      # (marked, still a piece)
+    with Image.open(io.BytesIO(ims[1]["data"])) as got:
+        assert got.convert("RGB").getpixel((5, 5)) == (200, 10, 10)                 # the one on top

@@ -1,0 +1,173 @@
+{
+ "page": 6,
+ "page_title": "Capitalize on market leadership",
+ "title_ids": [],
+ "page_role": "content",
+ "read_from_picture": "no text layer: the page was read from its picture",
+ "blocks": [
+  {
+   "type": "heading",
+   "level": 1,
+   "text": "Capitalize on market leadership",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "text": "Auto",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "list",
+   "ordered": false,
+   "start": 1,
+   "items": [
+    {
+     "text": "Auto revenue 25% ... EV/ICE mix",
+     "level": 1
+    },
+    {
+     "text": "e-SUV penetration 8.7% ... 90bps QoQ",
+     "level": 1
+    },
+    {
+     "text": "Export momentum ... volume 40%",
+     "level": 1
+    }
+   ],
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "table",
+   "title": "",
+   "header_rows": [
+    [
+     "",
+     "Q2 F26",
+     "VPY"
+    ]
+   ],
+   "rows": [
+    [
+     "SUV rev. market share",
+     "25.7%",
+     "390 bps"
+    ],
+    [
+     "LCV (<3.5T) market share",
+     "53.2%$",
+     "100 bps"
+    ]
+   ],
+   "notes": "",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "table",
+   "title": "",
+   "header_rows": [],
+   "rows": [
+    [
+     "PAT (Rs cr.)",
+     "1,536",
+     "14%*"
+    ]
+   ],
+   "notes": "",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "text": "Farm",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "list",
+   "ordered": false,
+   "start": 1,
+   "items": [
+    {
+     "text": "Premium segment growth ... >40 HP 38%",
+     "level": 1
+    },
+    {
+     "text": "Strong operational execution ... PAT, Cash",
+     "level": 1
+    },
+    {
+     "text": "Completed sale of SAMPO in Finland",
+     "level": 1
+    }
+   ],
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "table",
+   "title": "",
+   "header_rows": [
+    [
+     "",
+     "Q2 F26",
+     "VPY"
+    ]
+   ],
+   "rows": [
+    [
+     "Market share",
+     "43.0%",
+     "50 bps"
+    ],
+    [
+     "FM# Revenue (Rs cr.)",
+     "330",
+     "30%"
+    ]
+   ],
+   "notes": "",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "table",
+   "title": "",
+   "header_rows": [],
+   "rows": [
+    [
+     "PAT (Rs cr.)",
+     "1,163",
+     "54%*"
+    ]
+   ],
+   "notes": "",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "footnote",
+   "text": "* Excluding PY Gains on land sale & prior period PLI benefit & taxes on SML Isuzu acquisition\n$ Bolero Max Pickup 2T classified under LCV 2-3.5T, includes Jeeto sold by LMM\n# Includes MITRA",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "header_footer",
+   "text": "5",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "image",
+   "image_kind": "other_image",
+   "ids": [
+    "p6-i1"
+   ]
+  }
+ ]
+}

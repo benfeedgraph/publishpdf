@@ -226,6 +226,11 @@ def test_no_model_key_falls_back_to_the_current_build(admin_client, monkeypatch)
         n = s.execute(text("SELECT count(*) FROM audit_log WHERE action = 'pipeline.v2_skipped' "
                            "AND target_id = :v"), {"v": str(vid)}).scalar()
     assert n == 1
+    # ...and Step 1 says so, blocking: the old way of reading is what the new one replaces
+    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
+    said = [i for i in issues if "The new reader failed on this PDF" in i["message"]]
+    assert len(said) == 1 and said[0]["severity"] == "blocking" and "Please report it" in said[0]["message"]
+    assert client.get(_base(t, rid, vid)).json()["status"] == "validation_issues"
 
 
 # ------------------------------------------------------------------ pure: no database
@@ -310,8 +315,6 @@ def test_provider_comes_from_the_settings(monkeypatch):
     assert usd_for("gmi", 1_000_000, 1_000_000) == pytest.approx(3.0)
 
 
-@pytest.mark.xfail(strict=False, reason="the v2 renderer prints chart values people read (the SVG's value labels, "
-                                        "the values table) outside data-fig elements; the render rework wraps them")
 def test_v2_web_page_numbers_are_all_figures(admin_client, v2_on):  # noqa: F811
     """The web page check (no number on the page that isn't a figure, character for character)
     holds on the v2 edition too; its findings can't be waived, so they would block publishing."""
@@ -332,7 +335,7 @@ class Flaky(FakeModel):
 
     def __call__(self, url: str, body: dict, headers: dict, timeout: float = 300) -> dict:
         if "chat/completions" not in url:
-            assert headers.get("x-goog-api-key") == "g-key" and timeout <= v2build.REQUEST_SECONDS
+            assert headers.get("x-goog-api-key") == "g-key"
             self.google += 1
             ans = _fake_answer(body)
             return {"candidates": [{"content": {"parts": [{"text": json.dumps(ans)}]}, "finishReason": "STOP"}],
@@ -352,12 +355,17 @@ def test_a_page_the_model_cant_read_goes_to_the_fallback_provider(admin_client, 
     monkeypatch.setattr(get_settings(), "gemini_api_key", "g-key")
     rid, vid = _create(client, t, _pdf())
     drain()
-    assert flaky.google >= 1
+    art = json.loads(storage.get(worker_context(t.id), extraction_key(uuid.UUID(vid))))
+    assert flaky.google >= 1, (art["v2"]["failed_pages"], [lp["meta"].get("error") for lp in art["v2"]["labelled"]],
+                               len(flaky.requests))
     schema = client.get(_base(t, rid, vid) + "/schema").json()
     assert schema["schema_version"] == "2.0"
     assert [s["heading_text"] for s in schema["sections"]][:2] == list(TITLES[:2])
     art = json.loads(storage.get(worker_context(t.id), extraction_key(uuid.UUID(vid))))
-    assert art["v2"]["failed_pages"] == [] and art["v2"]["usage_fallback"]["provider"] == "gemini"
+    assert art["v2"]["failed_pages"] == []
+    used = [r["provider"] for r in art["v2"]["usage"]["by_provider"]] + \
+        [r["provider"] for r in (art["v2"].get("usage_fallback") or {}).get("by_provider") or []]
+    assert "gemini" in used
     with db.session(system_context()) as s:
         providers = {r[0] for r in s.execute(text("SELECT provider FROM ai_usage WHERE version_id = :v"), {"v": vid})}
     assert providers == {"gmi", "gemini"}
@@ -407,6 +415,8 @@ def test_a_scanned_pdf_is_read_the_current_way(admin_client, v2_on):  # noqa: F8
         why = s.execute(text("SELECT after->>'reason' FROM audit_log WHERE action = 'pipeline.v2_skipped' "
                              "AND target_id = :v"), {"v": str(vid)}).scalar()
     assert "no text layer" in why
+    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
+    assert [i["severity"] for i in issues if "read with OCR, the old way" in i["message"]] == ["warning"]
 
 
 def test_a_scanned_page_is_a_review_item():
@@ -433,5 +443,41 @@ def test_web_page_check_keeps_what_people_read_strict():
     # a machine-readable copy with a number no figure prints is a finding of its own group
     bad = ok.replace("North 12.5", "North 13.5")
     visible, machine = v2build.web_page_check(shown, {"a/index.html": bad.encode()})
-    assert visible == [] and [i.actual for i in machine] == ["13.5"]
+    assert visible == [] and [i.actual.strip(",.") for i in machine] == ["13.5"]
     assert "machine-readable copy" in machine[0].message
+    # a printed value with thousands separators, followed by a comma, is one value
+    figures["f3"] = {"id": "f3", "raw": "3,288", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+    sep = ok.replace("South Sep-26.", "South Sep-26, West 3,288, East 3,289.")
+    visible, machine = v2build.web_page_check(shown, {"a/index.html": sep.encode()})
+    assert visible == [] and [i.actual for i in machine] == ["3,289."]
+
+
+def test_the_design_preview_shows_every_page_of_a_v2_report(admin_client, v2_on):  # noqa: F811
+    client, t, _ = admin_client
+    rid, vid = _create(client, t, _pdf())
+    drain()
+    r = client.post(f"/api/tenants/{t.id}/theme/preview", json={"theme": {}, "report_id": rid})
+    assert r.status_code == 200, r.text
+    html = r.text
+    assert all(title in html for title in TITLES[:2]) and "<svg" in html
+    assert 'id="p3"' in html                   # the last page is there too (the old preview drew 3 pages of any report)
+
+
+def test_values_both_reads_agree_on_are_checked_others_are_notes():
+    fig = lambda fid, raw: {"id": fid, "raw": raw, "method": "picture", "status": "active",  # noqa: E731
+                            "source": {"page": 4, "bbox": [0, 0, 10, 10]}}
+    doc = _doc([{"id": "s1", "pages": [4], "heading_ids": [], "heading_text": "", "blocks": [
+        {"id": "b1", "type": "chart", "source": {"page": 4, "bbox": [0, 0, 10, 10]},
+         "categories": [{"name": "World"}, {"name": "US"}], "series": [{"name": "2025"}],
+         "points": [{"category": 0, "series": 0, "value": "3.5", "figure": "f1", "source": "picture"},
+                    {"category": 1, "series": 0, "value": "2.3", "figure": "f2", "source": "picture"}]}]}],
+               [{"page": 4}], {"f1": fig("f1", "3.5"), "f2": fig("f2", "2.3")})
+    art = {"v2": {"labelled": [{"page": 4, "blocks": [{"type": "chart", "points": [
+        {"label": "World", "series": "2025", "value": "3.5", "value_id": None, "confirmed_by_second_read": True},
+        {"label": "US", "series": "2025", "value": "2.3", "value_id": None, "review": True, "second_read": "2.8"}]}]}]}}
+    assert v2build.second_reads(doc, art) == {"f1": "confirmed", "f2": ("review", "2.8")}
+    notes = v2build.review_items(doc, art)
+    assert [(i.fid, i.expected, i.actual) for i in notes] == [("f2", "2.8", "2.3")]
+    assert "a second reading gave “2.8”" in notes[0].message
+    # read once only (no second reading recorded): still a note
+    assert [i.fid for i in v2build.review_items(doc, None)] == ["f1", "f2"]

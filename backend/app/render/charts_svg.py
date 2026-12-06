@@ -239,7 +239,7 @@ def wrap(s: str, width_px: float, size: float = FONT, max_lines: int = 3) -> lis
     per = max(3, int(width_px // (size * CHAR)))
     lines: list[str] = []
     cur = ""
-    for w in s.split():
+    for w in [x for x in s.split(" ") if x]:   # (only plain spaces part words: a figure's own stay)
         if not cur:
             cur = w
         elif len(cur) + 1 + len(w) <= per:
@@ -255,10 +255,36 @@ def wrap(s: str, width_px: float, size: float = FONT, max_lines: int = 3) -> lis
 
 
 def _marked(line: str, figs: dict | None) -> str:
-    """A label's line with each word that is one of its figures marked as that figure."""
+    """A label's line with each of its figures (a word, or words: "Q2 FY25") marked as that figure."""
+    line = line.replace(NBSP, " ")
     if not figs:
         return _e(line)
-    return " ".join(f'<tspan data-fig="{_e(figs[w])}">{_e(w)}</tspan>' if w in figs else _e(w) for w in line.split(" "))
+    spans: list[tuple[int, int, str]] = []
+    for raw, fid in sorted(figs.items(), key=lambda kv: -len(kv[0])):
+        at = line.find(raw)
+        while at >= 0:
+            end = at + len(raw)
+            free = not any(a < end and at < b for a, b, _ in spans)
+            edge = (at == 0 or not line[at - 1].isalnum()) and (end == len(line) or not line[end].isalnum())
+            if free and edge:
+                spans.append((at, end, fid))
+            at = line.find(raw, at + 1)
+    out, at = [], 0
+    for a, b, fid in sorted(spans):
+        out.append(_e(line[at:a]) + f'<tspan data-fig="{_e(fid)}">{_e(line[a:b])}</tspan>')
+        at = b
+    return "".join(out) + _e(line[at:])
+
+
+NBSP = "\u00a0"
+
+
+def _unbroken(name: str, figs: dict | None) -> str:
+    """A label with each figure of several words held together, so wrapping never parts it."""
+    for raw in sorted(figs or {}, key=len, reverse=True):
+        if " " in raw:
+            name = name.replace(raw, raw.replace(" ", NBSP))
+    return name
 
 
 def _lines_text(lines: list[str], x: str, y: float, cls: str, anchor: str = "middle", figs: dict | None = None) -> str:
@@ -325,7 +351,7 @@ def _category_axis(m: Model, slot: float, y: float) -> tuple[list[str], float]:
         return out, longest * 0.66 + 14
     nl = 1
     for ci, c in enumerate(m.cats):
-        lines = wrap(c["name"], slot_px, size)
+        lines = wrap(_unbroken(c["name"], c.get("figs")), slot_px, size)
         nl = max(nl, len(lines))
         out.append(_lines_text(lines, _p(1 + slot * (ci + 0.5)), y + FONT, "cat sm" if size == SMALL else "cat", figs=c.get("figs")))
     return out, nl * LINE_H + 6
@@ -506,7 +532,7 @@ def _rows(m: Model) -> tuple[list[str], float]:
     body: list[str] = []
     y = 6.0
     for ci, c in enumerate(m.cats):
-        lines = wrap(c["name"], MIN_W * lab_w / 100 - 4)
+        lines = wrap(_unbroken(c["name"], c.get("figs")), MIN_W * lab_w / 100 - 4)
         row_h = max(S * (ROW_BAR + 3) + 8, len(lines) * LINE_H + 8)
         bars_h = S * (ROW_BAR + 3) - 3
         by = y + (row_h - bars_h) / 2
@@ -669,7 +695,8 @@ def values_table(b: dict, figures: dict) -> dict:
         cells = []
         for si in range(len(m.series)):
             cell = m.cells.get((ci, si))
-            cells.append({"runs": cell.runs if cell else [], "picture": bool(cell and cell.picture)})
-        rows.append({"label": c["runs"], "cells": cells})
+            cells.append({"runs": cell.runs if cell else [], "picture": bool(cell and cell.picture and cell.runs)})
+        if any(x["runs"] for x in cells):          # (a category with no value read is no row of values)
+            rows.append({"label": c["runs"], "cells": cells})
     return {"columns": cols, "rows": rows, "multi": len(m.series) > 1,
             "picture": any(c.picture for c in m.cells.values())}

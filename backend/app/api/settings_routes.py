@@ -4,6 +4,7 @@ analytics (GA4 + consent + stats) and the custom domain flow."""
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 from collections import OrderedDict
@@ -482,6 +483,7 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
         stored_base = (f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/reports/{v.report_id}/versions/{v.id}/preview/"
                        if v is not None and v.bundle_key else None)
         bundle_key = v.bundle_key if v is not None else None
+        ext_key = v.extraction_key if v is not None else None
         memo_key = (ctx.tenant_id, v.id) if v is not None else None
         report = s.get(Report, v.report_id) if v is not None else None
         nav = site_nav(s, ctx, report, v) if report is not None and v.schema_json else None
@@ -500,7 +502,14 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     if v2:
         # v2: drawing the document is quick, so the preview shows every page; the PDF's own pictures
         # are linked from the stored page (below)
-        files, _ = v2build.render_v2(schema, theme=used, disclaimer=disclaimer, logo_src=logo, pdf_bytes=pdf)
+        pieces = None
+        if ext_key:
+            try:
+                pieces = v2build.stored_pieces(json.loads(storage.get(ctx, ext_key)))
+            except Exception:  # noqa: BLE001 - charts drawn from their data instead
+                pieces = None
+        files, _ = v2build.render_v2(schema, theme=used, disclaimer=disclaimer, logo_src=logo, pdf_bytes=pdf,
+                                     pieces=pieces)
     else:
         # The first few pages are enough to judge a design, and keep the preview instant.
         files = site.render_report(schema, theme=used, disclaimer=disclaimer, pdf_bytes=pdf, max_pages=PREVIEW_PAGES,

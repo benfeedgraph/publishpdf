@@ -172,3 +172,12 @@ def test_a_picture_chart_is_the_pdfs_own_picture():
     assert cutouts.picture_of(own, clip) is own[0]
     own.append(cutouts.Piece("p1-t1", "text", (12, 2, 80, 9), {"text": "Title"}))
     assert cutouts.picture_of(own, cutouts.area_of(own, (0, 0, 600, 400))) is None
+
+
+def test_the_text_layer_marks_a_figure_of_several_words_whole_and_leaves_out_numbers_that_are_no_figure():
+    p = cutouts.Piece("p1-t1", "text", (10, 10, 80, 22), {"text": "Q2 FY25 and 3.5", "size": 10})
+    layer, missed = cutouts.text_layer([p], (0, 0, 100, 100), [("f1", "Q2 FY25", (10, 10, 45, 22)), ("f2", "3.5", (60, 10, 80, 22))])
+    assert '<tspan data-fig="f1">Q2 FY25</tspan>' in layer and '<tspan data-fig="f2">3.5</tspan>' in layer and missed == 0
+    assert 'fill-opacity="0"' in layer
+    layer, missed = cutouts.text_layer([cutouts.Piece("p1-t2", "text", (10, 30, 80, 42), {"text": "page 12 of"})], (0, 0, 100, 100), [])
+    assert "12" not in layer and missed == 1

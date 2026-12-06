@@ -5,9 +5,11 @@ app/v2/pieces.py). Its cut-out is the area those pieces cover, taken from a temp
 page from which every piece of ANOTHER block lying in that area has been removed first (by
 redaction), so nothing on the web page shows twice and the cut holds only the block's own pieces:
 
-  - a vector chart (drawn as shapes and text) becomes an inline SVG (Page.get_svg_image), its
-    labels and numbers kept as real <text> (text_as_path=False) so crawlers and screen readers
-    read them, or as outlines (text_as_path=True) where fonts must match exactly;
+  - a vector chart (drawn as shapes and text) becomes an inline SVG (Page.get_svg_image) whose
+    lettering is the PDF's own glyph outlines (text_as_path=True, the default: the look is the
+    PDF's exactly) under a transparent text layer holding its words at their places, so crawlers,
+    screen readers and selection read them (text_layer); or, as an option, its words kept as real
+    <text> in a fallback font (text_as_path=False);
   - a picture chart (one embedded raster image and nothing else of its own) is that image file,
     as it is, at its natural sharpness.
 
@@ -376,8 +378,61 @@ def web_svg(svg: str, uid: str, w: float, h: float, title: str, desc: str, pictu
     return svg, files
 
 
+def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) -> tuple[str, int]:
+    """The cut's words as an invisible text layer over its outlines (the PDF-to-HTML text layer):
+    each of its text pieces once, as <text> at the piece's own place and size, fitted to its printed
+    width (turned along a piece printed upright), fill-opacity 0, so it can be selected, read
+    aloud and indexed while the outlines show the PDF's own lettering. Every number in it is a
+    <tspan data-fig> holding exactly its figure's printed string: the page's figures lying in the
+    piece, in reading order. Returns (the layer's markup, numbers that found no figure)."""
+    out, missed = [], 0
+    for p in sorted(texts, key=lambda q: (q.bbox[1], q.bbox[0])):
+        text = " ".join(str(p.data.get("text") or "").split())
+        if not text:
+            continue
+        x0, y0, x1, y1 = p.bbox
+        w, h = x1 - x0, y1 - y0
+        upright = h > 1.2 * w and len(text) > 1
+        size = float(p.data.get("size") or (w if upright else h) / 1.2 or 10)
+        inside = sorted([f for f in figures if _inside(f[2], p.bbox, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
+        # the piece's figures in reading order, each found in its text from where the last ended (a
+        # figure may be several words: "Q2 FY25")
+        parts, at, spans = [], 0, []
+        for fid, raw, box in inside:
+            k = text.find(raw, at) if raw else -1
+            if k < 0:
+                continue
+            spans.append((k, k + len(raw), fid))
+            at = k + len(raw)
+        # (a number in the layer that is no figure of the document is left out of the layer — the
+        # outlines still show it — since every number the page carries must be a figure)
+        bare = lambda seg: _esc(_NUMBER.sub(lambda m: "" if any(ch.isdigit() for ch in m.group()) else m.group(), seg))  # noqa: E731
+        at = 0
+        for k0, k1, fid in spans:
+            if k0 > at:
+                parts.append(bare(text[at:k0]))
+            parts.append(f'<tspan data-fig="{fid}">{_esc(text[k0:k1])}</tspan>')
+            at = k1
+        covered = [(k0, k1) for k0, k1, _ in spans]
+        missed += sum(1 for tok in _NUMBER.finditer(text)
+                      if any(ch.isdigit() for i, ch in enumerate(tok.group(), tok.start())
+                             if not any(a <= i < b for a, b in covered)))
+        parts.append(bare(text[at:]))
+        cx, cy = x0 - clip[0], y1 - clip[1]
+        if upright:
+            out.append(f'<text x="{cx + w * 0.78:.2f}" y="{cy:.2f}" font-size="{size:.2f}" textLength="{h:.2f}" '
+                       f'lengthAdjust="spacingAndGlyphs" transform="rotate(-90 {cx + w * 0.78:.2f} {cy:.2f})">{"".join(parts)}</text>')
+        else:
+            out.append(f'<text x="{cx:.2f}" y="{cy - h * 0.22:.2f}" font-size="{size:.2f}" textLength="{w:.2f}" '
+                       f'lengthAdjust="spacingAndGlyphs">{"".join(parts)}</text>')
+    if not out:
+        return "", missed
+    return ('<g class="v2-text-layer" fill="#000" fill-opacity="0" font-family="Helvetica, Arial, sans-serif">'
+            + "".join(out) + "</g>"), missed
+
+
 def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], *, uid: str, title: str, desc: str,
-        text_as_path: bool = False, pictures_at: str = "cuts/", figures: list | None = None) -> Cut | None:
+        text_as_path: bool = True, pictures_at: str = "cuts/", figures: list | None = None) -> Cut | None:
     """The block cut from its own page (see the module's docstring), or None when it has no pieces."""
     page_rect = tuple(src[pno - 1].rect)
     clip = area_of(own, page_rect)
@@ -395,8 +450,12 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     svg = op.get_svg_image(text_as_path=1 if text_as_path else 0)
     out.close()
     tmp.close()
-    svg, files = web_svg(svg, uid, w, h, title, desc, pictures_at, clip=clip, figures=figures)
+    svg, files = web_svg(svg, uid, w, h, title, desc, pictures_at, clip=clip, figures=None if text_as_path else figures)
     missed = files.pop("__missed__", 0)
+    if text_as_path:
+        # the lettering is the PDF's own outlines; its words, a transparent text layer over them
+        layer, missed = text_layer([p for p in own if p.kind == "text" and _area(_inter(p.bbox, clip)) > 0], clip, figures or [])
+        svg = svg[: svg.rindex("</svg>")] + layer + "</svg>"
     c = Cut("svg", svg=svg, width=w, height=h, files=files, clip=tuple(clip))
     c.missed = missed
     return c

@@ -89,7 +89,8 @@ def ensure_cuts(d: Path, run_json: dict, areas: str | None) -> None:
     pages = set(reference.load_areas(ap)) if ap else set()
     dom = json.loads((d / "dom.json").read_text())
     items = [{"key": f"p{int(n):02d}-{c['i']}", "file": f"/w/{c['shot']}", "page": int(n)}
-             for n, R in dom["pages"].items() if int(n) in pages for c in R.get("cuts") or [] if c.get("shot")]
+             for n, R in dom["pages"].items() if int(n) in pages for c in R.get("cuts") or []
+             if c.get("shot") and c["box"]["w"] >= 60 and c["box"]["h"] >= 40]
     (d / "cuts-job.json").write_text(json.dumps({"items": items}))
     if not items:
         (d / "cuts.json").write_text("{}")

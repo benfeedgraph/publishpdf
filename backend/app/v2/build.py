@@ -46,6 +46,10 @@ class V2Unavailable(Exception):
     caller builds it the current way instead."""
 
 
+class V2Scanned(V2Unavailable):
+    """The PDF has no text layer at all: the current extractor reads it with OCR."""
+
+
 def is_v2(schema: dict | None) -> bool:
     return str((schema or {}).get("schema_version") or "").split(".")[0] == SCHEMA_VERSION.split(".")[0]
 
@@ -102,19 +106,7 @@ def image_key(pdf_sha: str, name: str) -> str:
 
 # ------------------------------------------------------------------ extract
 
-REQUEST_SECONDS = 180       # one request to the model may take this long (a dense page's long answer)...
-CALL_SECONDS = 360          # ...and one call, retries included, this long: then the page goes to the fallback
-
-
-def _post(provider: lb.Provider, parts: list, schema: dict, thinking: bool) -> dict:
-    """label._post with a time limit on each request."""
-    if provider.name == "gmi":
-        return lb._from_gmi(lb._http(f"{provider.base}/chat/completions", lb._gmi_body(parts, schema, provider.model),
-                                     {"Authorization": f"Bearer {provider.key}"}, timeout=REQUEST_SECONDS))
-    from app.ai_check import gemini_url
-    from app.config import get_settings
-    return lb._http(gemini_url(provider.key, provider.model, get_settings().gemini_api),
-                    lb._gemini_body(parts, schema, thinking), {"x-goog-api-key": provider.key}, timeout=REQUEST_SECONDS)
+CALL_SECONDS = 360          # one call, its retries included, may take this long: then the next provider
 
 
 def _fits(x: Any, schema: dict) -> bool:
@@ -144,16 +136,16 @@ def _fits(x: Any, schema: dict) -> bool:
 
 
 def app_call(parts: list, schema: dict, *, provider: lb.Provider) -> dict:
-    """One model call as the app makes it: label.call_model's retries within CALL_SECONDS, each
-    request within REQUEST_SECONDS, and an answer that isn't JSON of the asked shape is a failed
-    call (never cached), so the page goes to the fallback provider or to review."""
+    """One model call as the app makes it: label.call_model (each request within its time limit)
+    with its retries within CALL_SECONDS, and an answer that isn't JSON of the asked shape is a
+    failed call (never cached), so the page goes to the fallback provider or to review."""
     t0 = time.monotonic()
 
     def sleep(s: float) -> None:
         if time.monotonic() - t0 + s > CALL_SECONDS:
             raise lb.LabelError(f"no answer within {CALL_SECONDS}s")
         time.sleep(s)
-    resp = lb.call_model(parts, schema, provider=provider, post=_post, sleep=sleep)
+    resp = lb.call_model(parts, schema, provider=provider, sleep=sleep)
     if not _fits(lb._answer(resp), schema):
         raise lb.LabelError("the answer doesn't have the asked shape")
     return resp
@@ -181,31 +173,40 @@ def _label_safely(pdf_bytes: bytes, pages: list[dict], n_pages: int, provider: l
 
 class Meter:
     """Counts the model calls that really went out (a cached answer costs nothing and isn't
-    counted): calls, failures, tokens."""
+    counted), per provider: calls, failures, tokens, seconds spent waiting for answers."""
 
     def __init__(self, call=app_call) -> None:
         self._call = call
         self._lock = threading.Lock()
-        self.calls = self.errors = self.tokens_in = self.tokens_out = self.tokens_thinking = 0
+        self.by: dict[tuple[str, str], dict] = {}
+
+    def _row(self, provider: lb.Provider) -> dict:
+        return self.by.setdefault((provider.name, provider.model), {
+            "provider": provider.name, "model": provider.model, "calls": 0, "errors": 0, "tokens_in": 0,
+            "tokens_out": 0, "tokens_thinking": 0, "call_seconds": 0.0})
 
     def __call__(self, parts: list, schema: dict, *, provider: lb.Provider) -> dict:
+        t = time.monotonic()
         try:
             resp = self._call(parts, schema, provider=provider)
         except Exception:
             with self._lock:
-                self.errors += 1
+                r = self._row(provider)
+                r["errors"] += 1
+                r["call_seconds"] += time.monotonic() - t
             raise
         u = lb._usage(resp)
         with self._lock:
-            self.calls += 1
-            self.tokens_in += u["in"]
-            self.tokens_out += u["out"]
-            self.tokens_thinking += u["thinking"]
+            r = self._row(provider)
+            r["calls"] += 1
+            r["tokens_in"] += u["in"]
+            r["tokens_out"] += u["out"]
+            r["tokens_thinking"] += u["thinking"]
+            r["call_seconds"] += time.monotonic() - t
         return resp
 
-    def as_dict(self) -> dict:
-        return {"calls": self.calls, "errors": self.errors, "tokens_in": self.tokens_in,
-                "tokens_out": self.tokens_out, "tokens_thinking": self.tokens_thinking}
+    def rows(self) -> list[dict]:
+        return [{**r, "call_seconds": round(r["call_seconds"], 2)} for r in self.by.values()]
 
 
 def metadata(meta: dict, pdf_sha: str, page_count: int) -> dict:
@@ -272,7 +273,7 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
     pages = pc.pieces(pdf_bytes)
     no_text = [pg["page"] for pg in pages if not pg["text"]]
     if pages and len(no_text) == len(pages):
-        raise V2Unavailable("the PDF has no text layer (a scanned PDF): read with OCR instead")
+        raise V2Scanned("the PDF has no text layer (a scanned PDF): read with OCR instead")
     images = {im["name"]: im["data"] for pg in pages for im in pg["images"] if im.get("name") and im.get("data")}
     if put_image:
         for name, data in sorted(images.items()):
@@ -286,9 +287,16 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
         try:
             return _label_safely(pdf_bytes, todo, len(pages), p, cache_dir, meter, on_page), usage
         finally:
-            usage.update(meter.as_dict(), seconds=round(time.monotonic() - t, 2))
+            wall = round(time.monotonic() - t, 2)
+            rows = meter.rows()
+            usage.update({k: sum(r[k] for r in rows) for k in ("calls", "errors", "tokens_in", "tokens_out",
+                                                                 "tokens_thinking")},
+                         seconds=wall, by_provider=rows)
             if on_usage:
-                on_usage(usage)
+                # one ledger row per provider that answered (label.py may hand a page to the fallback)
+                for r in rows:
+                    on_usage({**r, "seconds": wall if (r["provider"], r["model"]) == (p.name, p.model)
+                              else r["call_seconds"]})
 
     def failed_of(lps: list[dict]) -> list[int]:
         return [lp["page"] for lp in lps if (lp.get("meta") or {}).get("error")]
@@ -398,16 +406,20 @@ def _page_of_id(pid: str) -> int | None:
 
 
 def render_v2(schema: dict, *, theme: dict, disclaimer: str | None, logo_src: str | None,
-              images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None) -> tuple[dict[str, bytes], list[dict]]:
-    """(the v2 web edition's files, where each PDF page is on it). The PDF goes to the renderer
-    when it takes one (charts and diagrams placed from the PDF itself)."""
-    import inspect
-
-    from app.render import site, site_v2
-    kw = {"pdf_bytes": pdf_bytes} if pdf_bytes is not None and \
-        "pdf_bytes" in inspect.signature(site_v2.render_report_v2).parameters else {}
-    files = site.render_report_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src, images=images, **kw)
+              images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None,
+              pieces: list[dict] | None = None) -> tuple[dict[str, bytes], list[dict]]:
+    """(the v2 web edition's files, where each PDF page is on it). With the PDF and the pages'
+    pieces (the labelled pages the extract stage kept), charts and diagrams are shown as the PDF
+    prints them."""
+    from app.render import site
+    files = site.render_report_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src, images=images,
+                                  pdf_bytes=pdf_bytes, pieces=pieces)
     return files, page_map(schema)
+
+
+def stored_pieces(artifact: dict | None) -> list[dict] | None:
+    """The labelled pages (each with its pieces) an extract stage kept in its artifact."""
+    return ((artifact or {}).get("v2") or {}).get("labelled") or None
 
 
 # ------------------------------------------------------------------ validate
@@ -421,6 +433,57 @@ def _sections_of(schema: dict) -> dict[int, list[dict]]:
     return out
 
 
+def _norm(x: Any) -> str:
+    return re.sub(r"\s+", " ", str(x or "")).strip().lower()
+
+
+def second_reads(schema: dict, artifact: dict | None) -> dict[str, Any]:
+    """For each chart value read off a picture, how its second, independent reading went (label.py
+    apply_second): "confirmed" (the same value), or ("review", the second value or None). Found by
+    the point's page, label, series and value in the labelled pages the extract stage kept; a value
+    not found there has no entry (it stays a note)."""
+    by_key: dict[tuple, list] = {}
+    by_value: dict[tuple, list] = {}
+    for lp in ((artifact or {}).get("v2") or {}).get("labelled") or []:
+        for b in lp.get("blocks") or []:
+            if b.get("type") != "chart":
+                continue
+            for p in b.get("points") or []:
+                if p.get("value_id"):
+                    continue
+                if p.get("confirmed_by_second_read"):
+                    state: Any = "confirmed"
+                elif p.get("review") or "second_read" in p:
+                    state = ("review", p.get("second_read"))
+                else:
+                    continue
+                n, v = lp.get("page"), _norm(p.get("value"))
+                by_key.setdefault((n, _norm(p.get("label")), _norm(p.get("series")), v), []).append(state)
+                by_value.setdefault((n, v), []).append(state)
+    out: dict[str, Any] = {}
+    if not by_key:
+        return out
+    figures = schema.get("figures") or {}
+    for sec in schema.get("sections") or []:
+        for b in sec.get("blocks") or []:
+            if b.get("type") != "chart":
+                continue
+            cats, sers = b.get("categories") or [], b.get("series") or []
+            n = (b.get("source") or {}).get("page")
+            for pt in b.get("points") or []:
+                fid = pt.get("figure")
+                if not fid or fid in out or pt.get("source") == "text_layer" or fid not in figures:
+                    continue
+                ci, si = pt.get("category"), pt.get("series")
+                cat = cats[ci].get("name") if isinstance(ci, int) and ci < len(cats) else ""
+                ser = sers[si].get("name") if isinstance(si, int) and si < len(sers) else ""
+                v = _norm(pt.get("value") or figures[fid].get("raw"))
+                hits = by_key.get((n, _norm(cat), _norm(ser), v)) or by_value.get((n, v))
+                if hits:
+                    out[fid] = hits.pop(0)
+    return out
+
+
 def review_items(schema: dict, artifact: dict | None) -> list:
     """The v2 checks' findings as Step 1 items (validation.Issue)."""
     from app.validation import Issue
@@ -429,8 +492,10 @@ def review_items(schema: dict, artifact: dict | None) -> list:
     info = {p["page"]: p for p in schema.get("pages") or []}
     held = _sections_of(schema)
 
-    # A chart value no text of the PDF prints was read off the picture: a person (or the AI
-    # double-check) reads it again before it counts as checked.
+    # A chart value no text of the PDF prints was read off the picture. Read twice, independently
+    # (label.py's second read): the same value both times is checked; a different one, or none, is
+    # a note for a person to read it against the PDF, with both readings.
+    reads = second_reads(schema, artifact)
     seen: set[str] = set()
     for s in schema.get("sections") or []:
         for b in s.get("blocks") or []:
@@ -444,12 +509,18 @@ def review_items(schema: dict, artifact: dict | None) -> list:
                 if f.get("status", "active") != "active":
                     continue
                 seen.add(fid)
+                state = reads.get(fid)
+                if state == "confirmed":
+                    continue
                 where = " / ".join(x for x in (f.get("row_label"), f.get("col_label")) if x)
+                second = (f"; a second reading gave “{state[1]}”" if state[1] else "; a second reading found no value") \
+                    if isinstance(state, tuple) else ""
                 issues.append(Issue("low_confidence", "warning",
-                                    "Chart value read from the chart's picture (no text in the PDF prints it): "
-                                    f"read it again against the PDF{f' ({where})' if where else ''}.",
+                                    "Chart value read from the chart's picture (no text in the PDF prints it)"
+                                    f"{second}: read it against the PDF{f' ({where})' if where else ''}.",
                                     fid, f["source"]["page"], f.get("section_id") or s.get("id"),
-                                    f["source"].get("bbox"), actual=f.get("raw")))
+                                    f["source"].get("bbox"), expected=state[1] if isinstance(state, tuple) else None,
+                                    actual=f.get("raw")))
 
     # A page with a title of its own whose content sits under another page's title: from the
     # sections (a page joined to a section whose heading isn't its title) and from verify's
@@ -502,6 +573,20 @@ def review_items(schema: dict, artifact: dict | None) -> list:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {n}: {k} of its words or lines aren't in its own section, in order, as printed. "
                                 "Compare it with the PDF.", None, n, sid))
+        hidden = [x for x in row.get("problems") or [] if x.startswith("text hidden: ")]
+        if hidden:
+            issues.append(Issue("completeness", "blocking",
+                                f"Page {n}: {len(hidden)} line(s) of its text aren't on the web page (treated as a running "
+                                "header, page number or decoration). Compare it with the PDF.", None, n, sid))
+        unread = [x for x in row.get("problems") or [] if "whose labels couldn't be read" in x]
+        if unread:
+            issues.append(Issue("completeness", "warning",
+                                f"Page {n}: {unread[0]}. Compare it with the PDF.", None, n, sid))
+        if "page has no usable labels: its text kept unlabelled, for review" in (row.get("problems") or []) and \
+                n not in (((artifact or {}).get("v2") or {}).get("failed_pages") or []):
+            issues.append(Issue("completeness", "blocking",
+                                f"Page {n}: the AI's reading of it couldn't be used; its text is on the web page without "
+                                "its structure. Compare it with the PDF.", None, n, sid))
         moved = [x for x in row.get("problems") or [] if " attached to a figure of page " in x]
         if moved:
             issues.append(Issue("completeness", "blocking",
@@ -553,14 +638,14 @@ def picture_fids(schema: dict) -> list[str]:
 #  - what people read (the page's text, its <title> and description, every data-fig element): today's
 #    check unchanged, so every number there is a figure's element, character for character;
 #  - the machine-readable copies the renderer generates from the figures (a chart's SVG <desc>, its
-#    marks' <title>, aria-label and alt text, the JSON-LD, report.md): each number in them must be a
+#    marks' <title>, aria-label, alt and title text, the JSON-LD, report.md): each number in them must be a
 #    figure's printed text (or a report label), since they repeat the figures in other words.
 _DESC = re.compile(r"(<desc\b[^>]*>)(.*?)(</desc>)", re.S)
 _SVG = re.compile(r"<svg\b.*?</svg>", re.S)
 _SVG_TITLE = re.compile(r"(<title\b[^>]*>)(.*?)(</title>)", re.S)
-_ATTR = re.compile(r'(\s(?:aria-label|alt)=")([^"]*)(")')
+_ATTR = re.compile(r'(\s(?:aria-label|alt|title)=")([^"]*)(")')
 _JSONLD = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
-_NUMBERISH = re.compile(r"[^\s\"',:;{}\[\]=<>|]*\d[^\s\"',:;{}\[\]=<>|]*")
+_NUMBERISH = re.compile(r"[^\s\"'{}\[\]=<>|]*\d[^\s\"'{}\[\]=<>|]*")    # ("3,288," is one token)
 _EDGE = ",.;:()[]{}\"'*_`“”‘’"
 
 
@@ -678,9 +763,14 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
                              for a in summary.get("agents") or []]
     issues = validation.merge_figure_duplicates(issues + page + review_items(schema, artifact))
     pics = picture_fids(schema)
-    # no check confirms a value read off a picture: until a person does, it counts as not confirmed
-    summary["unconfirmed_fids"] = sorted(set(summary.get("unconfirmed_fids") or []) | set(pics))
+    reads = second_reads(schema, artifact)
+    twice = {fid for fid in pics if reads.get(fid) == "confirmed"}
+    # a value read off a picture counts as confirmed (by one check) only when its second, independent
+    # reading gave the same value; until then, or until a person confirms it, it is not confirmed
+    summary["unconfirmed_fids"] = sorted(set(summary.get("unconfirmed_fids") or []) | (set(pics) - twice))
     cons = dict(summary.get("consensus") or {"3+": 0, "2": 0, "1": 0, "0": 0})
-    cons["0"] = cons.get("0", 0) + len(pics)
+    cons["0"] = cons.get("0", 0) + len(pics) - len(twice)
+    cons["1"] = cons.get("1", 0) + len(twice)
     summary["consensus"] = cons
+    summary["second_read"] = {"picture_values": len(pics), "confirmed": len(twice)}
     return issues, summary
