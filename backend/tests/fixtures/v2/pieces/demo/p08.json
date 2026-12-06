@@ -6,14 +6,14 @@
  "pieces": [
   {
    "id": "p8-t1",
-   "text": "The custodian confirmed these balances.",
+   "text": "the custodian at the year end.",
    "bbox": [
     50,
     40,
-    245.0,
-    52.0
+    170.0,
+    49.6
    ],
-   "size": 10.0,
+   "size": 8,
    "bold": false,
    "italic": false,
    "color": "#222222",

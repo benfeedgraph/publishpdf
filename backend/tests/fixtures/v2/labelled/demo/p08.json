@@ -7,7 +7,7 @@
  "page_role": "content",
  "blocks": [
   {
-   "type": "paragraph",
+   "type": "footnote",
    "ids": [
     "p8-t1"
    ]

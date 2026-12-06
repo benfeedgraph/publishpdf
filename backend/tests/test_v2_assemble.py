@@ -124,12 +124,54 @@ def test_same_title_rule():
     assert not same_title("Segment results", "Segment results Agri business")
 
 
-def test_content_before_a_new_title_stays_with_the_topic_before(demo):
+def test_only_a_true_continuation_goes_back_before_a_new_title(demo):
     _, _, doc = demo
     s2, s3 = doc["sections"][1], doc["sections"][2]
-    assert "p8-t1" in [i for b in s2["blocks"] for i in b["ids"]]
+    note = next(b for b in s2["blocks"] if "p8-t1" in b["ids"])
+    assert note["ids"] == ["p7-t7", "p8-t1"] and note["breaks"][0]["page"] == 8     # p7's footnote, carried on
     assert "p8-t3" in [i for b in s3["blocks"] for i in b["ids"]]
     assert s3["blocks"][0] == {**s3["blocks"][0], "type": "page_marker", "page": 8, "again": True}
+
+
+def test_text_above_a_new_title_that_does_not_carry_on_stays_on_its_page():
+    p1 = _page(1, "Overview", ["Revenue grew."])
+    p2 = _page(2, "Strategy", ["Two."])
+    p2[0]["pieces"].append({"id": "p2-t9", "text": "A tagline set above the title.", "bbox": [50, 5, 200, 15], "size": 10})
+    p2[1]["blocks"].insert(0, {"type": "paragraph", "ids": ["p2-t9"]})
+    pieces, labels, doc = _doc([p1, p2])
+    assert [s["pages"] for s in doc["sections"]] == [[1], [2]]
+    assert "p2-t9" in [i for b in doc["sections"][1]["blocks"] for i in b["ids"]]
+    assert _check(verify(doc, pieces, labels), "own_title")["pass"]
+
+
+def test_a_top_line_set_like_the_titles_is_the_page_title():
+    pages = [_page(n, f"Topic {chr(64 + n)}", ["Body."]) for n in range(1, 4)]
+    p4 = _page(4, "A mid-page heading", ["Body."])
+    for p in p4[0]["pieces"]:                       # the labelled title sits mid-page
+        p["bbox"] = [p["bbox"][0], p["bbox"][1] + 200, p["bbox"][2], p["bbox"][3] + 200]
+    p4[0]["pieces"].append({"id": "p4-t9", "text": "Topic D", "bbox": [50, 40, 113, 60], "size": 18, "bold": True})
+    p4[1]["blocks"].insert(0, {"type": "paragraph", "ids": ["p4-t9"]})
+    for pg in pages + [p4]:
+        for p in pg[0]["pieces"]:
+            p.setdefault("bold", p.get("size") == 18)
+    pieces, labels, doc = _doc(pages + [p4])
+    assert [s["heading_text"] for s in doc["sections"]] == ["Topic A", "Topic B", "Topic C", "Topic D"]
+    info = doc["pages"][3]
+    assert (info["title_source"], info["title_ids"], info["model_title_ids"]) == ("top_line", ["p4-t9"], ["p4-t1"])
+    heads = [b for b in doc["sections"][3]["blocks"] if b["type"] == "heading"]
+    assert [h["ids"] for h in heads] == [["p4-t1"]]              # the labelled title, now a subheading
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_page_content_under_another_pages_title_fails_verify(demo):
+    pieces, labels, doc = demo
+    assert _check(verify(doc, pieces, labels), "own_title")["pass"]
+    bad = copy.deepcopy(doc)
+    para = next(b for b in bad["sections"][2]["blocks"] if b["type"] == "paragraph")
+    bad["sections"][2]["blocks"].remove(para)
+    bad["sections"][1]["blocks"].append(para)              # page 8's text under page 5's title
+    own = _check(verify(bad, pieces, labels), "own_title")
+    assert not own["pass"] and "under page 5's title" in own["problems"][0]
 
 
 # ------------------------------------------------------------------ continuations
@@ -275,7 +317,7 @@ def test_the_demo_passes_every_check(demo):
     pieces, labels, doc = demo
     report = verify(doc, pieces, labels)
     assert report["pass"], [c["problems"] for c in report["checks"] if not c["pass"]]
-    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures"]
+    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures", "own_title"]
     assert report["picture_values"] == [{"page": 3, "chart": _blocks(doc, "chart")[0]["id"], "label": "Q2", "series": None,
                                          "value": "345", "figure": _blocks(doc, "chart")[0]["points"][1]["figure"]}]
     assert _check(report, "tables")["total"] == 21
