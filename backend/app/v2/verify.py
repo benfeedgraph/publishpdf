@@ -554,10 +554,17 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
             if "chart title moved" in mv or "inside another chart's picture" in mv:
                 review.append(f"page {p['page']}: {mv}")
     charts = [b for sec in doc["sections"] for b in sec["blocks"] if b["type"] == "chart" and not b.get("read_from_picture")]
+    heads: dict[int, list] = {}
+    for b in charts:
+        n = b["source"]["page"]
+        ps = [pages[n]["pieces"][i] for i in (b.get("title") or {}).get("ids") or [] if i in pages.get(n, {}).get("pieces", {})]
+        if ps:
+            heads.setdefault(n, []).append((min(q.bbox[0] for q in ps), min(q.bbox[1] for q in ps),
+                                            max(q.bbox[2] for q in ps), max(q.bbox[3] for q in ps)))
     by_page: dict[int, list] = {}
     for b in charts:
         n = b["source"]["page"]
-        g = chart_graphic(b.get("ids") or [], pages.get(n, {}).get("pieces", {}))
+        g = chart_graphic(b.get("ids") or [], pages.get(n, {}).get("pieces", {}), heads.get(n, []))
         by_page.setdefault(n, []).append((b, g))
     for n, items in by_page.items():
         boxes = [g for _, g in items if g]

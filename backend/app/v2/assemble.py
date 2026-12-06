@@ -402,10 +402,13 @@ def frames_in(ids: list[str], page_pieces: dict) -> set[str]:
             and any(inside(o.center, page_pieces[i].bbox, 0.0) for o in others)}
 
 
-def chart_graphic(ids: list[str], page_pieces: dict) -> tuple | None:
-    """A chart's graphic on its page: its pictures (else its drawn shapes), frames left out."""
+def chart_graphic(ids: list[str], page_pieces: dict, titles: list = ()) -> tuple | None:
+    """A chart's graphic on its page: its pictures (else its drawn shapes), leaving out frames round
+    other blocks' words and anything set behind a chart's title (a band or panel under the title)."""
     fr = frames_in(ids, page_pieces)
-    own = [page_pieces[i] for i in ids if i in page_pieces and not page_pieces[i].is_text and i not in fr]
+    marks = [((t[0] + t[2]) / 2, (t[1] + t[3]) / 2) for t in titles]
+    own = [page_pieces[i] for i in ids if i in page_pieces and not page_pieces[i].is_text and i not in fr
+           and not any(inside(m, page_pieces[i].bbox, 0.0) for m in marks)]
     pics = [p.bbox for p in own if p.kind == "image"]
     return union(pics or [p.bbox for p in own])
 
@@ -747,8 +750,10 @@ class Assembler:
         for b in charts:
             b["ids"] = list(b.get("ids") or [])
             b["title_ids"] = _ids_of(b.get("title_ids"))
+        heads = [union([pp[i].bbox for i in b["title_ids"] if i in pp and pp[i].is_text]) for b in charts]
+        heads = [h for h in heads if h]
         # a shape drawn inside another chart's picture (a highlight box) is that chart's
-        area = {id(b): chart_graphic([i for i in block_ids(b) if i in pp and pp[i].kind == "image"], pp) for b in charts}
+        area = {id(b): chart_graphic([i for i in block_ids(b) if i in pp and pp[i].kind == "image"], pp, heads) for b in charts}
         for b in charts:
             for i in [i for i in b["ids"] if i in pp and pp[i].kind == "drawing"]:
                 if area[id(b)] and inside(pp[i].center, area[id(b)], 0.0):
@@ -758,7 +763,7 @@ class Assembler:
                     b["ids"].remove(i)
                     host["ids"].append(i)
                     moves.append(f"{i}: a shape inside another chart's picture, moved into that chart")
-        graphic = {id(b): chart_graphic(block_ids(b), pp) for b in charts}
+        graphic = {id(b): chart_graphic(block_ids(b), pp, heads) for b in charts}
         boxes = [g for g in graphic.values() if g]
         titles = []
         for b in charts:

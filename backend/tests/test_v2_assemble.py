@@ -871,3 +871,15 @@ def test_a_title_over_two_graphics_alike_is_left_for_review_and_fails():
                             {"type": "chart", "chart_kind": "line", "ids": ["p1-i2"], "points": []}]
     doc = assemble(pieces, labels, META)
     assert not _check(verify(doc, pieces, labels), "figure_text")["pass"]
+
+
+def test_a_band_or_panel_behind_a_chart_title_is_not_its_graphic():
+    pieces, labels, _ = _doc([_page(1, "Panel chart", [])])
+    pieces[0]["pieces"] += [{"id": "p1-t9", "text": "Quarterly trend", "bbox": [200, 250, 330, 268], "size": 18},
+                            {"id": "p1-i1", "bbox": [150, 240, 400, 285]},           # a band behind the title
+                            {"id": "p1-d1", "bbox": [120, 230, 460, 520]},           # a panel round title and chart
+                            {"id": "p1-d2", "bbox": [150, 316, 430, 465]}]           # the chart's drawing
+    labels[0]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "title_ids": ["p1-t9"],
+                                "ids": ["p1-i1", "p1-d1", "p1-d2"], "points": []})
+    doc = assemble(pieces, labels, META)
+    assert _check(verify(doc, pieces, labels), "figure_text")["pass"]
