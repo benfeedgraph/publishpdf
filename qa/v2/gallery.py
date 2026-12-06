@@ -206,7 +206,7 @@ def build_html(d: Path) -> Path:
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(Path(c['pdf']).stem)} gallery</title><style>{CSS}</style></head><body>
 <header><h1>{html.escape(c['pdf'])}</h1><span class="muted">{html.escape(run_json['api'])} · status {html.escape(str(run_json.get('status')))} ·
-build {run_json.get('build_s')} s · JS-off checks on the {c['site']} site</span>
+build {run_json.get('build_s')} s · publish {html.escape(str(run_json.get('publish_status')))}{(': ' + html.escape(str(run_json.get('publish_detail')))) if run_json.get('publish_detail') else ''} · JS-off checks on the {c['site']} site</span>
 <label><input type="checkbox" onchange="document.body.classList.toggle('only-fail',this.checked)"> failing pages only</label>
 <a href="../index.html">all PDFs</a></header>
 <div class="wrap">
