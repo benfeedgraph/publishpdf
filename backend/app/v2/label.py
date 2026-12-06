@@ -1245,6 +1245,11 @@ def second_reading(page: dict, first: dict, text: str, img: dict, *, sha: str, p
     differ = _sig_diff(figure_sig(first, page), figure_sig(other, page))
     if not differ:
         return first, {"agree": True, "tiebreak": None, "read_twice": True}, usage
+    if differ == ["figure pieces"]:
+        # (the same figures with the same titles, told apart only by a few pictures or shapes: each
+        # figure keeps every piece either reading gives it, so the answer does not hang on one reading)
+        union_pieces(first, other)
+        return first, {"agree": False, "tiebreak": "union", "differ": differ, "read_twice": True}, usage
     body = tie_text(page, [first, other])
     try:
         tresp, _c, _p = _call_chain(cache_dir, (sha, page["page"], "tie", TIE_PROMPT + body),
@@ -1337,7 +1342,13 @@ def chart_pass(job: dict, *, sha: str, provider: Provider, cache_dir: str | None
         other = _answer(resp_b)
         usage = {k: usage[k] + v for k, v in _usage(resp_b).items()}
         shapes = set(job.get("shapes") or ())
-        if chart_sig(first, shapes) != chart_sig(other, shapes):
+        sa, sb = chart_sig(first, shapes), chart_sig(other, shapes)
+        if sa != sb and [t for t, _p in sa] == [t for t, _p in sb]:
+            # (the same charts with the same titles, told apart only by some pieces: each keeps the
+            # pieces either reading gives it)
+            out["answer"] = union_chart_pieces(first, other, shapes)
+            out["consistency"] = {"agree": False, "tiebreak": "union", "chart": tag}
+        elif sa != sb:
             body = chart_tie_text(job, [first, other])
             tresp, _c, _p = _call_chain(cache_dir, (sha, job["page"], f"chart{job['k']}-tie", CHART_TIE_PROMPT + body),
                                         [{"text": CHART_TIE_PROMPT}, {"text": body}, pic], TIE_SCHEMA,
@@ -1773,6 +1784,7 @@ def pair_captions(page: dict, labelled: dict) -> tuple[list[list[str]], set[str]
         for k in pics:
             blocks[k]["caption_ids"] = sorted(blocks[k]["caption_ids"], key=lambda i: (box[i][1], box[i][0]) if i in box else (0, 0))
     return unclear, set(want)
+
 
 
 def apply_title(labelled: dict, page: dict, answer: dict, running: list[str]) -> None:
@@ -2270,7 +2282,8 @@ def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
     """Two diagram blocks whose areas (their pictures' and shapes', else all their pieces') overlap
     on half the smaller one's area or more are one composition (a photo grid and the collage set
     into it): one block, at the first one's place, its nodes and pieces in reading order (the
-    first's, then the second's). Returns how many merged."""
+    first's, the blocks read between them as nodes, then the second's), when the blocks read
+    between them lie inside the two; else they stay apart. Returns how many merged."""
     blocks = labelled["blocks"]
     box = _boxes(page)
 
@@ -2293,16 +2306,26 @@ def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
             if ra is None or rb is None:
                 continue
             inter = _overlap(ra.x0, ra.x1, rb.x0, rb.x1) * _overlap(ra.y0, ra.y1, rb.y0, rb.y1)
-            if inter >= OVERLAP_SHARE * min(ra.width * ra.height, rb.width * rb.height) > 0:
-                for key in ("title_ids", "note_ids", "ids"):
-                    a[key] = list(a.get(key) or []) + [i for i in b.get(key) or () if i not in (a.get(key) or [])]
-                n0 = len(a.get("nodes") or [])
-                a["nodes"] = list(a.get("nodes") or []) + list(b.get("nodes") or [])
-                a["edges"] = list(a.get("edges") or []) + [{"from": e.get("from", 0) + n0, "to": e.get("to", 0) + n0}
-                                                           for e in b.get("edges") or ()]
-                del blocks[j]
-                merged += 1
-                break
+            if inter < OVERLAP_SHARE * min(ra.width * ra.height, rb.width * rb.height) or inter <= 0:
+                continue
+            # (the blocks read between them must lie inside the composition too: they join it as nodes,
+            # in their place, so nothing is read out of order; otherwise the two stay apart)
+            whole = _union([list(ra), list(rb)])
+            between = [o for o in blocks[k + 1:j] if o["type"] not in ("decoration", "header_footer")]
+            if not all(all(_inside(box[i], whole) for i in block_ids(o) if i in box) for o in between):
+                continue
+            for key in ("title_ids", "note_ids", "ids"):
+                a[key] = list(a.get(key) or []) + [i for i in b.get(key) or () if i not in (a.get(key) or [])]
+            nodes = list(a.get("nodes") or []) + [[i for i in block_ids(o) if _is_text(i)] for o in between]
+            nodes = [n for n in nodes if n]
+            a["ids"] += [i for o in between for i in block_ids(o) if not _is_text(i)]
+            n0 = len(nodes)
+            a["nodes"] = nodes + list(b.get("nodes") or [])
+            a["edges"] = list(a.get("edges") or []) + [{"from": e.get("from", 0) + n0, "to": e.get("to", 0) + n0}
+                                                       for e in b.get("edges") or ()]
+            labelled["blocks"] = blocks = [o for o in blocks if o is not b and not any(o is x for x in between)]
+            merged += 1
+            break
         else:
             k += 1
     return merged
@@ -2336,6 +2359,26 @@ def _sig_diff(a: dict, b: dict) -> list[str]:
     elif a["figures"] != b["figures"]:
         out.append("figure pieces")
     return out
+
+
+def union_pieces(first: dict, other: dict) -> None:
+    """Two readings with the same figures (types and titles alike): each figure of the first takes
+    the pictures and shapes the second's matching figure holds too (matched in the order of
+    (type, title)), from wherever the first had put them."""
+    def key(b: dict) -> tuple:
+        return b["type"], " ".join(i for i in b.get("title_ids") or ())
+    fa = sorted((b for b in first["blocks"] if b["type"] in FIGURES and b.get("source") != "picture"), key=key)
+    fb = sorted((b for b in other["blocks"] if b["type"] in FIGURES and b.get("source") != "picture"), key=key)
+    for a, b in zip(fa, fb):
+        have = set(block_ids(a))
+        extra = [i for i in block_ids(b) if not _is_text(i) and i not in have]
+        if not extra:
+            continue
+        for o in first["blocks"]:
+            if o is not a:
+                _drop(o, set(extra))
+        a.setdefault("ids", []).extend(extra)
+    first["blocks"] = [b for b in first["blocks"] if _kept(b) or b["type"] in FIGURES]
 
 
 def tie_text(page: dict, readings: list[dict]) -> str:
@@ -2380,6 +2423,30 @@ def chart_sig(answer: dict, shapes: set[str]) -> list:
         title = _norm(c.get("title")) or _norm(" ".join(c.get("title_ids") or ()))
         out.append([title, sorted(i for i in c.get("piece_ids") or () if i in shapes)])
     return sorted(out)
+
+
+def union_chart_pieces(first: dict, other: dict, shapes: set[str]) -> dict:
+    """The first reading of a chart area, each chart with the pictures and shapes the second
+    reading's chart of the same title holds too (none of them then part of no chart)."""
+    out = copy.deepcopy(first)
+
+    def title(c: dict) -> str:
+        return _norm(c.get("title")) or _norm(" ".join(c.get("title_ids") or ()))
+    pairs = zip(sorted(out.get("charts") or [], key=title), sorted((other or {}).get("charts") or [], key=title))
+    taken: set[str] = set()
+    for a, b in pairs:
+        got = list(a.get("piece_ids") or [])
+        got += [i for i in b.get("piece_ids") or () if i in shapes and i not in got]
+        a["piece_ids"] = got
+        taken |= set(got)
+    for c in out.get("charts") or ():          # (a piece one chart takes leaves the others)
+        mine = [i for i in c.get("piece_ids") or ()]
+        c["piece_ids"] = [i for i in mine if i in taken]
+    seen: set[str] = set()
+    for c in out.get("charts") or ():
+        c["piece_ids"] = [i for i in c["piece_ids"] if not (i in seen or seen.add(i))]
+    out["not_chart_ids"] = [i for i in out.get("not_chart_ids") or () if i not in taken]
+    return out
 
 
 def chart_tie_text(job: dict, answers: list[dict]) -> str:
@@ -2631,6 +2698,23 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                     meta[key] += usage[u]
                 if answer is not None:
                     meta["own_title"] = apply_own_title(pages[k], pieces[k], answer, header_lines(pages[k], running))
+        # (an own title that repeats an earlier page's title, with or without more after it, a topic
+        # marked as carried on, starts no new topic: the page carries on)
+        seen: list[str] = []
+        for lp in pages:
+            t = _norm(lp.get("page_title"))
+            if t and (lp["meta"].get("own_title") or {}).get("title") and any(t.startswith(x) for x in seen):
+                for b in lp["blocks"]:
+                    if b["type"] == "heading" and set(b.get("ids") or ()) & set(lp.get("title_ids") or ()):
+                        b["level"] = 2
+                lp["title_ids"], lp["page_title"], lp["continues_previous"] = [], "", True
+                for b in lp["blocks"]:
+                    b.pop("continues_previous", None)
+                if lp["blocks"]:
+                    lp["blocks"][0]["continues_previous"] = True
+                lp["meta"]["own_title"].update(continues_previous=True, same_topic_as_page_before=True)
+            elif t:
+                seen.append(t)
     finally:
         doc.close()
 
