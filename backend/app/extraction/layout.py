@@ -131,11 +131,75 @@ def spread_order(elements: list, fold: tuple | None, dividers: list | None = Non
     left page whole before the right one, its foot before the right page's top, each page read as
     it would be alone."""
     if not fold:
-        return _order(elements, dividers, boxes)
+        return _steps_in_turn(_order(elements, dividers, boxes), boxes)
     mid = (fold[0] + fold[2]) / 2
     left = [e for e in elements if (e.bbox[0] + e.bbox[2]) / 2 < mid]
     right = [e for e in elements if (e.bbox[0] + e.bbox[2]) / 2 >= mid]
-    return [e for half in (left, right) if half for e in _order(half, dividers, boxes)]
+    return _steps_in_turn([e for half in (left, right) if half for e in _order(half, dividers, boxes)], boxes)
+
+
+STEPS_MIN = 3     # a numbered process: at least this many steps, numbered 1, 2, 3, ...
+
+
+def _step_heads(texts: list) -> list[tuple[int, "TextEl", "TextEl"]]:
+    """(number, badge, title) of each step set as a lone number in its badge right before its
+    title: one to BADGE_CHARS digits alone on a line, the title a block of words whose lines run
+    level with the badge, beside it to its right, no further than BADGE_GAP of a line's height
+    ("1" | "Identification of" / "ESG Topics"); or a title that opens with its number set apart
+    from the words after it ("5  Review & Reassessment …", read with its badge as one block)."""
+    out = []
+    for e in texts:
+        mark = _text(e).strip()
+        if len(e.lines) == 1 and mark.isdigit() and len(mark) <= BADGE_CHARS:
+            beside = [f for f in texts if f is not e and f.bbox[0] >= e.bbox[2] and len(_text(f).strip()) > BADGE_CHARS
+                      and _letters(_text(f)) and f.bbox[1] < e.bbox[3] and f.bbox[3] > e.bbox[1]]
+            f = min(beside, key=lambda f: f.bbox[0], default=None)
+            if f is not None and f.bbox[0] - e.bbox[2] <= BADGE_GAP * (f.lines[0][0].bbox[3] - f.lines[0][0].bbox[1]):
+                out.append((int(mark), e, f))
+            continue
+        first = e.lines[0]
+        if len(first) >= 2 and first[0].text.isdigit() and len(first[0].text) <= BADGE_CHARS \
+                and first[1].bbox[0] - first[0].bbox[2] > 0.5 * (first[1].size or first[1].h) and _letters(_text(e)):
+            out.append((int(first[0].text), e, e))
+    return out
+
+
+def _steps_in_turn(order: list, boxes) -> list:
+    """A drawn diagram of numbered steps read in number order: where the steps' titles each carry
+    a lone step number (_step_heads), the numbers one run 1, 2, … N (STEPS_MIN or more, no gap, no
+    number twice) and each title heads a drawn card of its own — a box whose top lies within the
+    title's lines or just under them, as wide as the title or wider — each step (its number, its
+    title, the card's contents) is read whole, in number order, in the places the steps take in
+    the reading order. A cycle laid out round the page (1 at the left, 5 at the top right, 4 under
+    it, 2 under 1, 3 at the foot) then reads 1, 2, 3, 4, 5, never as laid out."""
+    texts = [e for e in order if isinstance(e, TextEl)]
+    heads = _step_heads(texts)
+    nums = sorted(n for n, _b, _t in heads)
+    if len(heads) < STEPS_MIN or nums != list(range(1, len(heads) + 1)):
+        return order
+    steps = []
+    claimed: set[int] = set()
+    for n, badge, title in sorted(heads, key=lambda h: h[0]):
+        lh = title.lines[0][0].bbox[3] - title.lines[0][0].bbox[1]
+        cards = [b for b in boxes or [] if b[0] <= title.bbox[0] + 1 and b[2] >= title.bbox[2] - 1
+                 and title.bbox[1] - 1 <= b[1] <= title.bbox[3] + lh and b[3] - b[1] > 2 * (title.bbox[3] - title.bbox[1])]
+        if not cards:
+            return order
+        card = min(cards, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        members = [badge] + ([title] if title is not badge else []) + \
+            [e for e in order if e is not badge and e is not title and _inside_box(e.bbox, card, 2.0)]
+        if any(id(m) in claimed for m in members):
+            return order
+        claimed |= {id(m) for m in members}
+        steps.append(members)
+    at = sorted(k for k, e in enumerate(order) if id(e) in claimed)
+    pos = {id(e): k for k, e in enumerate(order)}
+    seq = [m for st in steps for m in st[:2 if st[1] is not st[0] else 1]
+           + sorted(st[2 if st[1] is not st[0] else 1:], key=lambda e: pos[id(e)])]
+    out = list(order)
+    for k, e in zip(at, seq):
+        out[k] = e
+    return out
 
 
 # ------------------------------------------------------------------ lines & segments
