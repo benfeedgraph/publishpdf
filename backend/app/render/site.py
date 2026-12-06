@@ -1079,6 +1079,40 @@ def company_printed(pdf_bytes: bytes | None, page: int, company: str | None) -> 
     return bool(core) and f" {core} " in f" {printed_text(pdf_bytes, page)} "
 
 
+def cover_art_boxes(pdf_bytes: bytes | None, schema: dict, page: int) -> list[tuple]:
+    """The boxes of the pictures placed on PDF page `page` when the extractor read that page by
+    OCR (its text layer is nearly empty: a cover drawn as artwork). OCR read off such a picture
+    — the brand names printed on the packs of a collage — is lettering in the picture, which the
+    cover shows as it is; it is no line the cover prints. A picture covering the page
+    (pdf.PAGE_SIZED: a scan, or the cover's background photo) is not one: the words read off it
+    are the page's own. [] without the PDF, or for a page read from its text layer."""
+    from app.extraction.pdf import PAGE_SIZED
+    info = next((p for p in schema.get("pages") or [] if p.get("page") == page), None)
+    if not pdf_bytes or not info or info.get("method") != "ocr":
+        return []
+    import pymupdf
+    try:
+        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:  # noqa: BLE001 - an unreadable PDF: no pictures known
+        return []
+    try:
+        if not 0 < page <= doc.page_count:
+            return []
+        pg = doc[page - 1]
+        area = pg.rect.width * pg.rect.height
+        return [tuple(i["bbox"]) for i in pg.get_image_info()
+                if (i["bbox"][2] - i["bbox"][0]) * (i["bbox"][3] - i["bbox"][1]) < PAGE_SIZED * area]
+    finally:
+        doc.close()
+
+
+def _on_art(b: dict, art: list[tuple]) -> bool:
+    """Block `b` lies wholly inside one of the pictures `art` (cover_art_boxes), to a point."""
+    bb = (b.get("source") or {}).get("bbox")
+    return bool(bb) and any(a[0] - 1 <= bb[0] and a[1] - 1 <= bb[1] and bb[2] <= a[2] + 1 and bb[3] <= a[3] + 1
+                            for a in art)
+
+
 def printed_text(pdf_bytes: bytes | None, page: int) -> str | None:
     """The words PDF page `page` prints in its text layer, compared as titles are
     (`page_titles.key`). None without the PDF."""
@@ -3049,6 +3083,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         og = {"href": href(page_list[0]["bg"])} if page_list else None
         # Context shared by every web page of the report (the single page, or — for a long report
         # with a contents page — the home page and one page per section).
+        cover_art = cover_art_boxes(pdf_bytes, schema, cover["n"]) if cover else []
         web_ctx = dict(
             **{**common, "css": css_all}, qparts=qparts, faq=story.is_faq(schema), front=front,
             front_blocks=front_blocks, first_q=next((x for x in sections if qparts[x["id"]]), None),
@@ -3058,8 +3093,10 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # the cover's own lines of text (its date, its tagline) as text in the cover band:
             # the cover picture alone would carry them only in its artwork
             # (a line whose words are laid over the cover picture is there already, as text)
+            # (but not lettering OCR read off a picture placed on the cover: cover_art_boxes)
             cover_text=[b for x in sections for b in x["blocks"] if cover and b["type"] == "paragraph"
-                        and (b.get("source") or {}).get("page") == cover["n"] and not laid_over(b, cover.get("html") or "")],
+                        and (b.get("source") or {}).get("page") == cover["n"] and not laid_over(b, cover.get("html") or "")
+                        and not _on_art(b, cover_art)],
             # the cover's own title, as printed ("Announcing Strategic Acquisition of Century Pulp &
             # Paper Undertaking (CPP)"): the hero's heading, over the report's period and kind
             # the company's name over the hero only where the PDF's first page prints it: the web
