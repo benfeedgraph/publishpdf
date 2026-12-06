@@ -42,7 +42,10 @@ DEFAULT_MODEL = "gemini-3.5-flash-lite"
 IMAGE_WIDTH = 1280
 JPEG_QUALITY = 70
 TRIES = 8
-MAX_OUTPUT_TOKENS = 32768
+TIMEOUTS = 2                # a call that times out this many times is given up (then: the fallback provider)
+CALL_TIMEOUT = 150.0        # seconds a call may take
+MAX_OUTPUT_TOKENS = 65536
+IMAGE_MAX_SIDE = 2048       # a very large page's picture: never more pixels than this on either side
 
 CHART_KINDS = ["bar_vertical", "bar_horizontal", "bar_stacked", "bar_grouped", "line", "area", "pie", "donut",
                "waterfall", "combo_bar_line", "scatter", "map", "pyramid", "funnel", "other_chart"]
@@ -99,6 +102,29 @@ CHART_SCHEMA = _obj({"charts": _arr(_obj({
     "points": _arr(_obj({"label": _STR, "series": _STR, "value": _STR, "value_id": {"type": "STRING", "nullable": True}})),
     "label_ids": _IDS, "note_ids": _IDS, "piece_ids": _IDS,
 }))})
+
+_POINT_TEXT = _obj({"label": _STR, "series": _STR, "value": _STR})
+PICTURE_SCHEMA = _obj({"page_title": _STR, "page_role": _one_of(PAGE_ROLES), "blocks": _arr({"anyOf": [
+    _obj({"type": _one_of(["heading"]), "level": _INT, "text": _STR}),
+    _obj({"type": _one_of([t for t in PLAIN_TYPES if t != "decoration"]), "text": _STR}),
+    _obj({"type": _one_of(["list"]), "ordered": _BOOL, "start": _INT, "items": _arr(_obj({"text": _STR, "level": _INT}))}),
+    _obj({"type": _one_of(["kpi_tiles"]), "tiles": _arr(_obj({"value": _STR, "label": _STR}))}),
+    _obj({"type": _one_of(["chart"]), "chart_kind": _one_of(CHART_KINDS), "description": _STR, "title": _STR,
+          "unit": _STR, "series": _arr(_STR), "values_printed": _BOOL, "points": _arr(_POINT_TEXT), "notes": _STR}),
+    _obj({"type": _one_of(["table"]), "title": _STR, "header_rows": _arr(_obj({"cells": _arr(_STR)})),
+          "rows": _arr(_obj({"cells": _arr(_STR)})), "notes": _STR}),
+    _obj({"type": _one_of(["diagram"]), "diagram_kind": _one_of(DIAGRAM_KINDS), "description": _STR, "title": _STR,
+          "nodes": _arr(_obj({"text": _STR})), "edges": _arr(_obj({"from": _INT, "to": _INT})), "notes": _STR}),
+    _obj({"type": _one_of(["image"]), "image_kind": _one_of(IMAGE_KINDS), "description": _STR, "caption": _STR}),
+]})})
+
+PICTURE_PROMPT = f"""You read ONE page of a PDF from its picture. This page has no usable text layer (a scanned page, or text drawn as shapes), so nothing on it can be copied: read it from the picture. Return the page as typed blocks in reading order, with every word and number exactly as printed, in the page's own language: never translate, correct, complete or summarise. If something can't be read, leave it out rather than guess.
+Block types: heading (level 1 = the page's own title, 2 = a section heading, 3 = a sub-heading), paragraph, note, footnote, caption, quote, disclaimer, label, header_footer (only page numbers and running headers or footers): text. list: ordered, start, items (text, level). kpi_tiles: tiles (value, label). chart (chart_kind: {", ".join(CHART_KINDS)}): title, unit, series (legend names), values_printed, points (EVERY printed point: label, series, value exactly as printed; a point with no printed value gets value ""; never estimate from a bar's length), notes (its notes, callouts and source). table: title, header_rows and rows (one cell per column, as printed), notes. diagram (diagram_kind: {", ".join(DIAGRAM_KINDS)}): title, nodes (each node's text), edges (from, to: node indexes), notes. image (image_kind: {", ".join(IMAGE_KINDS)}): description (what it shows, in a few words of the page's language), caption. Each chart, table and diagram keeps all the text that explains it.
+description: "" unless the kind is other_chart, other_diagram or other_image.
+Also give page_title (the page's own title as printed, "" if none) and page_role: {", ".join(PAGE_ROLES)}."""
+
+SECOND_SCHEMA = _obj({"points": _arr(_obj({"n": _INT, "label": _STR, "series": _STR, "value": _STR}))})
+SECOND_PROMPT = """You check the values of ONE chart, cut from a page of a PDF. Below is the list of its points, each with a number n, its category label and its series. For EACH listed point, read the value the chart prints for it, exactly as printed (sign, decimals, % or unit mark as printed). If the chart prints no value for that point, give "". Read only what is printed: never estimate a value from a bar's length or a line's height. Answer every listed point once, with its n, label and series as listed."""
 
 PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a picture and the list of every piece our code read from that page: its text lines (ids ending -t#), its images (-i#) and its drawn shapes (-d#), each with its box. Boxes are x0,y0,x1,y1 on a 0-1000 scale of the page's width and height, from the top-left corner, so you can find each piece on the picture.
 
@@ -174,9 +200,11 @@ def describe(page: dict, n_pages: int) -> str:
 
 
 def page_jpeg(doc: pymupdf.Document, number: int) -> bytes:
-    """The page (0-based number) as a JPEG IMAGE_WIDTH pixels wide."""
+    """The page (0-based number) as a JPEG IMAGE_WIDTH pixels wide (a page much wider than tall, up
+    to IMAGE_MAX_SIDE), never more than IMAGE_MAX_SIDE pixels on either side."""
     p = doc[number]
-    zoom = IMAGE_WIDTH / p.rect.width
+    w, h = max(p.rect.width, 1), max(p.rect.height, 1)
+    zoom = min((IMAGE_WIDTH if w <= 1.5 * h else IMAGE_MAX_SIDE) / w, IMAGE_MAX_SIDE / h)
     return p.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False).tobytes("jpeg", jpg_quality=JPEG_QUALITY)
 
 
@@ -254,7 +282,7 @@ def _gate(provider: Provider) -> threading.BoundedSemaphore:
         return _GATES[provider.name]
 
 
-def _http(url: str, body: dict, headers: dict, timeout: float = 300) -> dict:
+def _http(url: str, body: dict, headers: dict, timeout: float = CALL_TIMEOUT) -> dict:
     req = urllib.request.Request(url, data=json.dumps(body).encode(),
                                  headers={"Content-Type": "application/json", "User-Agent": USER_AGENT, **headers})
     with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -348,6 +376,7 @@ def call_model(parts: list, schema: dict, *, provider: Provider, post=_post, sle
     overload (500, 502, 503, 504) and dropped connections with growing waits."""
     thinking = True
     last = ""
+    timeouts = 0
     for k in range(TRIES):
         wait = min(120.0, 5.0 * 2 ** k) + random.uniform(0, 2)
         try:
@@ -364,11 +393,14 @@ def call_model(parts: list, schema: dict, *, provider: Provider, post=_post, sle
             if e.code not in (429, 500, 502, 503, 504):
                 raise LabelError(last) from None
             wait = max(wait, _retry_after(msg) or 0)
-        except (TimeoutError, urllib.error.URLError, ConnectionError) as e:
+        except (TimeoutError, urllib.error.URLError, ConnectionError, OSError) as e:
             last = f"{type(e).__name__}: {e}"
+            timeouts += "timed out" in str(e) or isinstance(e, TimeoutError)
+            if timeouts >= TIMEOUTS:
+                break
         if k < TRIES - 1:
             sleep(wait)
-    raise LabelError(f"gave up after {TRIES} tries: {last}")
+    raise LabelError(f"gave up after {k + 1} tries: {last}")
 
 
 def _cached_call(cache_dir: str | None, key_parts: tuple, parts: list, schema: dict, *, provider: Provider,
@@ -385,6 +417,7 @@ def _cached_call(cache_dir: str | None, key_parts: tuple, parts: list, schema: d
             with open(path) as f:
                 return json.load(f), True
     resp = call(parts, schema, provider=provider)
+    _answer(resp)                               # (an answer that isn't JSON is never kept: LabelError)
     if path:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = path + f".tmp{os.getpid()}.{threading.get_ident()}"
@@ -392,6 +425,26 @@ def _cached_call(cache_dir: str | None, key_parts: tuple, parts: list, schema: d
             json.dump(resp, f)
         os.replace(tmp, path)
     return resp, False
+
+
+def fallback_of(provider: Provider) -> Provider | None:
+    """The provider to try when `provider` fails twice: Google's own API when its key is set."""
+    if provider.name != "gemini" and os.environ.get("GEMINI_API_KEY"):
+        return provider_from_env("gemini")
+    return None
+
+
+def _call_chain(cache_dir, key_parts, parts, schema, *, provider: Provider, call=call_model) -> tuple[dict, bool, Provider]:
+    """(response, from cache, the provider that answered): the provider, once more, then the
+    fallback provider. A call that fails every way raises LabelError with each reason."""
+    errors = []
+    for prov in [provider, provider] + [p for p in [fallback_of(provider)] if p]:
+        try:
+            resp, cached = _cached_call(cache_dir, key_parts, parts, schema, provider=prov, call=call)
+            return resp, cached, prov
+        except LabelError as e:
+            errors.append(f"{prov.name}: {str(e)[:150]}")
+    raise LabelError(" / ".join(errors))
 
 
 def _answer(resp: dict) -> dict:
@@ -561,7 +614,7 @@ def apply_repair(labelled: dict, page: dict, repair: dict, missing: list[str], d
                 new[t].setdefault("image_kind", "other_image")
     if new:
         _insert(labelled, page, list(new.values()))
-    labelled["blocks"] = [b for b in labelled["blocks"] if block_ids(b)]
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
 
 
 def _insert(labelled: dict, page: dict, extra: list[dict]) -> None:
@@ -585,7 +638,7 @@ def settle(labelled: dict, page: dict) -> dict:
             _drop(labelled["blocks"][j], {i})
     if cov["missing"]:
         _insert(labelled, page, [{"type": "unassigned", "ids": list(cov["missing"])}])
-    labelled["blocks"] = [b for b in labelled["blocks"] if block_ids(b)]
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
     return {"unassigned": len(cov["missing"]), "doubles_kept_first": len(cov["doubled"])}
 
 
@@ -670,7 +723,8 @@ def _inside(b, r) -> bool:
 
 
 def figure_areas(page: dict, blocks: list[dict]) -> dict[int, pymupdf.Rect]:
-    return {k: r for k, b in enumerate(blocks) if b["type"] in FIGURES for r in [figure_area(page, b, blocks)] if r}
+    return {k: r for k, b in enumerate(blocks) if b["type"] in FIGURES and b.get("source") != "picture"
+            for r in [figure_area(page, b, blocks)] if r}
 
 
 def explaining_text(block: dict) -> list[str]:
@@ -820,6 +874,50 @@ def merge_chart(labelled: dict, k: int, answer: dict, allowed: set[str]) -> None
     blocks[k:k + 1] = made
 
 
+def _picture_points(block: dict) -> list[dict]:
+    """A chart's points whose printed value was read only from the picture (no text line prints it)."""
+    return [p for p in block.get("points") or () if (p.get("value") or "").strip() and not p.get("value_id")]
+
+
+def second_job(page: dict, labelled: dict, k: int, doc: pymupdf.Document) -> dict | None:
+    """What the second read of a chart's picture-only values needs (its crop rendered here)."""
+    b = labelled["blocks"][k]
+    pts = _picture_points(b)
+    region = chart_region(page, b) if pts else None
+    if region is None or region.is_empty:
+        return None
+    rows = "\n".join(f"{n} | {p['label']} | {p['series']}" for n, p in enumerate(pts))
+    text = f"PAGE {page['page']}, the chart {b.get('title') or b.get('chart_kind') or ''}\nPOINTS (n | label | series):\n{rows}"
+    return {"page": page["page"], "k": k, "text": text, "jpeg": chart_jpeg(doc, page["page"] - 1, region)}
+
+
+def _same_value(a: str, b: str) -> bool:
+    """Two readings of one printed value agree: the same characters, white space aside, any dash
+    or minus sign read as "-"."""
+    def norm(v: str) -> str:
+        return re.sub(r"\s+", "", v or "").translate({0x2212: "-", 0x2013: "-", 0x2014: "-", 0x2012: "-"})
+    return norm(a) == norm(b)
+
+
+def apply_second(block: dict, answer: dict | None) -> tuple[int, int]:
+    """Mark a chart's picture-only values by their second reading: the same value confirms it
+    (confirmed_by_second_read); another value, or none, leaves it for review with both readings.
+    Returns (confirmed, for review)."""
+    got = {a.get("n"): a for a in (answer or {}).get("points") or () if isinstance(a.get("n"), int)}
+    confirmed = review = 0
+    for n, p in enumerate(_picture_points(block)):
+        a = got.get(n)
+        if a is not None and _same_value(a.get("value") or "", p["value"]):
+            p["confirmed_by_second_read"] = True
+            p.pop("review", None)
+            confirmed += 1
+        else:
+            p["second_read"] = (a or {}).get("value")
+            p["review"] = True
+            review += 1
+    return confirmed, review
+
+
 def _number(text: str) -> bool:
     return any(c.isdigit() for c in text)
 
@@ -851,17 +949,99 @@ def check_chart(page: dict, block: dict, blocks: list[dict]) -> dict:
 # ---------------------------------------------------------------------------------------------
 # a page, a document
 
+SCAN_CHARS = 20             # a page with fewer readable characters than this has no text layer...
+SCAN_COVER = 0.5            # ...when pictures cover more than this share of it (pdf._classify's rule)
+BAD_SHARE = 0.02            # a text layer with more unreadable characters than this share is unusable (idem)
+
+
+def picture_reason(page: dict) -> str | None:
+    """Why a page must be read from its picture (no text layer, or an unusable one), or None."""
+    from app.extraction.pdf import _bad_char
+    chars = [c for t in page["text"] for c in t["text"] if not c.isspace()]
+    bad = sum(1 for c in chars if _bad_char(c))
+    area = max(page["width"] * page["height"], 1.0)
+    cover = sum((b[2] - b[0]) * (b[3] - b[1]) for b in (im["bbox"] for im in page["images"])) / area
+    if len(chars) < SCAN_CHARS and (cover > SCAN_COVER or (page["drawings"] and not chars)):
+        return "no text layer: the page was read from its picture"
+    if len(chars) >= SCAN_CHARS and bad / len(chars) > BAD_SHARE:
+        return f"unusable text layer ({bad} of {len(chars)} characters unreadable): the page was read from its picture"
+    return None
+
+
+def _picture_blocks(answer: dict) -> list[dict]:
+    """A page read from its picture: the model's blocks, each marked so (source "picture"), in the
+    spec's shapes with text in place of ids (rows as lists of cell texts, nodes as texts)."""
+    out = []
+    for b in answer.get("blocks") or ():
+        b = copy.deepcopy(b)
+        for key in ("header_rows", "rows"):
+            if key in b:
+                b[key] = [list(r.get("cells") or []) for r in b[key] or ()]
+        if "nodes" in b:
+            b["nodes"] = [nd.get("text") or "" for nd in b["nodes"] or ()]
+        if "points" in b:
+            b["points"] = [{**pt, "value_id": None} for pt in b["points"] or ()]
+        if not b.get("description"):
+            b.pop("description", None)
+        b["source"] = "picture"
+        b["ids"] = []
+        out.append(b)
+    return out
+
+
+def label_picture_page(page: dict, n_pages: int, img: dict, reason: str, *, sha: str, provider: Provider,
+                       cache_dir: str | None, call, t0: float) -> dict:
+    """A page with no usable text layer, read from its picture and flagged for review. Its pieces
+    stay accounted for: its pictures in one image block, its shapes and unreadable lines in decoration."""
+    text = f"PAGE {page['page']} of {n_pages} ({page['width']:g} x {page['height']:g} pt)."
+    resp, cached, used = _call_chain(cache_dir, (sha, page["page"], "picture", PICTURE_PROMPT + text),
+                                     [{"text": PICTURE_PROMPT}, {"text": text}, img], PICTURE_SCHEMA,
+                                     provider=provider, call=call)
+    answer = _answer(resp)
+    usage = _usage(resp)
+    blocks = _picture_blocks(answer)
+    images = [im["id"] for im in page["images"]]
+    rest = [p["id"] for p in page["text"]] + [d["id"] for d in page["drawings"]]
+    if images:
+        blocks.append({"type": "image", "image_kind": "other_image", "ids": images,
+                       "description": "the page's own pictures (the page was read from its picture)"})
+    if rest:
+        blocks.append({"type": "decoration", "ids": rest})
+    ids = all_ids(page)
+    review = [reason] + ([f"labelled by the fallback provider ({used.name})"] if used is not provider else [])
+    return {"page": page["page"], "page_title": answer.get("page_title") or "", "title_ids": [],
+            "page_role": answer.get("page_role") or "content", "read_from_picture": reason, "blocks": blocks,
+            "meta": {"provider": used.name, "model": used.model, "prompt_version": PROMPT_VERSION, "cached": cached,
+                     "seconds": round(time.time() - t0, 2), "review": review,
+                     "tokens_in": usage["in"], "tokens_out": usage["out"], "tokens_thinking": usage["thinking"],
+                     "coverage": {"total": len(ids), "first_pass": {"once": len(ids), "missing": 0, "doubled": 0,
+                                                                     "invented": 0}, "repair": None,
+                                  "unassigned": 0, "doubles_kept_first": 0}}}
+
+
+def _kept(b: dict) -> bool:
+    """A block worth keeping: it holds pieces, or it was read from the page's picture."""
+    return bool(block_ids(b)) or b.get("source") == "picture"
+
+
 def label_page(page: dict, n_pages: int, jpeg: bytes, *, sha: str, provider: Provider,
                cache_dir: str | None = None, call=call_model) -> dict:
     """Label one page: call, check coverage, repair once, settle. The labelled page carries its
-    record in `meta` (its charts are read next: chart_pass)."""
+    record in `meta` (its charts are read next: chart_pass). A page with no usable text layer is
+    read from its picture instead (label_picture_page)."""
     t0 = time.time()
+    reason = picture_reason(page)
+    if reason:
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}
+        return label_picture_page(page, n_pages, img, reason, sha=sha, provider=provider, cache_dir=cache_dir,
+                                  call=call, t0=t0)
     text = describe(page, n_pages)
     img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpeg).decode()}}
     parts = [{"text": PROMPT}, {"text": text}, img]
-    resp, cached = _cached_call(cache_dir, (sha, page["page"], "label", PROMPT + text), parts, PAGE_SCHEMA,
-                                provider=provider, call=call)
+    resp, cached, used = _call_chain(cache_dir, (sha, page["page"], "label", PROMPT + text), parts, PAGE_SCHEMA,
+                                     provider=provider, call=call)
     usage = _usage(resp)
+    review = [f"labelled by the fallback provider ({used.name})"] if used is not provider else []
     labelled = normalise(_answer(resp), page)
     ids = all_ids(page)
     first = coverage(ids, labelled["blocks"])
@@ -872,8 +1052,8 @@ def label_page(page: dict, n_pages: int, jpeg: bytes, *, sha: str, provider: Pro
         rtext = describe_repair(page, labelled["blocks"], first["missing"], first["doubled"])
         rparts = [{"text": REPAIR_PROMPT}, {"text": rtext}, img]
         try:
-            rresp, rcached = _cached_call(cache_dir, (sha, page["page"], "repair", REPAIR_PROMPT + rtext), rparts,
-                                          REPAIR_SCHEMA, provider=provider, call=call)
+            rresp, rcached, _ = _call_chain(cache_dir, (sha, page["page"], "repair", REPAIR_PROMPT + rtext), rparts,
+                                            REPAIR_SCHEMA, provider=used, call=call)
             ru = _usage(rresp)
             usage = {k: usage[k] + ru[k] for k in usage}
             apply_repair(labelled, page, _answer(rresp), first["missing"], first["doubled"])
@@ -883,8 +1063,8 @@ def label_page(page: dict, n_pages: int, jpeg: bytes, *, sha: str, provider: Pro
             repaired = {"error": str(e)[:200]}
     settled = settle(labelled, page)
     labelled["meta"] = {
-        "provider": provider.name, "model": provider.model, "prompt_version": PROMPT_VERSION, "cached": cached,
-        "seconds": round(time.time() - t0, 2),
+        "provider": used.name, "model": used.model, "prompt_version": PROMPT_VERSION, "cached": cached,
+        "seconds": round(time.time() - t0, 2), "review": review,
         "tokens_in": usage["in"], "tokens_out": usage["out"], "tokens_thinking": usage["thinking"],
         "coverage": {"total": len(ids), "first_pass": first_rec, "repair": repaired, **settled},
     }
@@ -907,9 +1087,10 @@ def chart_pass(job: dict, *, sha: str, provider: Provider, cache_dir: str | None
     parts = [{"text": CHART_PROMPT}, {"text": job["text"]},
              {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(job["jpeg"]).decode()}}]
     try:
-        resp, cached = _cached_call(cache_dir, (sha, job["page"], f"chart{job['k']}", CHART_PROMPT + job["text"]),
-                                    parts, CHART_SCHEMA, provider=provider, call=call)
-        return {"answer": _answer(resp), "usage": _usage(resp), "cached": cached, "seconds": time.time() - t0}
+        resp, cached, used = _call_chain(cache_dir, (sha, job["page"], f"chart{job['k']}", CHART_PROMPT + job["text"]),
+                                         parts, CHART_SCHEMA, provider=provider, call=call)
+        return {"answer": _answer(resp), "usage": _usage(resp), "cached": cached, "seconds": time.time() - t0,
+                "provider": used.name}
     except LabelError as e:
         return {"error": str(e)[:200], "usage": {"in": 0, "out": 0, "thinking": 0}, "seconds": time.time() - t0}
 
@@ -929,21 +1110,21 @@ def finish(labelled: dict, page: dict) -> dict:
                 "missing": len(final["missing"]), "doubled": len(final["doubled"])})
     before = after = 0
     for b in labelled["blocks"]:
-        if b["type"] == "table":                # (its columns from where its lines are printed: tables.py)
+        if b["type"] == "table" and b.get("source") != "picture":   # (its columns from where its lines are printed)
             b["column_check"] = got = tables.columns(b, page)
             before += got["cells_over_bands_before"]
             after += got["cells_over_bands_after"]
     meta["tables"] = {"cells_over_bands_before": before, "cells_over_bands_after": after}
     flagged = 0
     for b in labelled["blocks"]:
-        if b["type"] == "chart":
+        if b["type"] == "chart" and b.get("source") != "picture":
             b["check"] = check_chart(page, b, labelled["blocks"])
             flagged += not b["check"]["ok"]
     meta.setdefault("charts", {})["flagged"] = flagged
     areas = figure_areas(page, labelled["blocks"])
     far = other = 0
     for k, b in enumerate(labelled["blocks"]):
-        if b["type"] in FIGURES:
+        if b["type"] in FIGURES and b.get("source") != "picture":
             b["text_check"] = got = attach_check(page, k, labelled["blocks"], areas)
             far += len(got.get("far", ()))
             other += len(got.get("in_other_figure", ()))
@@ -956,7 +1137,7 @@ def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
     return {"page": page["page"], "page_title": "", "title_ids": [], "page_role": "content",
             "blocks": [{"type": "unassigned", "ids": ids}],
             "meta": {"provider": provider.name, "model": provider.model, "prompt_version": PROMPT_VERSION,
-                     "error": error[:300], "seconds": round(seconds, 2), "tokens_in": 0, "tokens_out": 0,
+                     "error": error[:300], "review": ["the page could not be labelled: every piece is unassigned"], "seconds": round(seconds, 2), "tokens_in": 0, "tokens_out": 0,
                      "tokens_thinking": 0, "coverage": {"total": len(ids)}}}
 
 
@@ -1004,12 +1185,50 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         ch["cached"] += bool(ans.get("cached"))
         for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
             meta[key] += ans["usage"][u]
+        if ans.get("provider") and ans["provider"] != provider.name:
+            meta.setdefault("review", []).append(f"a chart read by the fallback provider ({ans['provider']})")
         if "error" in ans:
             ch["errors"] += 1
+            meta.setdefault("review", []).append("a chart's close reading failed: its points are missing")
             pages[k]["blocks"][job["k"]].setdefault("points", [])
             pages[k]["blocks"][job["k"]]["chart_pass_error"] = ans["error"]
         else:
             merge_chart(pages[k], job["k"], ans["answer"], job["allowed"])
+    # a second, independent read of every value read only from a chart's picture
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        seconds = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
+                   for bi, b in enumerate(lp["blocks"]) if b["type"] == "chart" and b.get("source") != "picture"
+                   for job in [second_job(pieces[k], lp, bi, doc)] if job]
+    finally:
+        doc.close()
+
+    def reread(item):
+        job = item[1]
+        t0 = time.time()
+        parts = [{"text": SECOND_PROMPT}, {"text": job["text"]},
+                 {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(job["jpeg"]).decode()}}]
+        try:
+            resp, cached, _ = _call_chain(cache_dir, (sha, job["page"], f"second{job['k']}", SECOND_PROMPT + job["text"]),
+                                          parts, SECOND_SCHEMA, provider=provider, call=call)
+            return {"answer": _answer(resp), "usage": _usage(resp), "seconds": time.time() - t0}
+        except LabelError as e:
+            return {"answer": None, "error": str(e)[:200], "usage": {"in": 0, "out": 0, "thinking": 0},
+                    "seconds": time.time() - t0}
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        rereads = list(ex.map(reread, seconds))
+    for (k, job), ans in zip(seconds, rereads):
+        meta = pages[k]["meta"]
+        sr = meta.setdefault("second_read", {"charts": 0, "points": 0, "confirmed": 0, "review": 0, "errors": 0})
+        confirmed, review = apply_second(pages[k]["blocks"][job["k"]], ans["answer"])
+        sr["charts"] += 1
+        sr["points"] += confirmed + review
+        sr["confirmed"] += confirmed
+        sr["review"] += review
+        sr["errors"] += "error" in ans
+        for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+            meta[key] += ans["usage"][u]
     for k, lp in enumerate(pages):
         if not lp["meta"].get("error"):
             finish(lp, pieces[k])
