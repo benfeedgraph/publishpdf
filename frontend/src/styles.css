@@ -595,6 +595,15 @@ html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
 .empty-box { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); text-align: center; }
 .payments-table td { white-space: nowrap; }
 .payments-table td:nth-child(4) { white-space: normal; }
+.month-bars { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.month-bars button { width: 100%; display: grid; grid-template-columns: 140px minmax(0, 1fr) 110px 170px; gap: 10px; align-items: center;
+  padding: 6px 10px; border: 0; border-radius: 10px; background: transparent; text-align: left; cursor: pointer; color: var(--text); font: inherit; }
+.month-bars button:hover { background: var(--surface-2); }
+.month-bars button.on { background: var(--info-bg, #f0eefc); }
+.mb-bar { height: 8px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
+.mb-bar > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6D4DF2, #A77BF8); min-width: 2px; }
+.mb-n { font-weight: 650; text-align: right; }
+@media (max-width: 640px) { .month-bars button { grid-template-columns: 1fr auto; } .mb-bar, .mb-usd { grid-column: 1 / -1; } }
 
 /* Usage */
 :root { --series-1: var(--pp-indigo); --series-2: var(--pp-verified); --series-3: var(--pp-indigo-glow); --series-4: #C98A2E;
