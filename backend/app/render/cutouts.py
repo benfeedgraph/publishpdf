@@ -257,8 +257,7 @@ def split(page: list[Piece], own: list[Piece], clip, content, hidden=(), used=()
     its area grown so that it slices nothing it shows.
 
     Taken out: every piece of another content block (`content`: their ids) and the page's header,
-    footer and heading (`hidden`), shown elsewhere or nowhere — but a shape of another block that
-    the unit's own words sit on stays, their backdrop; a loose frame or picture holding only
+    footer and heading (`hidden`), shown elsewhere or nowhere; a loose frame or picture holding only
     pieces taken out (another block's panel goes with its words, no empty frame stays); a loose
     picture or frame an earlier cut already shows (`used`), unless the unit's own pieces sit on it. A loose piece (the page's decoration, unclaimed)
     crossing the edge is the backdrop of the unit's own words and pictures or a shape (kept, the cut
@@ -268,11 +267,7 @@ def split(page: list[Piece], own: list[Piece], clip, content, hidden=(), used=()
     mine = {p.id for p in own}
     content, hidden, used = set(content or ()), set(hidden or ()), set(used or ())
     clip = tuple(clip)
-    things = [q for q in own if _content(q)]
-    # (a shape of another block that the unit's own words or pictures sit on — one group of
-    # same-styled boxes behind two diagrams — is the unit's backdrop too: kept, clipped to the cut)
-    gone: dict[str, Piece] = {p.id: p for p in page if p.id not in mine and (p.id in content or p.id in hidden)
-                              and not (p.kind == "drawing" and p.id not in hidden and any(_on(q, p) for q in things))}
+    gone: dict[str, Piece] = {p.id: p for p in page if p.id not in mine and (p.id in content or p.id in hidden)}
     loose = [p for p in page if p.id not in mine and p.id not in gone]
     seen = [p for p in page if p.kind in ("text", "image")]
     for _ in range(3):

@@ -311,11 +311,3 @@ def test_a_loose_shape_mostly_outside_the_cut_is_taken_out_not_sliced():
     line = P("p1-d2", "drawing", (296, 105, 420, 106), {"fill": None})           # a rule mostly inside: clipped, kept
     shown, gone, _ = cutouts.split(own + [neighbour, line], own, clip, set())
     assert [p.id for p in gone] == ["p1-d1"] and "p1-d2" in {p.id for p in shown}
-
-
-def test_a_shared_box_group_behind_the_units_white_words_stays_its_backdrop():
-    own = [P("p1-t1", "text", (700, 530, 830, 540), {"text": "Engage Stakeholders", "colour": "#ffffff"})]
-    group = P("p1-d3", "drawing", (212, 214, 1109, 761), {"fill": "#9c416f"})    # one same-styled group, labelled to the other diagram
-    other_word = P("p1-t2", "text", (250, 300, 400, 310), {"text": "Identify", "colour": "#ffffff"})
-    shown, gone, _ = cutouts.split(own + [group, other_word], own, cutouts.area_of(own, (0, 0, 1200, 850)), {"p1-d3", "p1-t2"})
-    assert "p1-d3" in {p.id for p in shown} and cutouts.unreadable(shown) == []
