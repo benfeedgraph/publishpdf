@@ -491,7 +491,8 @@ def caption_rows(sections: list[dict], by_id: dict) -> list[dict]:
     each picture over its caption. A run of such pictures placed one after another (picture or
     gallery sections next to each other, never across another section, so never across a panel
     or past a heading) becomes galleries, one per row of the PDF (tops within half the shorter
-    picture's height), rows top to bottom and each row left to right, as many columns as the row
+    picture's height, or level with each picture of the row: web_layout._level), rows top to
+    bottom and each row left to right, as many columns as the row
     holds. A captioned picture shown on its own keeps its caption under it."""
     def cap_ids(pid) -> list[str]:
         pic = by_id.get(pid) if pid else None
@@ -545,12 +546,17 @@ def caption_rows(sections: list[dict], by_id: dict) -> list[dict]:
             return
         pics = [it for it in items if it.get("picture") in by_id]
         rest = [it for it in items if it.get("picture") not in by_id]
+        from app.render.web_layout import _level
         rows: list[list[dict]] = []
         for it in sorted(pics, key=lambda it: by_id[it["picture"]].bbox[1]):
             b = by_id[it["picture"]].bbox
             if rows:
                 r = by_id[rows[-1][0]["picture"]].bbox
-                if b[1] - r[1] <= 0.5 * min(b[3] - b[1], r[3] - r[1]):
+                # (or it stands level with every picture of the row, as web_layout._rows reads a
+                # row: a flat pack set centred on a row of taller packs starts lower than the
+                # row's first, and is still that row's, read in its place)
+                if b[1] - r[1] <= 0.5 * min(b[3] - b[1], r[3] - r[1]) or all(
+                        _level(by_id[it["picture"]], by_id[q["picture"]]) for q in rows[-1]):
                     rows[-1].append(it)
                     continue
             rows.append([it])
