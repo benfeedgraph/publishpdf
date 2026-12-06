@@ -629,6 +629,9 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
             elif not near:
                 review.append(f"{b['type']} {b['id']} (page {n}): its text {pid} “{p.text[:40]}” lies away from its area")
     for b, part in figs:
+        if b.get("cut") is False:
+            review.append(f"{b['type']} {b['id']} (page {part['page']}): shown as its pieces, not cut (its area holds other blocks)")
+            continue
         crop = b.get("crop_bbox") if b["type"] != "table" else None
         own = _box_of([i for i in b.get("ids") or [] if i in pieces and pieces[i].is_text], pieces, part["page"])
         own = own if own is None or part["core"] is None else \
