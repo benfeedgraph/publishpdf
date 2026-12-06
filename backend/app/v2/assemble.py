@@ -504,6 +504,7 @@ class Assembler:
         self.page_info: dict[int, dict] = {}
         self._bn = 0
         self._pending_lead: dict[int, list[dict]] = {}   # a page's top that was to carry on, but didn't join
+        self._hidden_ids: dict[int, set[str]] = {}       # pieces shown nowhere (header_footer, decoration), per page
         self._lead_placed: set[int] = set()
         self.title_band = self._title_band()
         self.running = RunningLines(self.pages)
@@ -682,6 +683,7 @@ class Assembler:
             blocks.append({"type": "decoration", "ids": missing_other, "unlabelled": True})
         content = [b for b in blocks if b.get("type") not in HIDDEN]
         hidden = [b for b in blocks if b.get("type") in HIDDEN]
+        self._hidden_ids[n] = {i for b in hidden for i in block_ids(b)}
         tset = set(title_ids)
         title_at = next((k for k, b in enumerate(content) if tset & set(block_ids(b))), None) if tset else None
         if picture and not title_ids and model_title:
@@ -1110,12 +1112,14 @@ class Assembler:
 
     def _continue(self, sec: dict, out: list[dict], queue: list[dict], n: int, marker: dict) -> bool:
         """Join the page's first block to the block it carries on. Lines at the top of the page that
-        add nothing new — their words, bracketed notes aside, all in the section's title, the
-        continued table's caption or the headings of the page before (a running title printed as
-        text, "9. Investments (Contd.)") — are passed over and ride on the page marker."""
+        add nothing new — a running line (RunningLines), however labelled, or words, bracketed notes
+        aside, all in the section's title, the continued table's caption or the headings of the
+        page before (a running title printed as text, "9. Investments (Contd.)") — are passed over
+        and ride on the page marker."""
         if not out or queue[0].get("source") == "picture" or out[-1].get("read_from_picture"):
             return False                                 # (a page read from its picture is never joined)
         known = self._known_words(sec, out, n)
+        self._known = known
         k = 0
         while k + 1 < len(queue) and self._adds_nothing(queue[k], n, known):
             k += 1
@@ -1150,7 +1154,40 @@ class Assembler:
                     words |= set(norm_title(self._text(g["caption"]["ids"], g["page"])).split())
             if b["type"] == "page_marker" and b.get("title"):
                 words |= set(norm_title(self._text(b["title"]["ids"], b["page"])).split())
+        words |= self._heads_above_last_table(out)
         return words
+
+    def _heads_above_last_table(self, out: list[dict]) -> set[str]:
+        """The words of the headings printed directly above the section's last table (its note's
+        name set as a heading rather than as the table's caption)."""
+        k = next((j for j in range(len(out) - 1, -1, -1) if out[j]["type"] == "table"), None)
+        words: set[str] = set()
+        if k is None:
+            return words
+        j = k - 1
+        while j >= 0 and out[j]["type"] in ("heading", "paragraph") and out[j].get("role", "heading") in ("heading", "label", "caption", "paragraph"):
+            words |= set(norm_title(self._text(out[j].get("ids") or [], out[j]["source"]["page"])).split())
+            if out[j]["type"] != "heading":
+                break
+            j -= 1
+        return words
+
+    def _row_numbers(self, texts: list[str]) -> list[str]:
+        return [w for t in texts for w in str(t).split() if has_digit(w)]
+
+    def _rows_carry_on(self, tbl: dict, nxt: dict, n: int) -> bool:
+        """The next page's table opens with the row the table closed on (a total carried over, then
+        brought forward): the same numbers, in the same order, in its first row as in the table's
+        last row, past the name column."""
+        last = next((r for g in reversed(tbl["page_groups"]) for r in reversed(g["rows"]) if r["cells"]), None)
+        body = self._cells(nxt.get("rows"))
+        if last is None or not body:
+            return False
+        figs = self.b.figures
+        a = self._row_numbers(["".join(x.get("t") or figs.get(x.get("f"), {}).get("raw", "") for x in c["runs"])
+                               for c in last["cells"][1:]])
+        b = self._row_numbers([self._text(ids, n) for ids, _ in body[0][1:]])
+        return bool(a) and a == b
 
     def _adds_nothing(self, b: dict, n: int, known: set[str]) -> bool:
         if b.get("type") not in ("heading", "paragraph", "label", "caption") or b.get("source") == "picture":
@@ -1158,6 +1195,9 @@ class Assembler:
         ids = block_ids(b)
         if not ids or any(i in self.pieces and not self.pieces[i].is_text for i in ids):
             return False
+        texts = self._texts_of(ids, n)
+        if texts and all(self.running.running(p) for p in texts):
+            return True                                  # (a running line, however labelled)
         core = core_words(self._text(ids, n))
         return bool(core) and set(core) <= known
 
@@ -1296,11 +1336,21 @@ class Assembler:
         nothing new (_captions_agree), and its printed header agrees with the table's
         (_heads_agree), or it prints none and has the same number of columns."""
         ncols, head, head0 = self._table_shape(nxt, n)
+        # what the table has printed to name itself: its captions and its header's words (a note's
+        # name set in the header's first cell)
         prev_cap = " ".join(self._text(g["caption"]["ids"], g["page"]) for g in tbl["page_groups"] if g.get("caption"))
+        prev_cap += " " + " ".join(self._text(c.get("ids") or [], g["page"]) for g in tbl["page_groups"]
+                                   for r in g.get("header_rows") or [] for c in r)
         if nxt.get("continues_previous") is True:
             return True                                  # (the label says so)
-        if not self._captions_agree(prev_cap, self._caption_text(nxt, n)):
-            return False
+        carry = self._rows_carry_on(tbl, nxt, n)
+        if carry and (not head or self._heads_agree(head, tbl.get("_head") or Counter(), head0, tbl.get("_head0") or Counter())):
+            return True                                  # (the row it closed on, carried over under the same header)
+        if not self._captions_agree(f"{prev_cap} {' '.join(sorted(getattr(self, '_known', set())))}",
+                                    self._caption_text(nxt, n)):
+            return False                                 # (a caption of its own that names something new)
+        if carry:
+            return True                                  # (its first row is the row the table closed on)
         if head:
             return self._heads_agree(head, tbl.get("_head") or Counter(), head0, tbl.get("_head0") or Counter())
         return ncols > 0 and ncols == tbl.get("columns")
@@ -2094,8 +2144,9 @@ class Assembler:
         (pictures and drawn shapes, no frame round other blocks' words) and those of its own words that
         sit on it or touch it; its words away from it (a far caption or callout) don't stretch it, they
         are shown as text beside the cut. It is not cut when other blocks' words and pictures fill more
-        than OTHER_SHARE of that area: its pieces are shown as they are. (graphic=False: a table's
-        part, all its own pieces.)"""
+        than OTHER_SHARE of that area: its pieces are shown as they are. Pieces shown nowhere
+        (decoration, running lines) are no other block's. (graphic=False: a table's part, all its own
+        pieces.)"""
         pp = self.pages[n]["pieces"]
         own = [pp[i] for i in ids if i in pp]
         frames = frames_in(ids, pp)
@@ -2115,7 +2166,7 @@ class Assembler:
             if not box:
                 return None, False
         area = max((box[2] - box[0]) * (box[3] - box[1]), 1e-6)
-        mine = set(ids)
+        mine = set(ids) | self._hidden_ids.get(n, set())
         other = 0.0
         for p in pp.values():
             if p.id in mine or p.kind == "drawing" or not inside(p.center, box, 0.0):
