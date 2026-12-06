@@ -169,7 +169,7 @@ def run(pdf_path: str, out_dir: str, cache_dir: str | None, pages: str | None = 
                "totals": totals(records), "pages": records}
     _write(os.path.join(dest, "summary.json"), summary)
     t = summary["totals"]
-    print(f"{stem}: labelled {summary['pages_labelled']}/{len(todo)} | pieces once {t['assigned_once']}/{t['pieces']} "
+    print(f"{stem}: labelled {summary['pages_labelled']}/{len(all_pages)} (this run: {len(todo)}) | pieces once {t['assigned_once']}/{t['pieces']} "
           f"unassigned {t['unassigned']} | charts {t['charts']} (0 points {t['charts_zero_points']}, flagged "
           f"{t['charts_flagged']}) points {t['points']} (value_id {t['points_value_id']}, "
           f"picture {t['points_picture']} [second read: confirmed {t['points_confirmed']}, review {t['points_review']}], "

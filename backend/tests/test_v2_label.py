@@ -463,14 +463,15 @@ def test_the_page_title_is_its_title_lines_own_text():
     assert out["page_title"] == "A title only in the picture"
 
 
-def test_a_shape_the_charts_close_reading_names_for_no_chart_is_decoration():
+def test_a_shape_the_charts_close_reading_says_is_no_chart_is_decoration():
     page = _chart_page()
     page["drawings"].append({"id": "p1-d2", "bbox": [30, 50, 590, 110], "fill": None, "stroke": "#1f3864", "paths": 1})
     answer = {**CHART_PAGE_ANSWER, "blocks": [dict(b, ids=b["ids"] + ["p1-d2"]) if b["type"] == "chart" else b
                                               for b in CHART_PAGE_ANSWER["blocks"]]}
     labelled = _label(Fake(answer), page=page)
     k = next(i for i, b in enumerate(labelled["blocks"]) if b["type"] == "chart")
-    one = {"charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "", "unit": "",
+    one = {"not_chart_ids": ["p1-d2"],
+           "charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "", "unit": "",
                        "series": [], "values_printed": True, "label_ids": [], "note_ids": [], "piece_ids": ["p1-i1"],
                        "points": [{"label": "a", "series": "", "value": "42", "value_id": "p1-t3"}]}]}
     lb.merge_chart(labelled, k, one, {"p1-t3"})
@@ -478,3 +479,14 @@ def test_a_shape_the_charts_close_reading_names_for_no_chart_is_decoration():
     chart = next(b for b in labelled["blocks"] if b["type"] == "chart")
     assert chart["ids"] == ["p1-i1"] and "p1-d2" in next(b for b in labelled["blocks"] if b["type"] == "decoration")["ids"]
     assert labelled["meta"]["coverage"]["assigned_once"] == 7
+
+
+def test_a_hidden_picture_is_never_shown_to_the_model_and_is_decoration():
+    page = _page()
+    page["images"].append({"id": "p1-i2", "bbox": [320, 100, 560, 300], "xref": 7, "pixels": [100, 80],
+                           "format": "png", "name": "x7.png", "hidden": True})
+    fake = Fake(GOOD)
+    out = _label(fake, page=page)
+    assert "p1-i2" not in fake.sent[0][1]
+    assert out["blocks"][-1] == {"type": "decoration", "ids": ["p1-d1", "p1-i2"]}
+    assert out["meta"]["coverage"]["first_pass"]["missing"] == 0
