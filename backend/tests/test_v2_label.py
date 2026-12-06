@@ -1111,6 +1111,69 @@ def test_two_overlapping_diagrams_are_one_composition():
         {"type": "decoration", "ids": ["p1-d1"]}]}, page)
     assert lb.merge_overlapping_diagrams(page, labelled) == 1
     d = [b for b in labelled["blocks"] if b["type"] == "diagram"]
-    assert len(d) == 1 and d[0]["nodes"] == [["p1-i1", "p1-t4"], ["p1-i2", "p1-t6"], ["p1-t7"]]
-    assert d[0]["title_ids"] == ["p1-t2", "p1-t3"] and d[0]["edges"] == [{"from": 1, "to": 2}]
-    assert [b["type"] for b in labelled["blocks"]] == ["heading", "diagram", "paragraph", "decoration"]
+    # (the paragraph read between them lies inside the composition: it joins it in its place)
+    assert len(d) == 1 and d[0]["nodes"] == [["p1-i1", "p1-t4"], ["p1-t5"], ["p1-i2", "p1-t6"], ["p1-t7"]]
+    assert d[0]["title_ids"] == ["p1-t2", "p1-t3"] and d[0]["edges"] == [{"from": 2, "to": 3}]
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "diagram", "decoration"]
+
+
+def test_overlapping_diagrams_with_other_text_read_between_them_stay_apart():
+    page = _two_chart_page()
+    page["images"][1]["bbox"] = [60, 120, 260, 280]
+    page["text"][4]["bbox"] = [40, 350, 200, 362]                            # (a paragraph below both, read between)
+    labelled = lb.normalise({**TWO_CHARTS, "blocks": [
+        TWO_CHARTS["blocks"][0],
+        {"type": "diagram", "diagram_kind": "other_diagram", "title_ids": ["p1-t2"], "nodes": [{"ids": ["p1-i1", "p1-t4"]}],
+         "edges": [], "note_ids": [], "ids": []},
+        {"type": "paragraph", "ids": ["p1-t5"]},
+        {"type": "diagram", "diagram_kind": "other_diagram", "title_ids": ["p1-t3"], "nodes": [{"ids": ["p1-i2", "p1-t6"]}, {"ids": ["p1-t7"]}],
+         "edges": [], "note_ids": [], "ids": []},
+        {"type": "decoration", "ids": ["p1-d1"]}]}, page)
+    assert lb.merge_overlapping_diagrams(page, labelled) == 0
+
+
+def test_an_own_title_that_repeats_the_topic_before_carries_it_on():
+    doc = pymupdf.open()
+    for _ in range(3):
+        doc.new_page(width=600, height=400)
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    heads = {1: "9. Investments", 2: "9. Investments (carried on)", 3: "10. Loans"}
+    for n, pg in enumerate(pages, 1):
+        pg["page"] = n
+        pg["text"][0]["text"] = "Notes to the Statements"
+        pg["text"][1]["text"] = heads[n]
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
+        if schema is lb.REPAIR_SCHEMA:
+            return _resp({"assign": []})
+        if schema is lb.OWN_TITLE_SCHEMA:
+            return _resp({"title_ids": [f"p{n}-t2"], "continues_previous": False})
+        return _resp(json.loads(json.dumps({**GOOD, "title_ids": [], "page_title": ""}).replace('"p1-', f'"p{n}-')))
+    got = lb.label(doc.tobytes(), pages, provider=PROVIDER, cache_dir="", call=call)
+    assert [(g["page_title"], g["continues_previous"]) for g in got] == [("9. Investments", False), ("", True), ("10. Loans", False)]
+    assert got[1]["meta"]["own_title"]["same_topic_as_page_before"] is True
+
+
+def test_readings_that_differ_only_by_a_piece_keep_every_piece_either_gives():
+    page = _two_chart_page()
+    page["images"].append({"id": "p1-i3", "bbox": [40, 302, 200, 312], "xref": 7, "pixels": [9, 9], "format": "png", "name": "c.png"})
+    less = {**TWO_CHARTS, "blocks": TWO_CHARTS["blocks"][:3] + [{"type": "decoration", "ids": ["p1-d1", "p1-i3"]}]}
+    more = {**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0], _chart_block(["p1-t2"], ["p1-i1", "p1-i3"], ["p1-t4", "p1-t5"]),
+                                     TWO_CHARTS["blocks"][2], {"type": "decoration", "ids": ["p1-d1"]}]}
+    for a, b in ((less, more), (more, less)):                                 # (either way round: the same answer)
+        call, sent = _paged({"A": a, "B": b})
+        out = lb.label_page(page, 3, b"jpeg", sha="0" * 64, provider=PROVIDER, call=call)
+        assert sent == ["A", "B"]                                              # (no tie-break call)
+        chart = next(b for b in out["blocks"] if b["type"] == "chart")
+        assert "p1-i3" in chart["ids"] and out["meta"]["consistency"]["tiebreak"] == "union"
+
+
+def test_a_chart_areas_readings_that_differ_only_by_a_piece_are_joined():
+    base = {"title_ids": ["p1-t2"], "title": "Sales", "chart_kind": "bar_vertical", "description": "", "unit": "",
+            "series": [], "values_printed": True, "points": [], "label_ids": [], "note_ids": []}
+    a = {"charts": [{**base, "piece_ids": ["p1-i1"]}], "not_chart_ids": ["p1-i2"]}
+    b = {"charts": [{**base, "piece_ids": ["p1-i1", "p1-i2"]}], "not_chart_ids": []}
+    got = lb.union_chart_pieces(a, b, {"p1-i1", "p1-i2"})
+    assert got["charts"][0]["piece_ids"] == ["p1-i1", "p1-i2"] and got["not_chart_ids"] == []
+    assert lb.union_chart_pieces(b, a, {"p1-i1", "p1-i2"})["charts"][0]["piece_ids"] == ["p1-i1", "p1-i2"]
