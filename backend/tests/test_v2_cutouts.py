@@ -294,3 +294,22 @@ def test_a_removed_shape_is_left_out_exactly_and_a_picture_shown_is_named():
     out = cutouts.prune_svg(svg, 200, 100, drop_shape=drop, label_image=lambda b: "Farmers in a wheat field" if cutouts._same(b, (100, 50, 150, 90), 1.5) else None)
     assert "#6a317f" not in out and "#ffffff" not in out and "#00a361" in out      # the other block's box and what lay in it
     assert 'aria-label="Farmers in a wheat field"' in out and "<title>Farmers in a wheat field</title>" in out
+
+
+def test_a_frame_given_from_elsewhere_on_the_page_does_not_stretch_the_cut():
+    own = [P("p1-t1", "text", (40, 240, 120, 250), {"text": "Revenue"}), P("p1-d1", "drawing", (45, 260, 450, 500), {"fill": "#002060"}),
+           P("p1-d2", "drawing", (28, 83, 945, 207), {"fill": None})]          # the list's frame, at the top of the slide
+    kept, strays = cutouts.trim(own, (31, 232, 471, 516))
+    assert [p.id for p in strays] == ["p1-d2"] and [p.id for p in kept] == ["p1-t1", "p1-d1"]
+    assert cutouts.trim(own, None) == (own, [])
+    far_word = [P("p1-t9", "text", (700, 20, 800, 30), {"text": "Title"})]
+    assert cutouts.trim(far_word, (31, 232, 471, 516)) == (far_word, [])   # (words always stay the unit's own)
+
+
+def test_a_loose_shape_mostly_outside_the_cut_is_taken_out_not_sliced():
+    own = [P("p1-t1", "text", (300, 100, 400, 112), {"text": "Pillars"})]
+    clip = cutouts.area_of(own, (0, 0, 1200, 800))
+    neighbour = P("p1-d1", "drawing", (40, 90, 302, 200), {"fill": "#00a361"})     # the next panel, its edge reaching in
+    line = P("p1-d2", "drawing", (296, 105, 420, 106), {"fill": None})           # a rule mostly inside: clipped, kept
+    shown, gone, _ = cutouts.split(own + [neighbour, line], own, clip, set())
+    assert [p.id for p in gone] == ["p1-d1"] and "p1-d2" in {p.id for p in shown}
