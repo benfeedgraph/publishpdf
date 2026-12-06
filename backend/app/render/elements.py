@@ -951,7 +951,8 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     for bi, blk in enumerate(text_blocks):
         bx = tuple(blk["bbox"])
         first = blk["lines"][0]["bbox"] if blk.get("lines") else bx
-        bullet = _mark_for(bx, (first[1], first[3]), marks) or blk.get("_bullet")
+        mark = _mark_box(bx, (first[1], first[3]), marks)
+        bullet = (mark[1] if mark else None) or blk.get("_bullet")
         panel = _panel_for(bx, fills, outlines)
         # a block on a shape of a chart drawn with shapes (its trend arrow, a bar) is one of the
         # chart's words, not a label bar: it stays with the chart — and so for a chart the
@@ -1041,6 +1042,7 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
                                             ("pitch", _pitch(blk["lines"])),
                                             ("unseen", all(unseen_span(s) for s in spans)),
                                             ("bg_box", tuple(panel[0]) if panel else None),
+                                            ("mark_box", mark[0] if mark else None),
                                             ("face", pages_mod.face_class(fam, fw, fit))) if v}))
     # Many design-tool PDFs store each wrapped line of a paragraph as its own text object, so a
     # single sentence arrives as several blocks. Re-join them (within one column, same style)
@@ -1211,7 +1213,9 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
         # edge: the cut would run through a panel laid on it)
         whole_page = _area(p) >= PAGE_SIZED * W * H
         out.append(Element(f"p{k}", "picture", tuple(p) if drawing(p) or whole_page else
-                           _off_furniture(_trim(p, [e.bbox for e in texts] + cap_boxes + _node_blocks(texts)),
+                           # (a point's box reaches back to its drawn bullet: a photo's crop beside a
+                           # list stops short of the list's bullets, never shows them as specks on its edge)
+                           _off_furniture(_trim(p, [_with_mark(e) for e in texts] + cap_boxes + _node_blocks(texts)),
                                           [] if labels else drawn_furniture.get(page.number, []), H),
                            meta=meta))
     _mark_tiles(out, fills)
@@ -2066,11 +2070,25 @@ def _piece_in(p, bx: tuple) -> bool:
 
 def _mark_for(bx: tuple, first_line: tuple, marks: list[tuple]) -> str | None:
     """The colour of the bullet drawn just before a block's first line, if any."""
+    m = _mark_box(bx, first_line, marks)
+    return m[1] if m else None
+
+
+def _mark_box(bx: tuple, first_line: tuple, marks: list[tuple]) -> tuple | None:
+    """(box, colour) of the bullet drawn just before a block's first line (_mark_for), if any."""
     ly0, ly1 = first_line
     for m, colour in marks:
         if bx[0] - 16 <= m[2] <= bx[0] + 1 and ly0 - 2 <= (m[1] + m[3]) / 2 <= ly1 + 2:
-            return colour
+            return tuple(m), colour
     return None
+
+
+def _with_mark(e: "Element") -> tuple:
+    """A text's box with the bullet drawn before it (meta "mark_box"): the item reaches from its mark."""
+    m = e.meta.get("mark_box")
+    if not m:
+        return tuple(e.bbox)
+    return (min(e.bbox[0], m[0]), min(e.bbox[1], m[1]), max(e.bbox[2], m[2]), max(e.bbox[3], m[3]))
 
 
 def _panel_for(bx: tuple, fills: list[tuple], outlines: dict | None = None) -> tuple | None:
