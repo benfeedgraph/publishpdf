@@ -733,11 +733,21 @@ def page_elements(page: pymupdf.Page, schema: dict, n: int, chart_boxes: list | 
     # that overlaps it (a round photo set on the banner's end) is a picture of its own: joined to
     # the banner first, it went with it. (An icon on the box — line art in one ink, _one_ink — is
     # the box's own, and goes with it as before.)
+    # (...unless the box is one of a set of cards from one template, _alike, and a like card holds
+    # its own picture in the same place — its middle within ALIKE of the card's size from where that
+    # card's picture sits: the slot each card fills with its badge. A seal drawn in one ink in the
+    # slot where the other cards hold their logos is the card's badge as theirs are.)
     photos0 = photo_boxes(page)
-    grounds = [b for b in boxes if layout.reads_as_prose(_lines_inside(b, text_blocks))
-               and not any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos0)
-               and any(o is not b and _overlap(b, o) > 0 and _area(o) < _area(b) and not _lines_inside(o, text_blocks)
-                       and _one_ink(page, o) is False for o in boxes)]
+    prose = [b for b in boxes if layout.reads_as_prose(_lines_inside(b, text_blocks))
+             and not any(_overlap(b, ph) >= 0.8 * _area(b) for ph in photos0)]
+
+    def on_box(b) -> list:
+        return [o for o in boxes if o is not b and _overlap(b, o) > 0 and _area(o) < _area(b) and not _lines_inside(o, text_blocks)]
+    inked = {id(o) for b in prose for o in on_box(b) if _one_ink(page, o) is False}
+
+    grounds = [b for b in prose if any(id(o) in inked for o in on_box(b))
+               or any(_alike(b, b2) and any(id(o2) in inked and _same_slot(o, b, o2, b2) for o2 in on_box(b2))
+                      for o in on_box(b) for b2 in prose if b2 is not b)]
     boxes = [b for b in boxes if not any(b is g for g in grounds)]
     merged = _merge(boxes)
     tiled = _abutting(merged, [t["bbox"] for t in text_blocks])
@@ -4430,6 +4440,13 @@ def _one_ink(page: pymupdf.Page, b) -> bool | None:
 
 ALIKE = 0.1      # boxes of one set (cards from one template): each side within a tenth of the other's
 SET_MIN = 3      # a set of cards is three or more in one column or row (two alike boxes may be a pair)
+
+
+def _same_slot(o, b, o2, b2) -> bool:
+    """Picture `o` sits on card `b` where `o2` sits on card `b2`: their middles at the same place
+    from each card's top left corner, within ALIKE of the card's width and height."""
+    return abs(((o[0] + o[2]) / 2 - b[0]) - ((o2[0] + o2[2]) / 2 - b2[0])) <= ALIKE * (b[2] - b[0]) \
+        and abs(((o[1] + o[3]) / 2 - b[1]) - ((o2[1] + o2[3]) / 2 - b2[1])) <= ALIKE * (b[3] - b[1])
 
 
 def _alike(a, b) -> bool:
