@@ -3347,6 +3347,17 @@ def _find_tables(rows: list[Row], med_h: float, rules: list | None = None,
             if vgap > 2.8 * med_h:
                 break
             if _row_is_tabular(nxt) and nxt.numeric or _nil_row(nxt, rows, members):
+                # (a line of values standing wholly clear of the table's rows across the page, left
+                # or right of all of them, and set in another drawn box than theirs — a photo tile's
+                # label on its bar, far off level with a column's page range — shares no column with
+                # them: no row of theirs. A chart's labels stepping across the page, on no box of
+                # their own, stay together.)
+                had = [sg for k in members for sg in core[k][0].segments]
+                if had and (min(sg.x0 for sg in nxt.segments) > max(sg.x1 for sg in had)
+                            or max(sg.x1 for sg in nxt.segments) < min(sg.x0 for sg in had)) \
+                        and not {box_round(sg.bbox, (frames[1] or []) if frames else []) for sg in nxt.segments} \
+                        & {box_round(sg.bbox, (frames[1] or []) if frames else []) for sg in had}:
+                    break
                 members.append(j + 1)
                 j += 1
                 continue
