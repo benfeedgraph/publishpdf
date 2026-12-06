@@ -436,6 +436,11 @@ def _sections_of(schema: dict) -> dict[int, list[dict]]:
     return out
 
 
+# a page number as printed: digits or a roman numeral, with marks around it ("| 4 |", "- iii -", "Page 12")
+_PAGE_NO = re.compile(r"[\W_]*(?:page\s*)?(?:\d{1,4}|(?=[mdclxvi])m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3}))"
+                      r"(?:\s*(?:of|/)\s*\d{1,4})?[\W_]*", re.I)
+
+
 def _norm(x: Any) -> str:
     return re.sub(r"\s+", " ", str(x or "")).strip().lower()
 
@@ -541,6 +546,8 @@ def review_items(schema: dict, artifact: dict | None) -> list:
                 continue
             under.setdefault(n, s)
     rep = ((artifact or {}).get("v2") or {}).get("verify") or {}
+    texts = {p["id"]: p.get("text") or "" for lp in ((artifact or {}).get("v2") or {}).get("labelled") or []
+             for p in (lp.get("pieces") or {}).get("text") or []}
     for row in rep.get("per_page") or []:
         for x in row.get("problems") or []:
             m = re.match(r"^content under page (\d+)'s title$", x)
@@ -576,7 +583,9 @@ def review_items(schema: dict, artifact: dict | None) -> list:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {n}: {k} of its words or lines aren't in its own section, in order, as printed. "
                                 "Compare it with the PDF.", None, n, sid))
-        hidden = [x for x in row.get("problems") or [] if x.startswith("text hidden: ")]
+        # (a page number, arabic or roman, is hidden for a reason: not an item)
+        hidden = [x for x in row.get("problems") or [] if x.startswith("text hidden: ")
+                  and not _PAGE_NO.fullmatch(texts.get(x[len("text hidden: "):].strip(), "").strip())]
         if hidden:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {n}: {len(hidden)} line(s) of its text aren't on the web page (treated as a running "

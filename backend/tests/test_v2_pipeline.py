@@ -481,3 +481,63 @@ def test_values_both_reads_agree_on_are_checked_others_are_notes():
     assert "a second reading gave “2.8”" in notes[0].message
     # read once only (no second reading recorded): still a note
     assert [i.fid for i in v2build.review_items(doc, None)] == ["f1", "f2"]
+
+
+def _masked_pdf() -> tuple[bytes, bytes]:
+    """A titled page with a picture that has a soft mask (a red disc on a transparent ground); and
+    the picture as a PNG."""
+    from PIL import Image, ImageDraw
+    from reportlab.lib.pagesizes import landscape, A4
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+    img = Image.new("RGBA", (200, 200), (0, 0, 0, 0))
+    ImageDraw.Draw(img).ellipse((20, 20, 180, 180), fill=(220, 30, 30, 255))
+    png = io.BytesIO()
+    img.save(png, "PNG")
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=landscape(A4))
+    W, H = landscape(A4)
+    c.setFont("Helvetica-Bold", 22)
+    c.drawString(40, H - 60, TITLES[0])
+    c.setFont("Helvetica", 11)
+    c.drawString(40, H - 95, "Revenue grew 12.4% to Rs.1,234.56 crore in the quarter.")
+    c.drawImage(ImageReader(io.BytesIO(png.getvalue())), 400, 150, 200, 200, mask="auto")
+    c.showPage()
+    c.save()
+    return buf.getvalue(), png.getvalue()
+
+
+def test_a_soft_masked_picture_is_stored_with_its_mask_never_black(admin_client, v2_on):  # noqa: F811
+    from PIL import Image
+    client, t, _ = admin_client
+    data, _ = _masked_pdf()
+    sha = __import__("hashlib").sha256(data).hexdigest()
+    ctx = worker_context(t.id)
+    # a picture an earlier build stored for this PDF (all black) is replaced by this build's reading
+    from app.v2 import pieces as pc
+    names = [im["name"] for pg in pc.pieces(data) for im in pg["images"] if im.get("name")]
+    assert names
+    black = io.BytesIO()
+    Image.new("RGB", (200, 200), "black").save(black, "PNG")
+    for name in names:
+        storage.put(ctx, v2build.image_key(sha, name), black.getvalue(), "image/png")
+    rid, vid = _create(client, t, data)
+    drain()
+    for name in names:
+        im = Image.open(io.BytesIO(storage.get(ctx, v2build.image_key(sha, name))))
+        assert im.mode in ("RGBA", "LA"), im.mode
+        alpha = im.getchannel("A")
+        assert alpha.getextrema() == (0, 255)                 # transparent ground, opaque disc
+        r, g, b, _a = im.convert("RGBA").getpixel((100, 100))
+        assert r > 150 and g < 100 and b < 100                # the disc is red, not black
+
+
+def test_a_hidden_page_number_is_no_item_hidden_words_are():
+    report = {"per_page": [{"page": 3, "section_ids": ["s1"], "ids": {}, "title_ok": True,
+                            "problems": ["text hidden: p3-t1", "text hidden: p3-t2", "text hidden: p3-t3"]}]}
+    labelled = [{"page": 3, "pieces": {"text": [{"id": "p3-t1", "text": "iii"}, {"id": "p3-t2", "text": "| 12 |"},
+                                                {"id": "p3-t3", "text": "Climate Positive"}]}}]
+    secs = [{"id": "s1", "pages": [3], "heading_ids": [], "heading_text": "", "blocks": []}]
+    found = v2build.review_items(_doc(secs, [{"page": 1}, {"page": 2}, {"page": 3}]),
+                                 {"v2": {"verify": report, "labelled": labelled}})
+    assert [(i.severity, i.page) for i in found] == [("blocking", 3)] and "1 line(s)" in found[0].message

@@ -214,7 +214,8 @@ def _extract_v2(ctx: Context, vid: uuid.UUID, sha: str, pdf: bytes, meta: dict,
         return None, None, None, _v2_skipped(ctx, vid, f"{type(e).__name__}: {str(e)[:200]}",
                                              trace="".join(traceback.format_exception(e))[-3000:])
     _set_stage(ctx, vid, "extract: saving pictures")
-    storage.put_many(ctx, [it for it in images if not storage.exists(ctx, it[0])])
+    # (always written: a file stored by an earlier build of the same PDF may be an older reading of it)
+    storage.put_many(ctx, images)
     rec = artifact["v2"]
     record = {"timing": rec["timing"], "usage": rec["usage"], "failed_pages": rec["failed_pages"],
               "checks": {c["key"]: c["failed"] for c in rec["verify"].get("checks") or []},
