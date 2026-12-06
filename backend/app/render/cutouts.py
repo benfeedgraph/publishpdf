@@ -395,24 +395,29 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
         upright = h > 1.2 * w and len(text) > 1
         size = float(p.data.get("size") or (w if upright else h) / 1.2 or 10)
         inside = sorted([f for f in figures if _inside(f[2], p.bbox, 1.5)], key=lambda f: (f[2][1], f[2][0]) if upright else (f[2][0], f[2][1]))
-        used: set[str] = set()
-        parts, at = [], 0
-        for tok in _NUMBER.finditer(text):
-            hit = None
-            for fid, raw, box in inside:
-                k = tok.group().find(raw)
-                if fid not in used and raw and k >= 0:
-                    hit = (fid, raw, tok.start() + k)
-                    break
-            if hit is None:
-                missed += 1
+        # the piece's figures in reading order, each found in its text from where the last ended (a
+        # figure may be several words: "Q2 FY25")
+        parts, at, spans = [], 0, []
+        for fid, raw, box in inside:
+            k = text.find(raw, at) if raw else -1
+            if k < 0:
                 continue
-            used.add(hit[0])
-            if hit[2] > at:
-                parts.append(_esc(text[at:hit[2]]))
-            parts.append(f'<tspan data-fig="{hit[0]}">{_esc(hit[1])}</tspan>')
-            at = hit[2] + len(hit[1])
-        parts.append(_esc(text[at:]))
+            spans.append((k, k + len(raw), fid))
+            at = k + len(raw)
+        # (a number in the layer that is no figure of the document is left out of the layer — the
+        # outlines still show it — since every number the page carries must be a figure)
+        bare = lambda seg: _esc(_NUMBER.sub(lambda m: "" if any(ch.isdigit() for ch in m.group()) else m.group(), seg))  # noqa: E731
+        at = 0
+        for k0, k1, fid in spans:
+            if k0 > at:
+                parts.append(bare(text[at:k0]))
+            parts.append(f'<tspan data-fig="{fid}">{_esc(text[k0:k1])}</tspan>')
+            at = k1
+        covered = [(k0, k1) for k0, k1, _ in spans]
+        missed += sum(1 for tok in _NUMBER.finditer(text)
+                      if any(ch.isdigit() for i, ch in enumerate(tok.group(), tok.start())
+                             if not any(a <= i < b for a, b in covered)))
+        parts.append(bare(text[at:]))
         cx, cy = x0 - clip[0], y1 - clip[1]
         if upright:
             out.append(f'<text x="{cx + w * 0.78:.2f}" y="{cy:.2f}" font-size="{size:.2f}" textLength="{h:.2f}" '
