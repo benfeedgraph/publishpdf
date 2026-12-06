@@ -2226,6 +2226,20 @@ def _contents_entry(b: dict) -> bool:
     return bool(last) and (bool(_PAGE_REF.fullmatch(last)) or last == "#")
 
 
+UNDER_EDGE = 2.0   # points: two blocks starting this close are set flush to one left edge
+
+
+def _set_under(a: dict, b: dict) -> bool:
+    """Block `b` is set right under block `a`, flush to its left edge: no more than half a's height
+    below it (a contents group's title under its page range, "62-67" over "Creating Sustained
+    Economic Value"). A label set beside its range, level with it (a tile's), is not."""
+    ba, bb = (a.get("source") or {}).get("bbox"), (b.get("source") or {}).get("bbox")
+    if not ba or not bb:
+        return False
+    h = ba[3] - ba[1]
+    return abs(ba[0] - bb[0]) <= UNDER_EDGE and -0.25 * h <= bb[1] - ba[3] <= 0.5 * h
+
+
 def repeated_heads(c: dict, by_id: dict) -> set[str]:
     """Sections on a chapter's web page whose heading only repeats the chapter's title or the
     heading before them ("Key Highlights" over three slides): the title is shown once; their own
@@ -2928,7 +2942,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 pg = (b.get("source") or {}).get("page")
                 if pg in picture_pages or (pg in skip and _contents_entry(b)) or \
                         (pg in skip and b["id"] in titled and i + 1 < len(x["blocks"])
-                         and (x["blocks"][i + 1].get("source") or {}).get("page") == pg and _contents_entry(x["blocks"][i + 1])):
+                         and (x["blocks"][i + 1].get("source") or {}).get("page") == pg and _contents_entry(x["blocks"][i + 1])) or \
+                        (pg in skip and any(o is not b and (o.get("source") or {}).get("page") == pg
+                                            and _contents_entry(o) and _set_under(o, b) for o in x["blocks"])):
                     in_graphic.add(b["id"])
         lead = sections[0] if sections and not sections[0].get("heading") else None
         def quiet_sections() -> set[str]:
@@ -3084,7 +3100,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             # layout doesn't show (set in the footer band it leaves out) follow it as small notes
             page_notes={pg: [b for b in bl if b.get("footnote") and not _shown_in(b, ai_pages[pg])]
                         for pg, bl in page_blocks.items() if pg in ai_pages},
-            titled_starts=set(), entry_heads=set(), overlaid_heads=overlaid_heads, overlaid_subs=overlaid_subs,
+            titled_starts=set(), entry_heads=set(), entry_subs=set(), overlaid_heads=overlaid_heads, overlaid_subs=overlaid_subs,
             # a section kept quiet because its page is shown as a picture still has its heading,
             # for screen readers, search and the page outline (the picture shows it to the eye);
             # a page rebuilt as web sections carries its title as its own heading instead, unless
@@ -3114,6 +3130,9 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                                    page_count, ai_starts=schema.get("chapters"))
         # the contents page's entries read as headings: on the web they are the sidebar's links
         web_ctx["entry_heads"] = on_contents
+        # (and the line set under such a heading as its subheading, the titles over the list's first
+        # entries: part of the list it heads, never a line of its own above the page's photos)
+        web_ctx["entry_subs"] = on_contents
         if chapters:
             chapters = _drop_empty_chapters(chapters, sections_by_id, pictures, quiet, in_graphic,
                                             set(region_at), crops, web_ctx["doc_order"])

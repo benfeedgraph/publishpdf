@@ -109,7 +109,7 @@
   <{{ hlevel }} id="{{ s.slug }}-h" class="doc-q{% if overlaid_heads is defined and s.id in overlaid_heads %} sr-only{% endif %}"{% if qp %} itemprop="name"{% endif %}>{% if qp %}<span class="q-mark">{{ runs(qp[0], figures) }}{% if not (qp[0]|last).t is defined or not (qp[0]|last).t.endswith(')') %}.{% endif %}</span><span class="q-text">{{ runs(qp[1], figures) }}</span>{% else %}{{ runs(s.heading, figures) or section_type_label(s.type) }}{% endif %}</{{ hlevel }}>
   {%- endif %}
   {#- a subheading laid over a cut-out where it is printed is read there, as text: no second copy -#}
-  {%- if s.subheading and not (overlaid_subs is defined and s.id in overlaid_subs) %}<p class="subheading doc-sub">{{ runs(s.subheading, figures) }}</p>{% endif %}
+  {%- if s.subheading and not (overlaid_subs is defined and s.id in overlaid_subs) and not (entry_subs is defined and s.id in entry_subs) %}<p class="subheading doc-sub">{{ runs(s.subheading, figures) }}</p>{% endif %}
   <div class="doc-body"{% if qp %} itemscope itemprop="acceptedAnswer" itemtype="https://schema.org/Answer"{% endif %}><div{% if qp %} itemprop="text"{% endif %}>
   {%- for b in doc_order.get(s.id, s.blocks) %}
   {{ doc_block(b, figures, s) }}
