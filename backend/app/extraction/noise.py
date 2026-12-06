@@ -391,13 +391,10 @@ def ocr_junk_words(p: PageData) -> set[int]:
 
 # ------------------------------------------------------------------ icon fonts
 
-_ICON_FONT = re.compile(r"wingding|webding|dingbat|zapfding|fontawesome|font-awesome|icomoon|"
-                        r"materialicons|material-icons|glyphicon|icofont|ionicons", re.I)
-
-
 def icon_font_words(p: PageData) -> set[int]:
-    """Digits set in a pictogram font are icons (a phone, a tick), not numbers."""
-    return {id(w) for w in p.words if w.font and _ICON_FONT.search(w.font) and has_digit(w.text)}
+    """Digits set in a pictogram font are icons (a phone, a tick), not numbers: a font the document
+    draws symbols in, not text, as its use and its own program show (pdf.symbol_fonts)."""
+    return {id(w) for w in p.words if w.font and w.font in p.symbol_fonts and has_digit(w.text)}
 
 
 # ------------------------------------------------------------------ all of it

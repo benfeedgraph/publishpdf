@@ -29,7 +29,8 @@ from pathlib import Path
 import pymupdf
 from PIL import Image, ImageFont
 
-from app.extraction.pdf import declared_styles, direction_mark, hide_text, origin_unseen, unseen_origins, vector_paths
+from app.extraction.pdf import (declared_styles, direction_mark, hide_text, lone_glyph_fonts, origin_unseen, symbol_fonts,
+                                unseen_origins, vector_paths)
 
 FONT_DIR = Path(__file__).parent / "assets" / "fonts"
 BG_SCALE = 2.0            # background pixels per PDF point (sharp on high-density screens)
@@ -49,9 +50,6 @@ FACES = {
 }
 _SERIF = re.compile(r"bodoni|times|serif|garamond|georgia|baskerville|caslon|minion|palatino|didot|cambria", re.I)
 _URL = re.compile(r"^(https?://|mailto:)", re.I)
-# Symbol and icon fonts map glyphs (₹, ticks, arrows) onto ordinary letters; re-setting
-# them in a text face would print the wrong character, so they stay in the artwork.
-_SYMBOL_FONT = re.compile(r"rupee|symbol|dingbat|wingding|webding|zapf|awesome|icon|glyph|marlett|mt ?extra", re.I)
 
 
 def face_for(font_name: str, flags: int) -> tuple[str, int, bool, str]:
@@ -157,7 +155,15 @@ def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
         for line in block.get("lines", ()):
             for span in line["spans"]:
                 used.setdefault(span["font"], set()).update(ch["c"] for ch in span.get("chars", ()))
-    rereads = glyphs.page_rereads(page, used)
+    reads = glyphs.page_reads(page, used)
+    for block in raw.get("blocks", ()):
+        for line in block.get("lines", ()):
+            for span in line["spans"]:
+                read = reads.get(span["font"], {})
+                # (a sign whose glyph could be read neither as itself nor as a sign drawn on its key)
+                span["unread"] = any(_sign_like(ch["c"]) and ch["c"] not in read for ch in span.get("chars", ()))
+    # (the signs drawn on other keys: glyphs.page_rereads)
+    rereads = {f: rr for f, r in reads.items() if (rr := {c: d for c, d in r.items() if d != c})}
     if rereads:
         for block in raw.get("blocks", ()):
             for line in block.get("lines", ()):
@@ -172,6 +178,12 @@ def read_as_drawn(page: pymupdf.Page, raw: dict) -> dict:
                             ch["c"].isspace() or ch["c"] in rr.values() or unicodedata.category(ch["c"]).startswith("P")
                             for ch in span.get("chars", ()))
     return without_unseen(page, raw)
+
+
+def _sign_like(ch: str) -> bool:
+    """A character a font may draw something else on: ASCII punctuation, or a symbol (Unicode S*)."""
+    cat = unicodedata.category(ch)
+    return cat.startswith("S") or (ch.isascii() and cat.startswith("P"))
 
 
 def without_unseen(page: pymupdf.Page, raw: dict) -> dict:
@@ -203,6 +215,14 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
     # a font whose program doesn't flag it bold can still declare it (its descriptor's weight):
     # the piece is set in the weight the PDF declares, so the web page shows it bold too
     styles = declared_styles(page)
+    # Symbol and icon fonts draw their glyphs (ticks, arrows, bullets) under other characters'
+    # codes; re-setting them in a text face would print the wrong character, so they stay in the
+    # artwork. Which fonts those are is read from the document itself (extraction.pdf.symbol_fonts).
+    symbols = symbol_fonts(page.parent)
+    # A font the document sets only as lone glyphs may draw a sign on another key (a rupee font's
+    # "`" drawn as "₹"): such a glyph nobody could read on this page (read_as_drawn: "unread") stays
+    # in the artwork too, never re-set as the key the text layer names.
+    lone = lone_glyph_fonts(page.parent)
     pieces: list[Piece] = []
     placed: set[str] = set()
     # text the page paints out and prints anew in its place is not shown: the reader sees only
@@ -231,9 +251,10 @@ def page_pieces(page: pymupdf.Page, schema: dict, page_no: int) -> list[Piece]:
                 # Unicode are set as text: the same character, whatever the face)
                 marks_only = all(direction_mark(ch["c"]) or ch["c"].isspace() for ch in span["chars"]) \
                     and any(direction_mark(ch["c"]) for ch in span["chars"])
-                # (and so is a sign a symbol font draws on another key, read as drawn: "₹")
-                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (_SYMBOL_FONT.search(span["font"]) and not marks_only
-                                                                            and not span.get("signs")):
+                # (and so is a span read wholly as the signs its font draws on other keys: "₹")
+                if span["size"] < MIN_PT or span.get("alpha", 255) == 0 or (span["font"] in symbols and not marks_only
+                                                                            and not span.get("signs")) \
+                        or (span["font"] in lone and span.get("unread") and not marks_only):
                     continue
                 if id(span) in hidden_spans:
                     continue
