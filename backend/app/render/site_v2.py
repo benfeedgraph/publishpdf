@@ -1203,7 +1203,9 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # isn't cut: the block shows as itself (a picture, its words)
         if not _has_content(whole):
             continue
-        if (picture or tiles) and _content_share(whole, clip) < SHELL_SHARE:
+        # (any unit but a chart — whose drawn bars are its content — whose words and pictures cover
+        # little of it is a frame, a band or a box with bullet marks: not cut)
+        if b.get("type") != "chart" and _content_share(whole, clip) < SHELL_SHARE:
             continue
         for o in blocks:
             if o["id"] in taken:
@@ -1219,11 +1221,14 @@ SHELL_SHARE = 0.2     # a shape-and-words cut whose words and pictures cover les
 
 
 def _content_share(own: list, clip) -> float:
-    """How much of a cut its words and pictures cover (its frames and fills not counted)."""
+    """How much of a cut its words and pictures cover (its frames, fills and bullet marks not
+    counted)."""
     a = cutouts._area(clip)
     if a <= 0:
         return 0.0
-    return min(1.0, sum(cutouts._area(cutouts._inter(p.bbox, clip)) for p in own if p.kind in ("text", "image")) / a)
+    real = [p for p in own if (p.kind == "text" and any(ch.isalnum() for ch in str(p.data.get("text") or "")))
+            or (p.kind == "image" and not p.data.get("plain") and not p.data.get("hidden"))]
+    return min(1.0, sum(cutouts._area(cutouts._inter(p.bbox, clip)) for p in real) / a)
 
 
 def _unit(n: int, own: list, page: list, clip, content, hidden_ids: set, used: set) -> dict:
