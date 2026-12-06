@@ -522,7 +522,8 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     summary = {**validation.summarize(schema, issues),
                "agents": validation.with_open_counts(summary["agents"], validation.figure_states_of(schema, issues)["by_check"]),
                "consensus": summary["consensus"], "unconfirmed_fids": summary["unconfirmed_fids"],
-               "checked_content_sha": validation.checked_content_sha(schema), "bundle_sha": bsha, "checks_code": code_version()}
+               "checked_content_sha": validation.checked_content_sha(schema), "bundle_sha": bsha, "checks_code": code_version(),
+               **({"web_page": summary["web_page"]} if "web_page" in summary else {})}
     with db.session(ctx) as s:
         v = s.get(ReportVersion, vid)
         assert v is not None

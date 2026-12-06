@@ -494,10 +494,17 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
             pdf = storage.get(ctx, source_key(sha))
         except Exception:  # noqa: BLE001 - no stored PDF: preview the text layout instead
             pdf = None
-    # The first few pages are enough to judge a design, and keep the preview instant.
-    files = site.render_report(schema, theme=used, disclaimer=disclaimer, pdf_bytes=pdf, max_pages=PREVIEW_PAGES,
-                               logo_src=f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None,
-                               memo=_preview_memo(memo_key) if memo_key and pdf else None)
+    from app.v2 import build as v2build
+    logo = f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None
+    v2 = v2build.is_v2(schema)
+    if v2:
+        # v2: drawing the document is quick, so the preview shows every page; the PDF's own pictures
+        # are linked from the stored page (below)
+        files, _ = v2build.render_v2(schema, theme=used, disclaimer=disclaimer, logo_src=logo, pdf_bytes=pdf)
+    else:
+        # The first few pages are enough to judge a design, and keep the preview instant.
+        files = site.render_report(schema, theme=used, disclaimer=disclaimer, pdf_bytes=pdf, max_pages=PREVIEW_PAGES,
+                                   logo_src=logo, memo=_preview_memo(memo_key) if memo_key and pdf else None)
     base = site.report_base_path(schema["metadata"]).lstrip("/")
     # A long report is one web page per chapter: <base><slug>/index.html after the first.
     pages = {k[len(base):-len("/index.html")] for k in files if k.startswith(base) and k.endswith("/index.html")}
@@ -510,14 +517,20 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
             stored = set(json.loads(storage.get(ctx, bundle_key + "_files.json")))
         except Exception:  # noqa: BLE001 - inline everything instead
             stored = set()
+    pictures = (".webp", ".woff2") + ((".png", ".jpg", ".jpeg", ".gif", ".svg") if v2 else ())
     for name, data in files.items():
-        if name.endswith((".webp", ".woff2")):
+        if name.endswith(pictures):
             target = f"{site.ORIGIN_PLACEHOLDER}/{name}"
             if name in stored and data:
                 html = html.replace(target, stored_base + name)
             else:
                 uri = f"data:{site.content_type(name)};base64,{base64.b64encode(data).decode()}"
                 html = html.replace(target, uri)
+    if v2 and stored_base:
+        # the PDF's own picture files, as the stored page has them
+        for name in sorted(stored):
+            if name.endswith(pictures) and name not in files:
+                html = html.replace(f"{site.ORIGIN_PLACEHOLDER}/{name}", stored_base + name)
     # The site's own navigation works in the preview as it will for visitors: "Latest results"
     # is this report, "Archive" opens the archive over it (as it will read once this report is
     # published) and the PDF opens in a new tab. Every other link would load the dashboard

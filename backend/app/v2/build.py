@@ -24,6 +24,7 @@ publishing until a person decides them.
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
@@ -71,6 +72,19 @@ def provider_from_settings(cfg=None) -> lb.Provider | None:
     raise ValueError(f"V2_PROVIDER {name!r}: gmi or gemini")
 
 
+def fallback_provider(primary: lb.Provider, cfg=None) -> lb.Provider | None:
+    """The other provider, when its key is set: pages the first one couldn't read go to it."""
+    if cfg is None:
+        from app.config import get_settings
+        cfg = get_settings()
+    if primary.name == "gmi" and cfg.gemini_api_key:
+        return lb.Provider("gemini", cfg.gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
+    if primary.name == "gemini" and cfg.gmi_api_key:
+        return lb.Provider("gmi", cfg.gmi_model or "google/" + lb.DEFAULT_MODEL, cfg.gmi_api_key,
+                           (cfg.gmi_base_url or "https://api.gmi-serving.com/v1").rstrip("/"), lb.IN_FLIGHT["gmi"])
+    return None
+
+
 def cache_dir_from_settings(cfg=None) -> str:
     """Where model answers are kept: V2_CACHE_DIR, else "v2-cache" beside the local storage root."""
     if cfg is None:
@@ -88,12 +102,88 @@ def image_key(pdf_sha: str, name: str) -> str:
 
 # ------------------------------------------------------------------ extract
 
+REQUEST_SECONDS = 180       # one request to the model may take this long (a dense page's long answer)...
+CALL_SECONDS = 360          # ...and one call, retries included, this long: then the page goes to the fallback
+
+
+def _post(provider: lb.Provider, parts: list, schema: dict, thinking: bool) -> dict:
+    """label._post with a time limit on each request."""
+    if provider.name == "gmi":
+        return lb._from_gmi(lb._http(f"{provider.base}/chat/completions", lb._gmi_body(parts, schema, provider.model),
+                                     {"Authorization": f"Bearer {provider.key}"}, timeout=REQUEST_SECONDS))
+    from app.ai_check import gemini_url
+    from app.config import get_settings
+    return lb._http(gemini_url(provider.key, provider.model, get_settings().gemini_api),
+                    lb._gemini_body(parts, schema, thinking), {"x-goog-api-key": provider.key}, timeout=REQUEST_SECONDS)
+
+
+def _fits(x: Any, schema: dict) -> bool:
+    """`x` has the shape of a (Gemini-style) response schema, as far as the code reading it relies
+    on: objects where objects go, lists where lists go, each property it gives of its type. (A
+    property left out, or a word outside a vocabulary, is the labeller's to handle.)"""
+    if "anyOf" in schema:                 # (a block: checked against the kind its "type" names)
+        if not isinstance(x, dict):
+            return False
+        kind = next((s for s in schema["anyOf"]
+                     if x.get("type") in (((s.get("properties") or {}).get("type") or {}).get("enum") or [])), None)
+        return kind is None or _fits(x, kind)
+    if x is None:
+        return bool(schema.get("nullable")) or schema.get("type") in ("STRING", "INTEGER", "BOOLEAN")
+    t = schema.get("type")
+    if t == "OBJECT":
+        return isinstance(x, dict) and all(_fits(x[k], s) for k, s in (schema.get("properties") or {}).items() if k in x)
+    if t == "ARRAY":
+        return isinstance(x, list) and all(_fits(v, schema.get("items") or {}) for v in x)
+    if t == "STRING":
+        return isinstance(x, (str, int, float)) and not isinstance(x, bool)
+    if t == "INTEGER":
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+    if t == "BOOLEAN":
+        return isinstance(x, bool)
+    return True
+
+
+def app_call(parts: list, schema: dict, *, provider: lb.Provider) -> dict:
+    """One model call as the app makes it: label.call_model's retries within CALL_SECONDS, each
+    request within REQUEST_SECONDS, and an answer that isn't JSON of the asked shape is a failed
+    call (never cached), so the page goes to the fallback provider or to review."""
+    t0 = time.monotonic()
+
+    def sleep(s: float) -> None:
+        if time.monotonic() - t0 + s > CALL_SECONDS:
+            raise lb.LabelError(f"no answer within {CALL_SECONDS}s")
+        time.sleep(s)
+    resp = lb.call_model(parts, schema, provider=provider, post=_post, sleep=sleep)
+    if not _fits(lb._answer(resp), schema):
+        raise lb.LabelError("the answer doesn't have the asked shape")
+    return resp
+
+
+def _label_safely(pdf_bytes: bytes, pages: list[dict], n_pages: int, provider: lb.Provider, cache_dir: str | None,
+                  call, on_page=None) -> list[dict]:
+    """label.label, but an unexpected error on one page fails that page only (read again page by
+    page; cached answers make that cheap)."""
+    try:
+        return lb.label(pdf_bytes, pages, n_pages=n_pages, provider=provider, cache_dir=cache_dir, call=call,
+                        on_page=on_page)
+    except Exception:  # noqa: BLE001
+        log.exception("v2 labelling failed as a whole; labelling page by page")
+    out = []
+    for k, pg in enumerate(pages, 1):
+        try:
+            out += lb.label(pdf_bytes, [pg], n_pages=n_pages, provider=provider, cache_dir=cache_dir, call=call)
+        except Exception as e:  # noqa: BLE001
+            out.append(lb._failed(pg, provider, f"{type(e).__name__}: {e}", 0.0))
+        if on_page:
+            on_page(k, len(pages))
+    return out
+
 
 class Meter:
     """Counts the model calls that really went out (a cached answer costs nothing and isn't
     counted): calls, failures, tokens."""
 
-    def __init__(self, call=lb.call_model) -> None:
+    def __init__(self, call=app_call) -> None:
         self._call = call
         self._lock = threading.Lock()
         self.calls = self.errors = self.tokens_in = self.tokens_out = self.tokens_thinking = 0
@@ -149,13 +239,16 @@ def _stored_page(lp: dict, page: dict) -> dict:
 
 
 def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None] | None = None, *,
-               provider: lb.Provider | None = None, cache_dir: str | None = None, call=lb.call_model,
-               max_pages: int | None = None, put_image: Callable[[str, bytes], None] | None = None,
+               provider: lb.Provider | None = None, fallback: lb.Provider | None = None, cache_dir: str | None = None,
+               call=app_call, max_pages: int | None = None, put_image: Callable[[str, bytes], None] | None = None,
                on_usage: Callable[[dict], None] | None = None) -> tuple[dict, dict]:
     """(the v2 report document, the extraction artifact). `progress(done, total)` as each page's
     model call comes back; `put_image(name, data)` for each of the PDF's own picture files;
-    `on_usage(usage)` once the model's work is done (also when something after it fails), with
-    what really went out. Raises V2Unavailable when there is no provider or no page could be read."""
+    `on_usage(usage)` for each provider used, once its work is done (also when something after it
+    fails), with what really went out. Pages the provider couldn't read go to `fallback` (default:
+    the other provider, when its key is set); a page neither read is flagged for review.
+    Raises V2Unavailable when there is no provider, the PDF has no text layer at all (a scan: the
+    current extractor reads it with OCR), no page could be read, or the pages can't be assembled."""
     from app.extraction.pdf import open_pdf
     from app.v2 import pieces as pc
     from app.v2.run_assemble import attach_words
@@ -177,37 +270,63 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
     timing: dict[str, float] = {}
     t0 = time.monotonic()
     pages = pc.pieces(pdf_bytes)
+    no_text = [pg["page"] for pg in pages if not pg["text"]]
+    if pages and len(no_text) == len(pages):
+        raise V2Unavailable("the PDF has no text layer (a scanned PDF): read with OCR instead")
     images = {im["name"]: im["data"] for pg in pages for im in pg["images"] if im.get("name") and im.get("data")}
     if put_image:
         for name, data in sorted(images.items()):
             put_image(name, data)
     timing["read_seconds"] = round(time.monotonic() - t0, 2)
 
-    meter = Meter(call)
+    def run(p: lb.Provider, todo: list[dict], on_page=None) -> tuple[list[dict], dict]:
+        meter = Meter(call)
+        t = time.monotonic()
+        usage: dict[str, Any] = {"provider": p.name, "model": p.model}
+        try:
+            return _label_safely(pdf_bytes, todo, len(pages), p, cache_dir, meter, on_page), usage
+        finally:
+            usage.update(meter.as_dict(), seconds=round(time.monotonic() - t, 2))
+            if on_usage:
+                on_usage(usage)
+
+    def failed_of(lps: list[dict]) -> list[int]:
+        return [lp["page"] for lp in lps if (lp.get("meta") or {}).get("error")]
+
     t1 = time.monotonic()
-    usage: dict[str, Any] = {}
-    try:
-        labelled = lb.label(pdf_bytes, pages, provider=provider, cache_dir=cache_dir, call=meter, on_page=progress)
-    finally:
-        timing["label_seconds"] = round(time.monotonic() - t1, 2)
-        usage = {"provider": provider.name, "model": provider.model, **meter.as_dict(),
-                 "seconds": timing["label_seconds"]}
-        if on_usage:
-            on_usage(usage)
-    failed = [lp["page"] for lp in labelled if (lp.get("meta") or {}).get("error")]
+    labelled, usage = run(provider, pages, progress)
+    usage_fallback = None
+    failed = failed_of(labelled)
+    if failed:
+        fallback = fallback or fallback_provider(provider)
+        if fallback is not None and fallback.key:
+            log.warning("v2: %s couldn't read pages %s; asking %s", provider.name, failed, fallback.name)
+            again, usage_fallback = run(fallback, [pages[n - 1] for n in failed])
+            got = {lp["page"]: lp for lp in again if not (lp.get("meta") or {}).get("error")}
+            labelled = [got.get(lp["page"], lp) for lp in labelled]
+            failed = failed_of(labelled)
+    timing["label_seconds"] = round(time.monotonic() - t1, 2)
     if labelled and len(failed) == len(labelled):
         err = (labelled[0].get("meta") or {}).get("error") or "no answer"
         raise V2Unavailable(f"the model read none of the {len(labelled)} pages: {err[:200]}")
 
     t2 = time.monotonic()
     shown = [_for_assemble(pg) for pg in pages]
-    worded, n_text = attach_words(pdf_bytes, shown)
     labels = [{k: v for k, v in lp.items() if k != "meta"} for lp in labelled]
-    schema = assemble(shown, labels, metadata(meta, sha, page_count))
+    try:
+        worded, n_text = attach_words(pdf_bytes, shown)
+        schema = assemble(shown, labels, metadata(meta, sha, page_count))
+    except Exception as e:  # noqa: BLE001 - a build the current way beats no build
+        log.exception("v2: assembling failed")
+        raise V2Unavailable(f"the labelled pages couldn't be assembled ({type(e).__name__}: {str(e)[:150]})") from e
     timing["assemble_seconds"] = round(time.monotonic() - t2, 2)
     t3 = time.monotonic()
     # (today's figure checks run in the validate stage, on the stored document)
-    report = verify(schema, shown, labels, pdf_bytes=pdf_bytes, figure_checks=False)
+    try:
+        report = verify(schema, shown, labels, pdf_bytes=pdf_bytes, figure_checks=False)
+    except Exception as e:  # noqa: BLE001 - the checks of validate still run; this one says it couldn't
+        log.exception("v2: verify failed")
+        report = {"error": f"{type(e).__name__}: {str(e)[:200]}", "checks": [], "per_page": []}
     timing["verify_seconds"] = round(time.monotonic() - t3, 2)
     report["word_boxes"] = {"exact": worded, "text_pieces": n_text}
 
@@ -219,8 +338,8 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
                    "words": [], "image_regions": [im["bbox"] for im in pg["images"]], "hidden_numbers": 0,
                    "chart_regions": []} for pg in shown],
         "v2": {"labelled": [_stored_page(lp, by_page[lp["page"]]) for lp in labelled],
-               "verify": report, "timing": timing, "usage": usage, "failed_pages": failed,
-               "images": sorted(images)},
+               "verify": report, "timing": timing, "usage": usage, "usage_fallback": usage_fallback,
+               "failed_pages": failed, "no_text_pages": no_text, "images": sorted(images)},
     }
     return schema, artifact
 
@@ -383,10 +502,24 @@ def review_items(schema: dict, artifact: dict | None) -> list:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {n}: {k} of its words or lines aren't in its own section, in order, as printed. "
                                 "Compare it with the PDF.", None, n, sid))
+        moved = [x for x in row.get("problems") or [] if " attached to a figure of page " in x]
+        if moved:
+            issues.append(Issue("completeness", "blocking",
+                                f"Page {n}: {len(moved)} line(s) of its text are shown with a chart, table or diagram of "
+                                f"another page (e.g. {moved[0]}). Compare it with the PDF.", None, n, sid))
         if row.get("title_ok") is False:
             issues.append(Issue("completeness", "warning",
                                 f"Page {n}'s title as the AI read it isn't the PDF's text; the web page shows the "
                                 "PDF's own words. Check the page's heading.", None, n, sid))
+    # notes for a look: a chart's, table's or diagram's text set away from it or inside another's
+    # area; a title the document prints on many pages (a running title) taken as a page's title
+    for c in rep.get("checks") or []:
+        if c.get("key") not in ("figure_text", "pages"):
+            continue
+        for w in c.get("warnings") or []:
+            m = re.search(r"\(page (\d+)\)|\bpages? (\d+)", w)
+            pg = int(m.group(1) or m.group(2)) if m else None
+            issues.append(Issue("completeness", "warning", f"Check against the PDF: {w}", None, pg, None))
     for t in rep.get("per_table") or []:
         if t.get("untraced"):
             pg = (t.get("pages") or [None])[0]
@@ -400,6 +533,10 @@ def review_items(schema: dict, artifact: dict | None) -> list:
             issues.append(Issue("traceability", "blocking",
                                 f"Chart on page {c['page']}: {len(wrong)} value(s) differ from the PDF's text "
                                 f"(e.g. {wrong[0][:160]}).", None, c["page"], None))
+    for n in ((artifact or {}).get("v2") or {}).get("no_text_pages") or []:
+        issues.append(Issue("completeness", "warning",
+                            f"Page {n} has no text in the PDF (a scanned page or a picture): its words can't be read "
+                            "as text, so the web page shows its pictures only. Compare it with the PDF.", None, n, None))
     for n in ((artifact or {}).get("v2") or {}).get("failed_pages") or []:
         issues.append(Issue("completeness", "blocking",
                             f"The AI couldn't read page {n}; its text is on the web page without its structure. "
@@ -410,6 +547,113 @@ def review_items(schema: dict, artifact: dict | None) -> list:
 def picture_fids(schema: dict) -> list[str]:
     return sorted(k for k, f in (schema.get("figures") or {}).items()
                   if f.get("method") == "picture" and f.get("status", "active") == "active")
+
+
+# The web page check on the v2 edition, in two groups:
+#  - what people read (the page's text, its <title> and description, every data-fig element): today's
+#    check unchanged, so every number there is a figure's element, character for character;
+#  - the machine-readable copies the renderer generates from the figures (a chart's SVG <desc>, its
+#    marks' <title>, aria-label and alt text, the JSON-LD, report.md): each number in them must be a
+#    figure's printed text (or a report label), since they repeat the figures in other words.
+_DESC = re.compile(r"(<desc\b[^>]*>)(.*?)(</desc>)", re.S)
+_SVG = re.compile(r"<svg\b.*?</svg>", re.S)
+_SVG_TITLE = re.compile(r"(<title\b[^>]*>)(.*?)(</title>)", re.S)
+_ATTR = re.compile(r'(\s(?:aria-label|alt)=")([^"]*)(")')
+_JSONLD = re.compile(r'<script type="application/ld\+json">(.*?)</script>', re.S)
+_NUMBERISH = re.compile(r"[^\s\"',:;{}\[\]=<>|]*\d[^\s\"',:;{}\[\]=<>|]*")
+_EDGE = ",.;:()[]{}\"'*_`“”‘’"
+
+
+def _known_numbers(schema: dict) -> tuple[set[str], list[str]]:
+    """Every figure's printed text (and its words), the report labels and headings with digits;
+    and the printed texts longest first (to find one inside a longer token)."""
+    from app.extraction.numbers import has_digit
+    raws = {str(f.get("raw") or "") for f in (schema.get("figures") or {}).values()}
+    known = {r for r in raws if r} | {p for r in raws for p in r.split()}
+    for v in (schema.get("metadata") or {}).values():
+        if isinstance(v, (str, int)):
+            known |= {t.strip(_EDGE) for t in str(v).split()}
+    for s in schema.get("sections") or []:
+        known |= {t.strip(_EDGE) for t in (s.get("heading_text") or "").split()}
+    return {k for k in known if has_digit(k)}, sorted((r for r in raws if has_digit(r)), key=len, reverse=True)
+
+
+def _from_figures(text: str, known: set[str], longest: list[str]) -> list[str]:
+    """The number-bearing tokens of `text` that aren't a figure's printed text or a report label."""
+    from app.extraction.numbers import has_digit
+    bad = []
+    for tok in _NUMBERISH.findall(text):
+        core = tok.strip(_EDGE)
+        if not has_digit(core) or core in known or tok in known:
+            continue
+        rest = core
+        for r in longest:
+            if r in rest:
+                rest = rest.replace(r, " ")
+        if has_digit(rest):
+            bad.append(tok)
+    return bad
+
+
+_LINK_KEYS = ("@context", "@type", "url", "@id", "contentUrl", "sameAs", "encodingFormat", "isBasedOn")
+
+
+def _jsonld_texts(v: Any) -> list[str]:
+    """The values structured data states (as validation._check_jsonld reads it: links and types aside)."""
+    if isinstance(v, dict):
+        return [t for k, x in v.items() if k not in _LINK_KEYS for t in _jsonld_texts(x)]
+    if isinstance(v, list):
+        return [t for x in v for t in _jsonld_texts(x)]
+    if isinstance(v, bool) or v is None:
+        return []
+    from app.render.site import ORIGIN_PLACEHOLDER
+    s = str(v)
+    return [] if re.match(r"^(https?:)?//|^/", s) or s.startswith(ORIGIN_PLACEHOLDER) else [s]
+
+
+def web_page_check(shown: dict, files: dict[str, bytes]) -> tuple[list, list]:
+    """(what people read: today's web page check, the machine-readable copies: numbers that are
+    figures' printed texts) on the v2 web edition."""
+    from app import validation
+    from app.validation import Issue
+    known, longest = _known_numbers(shown)
+    machine: list = []
+    readable: dict[str, bytes] = {}
+    for name, data in sorted(files.items()):
+        if name.endswith(".md"):
+            # (a page's anchor, <a id="p3"></a>, is where a link to that PDF page lands, not a number)
+            md = re.sub(r'<a id="p\d+"></a>', "", data.decode("utf-8"))
+            for i in validation.check_markdown(shown, md):
+                for tok in _from_figures(i.actual or "", known, longest):
+                    machine.append(Issue("rendered_page", "blocking",
+                                         f"{name}: a number in a data copy isn't any figure's printed text.", actual=tok))
+            continue
+        if not name.endswith(".html"):
+            continue
+        html = data.decode("utf-8")
+        copies: list[str] = []
+
+        def keep(m: re.Match) -> str:
+            copies.append(m.group(2))
+            return m.group(1) + m.group(3)
+
+        html = _DESC.sub(keep, html)
+        html = _SVG.sub(lambda m: _SVG_TITLE.sub(keep, m.group(0)), html)
+        html = _ATTR.sub(keep, html)
+        for block in _JSONLD.findall(html):
+            try:
+                copies.extend(_jsonld_texts(json.loads(block)))
+            except ValueError:
+                machine.append(Issue("rendered_page", "blocking", f"{name}: structured data is not valid JSON."))
+        html = _JSONLD.sub("", html)
+        for text in copies:
+            for tok in _from_figures(text, known, longest):
+                machine.append(Issue("rendered_page", "blocking",
+                                     f"{name}: a number in a machine-readable copy (chart description, alt text, "
+                                     "structured data) isn't any figure's printed text.", actual=tok))
+        readable[name] = html.encode("utf-8")
+    visible = validation.check_bundle(shown, readable)
+    return visible, machine
 
 
 def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str, bytes] | None, *,
@@ -424,7 +668,9 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
     if files is not None:
         # the web page shows every figure, picture-read chart values too, with the report's labels
         shown = {**view, "metadata": schema["metadata"], "figures": schema["figures"]}
-        rendered = validation.check_bundle(shown, files)
+        visible, machine = web_page_check(shown, files)
+        rendered = visible + machine
+        summary["web_page"] = {"visible": len(visible), "machine_readable": len(machine)}
         page = rendered + validation.check_text_on_site(view, pdf_bytes, files)
         now = {a["key"]: a for a in validation._agent_summary(
             shown, rendered, {}, {}, validation._page_counts(artifact, files), ran={"rendered_page": True})}

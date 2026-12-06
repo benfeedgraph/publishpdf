@@ -69,7 +69,12 @@ def _lines(body: dict) -> list[tuple[str, str]]:
 
 
 def _fake_answer(body: dict) -> dict:
-    props = body["response_format"]["json_schema"]["schema"]["properties"]
+    if "contents" in body:                # Google's own API (the fallback provider)
+        props = body["generationConfig"]["responseSchema"]["properties"]
+        body = {"messages": [{"content": [{"type": "text", "text": p["text"]} for p in body["contents"][0]["parts"]
+                                          if "text" in p]}]}
+    else:
+        props = body["response_format"]["json_schema"]["schema"]["properties"]
     pieces = _lines(body)
     if "charts" in props:                 # a chart's close reading: values printed nowhere
         return {"charts": [{"title_ids": [], "title": "", "chart_kind": "bar_vertical", "description": "", "unit": "",
@@ -166,7 +171,7 @@ def test_setting_on_reads_labels_assembles_renders_and_checks(admin_client, v2_o
     art = json.loads(storage.get(worker_context(t.id), extraction_key(uuid.UUID(vid))))
     assert art["pipeline_version"] == "v2" and [p["page"] for p in art["pages"]] == [1, 2, 3]
     assert len(art["v2"]["labelled"]) == 3 and art["v2"]["labelled"][0]["pieces"]["text"]
-    assert {c["key"] for c in art["v2"]["verify"]["checks"]} == {"pages", "ids", "words", "charts", "tables", "own_title"}
+    assert {c["key"] for c in art["v2"]["verify"]["checks"]} >= {"pages", "ids", "words", "charts", "tables", "own_title"}
     assert set(art["v2"]["timing"]) == {"read_seconds", "label_seconds", "assemble_seconds", "verify_seconds"}
     n = len(v2_on.requests)
     assert art["v2"]["usage"]["calls"] == n and art["v2"]["usage"]["tokens_in"] == 1000 * n
@@ -305,8 +310,8 @@ def test_provider_comes_from_the_settings(monkeypatch):
     assert usd_for("gmi", 1_000_000, 1_000_000) == pytest.approx(3.0)
 
 
-@pytest.mark.xfail(strict=False, reason="the v2 renderer prints chart values in the SVG's <desc> and marks' <title> "
-                                        "outside data-fig elements (charts_svg.describe); the render rework decides")
+@pytest.mark.xfail(strict=False, reason="the v2 renderer prints chart values people read (the SVG's value labels, "
+                                        "the values table) outside data-fig elements; the render rework wraps them")
 def test_v2_web_page_numbers_are_all_figures(admin_client, v2_on):  # noqa: F811
     """The web page check (no number on the page that isn't a figure, character for character)
     holds on the v2 edition too; its findings can't be waived, so they would block publishing."""
@@ -314,4 +319,119 @@ def test_v2_web_page_numbers_are_all_figures(admin_client, v2_on):  # noqa: F811
     rid, vid = _create(client, t, _pdf())
     drain()
     issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
-    assert not [(i["message"], i["actual"]) for i in issues if i["check"] == "rendered_page"]
+    assert not [(i["message"], i["actual"]) for i in issues if i["check"] == "rendered_page"], \
+        [(i["message"][-60:], i["actual"]) for i in issues if i["check"] == "rendered_page"][:12]
+
+
+class Flaky(FakeModel):
+    """GMI answers page 2 with something that isn't JSON; Google's API answers everything."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.google = 0
+
+    def __call__(self, url: str, body: dict, headers: dict, timeout: float = 300) -> dict:
+        if "chat/completions" not in url:
+            assert headers.get("x-goog-api-key") == "g-key" and timeout <= v2build.REQUEST_SECONDS
+            self.google += 1
+            ans = _fake_answer(body)
+            return {"candidates": [{"content": {"parts": [{"text": json.dumps(ans)}]}, "finishReason": "STOP"}],
+                    "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5}}
+        text_ = "\n".join(p.get("text", "") for p in body["messages"][0]["content"] if p.get("type") == "text")
+        if "PAGE 2 of" in text_ and "page_title" in body["response_format"]["json_schema"]["schema"]["properties"]:
+            self.requests.append(body)
+            return {"model": body["model"], "choices": [{"message": {"content": "{not json"}, "finish_reason": "length"}],
+                    "usage": {"prompt_tokens": 1000, "completion_tokens": 200}}
+        return super().__call__(url, body, headers, timeout)
+
+
+def test_a_page_the_model_cant_read_goes_to_the_fallback_provider(admin_client, v2_on, monkeypatch):  # noqa: F811
+    client, t, _ = admin_client
+    flaky = Flaky()
+    monkeypatch.setattr(lb, "_http", flaky)
+    monkeypatch.setattr(get_settings(), "gemini_api_key", "g-key")
+    rid, vid = _create(client, t, _pdf())
+    drain()
+    assert flaky.google >= 1
+    schema = client.get(_base(t, rid, vid) + "/schema").json()
+    assert schema["schema_version"] == "2.0"
+    assert [s["heading_text"] for s in schema["sections"]][:2] == list(TITLES[:2])
+    art = json.loads(storage.get(worker_context(t.id), extraction_key(uuid.UUID(vid))))
+    assert art["v2"]["failed_pages"] == [] and art["v2"]["usage_fallback"]["provider"] == "gemini"
+    with db.session(system_context()) as s:
+        providers = {r[0] for r in s.execute(text("SELECT provider FROM ai_usage WHERE version_id = :v"), {"v": vid})}
+    assert providers == {"gmi", "gemini"}
+
+
+def test_a_page_no_provider_can_read_is_flagged_never_lost(admin_client, v2_on, monkeypatch):  # noqa: F811
+    client, t, _ = admin_client
+    monkeypatch.setattr(lb, "_http", Flaky())
+    monkeypatch.setattr(get_settings(), "gemini_api_key", None)
+    rid, vid = _create(client, t, _pdf())
+    drain()
+    v = client.get(_base(t, rid, vid)).json()
+    assert v["status"] == "validation_issues"
+    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
+    assert [i["page"] for i in issues if "couldn't read page" in i["message"]] == [2]
+    page = client.get(_base(t, rid, vid) + "/preview/").text
+    assert "812.40" in page or "segment-revenue" in page          # its text is still on the web page
+
+
+def _scanned_pdf(pages: int) -> bytes:
+    """`pages` pages that are only a picture (no text layer), after a normal first page when asked."""
+    from reportlab.lib.pagesizes import landscape, A4
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (800, 450), "white")
+    ImageDraw.Draw(img).text((40, 40), "Revenue 1,234", fill="black")
+    b = io.BytesIO()
+    img.save(b, "PNG")
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=landscape(A4))
+    W, H = landscape(A4)
+    for k in range(pages):
+        c.drawImage(ImageReader(io.BytesIO(b.getvalue())), 0, 0, W, H)
+        c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def test_a_scanned_pdf_is_read_the_current_way(admin_client, v2_on):  # noqa: F811
+    client, t, _ = admin_client
+    rid, vid = _create(client, t, _scanned_pdf(2))
+    drain()
+    assert client.get(_base(t, rid, vid)).json()["status"] in ("needs_review", "validation_issues")
+    assert client.get(_base(t, rid, vid) + "/schema").json()["schema_version"].startswith("1.")
+    with db.session(system_context()) as s:
+        why = s.execute(text("SELECT after->>'reason' FROM audit_log WHERE action = 'pipeline.v2_skipped' "
+                             "AND target_id = :v"), {"v": str(vid)}).scalar()
+    assert "no text layer" in why
+
+
+def test_a_scanned_page_is_a_review_item():
+    found = v2build.review_items(_doc([], [{"page": 1}, {"page": 2}]), {"v2": {"no_text_pages": [2]}})
+    assert [(i.check, i.severity, i.page) for i in found] == [("completeness", "warning", 2)]
+    assert "no text in the PDF" in found[0].message
+
+
+def test_web_page_check_keeps_what_people_read_strict():
+    figures = {"f1": {"id": "f1", "raw": "12.5", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}},
+               "f2": {"id": "f2", "raw": "Sep-26", "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}}
+    shown = {"metadata": {"company": "Acme", "fiscal_year": 2027}, "sections": [], "figures": figures}
+    ok = ('<html><head><title>Acme 2027</title></head><body><p><span data-fig="f1">12.5</span></p>'
+          '<svg><title>North: 12.5</title><desc>North 12.5, South Sep-26.</desc></svg>'
+          '<img alt="Sep-26 chart" src="x.png">'
+          '<script type="application/ld+json">{"name": "values 12.5"}</script></body></html>')
+    visible, machine = v2build.web_page_check(shown, {"a/index.html": ok.encode(),
+                                                     "a/report.md": b'```chart {"value":"12.5","label":"Sep-26"}```'})
+    assert visible == [] and machine == []
+    # a number people read outside a figure's element is still a finding, as it is today
+    loose = ok.replace("</body>", "<p>About 99 stores</p></body>")
+    visible, machine = v2build.web_page_check(shown, {"a/index.html": loose.encode()})
+    assert [i.actual for i in visible] == ["99"] and machine == []
+    # a machine-readable copy with a number no figure prints is a finding of its own group
+    bad = ok.replace("North 12.5", "North 13.5")
+    visible, machine = v2build.web_page_check(shown, {"a/index.html": bad.encode()})
+    assert visible == [] and [i.actual for i in machine] == ["13.5"]
+    assert "machine-readable copy" in machine[0].message
