@@ -31,6 +31,8 @@ SKIP_KEYS = ("runs", "marker", "model_runs", "heading")
 REPORT_TYPES = ("quarterly_results", "investor_presentation", "annual_report", "other")
 PERIODS = ("q1", "q2", "q3", "q4", "h1", "h2", "9m", "fy")
 MAX_LISTED = 40
+RUNNING_PAGES = 3      # the same title at the same place on this many pages in a row: a running header?
+RUNNING_AT = 1.0       # points: "the same place"
 
 
 def elements(x: Any) -> Iterator[dict]:
@@ -136,7 +138,29 @@ def check_pages(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
         row["title_ok"] = ok
         if not ok:
             row["problems"].append("title differs from the PDF")
-    return _check(1, "pages", "Pages 1..N present, in order; titles as printed", problems, count)
+    return _check(1, "pages", "Pages 1..N present, in order; titles as printed", problems, count,
+                  warnings=running_titles(doc, pages))
+
+
+def running_titles(doc: dict, pages: dict[int, dict]) -> list[str]:
+    """A warning, not a failure: the same title on RUNNING_PAGES or more pages in a row, its piece
+    printed at the same place on each — a running header the labels may have taken for the title."""
+    rows = []
+    for p in doc["pages"]:
+        ids = p.get("title_ids") or []
+        first = pages.get(p["page"], {}).get("pieces", {}).get(ids[0]) if ids else None
+        rows.append((p["page"], collapse(p.get("title") or "").lower(), first.bbox if first else None))
+    out, k = [], 0
+    while k < len(rows):
+        j = k
+        while j + 1 < len(rows) and rows[j + 1][1] and rows[j + 1][1] == rows[k][1] and rows[k][2] and rows[j + 1][2] \
+                and all(abs(a - b) <= RUNNING_AT for a, b in zip(rows[j + 1][2][:2], rows[k][2][:2])):
+            j += 1
+        if j - k + 1 >= RUNNING_PAGES:
+            out.append(f"pages {rows[k][0]}-{rows[j][0]}: the same title “{rows[k][1][:60]}” at the same place on "
+                       f"{j - k + 1} pages in a row (a running header taken for the title?)")
+        k = j + 1
+    return out
 
 
 # ------------------------------------------------------------------ 2. ids used once
@@ -474,7 +498,7 @@ def check_figures(doc: dict, pages: dict[int, dict], pdf_bytes: bytes | None, *,
     blocking = [i for i in issues if i.severity == "blocking"]
     listed = [f"[{i.check}] p{i.page or '-'} {i.fid or ''} {i.message[:140]}".replace("  ", " ") for i in blocking]
     out = _check(6, "figures", "The existing figure checks (validation.py)", listed, len(view["figures"]),
-                 ran=ran, by_check=by, warnings=sum(1 for i in issues if i.severity == "warning"),
+                 ran=ran, by_check=by, warning_count=sum(1 for i in issues if i.severity == "warning"),
                  figures=len(view["figures"]), picture_figures=len(doc["figures"]) - len(view["figures"]))
     out["warnings_listed"] = [f"[{i.check}] p{i.page or '-'} {i.message[:140]}" for i in issues
                               if i.severity == "warning"][:MAX_LISTED]
@@ -516,7 +540,7 @@ def markdown(report: dict) -> str:
     if fig:
         out += ["", f"Figure checks ran: {', '.join(fig.get('ran') or [])}. "
                     f"{fig['figures']} text-layer figures, {fig['picture_figures']} read from pictures; "
-                    f"{fig['failed']} blocking, {fig['warnings']} warnings."]
+                    f"{fig['failed']} blocking, {fig['warning_count']} warnings."]
         if fig.get("by_check"):
             out.append("By check: " + "; ".join(f"{k} {v.get('blocking', 0)}b/{v.get('warning', 0)}w"
                                                 for k, v in sorted(fig["by_check"].items())))
@@ -537,6 +561,9 @@ def markdown(report: dict) -> str:
         out += ["", "## Tables", "", "| Table | Pages | Columns | Rows | Cells traced |", "|---|---|---|---|---|"]
         for t in report["per_table"]:
             out.append(f"| {t['table']} | {', '.join(map(str, t['pages']))} | {t['columns']} | {t['rows']} | {t['traced']} / {t['cells']} |")
+    warns = [w for c in report["checks"] for w in c.get("warnings") or []]
+    if warns:
+        out += ["", "## Warnings", ""] + [f"- {w}" for w in warns]
     problems = [(c["n"], p) for c in report["checks"] for p in c["problems"]]
     if problems:
         out += ["", "## First problems", ""] + [f"- ({n}) {p}" for n, p in problems[:30]]

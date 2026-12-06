@@ -407,6 +407,18 @@ class Assembler:
         bold = 2 * sum(1 for r in band if r[2]) > len(band)
         return {"lo": top - size, "hi": top + size, "size": size, "bold": bold}
 
+    def _alike(self, title_ids: list[str]) -> list[str]:
+        """A title is the pieces set like its first one (type size within TITLE_SIZE, the same
+        weight): a line set apart from it — a tagline beside a slide's title — is a heading of its
+        own, kept in its block."""
+        if len(title_ids) < 2:
+            return title_ids
+        first = self.pieces[title_ids[0]]
+        size = first.size or (first.bbox[3] - first.bbox[1])
+        return [i for i in title_ids
+                if abs((self.pieces[i].size or (self.pieces[i].bbox[3] - self.pieces[i].bbox[1])) - size) <= TITLE_SIZE * size
+                and self.pieces[i].bold == first.bold]
+
     def _top_title(self, n: int, title_ids: list[str]) -> list[str]:
         """The page's title as the document sets its titles: when the labelled title sits outside
         the titles' band and a line above it, in the band, is set like the titles (their size and
@@ -526,6 +538,7 @@ class Assembler:
                     title_ids = [p.id for p in self._texts_of(block_ids(b), n)]
                     break
         model_ids = list(title_ids)
+        title_ids = self._alike(title_ids)
         title_ids = self._top_title(n, title_ids)
         missing_text = [i for i in problems["missing"] if self.pieces[i].is_text]
         missing_other = [i for i in problems["missing"] if not self.pieces[i].is_text]
@@ -539,7 +552,8 @@ class Assembler:
         title_at = next((k for k, b in enumerate(content) if tset & set(block_ids(b))), None) if tset else None
         return _Plan(n, model_title, title_ids, " ".join(self.pieces[i].text for i in title_ids),
                      str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves,
-                     "model" if title_ids == model_ids else "top_line", model_ids)
+                     "model" if title_ids == model_ids else
+                     "trimmed" if set(title_ids) < set(model_ids) else "top_line", model_ids)
 
     def _region(self, b: dict, n: int, kinds: tuple[str, ...]) -> tuple | None:
         ps = [self.pieces[i] for i in block_ids(b) if i in self.pieces and self.pieces[i].page == n]
@@ -641,7 +655,7 @@ class Assembler:
         if t == "table" and j >= 0 and prev[j].get("type") == "table":
             ncols, head = self._table_shape(nxt, n)
             pcols, phead = self._table_shape(prev[j], pn)
-            if (head and head == phead) or (not head and ncols and ncols == pcols):
+            if (head and self._heads_agree(head, phead)) or (not head and ncols and ncols == pcols):
                 return [nxt]
             return []
         last = prev[-1]
@@ -817,6 +831,8 @@ class Assembler:
             group = self._table_group(nxt, n, sec["id"], tbl["id"], tbl, marker)
             tbl["page_groups"].append(group)
             tbl["ids"] += group.pop("_ids")
+            if group.get("_head"):
+                tbl["_head"] = group["_head"]            # the header printed last is the one to match
             tbl["_last_page"] = n
             tbl["_tail"] = nxt
             return True
@@ -892,19 +908,29 @@ class Assembler:
                 return True
         return False
 
-    def _table_shape(self, lb: dict, n: int) -> tuple[int, str]:
+    def _table_shape(self, lb: dict, n: int) -> tuple[int, list[str]]:
+        """(columns of its rows, its header's printed cells: their words, the empty ones left out)."""
         rows = self._cells(lb.get("rows"))
         hdr = self._cells(lb.get("header_rows"))
         ncols = max([len(r) for r in rows] or [0])
-        head = norm_title(" ".join(self._text(ids, n) for r in hdr for ids, _ in r))
+        head = [t for r in hdr for ids, _ in r if (t := norm_title(self._text(ids, n)))]
         return ncols, head
 
+    @staticmethod
+    def _heads_agree(a: list[str], b: list[str]) -> bool:
+        """Two printed headers of one table: the same cells, or one the other's last cells (a page
+        that leaves out the name column's header, or prints the note's name in it), two at least."""
+        if a == b:
+            return bool(a)
+        short, long = sorted((a, b), key=len)
+        return len(short) >= 2 and long[-len(short):] == short
+
     def _table_continues(self, tbl: dict, nxt: dict, n: int) -> bool:
-        """The next page's first table goes on with this one: the same header, or no header of its
-        own and the same number of columns."""
+        """The next page's first table goes on with this one: its printed header agrees with the
+        table's (_heads_agree), or it prints none and has the same number of columns."""
         ncols, head = self._table_shape(nxt, n)
         if head:
-            return head == tbl.get("_head")
+            return self._heads_agree(head, tbl.get("_head") or [])
         return ncols > 0 and ncols == tbl.get("columns")
 
     # -------------------------------------------------------------- blocks
@@ -1146,6 +1172,11 @@ class Assembler:
         hdr = self._cells(b.get("header_rows"))
         body = self._cells(b.get("rows"))
         ncols = max([len(r) for r in body] + [sum(s or 1 for _, s in r) for r in hdr] + [0])
+        if inherit and any(len(r) != inherit["columns"] for r in body):
+            regrid = self._regrid(body, hdr, n, inherit["columns"])
+            if regrid is not None:
+                body, ncols = regrid, inherit["columns"]
+                hdr = [[(ids, None) for ids, _ in r if self._texts_of(ids, n)] for r in hdr]
         if inherit:
             ncols = max(ncols, inherit["columns"])
         # each column's extent across the body rows
@@ -1252,8 +1283,37 @@ class Assembler:
             group["repeat_header"] = True            # the PDF printed no header here: the first group's is shown
         group.update({"_ids": ids_all, "_ncols": ncols, "_labels": labels, "_unit": unit, "_unit_source": unit_source,
                       "_currency": currency, "_periods": [p.as_json() if p else None for p in periods],
-                      "_changes": changes, "_head": norm_title(" ".join(self._text(ids, n) for r in spans for ids, _, _ in r))})
+                      "_changes": changes, "_xr": xr,
+                      "_head": [t for r in spans for ids, _, _ in r if (t := norm_title(self._text(ids, n)))]})
         return group
+
+    def _regrid(self, body: list, hdr: list, n: int, ncols: int) -> list | None:
+        """A continued page's rows set out in the table's columns by where their words are printed,
+        when the label cut this page's cells otherwise (a column left out, two run together). The
+        page's own printed header cells are the guides: they are the table's last columns, left to
+        right; a row's first cell stays its name; every other word goes to the column whose stretch
+        holds its centre (the columns part midway in the gaps between their printed headers)."""
+        row = max(hdr, key=lambda r: sum(1 for ids, _ in r if self._texts_of(ids, n)), default=[])
+        guides = sorted((union([p.bbox for p in self._texts_of(ids, n)]) for ids, _ in row if self._texts_of(ids, n)),
+                        key=lambda g: g[0])
+        if not guides or len(guides) > ncols - 1:
+            return None
+        first = ncols - len(guides)
+        cuts = [(a[2] + b[0]) / 2 for a, b in zip(guides, guides[1:])]
+
+        def column(x: float) -> int:
+            return first + sum(1 for c in cuts if x >= c)
+        out = []
+        for r in body:
+            cells: list[list[str]] = [[] for _ in range(ncols)]
+            if r:
+                cells[0] = list(r[0][0])
+            for ids, _ in r[1:]:
+                for pid in ids:
+                    p = self.pieces.get(pid)
+                    cells[column(p.center[0]) if p is not None and p.page == n else ncols - 1].append(pid)
+            out.append([(ids, None) for ids in cells])
+        return out
 
     def _spans(self, row: list[tuple[list[str], int | None]], xr: list, ncols: int, n: int) -> list[tuple[list[str], int, int]]:
         """A header row's cells as (ids, first column, columns spanned): given spans, else each
@@ -1423,6 +1483,7 @@ class Assembler:
             return None
         out["ids"] = all_ids
         out["source"] = {"page": n, "bbox": _bbox(region) if region else self._source(n, pieces)["bbox"]}
+        out["crop_bbox"] = self._crop(all_ids, n)
         return out
 
     def _diagram(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
@@ -1472,7 +1533,14 @@ class Assembler:
         out["ids"] = all_ids
         self._decor(out, others)
         out["source"] = self._source(n, pieces + others)
+        out["crop_bbox"] = self._crop(out["ids"], n)
         return out
+
+    def _crop(self, ids: list[str], n: int) -> list[float]:
+        """The area of the page a chart or diagram is cut from, as printed: every piece of its own
+        on this page (its drawing, pictures, words, title and notes)."""
+        box = union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n])
+        return _bbox(box) if box else [0.0, 0.0, 0.0, 0.0]
 
     def _picture_of_text(self, img: Piece, n: int) -> bool:
         """A picture only of words that are also the page's text pieces: the text pieces lying on
