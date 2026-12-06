@@ -618,6 +618,32 @@ def _step_diagram(region: tuple, words: list[Word]) -> bool:
     return True
 
 
+def _above_cards(region: tuple, words: list[Word], boxes) -> tuple:
+    """A drawn chart's region whose foot runs through a card of text — a drawn box starting in the
+    region's lower half and running on below it, more of it below the region than in it, with
+    lines of words both inside the region and below it (a stakeholder card under a photo panel,
+    its title and first points inside, the rest under it) — ends above that card, and above any
+    box crossing the new foot in turn (the card's title tab): the card is the page's text, whole,
+    never a picture cut off mid-card."""
+    x0, y0, x1, y1 = region
+    moved = True
+    while moved:
+        moved = False
+        for b in boxes or ():
+            # (a card hanging out of the region's lower half, more of it below the region than in
+            # it: a chart drawn inside a card, the card's top at the chart's, is the card's own)
+            if not (y0 < b[1] < y1 < b[3] and b[0] < x1 and b[2] > x0) or b[1] < (region[1] + region[3]) / 2 \
+                    or b[3] - y1 <= y1 - b[1]:
+                continue
+            inside = [w for w in words if b[0] <= w.xc <= b[2] and b[1] <= w.yc <= y1]
+            below = [w for w in words if b[0] <= w.xc <= b[2] and y1 < w.yc <= b[3]]
+            if inside and below and b[1] - 1 > y0:
+                y1 = b[1] - 1
+                moved = True
+                break
+    return region if y1 == region[3] else (x0, y0, x1, y1)
+
+
 def _cut_at_fold(region: tuple, fold: tuple, words: list[Word], boxes=()) -> tuple:
     """A drawn chart's region on a spread (spread_fold) that runs across the fold, its part on the
     other page holding a passage of that page's own running text, set free of any drawn box
@@ -908,6 +934,8 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # A diagram of numbered steps drawn as boxes of text (each step's number in its badge before
     # its title, its passage under it) is the page's text, not a chart (_step_diagram)
     vector = [r for r in vector if not _step_diagram(r, words)]
+    # (nor does a drawn chart's region end inside a card of text running out under it: _above_cards)
+    vector = [_above_cards(r, words, seen_boxes(p)) for r in vector]
     # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
     # own shadow or frame): one region, judged and shown once — the rule the web page builder
     # uses for pictures (render/elements._merge), so no part of the page is shown twice.
