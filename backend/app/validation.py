@@ -1278,7 +1278,7 @@ def check_markdown(schema: dict, md: str) -> list[Issue]:
             line = re.sub(r"\]\([^)]*\)", "]", line)
         line = re.sub(r"\]\([^)]*\)", "]", line)
         for tok in re.findall(r"[^\s|]*\d[^\s|]*", line):
-            core = tok.strip("*_`,;:")
+            core = tok.strip("*_`,;:\"'{}[]")      # (and a chart data block's JSON quotes and brackets)
             stripped = _split_punct(core)[1]
             if {tok, tok.rstrip(",;:"), core, stripped} & (raws | raw_parts | meta_tokens):
                 continue
