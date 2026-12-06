@@ -509,9 +509,25 @@ def _norm_label(s: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
+def _row_name(schema: dict, row: dict) -> str:
+    """A table row's name as the tables are compared by (_norm_label), read from its words without
+    a raised note mark ("Investment Property" and a raised "3") and without the mark numbering
+    the row ("3C.", "(c)", "f)"): a note's "3C. Investment Property" is the statement's "(c)
+    Investment Property"."""
+    from app.extraction.layout import _letter_mark
+    figures = schema["figures"]
+    runs = row.get("label") or []
+    text = "".join(r["t"] if "t" in r else "" if figures.get(r["f"], {}).get("sup") else figures.get(r["f"], {}).get("raw", "")
+                   for r in runs) if runs else (row.get("label_text") or "")
+    words = text.split()
+    if words and (_letter_mark(words[0]) or re.fullmatch(r"\(?\d{1,3}[A-Za-z]?[.)]", words[0])):
+        words = words[1:]
+    return _norm_label(" ".join(words))
+
+
 def _table_rows(schema: dict) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
     """Each table's row names (as compared) and column names, in order."""
-    return {blk["id"]: (tuple(_norm_label(r.get("label_text")) for r in blk["rows"]),
+    return {blk["id"]: (tuple(_row_name(schema, r) for r in blk["rows"]),
                         tuple(" ".join((c.get("label") or "").lower().split()) for c in blk["columns"]))
             for sec in schema["sections"] for blk in sec["blocks"] if blk["type"] == "table"}
 
@@ -545,11 +561,14 @@ def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: 
     with each other."""
     tables_rows = _table_rows(schema)
     recurring = {t: {n for n, k in Counter(rows).items() if n and k > 1} for t, (rows, _cols) in tables_rows.items()}
+    names = {(blk["id"], r.get("label_text")): _row_name(schema, r)
+             for sec in schema["sections"] for blk in sec["blocks"] if blk["type"] == "table" for r in blk["rows"]}
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for f in _active(schema):
         if f.get("role") != "cell" or f["kind"] != "number" or not f.get("period") or not f.get("row_label"):
             continue
-        key = (_norm_label(f["row_label"]), f["period"].get("key"), f.get("unit"), f.get("currency"))
+        name = names.get((f.get("table_id"), f["row_label"])) or _norm_label(f["row_label"])
+        key = (name, f["period"].get("key"), f.get("unit"), f.get("currency"))
         if key[0] and key[1] and key[0] not in recurring.get(f.get("table_id"), ()):
             groups[key].append(f)
 
@@ -575,14 +594,23 @@ def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: 
             continue
         if checked is not None:
             checked.update(f["id"] for f in fs)
-        values = set(amount.values())
-        if len(values) == 1:
-            if verified is not None:
-                verified.update(f["id"] for f in fs)
+        # a figure is confirmed when a table apart from its own states the same amount
+        if verified is not None:
+            verified.update(f["id"] for f in fs if f["id"] in amount and any(
+                apart(f, g) and amount.get(g["id"]) == amount[f["id"]] for g in fs))
+        if len(set(amount.values())) == 1:
             continue
         for i, other in enumerate(fs):
             first = next((f for f in fs[:i] if apart(f, other)), None)
-            if first is not None and amount.get(other["id"]) != amount.get(first["id"]):
+            if first is None:
+                continue
+            # another part of other's own table already states first's amount: other is another
+            # column of that table (the note's gross block beside the net book value the balance
+            # sheet shows)
+            if any(g is not other and g.get("table_id") != first.get("table_id") and not apart(g, other)
+                   and amount.get(g["id"]) == amount.get(first["id"]) for g in fs):
+                continue
+            if amount.get(other["id"]) != amount.get(first["id"]):
                 issues.append(_fig_issue(
                     "cross_table", "warning", other,
                     f"“{other['row_label']}” for {other['period'].get('raw')} is {other['raw']} here but "
