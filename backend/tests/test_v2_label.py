@@ -94,7 +94,8 @@ def test_missing_and_doubled_ids_go_to_one_repair_call_that_lists_only_them():
     assert cov["repair"] == {"missing": 0, "doubled": 0, "cached": False}
     assert cov["unassigned"] == 0 and cov["doubles_kept_first"] == 0
     blocks = out["blocks"]
-    assert blocks[1]["ids"] == ["p1-t2", "p1-t3"] and blocks[2]["ids"] == ["p1-t4"]
+    assert blocks[1]["ids"] == ["p1-t2", "p1-t3"] and next(b for b in blocks if b["type"] == "header_footer")["ids"] == ["p1-t4"]
+    assert [b["type"] for b in blocks].index("image") < [b["type"] for b in blocks].index("header_footer")   # (where it's printed)
     assert {"type": "image", "ids": ["p1-i1"], "image_kind": "other_image"} in blocks
     assert all("p1-x9" not in lb.block_ids(b) for b in blocks)
     lb.finish(out, _page())
@@ -682,3 +683,14 @@ def test_a_title_that_is_a_running_header_is_asked_again():
     assert [g["page_title"] for g in got] == ["9. Investments", "10. Investments", ""]
     assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
     assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
+
+
+def test_a_new_block_goes_where_its_lines_are_printed_not_where_the_stream_has_them():
+    page = _page()
+    page["text"].append({"id": "p1-t5", "text": "Note: data as reported", "bbox": [40, 360, 300, 370], "size": 8,
+                         "bold": False, "italic": False, "colour": "#000000", "font": "F"})
+    page["text"].insert(0, page["text"].pop())                               # (first in the content stream)
+    labelled = {"blocks": [dict(b) for b in GOOD["blocks"]]}
+    lb._insert(labelled, page, [{"type": "footnote", "ids": ["p1-t5"]}])
+    types = [b["type"] for b in labelled["blocks"]]
+    assert types.index("footnote") > types.index("paragraph") and types[0] == "heading"
