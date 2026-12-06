@@ -143,21 +143,30 @@ function extract() {
         // each page gets its own part of the table (rows from its anchor to the next one)
         const rows = [...el.rows];
         const head = el.tHead ? el.tHead.rows.length : 0;
+        // a cell's words without page markers and other [data-nocheck] text
+        const ctext = (c) => { let t = c.textContent; for (const e of c.querySelectorAll("[data-nocheck]")) t = t.replace(e.textContent, " "); return t.replace(/\s+/g, " ").trim(); };
+        const hdr = (el.tHead && el.tHead.rows[0]) || rows.find((x) => x.cells.length && [...x.cells].every((c) => c.tagName === "TH"));
+        const hdrText = hdr ? ctext(hdr) : null;
+        // a row's page: an anchor on (or in) the row, else its <tbody data-page>, else the page before
         const parts = [{ page: null, rows: [] }];
+        let curPage = null;
         for (const x of rows) {
           const a = (x.id && x.id.match(ANCH)) ? x : x.querySelector('[id^="p"]');
           const m = a && a.id.match(ANCH);
-          if (m && parts[parts.length - 1].rows.length) parts.push({ page: +m[1], rows: [] });
-          else if (m) parts[parts.length - 1].page = +m[1];
+          const tb = x.parentElement && x.parentElement.matches("tbody[data-page]") ? +x.parentElement.getAttribute("data-page") : null;
+          const pg = m ? +m[1] : (tb != null ? tb : curPage);
+          if (pg !== curPage && parts[parts.length - 1].rows.length) parts.push({ page: pg, rows: [] });
+          else if (pg !== curPage) parts[parts.length - 1].page = pg;
+          curPage = pg;
           parts[parts.length - 1].rows.push(x);
         }
         parts.forEach((pt, i) => {
           const rb = pt.rows.map((x) => x.getBoundingClientRect());
           const u = rb.length ? { left: Math.min(...rb.map((b) => b.left)), top: Math.min(...rb.map((b) => b.top)), width: Math.max(...rb.map((b) => b.right)) - Math.min(...rb.map((b) => b.left)), height: Math.max(...rb.map((b) => b.bottom)) - Math.min(...rb.map((b) => b.top)) } : r;
           const rec = { box: box(u), rows: pt.rows.length, head: i === 0 ? head : 0, tbodies: el.tBodies.length, part: i, parts: parts.length,
-            headRepeated: i > 0 && pt.rows.slice(0, 2).some((x) => x.textContent.replace(/\s+/g, " ").trim() === rows[0].textContent.replace(/\s+/g, " ").trim()),
+            headRepeated: i > 0 && !!hdrText && pt.rows.slice(0, 3).some((x) => x !== hdr && ctext(x) === hdrText),
             cols: Math.max(0, ...pt.rows.map((x) => x.cells.length)), caption: i === 0 ? (el.caption?.textContent?.trim() || "") : "",
-            cells: pt.rows.slice(0, 400).map((x) => [...x.cells].map((c) => c.textContent.replace(/\s+/g, " ").trim())), el };
+            cells: pt.rows.slice(0, 400).map((x) => [...x.cells].map(ctext)), el };
           if (i === 0 && pt.page == null) cur.tables.push(rec);
           else (later[pt.page] ||= []).push(rec);
         });
