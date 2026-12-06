@@ -157,6 +157,15 @@ def detail(k: str, v: dict) -> str | None:
     return None if v["pass"] else html.escape(v.get("why") or "fail")
 
 
+def known_html(d: Path) -> str:
+    """Notes for every gallery of a run (known issues of the build), from <run>/known.txt."""
+    f = d.parent / "known.txt"
+    if not f.exists():
+        return ""
+    items = "".join(f"<li>{html.escape(l)}</li>" for l in f.read_text().splitlines() if l.strip())
+    return f'<div class="card"><b>Known for this build</b><ul class="why">{items}</ul></div>' if items else ""
+
+
 def build_html(d: Path) -> Path:
     run_json = json.loads((d / "run.json").read_text())
     c = json.loads((d / "checks.json").read_text())
@@ -210,6 +219,7 @@ build {run_json.get('build_s')} s · publish {html.escape(str(run_json.get('publ
 <label><input type="checkbox" onchange="document.body.classList.toggle('only-fail',this.checked)"> failing pages only</label>
 <a href="../index.html">all PDFs</a></header>
 <div class="wrap">
+{known_html(d)}
 <div class="card"><table class="sum">{''.join(head)}</table>
 <p class="muted">Charts placed as in the PDF: {cd['ref']} in the reference, whole {cd['whole']}, split {cd['split']},
 inside a bigger picture {cd['inside_bigger_picture']}, missing {cd['missing']}, readable {cd['readable']}, no duplicate words {cd['no_duplicates']},
