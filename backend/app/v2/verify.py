@@ -29,6 +29,7 @@ The checks read the document as the renderer does: every element that shows text
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections import Counter
 from typing import Any, Iterator
 
@@ -86,8 +87,15 @@ _TYPO = str.maketrans({"‘": "'", "’": "'", "‛": "'", "“": '"', "”": '"
 
 
 def same_text(a: str, b: str) -> bool:
-    """Equal text, typed quotes and dashes aside (a label may type ' for the PDF's ’)."""
-    return collapse(a).translate(_TYPO) == collapse(b).translate(_TYPO)
+    """Equal text, typed quotes and dashes aside (a label may type ' for the PDF's ’), as are the
+    invisible format characters a PDF may set in its text (a zero-width space, a soft hyphen) and
+    the compatibility forms of a character (full-width "３" and "（", a radical "⾦" for "金")."""
+    return _plain(a) == _plain(b)
+
+
+def _plain(s: str) -> str:
+    s = "".join(ch for ch in s or "" if unicodedata.category(ch) != "Cf")
+    return collapse(unicodedata.normalize("NFKC", s)).translate(_TYPO)
 
 
 def _page_of(pid: str) -> int | None:
