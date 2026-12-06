@@ -1,0 +1,1402 @@
+"""Labelled pages -> the v2 report document (v2/SPEC.md, "v2 report document").
+
+    assemble(pieces, labelled_pages, metadata) -> document
+
+Inputs
+  pieces          each page's own pieces (app/v2/pieces.py): {page: {"width", "height", "method",
+                  "pieces": [...]}} (or a list of such pages, each with "page"). A text piece is
+                  {"id": "p4-t2", "text", "bbox", "size", "bold", "italic", "color", "font"} with
+                  optional "words": [{"text", "bbox", ...}] (exact word boxes); an image
+                  {"id": "p4-i1", "bbox", "xref", "file"}; a drawing {"id": "p4-d1", "bbox", ...}.
+  labelled_pages  one per page (SPEC.md, "Labelled page"): typed blocks that reference piece ids.
+  metadata        the report's metadata (company, period, currency, reporting unit, source_pdf, ...).
+
+What it guarantees
+  - Text comes from the pieces, never from the model's words. Runs keep the pieces' bold, italic
+    and colour (schema_builder.Builder.emphasised_runs).
+  - Every digit is a figure (tokens.tokenize): page, bbox and `method: text_layer` (or the page's
+    method). A chart value the model read off the picture (`value_id: null`) is a figure with
+    `method: picture`, listed by verify for a second read.
+  - Sections: a new section starts where a page has its own new title. A page with no title, or
+    the same title again, joins the current section; so does the content a page prints before
+    its new title (it carries the previous topic on). Only consecutive pages join, in PDF order.
+  - Continuations, found from structure alone: a paragraph cut mid-sentence joins the next
+    page's first paragraph (with a page break marker in it); a table that goes on (same header,
+    or the same column count when the page repeats no header) becomes one table with a page
+    group per page; a numbered list keeps counting; notes at the top of the next page join the
+    chart they follow.
+  - Overlaps: numbers set on a chart belong to the chart; a label or caption set on a photo
+    becomes its caption; drawn shapes in a text block are its decoration; a picture of text whose
+    words are also text pieces is dropped and the text kept.
+  - Every piece id is used exactly once: in a block's `ids`, a section's `heading_ids`, or the
+    page's `header_footer_ids` / `decoration_ids` / `dropped` lists. verify.py checks it.
+
+Every element that shows text carries {"runs": [...], "ids": [...]}: its runs are exactly the text
+of those pieces, in order, so verify.py can trace every word back to its page.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Any
+
+from app.extraction.numbers import has_digit
+from app.extraction.pdf import PageData, Word
+from app.extraction.schema_builder import (
+    Builder,
+    _bbox,
+    _change_kind,
+    _dedupe_slugs,
+    _period_from_label,
+    _row_unit,
+    _slug,
+    canonical_unit,
+    header_unit,
+)
+from app.extraction.tokens import all_units_mentioned, detect_unit, tokenize
+
+SCHEMA_VERSION = "2.0"
+PIPELINE_VERSION = "v2-assemble-1"
+
+HIDDEN = ("header_footer", "decoration")
+PARA_ROLES = ("paragraph", "note", "footnote", "caption", "quote", "disclaimer", "label")
+NOTE_ROLES = ("note", "footnote")
+PHOTO_KINDS = ("photo", "product_photo")
+PICTURE_KINDS = PHOTO_KINDS + ("map_image", "qr_code")   # never a mere picture of text
+
+_ID = re.compile(r"^p(\d+)-(t|img|i|d)(\d+)$")
+_ID_KEY = re.compile(r"^(ids|.+_ids|value_id|rows|header_rows|nodes|cells)$")
+# a list item's own number or bullet, as its first word: "5." "(b)" "iv)" "•"
+_MARK = re.compile(r"^(?:\(?(\d{1,3})[.)]|\(?([A-Za-z])[.)]|\(?([ivxlcdm]{2,6}|[IVXLCDM]{2,6})[.)]|[•●▪■◦○‣∙·►▶➢➤✓✔\-–—*])$")
+_TERMINAL = ".!?…:;"
+_CLOSERS = "\"”’)»]'"
+PICTURE_CONFIDENCE = 0.5      # a value read off a picture: never trusted without a second read
+TEXT_COVER = 0.8              # text pieces spanning this share of a picture's width and height: a picture of text
+FULL_LINE = 0.9               # a last line reaching this share of its paragraph's width runs to the edge
+
+
+# ------------------------------------------------------------------ pieces
+
+
+@dataclass
+class Piece:
+    id: str
+    page: int
+    kind: str                                  # text | image | drawing
+    bbox: tuple[float, float, float, float]
+    text: str = ""
+    words: list[Word] = field(default_factory=list)
+    size: float = 0.0
+    bold: bool = False
+    data: dict = field(default_factory=dict)
+
+    @property
+    def is_text(self) -> bool:
+        return self.kind == "text"
+
+    @property
+    def center(self) -> tuple[float, float]:
+        return ((self.bbox[0] + self.bbox[2]) / 2, (self.bbox[1] + self.bbox[3]) / 2)
+
+
+def colour_int(c: Any) -> int:
+    """0xRRGGBB from an int, "#rrggbb", or an (r, g, b) of 0..1 or 0..255."""
+    if c is None:
+        return 0
+    if isinstance(c, bool):
+        return 0
+    if isinstance(c, int):
+        return c
+    if isinstance(c, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", c):
+        return int(c.lstrip("#"), 16)
+    if isinstance(c, (list, tuple)) and len(c) >= 3:
+        vals = [float(v) for v in c[:3]]
+        if all(v <= 1.0 for v in vals):
+            vals = [v * 255 for v in vals]
+        r, g, b = (max(0, min(255, round(v))) for v in vals)
+        return (r << 16) | (g << 8) | b
+    return 0
+
+
+def _piece_kind(pid: str, d: dict) -> str:
+    k = str(d.get("kind") or d.get("type") or "").lower()
+    if k in ("text", "line", "text_line"):
+        return "text"
+    if k in ("image", "img", "picture"):
+        return "image"
+    if k in ("drawing", "shape", "vector", "path"):
+        return "drawing"
+    m = _ID.match(pid)
+    return {"t": "text", "i": "image", "img": "image", "d": "drawing"}.get(m.group(2) if m else "", "drawing")
+
+
+def _words(d: dict, bbox: tuple, size: float, bold: bool, italic: bool, color: int, font: str) -> list[Word]:
+    """The piece's words with their boxes: its own word list when it carries one that spells its
+    text, else its text cut at the spaces, each word a share of the line's box by its letters."""
+    text = d.get("text") or ""
+    given = d.get("words") or []
+    if given:
+        out: list[Word] = []
+        for w in given:
+            if isinstance(w, Word):
+                out.append(w)
+                continue
+            b = bool(w.get("bold", bold))
+            i = bool(w.get("italic", italic))
+            c = colour_int(w.get("color", w.get("colour", color)))
+            sup = w.get("sup") or ()
+            out.append(Word(str(w["text"]), tuple(float(v) for v in w["bbox"]), conf=float(w.get("conf", 1.0)),
+                            size=float(w.get("size") or size), bold=b, font=str(w.get("font") or font),
+                            style=(b, i, c), sup=tuple(sup) if sup else (), sub=bool(w.get("sub"))))
+        if not text or squash("".join(w.text for w in out)) == squash(text):
+            return out
+    x0, y0, x1, y1 = bbox
+    cw = (x1 - x0) / max(len(text), 1)
+    return [Word(m.group(), (x0 + m.start() * cw, y0, x0 + m.end() * cw, y1), size=size, bold=bold, font=font,
+                 style=(bold, italic, color)) for m in re.finditer(r"\S+", text)]
+
+
+def normalise_pieces(pieces: Any) -> dict[int, dict]:
+    """{page: {"width", "height", "method", "order": [ids], "pieces": {id: Piece}}}."""
+    if isinstance(pieces, dict) and "pages" in pieces:
+        pieces = pieces["pages"]
+    items = list(pieces.items()) if isinstance(pieces, dict) else [(None, p) for p in pieces]
+    out: dict[int, dict] = {}
+    for key, pg in items:
+        if isinstance(pg, list):
+            pg = {"pieces": pg}
+        plist = list(pg.get("pieces") or [])
+        if not plist:
+            for k in ("texts", "text", "lines", "images", "drawings"):
+                plist += list(pg.get(k) or [])
+        n = pg.get("page") or key
+        if n is None and plist:
+            m = _ID.match(plist[0]["id"])
+            n = m.group(1) if m else None
+        n = int(n)
+        page = {"width": float(pg.get("width") or 0), "height": float(pg.get("height") or 0),
+                "method": pg.get("method") if pg.get("method") in ("text_layer", "ocr") else "text_layer",
+                "order": [], "pieces": {}}
+        for d in plist:
+            pid = str(d["id"])
+            kind = _piece_kind(pid, d)
+            bbox = tuple(float(v) for v in d.get("bbox") or (0, 0, 0, 0))
+            size = float(d.get("size") or 0)
+            bold = bool(d.get("bold"))
+            p = Piece(pid, n, kind, bbox, data=d, size=size, bold=bold)  # type: ignore[arg-type]
+            if kind == "text":
+                p.text = str(d.get("text") or "")
+                p.words = _words(d, bbox, size, bold, bool(d.get("italic")),
+                                 colour_int(d.get("color", d.get("colour"))), str(d.get("font") or ""))
+            page["pieces"][pid] = p
+            page["order"].append(pid)
+        out[n] = page
+    return out
+
+
+# ------------------------------------------------------------------ small helpers
+
+
+def squash(s: str) -> str:
+    """Text without its spaces: how verify compares the web text with the pieces'."""
+    return re.sub(r"\s+", "", s or "")
+
+
+def collapse(s: str) -> str:
+    return " ".join((s or "").split())
+
+
+def norm_title(s: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", unicodedata.normalize("NFKC", s or "").lower()))
+
+
+def same_title(a: str, b: str) -> bool:
+    """The same title again: equal letters and digits, or one of them with a trailing note of its
+    own ("… (contd.)", "… [continued]", "… Contd."): one word ending in a full stop, or a bracket."""
+    if not norm_title(a) or not norm_title(b):
+        return False
+    if norm_title(a) == norm_title(b):
+        return True
+    wa, wb = collapse(a).split(), collapse(b).split()
+    short, long = sorted((wa, wb), key=len)
+    if [norm_title(w) for w in long[:len(short)]] != [norm_title(w) for w in short]:
+        return False
+    extra = " ".join(long[len(short):])
+    return bool(re.fullmatch(r"[-–—:,]?\s*(\([^()]*\)|\[[^\[\]]*\]|[^\s()\[\]]+\.)", extra))
+
+
+def union(boxes: list) -> tuple[float, float, float, float] | None:
+    boxes = [b for b in boxes if b]
+    if not boxes:
+        return None
+    return (min(b[0] for b in boxes), min(b[1] for b in boxes), max(b[2] for b in boxes), max(b[3] for b in boxes))
+
+
+def inside(pt: tuple[float, float], box, pad: float = 2.0) -> bool:
+    return bool(box) and box[0] - pad <= pt[0] <= box[2] + pad and box[1] - pad <= pt[1] <= box[3] + pad
+
+
+def block_ids(b: Any) -> list[str]:
+    """Every piece id a labelled block references, in order, once each (its `ids`, `title_ids`,
+    `caption_ids`, table cells, list items, diagram nodes, tile ids, chart points' `value_id`)."""
+    out: list[str] = []
+
+    def walk(x: Any, take: bool) -> None:
+        if isinstance(x, str):
+            if take:
+                out.append(x)
+        elif isinstance(x, (list, tuple)):
+            for y in x:
+                walk(y, take)
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                key = bool(_ID_KEY.match(str(k)))
+                if take and not key and not isinstance(v, (list, dict)):
+                    continue
+                walk(v, take or key)
+    walk(b, False)
+    return [i for i in dict.fromkeys(out) if re.match(r"^p\d+-", i)]
+
+
+def _ids_of(x: Any) -> list[str]:
+    """A cell's / node's / item's ids: a list of ids, one id, or a dict with "ids"."""
+    if x is None:
+        return []
+    if isinstance(x, str):
+        return [x]
+    if isinstance(x, dict):
+        return block_ids(x)
+    if isinstance(x, (list, tuple)):
+        return [i for y in x for i in _ids_of(y)]
+    return []
+
+
+def _numeric(text: str) -> bool:
+    """A line that is mostly a number ("₹1,234 Cr", "+16%"): digits, and few letters."""
+    chars = [c for c in text if not c.isspace()]
+    letters = sum(1 for c in chars if c.isalpha())
+    return has_digit(text) and letters <= 0.4 * len(chars)
+
+
+def _mark_value(word: str) -> int | None:
+    m = _MARK.match(word or "")
+    if not m:
+        return None
+    if m.group(1):
+        return int(m.group(1))
+    if m.group(2):
+        return ord(m.group(2).lower()) - 96
+    if m.group(3):
+        vals = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+        s = m.group(3).lower()
+        total = 0
+        for k, ch in enumerate(s):
+            v = vals[ch]
+            total += -v if k + 1 < len(s) and vals[s[k + 1]] > v else v
+        return total
+    return None
+
+
+def _cut_mid_sentence(text: str) -> bool:
+    t = text.rstrip()
+    if not t:
+        return False
+    if t[-1] in _TERMINAL:
+        return False
+    if t[-1] in _CLOSERS and len(t) > 1 and t[-2] in _TERMINAL:
+        return False
+    return True
+
+
+# ------------------------------------------------------------------ the assembler
+
+
+@dataclass
+class _Plan:
+    n: int
+    model_title: str
+    title_ids: list[str]
+    title_text: str
+    role: str
+    content: list[dict]
+    hidden: list[dict]
+    title_at: int | None
+    problems: dict
+    moves: list[str]
+
+
+@dataclass
+class _Sec:
+    id: str
+    title_plan: _Plan | None
+    titles: list[str]
+    parts: list[tuple[_Plan, list[dict], str]] = field(default_factory=list)
+
+
+class Assembler:
+    def __init__(self, pieces: Any, labelled_pages: list[dict], metadata: dict | None):
+        self.pages = normalise_pieces(pieces)
+        self.labels = {int(lp["page"]): lp for lp in labelled_pages or []}
+        for n in self.labels:
+            self.pages.setdefault(n, {"width": 0.0, "height": 0.0, "method": "text_layer", "order": [], "pieces": {}})
+        self.pieces: dict[str, Piece] = {pid: p for pg in self.pages.values() for pid, p in pg["pieces"].items()}
+        meta = copy.deepcopy(dict(metadata or {}))
+        meta.setdefault("reporting_unit", "")
+        meta.setdefault("currency", None)
+        meta["reporting_unit_canonical"] = meta.get("reporting_unit_canonical") or canonical_unit(meta["reporting_unit"] or "")
+        self.meta = meta
+        pdata = [PageData(n, pg["width"], pg["height"], pg["method"],
+                          [w for pid in pg["order"] for w in pg["pieces"][pid].words], "v2 pieces")
+                 for n, pg in sorted(self.pages.items())]
+        self.b = Builder(meta, pdata)
+        self.used: dict[str, str] = {}             # piece id -> where it went
+        self.reserved: set[str] = set()            # title pieces, taken for a heading
+        self.piece_figs: dict[str, list[str]] = {}
+        self.page_info: dict[int, dict] = {}
+        self._bn = 0
+
+    # -------------------------------------------------------------- taking pieces
+
+    def take(self, pid: str, page: int, where: str) -> Piece | None:
+        p = self.pieces.get(pid)
+        if p is None or p.page != page or pid in self.used:
+            return None
+        self.used[pid] = where
+        return p
+
+    def take_all(self, ids: list[str], page: int, where: str) -> tuple[list[Piece], list[Piece]]:
+        texts, others = [], []
+        for pid in ids:
+            p = self.take(pid, page, where)
+            if p is None:
+                continue
+            (texts if p.is_text else others).append(p)
+        return texts, others
+
+    def element(self, ids: list[str], page: int, sec_id: str, where: str, *, role: str = "text",
+                emphasis: bool = True, tok: dict | None = None, **kw) -> tuple[dict | None, list[Piece]]:
+        """{"runs", "ids"} from the text pieces among `ids` still free, plus the other pieces taken."""
+        texts, others = self.take_all(ids, page, where)
+        if not texts:
+            return None, others
+        return self.runs_of(texts, page, sec_id, role=role, emphasis=emphasis, tok=tok, **kw), others
+
+    def runs_of(self, texts: list[Piece], page: int, sec_id: str, *, role: str = "text", emphasis: bool = True,
+                tok: dict | None = None, **kw) -> dict:
+        words = [w for p in texts for w in p.words]
+        before = set(self.b.figures)
+        runs = self.b.emphasised_runs(words, page, tok=tok, emphasis=emphasis, section_id=sec_id, role=role, **kw) \
+            if words else []
+        for fid in self.b.figures.keys() - before:
+            box = self.b.figures[fid]["source"]["bbox"]
+            c = ((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+            owner = next((p for p in texts if inside(c, p.bbox, 1.0)), texts[0])
+            self.piece_figs.setdefault(owner.id, []).append(fid)
+        return {"runs": runs, "ids": [p.id for p in texts]}
+
+    def model_runs(self, text: str, page: int, sec_id: str, bbox, *, role: str, header: bool = False, **kw) -> list[dict]:
+        """Runs of a string the model read off the picture (a chart's value or label printed only
+        in the picture): its figures are marked `method: picture` for a second read."""
+        box = tuple(bbox or (0, 0, 0, 0))
+        words = [Word(m.group(), box) for m in re.finditer(r"\S+", str(text or ""))]  # type: ignore[arg-type]
+        if not words:
+            return []
+        runs = self.b.runs(tokenize(words, header=header), page, section_id=sec_id, role=role, **kw)
+        for r in runs:
+            if "f" in r:
+                f = self.b.figures[r["f"]]
+                f["method"] = "picture"
+                f["confidence"] = PICTURE_CONFIDENCE
+                f["review"] = {"reason": "read_from_picture"}
+        return runs
+
+    def _bid(self, sec_id: str) -> str:
+        self._bn += 1
+        return f"{sec_id}b{self._bn}"
+
+    @staticmethod
+    def _image_ref(p: Piece) -> dict:
+        d = p.data
+        return {"id": p.id, "file": d.get("file") or d.get("path") or d.get("key"), "xref": d.get("xref"),
+                "bbox": _bbox(p.bbox)}
+
+    def _texts_of(self, ids: list[str], page: int) -> list[Piece]:
+        return [self.pieces[i] for i in ids if i in self.pieces and self.pieces[i].page == page and self.pieces[i].is_text]
+
+    def _text(self, ids: list[str], page: int) -> str:
+        return " ".join(p.text for p in self._texts_of(ids, page))
+
+    # -------------------------------------------------------------- planning pages
+
+    def _plan(self, n: int) -> _Plan:
+        pg = self.pages[n]
+        lp = self.labels.get(n) or {"page": n, "blocks": []}
+        blocks = [copy.deepcopy(b) for b in lp.get("blocks") or [] if isinstance(b, dict)]
+        page_ids = set(pg["order"])
+        counts: Counter[str] = Counter()
+        for b in blocks:
+            counts.update(block_ids(b))
+        problems = {"doubled": sorted(i for i, k in counts.items() if k > 1),
+                    "unknown": sorted(i for i in counts if i not in page_ids),
+                    "missing": [i for i in pg["order"] if i not in counts],
+                    "unlabelled_page": n not in self.labels}
+        moves: list[str] = []
+        self._chart_numbers(n, blocks, moves)
+        self._photo_text(n, blocks, moves)
+        title_ids = [i for i in dict.fromkeys(lp.get("title_ids") or [])
+                     if i in page_ids and self.pieces[i].is_text]
+        model_title = collapse(str(lp.get("page_title") or ""))
+        if not title_ids and model_title:
+            for b in blocks:
+                if b.get("type") == "heading" and collapse(self._text(block_ids(b), n)) == model_title:
+                    title_ids = [p.id for p in self._texts_of(block_ids(b), n)]
+                    break
+        missing_text = [i for i in problems["missing"] if self.pieces[i].is_text]
+        missing_other = [i for i in problems["missing"] if not self.pieces[i].is_text]
+        if missing_text:
+            blocks.append({"type": "paragraph", "role": "unlabelled", "ids": missing_text})
+        if missing_other:
+            blocks.append({"type": "decoration", "ids": missing_other, "unlabelled": True})
+        content = [b for b in blocks if b.get("type") not in HIDDEN]
+        hidden = [b for b in blocks if b.get("type") in HIDDEN]
+        tset = set(title_ids)
+        title_at = next((k for k, b in enumerate(content) if tset & set(block_ids(b))), None) if tset else None
+        return _Plan(n, model_title, title_ids, " ".join(self.pieces[i].text for i in title_ids),
+                     str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves)
+
+    def _region(self, b: dict, n: int, kinds: tuple[str, ...]) -> tuple | None:
+        ps = [self.pieces[i] for i in block_ids(b) if i in self.pieces and self.pieces[i].page == n]
+        own = [p.bbox for p in ps if p.kind in kinds]
+        return union(own) if own else None
+
+    def _chart_numbers(self, n: int, blocks: list[dict], moves: list[str]) -> None:
+        """Numbers set on a chart belong to the chart: a label or one-line paragraph block whose
+        text pieces all sit on a chart's drawing and read mostly as numbers joins that chart."""
+        charts = [(b, self._region(b, n, ("drawing", "image"))) for b in blocks if b.get("type") == "chart"]
+        charts = [(b, r) for b, r in charts if r]
+        if not charts:
+            return
+        keep = []
+        for b in blocks:
+            moved = False
+            if b.get("type") in ("label", "paragraph"):
+                ids = block_ids(b)
+                ps = [self.pieces[i] for i in ids if i in self.pieces and self.pieces[i].page == n]
+                if ps and len(ps) == len(ids) and all(p.is_text for p in ps) and _numeric(" ".join(p.text for p in ps)):
+                    for ch, region in charts:
+                        if all(inside(p.center, region) for p in ps):
+                            ch["ids"] = list(ch.get("ids") or []) + ids
+                            moves.append(f"{', '.join(ids)}: numbers on a chart, moved into the chart")
+                            moved = True
+                            break
+            if not moved:
+                keep.append(b)
+        blocks[:] = keep
+
+    def _photo_text(self, n: int, blocks: list[dict], moves: list[str]) -> None:
+        """A label or caption set on a photo becomes that photo's caption."""
+        photos = [(b, self._region(b, n, ("image",))) for b in blocks
+                  if b.get("type") == "image" and b.get("image_kind") in PHOTO_KINDS]
+        photos = [(b, r) for b, r in photos if r]
+        if not photos:
+            return
+        keep = []
+        for b in blocks:
+            moved = False
+            if b.get("type") in ("label", "caption"):
+                ids = block_ids(b)
+                ps = [self.pieces[i] for i in ids if i in self.pieces and self.pieces[i].page == n]
+                if ps and all(p.is_text for p in ps):
+                    for im, region in photos:
+                        if all(inside(p.center, region) for p in ps):
+                            im["caption_ids"] = list(im.get("caption_ids") or []) + ids
+                            moves.append(f"{', '.join(ids)}: text on a photo, made its caption")
+                            moved = True
+                            break
+            if not moved:
+                keep.append(b)
+        blocks[:] = keep
+
+    def _sections(self, plans: list[_Plan]) -> list[_Sec]:
+        secs: list[_Sec] = []
+
+        def new(plan: _Plan, blocks: list[dict], join: str) -> None:
+            s = _Sec(f"s{len(secs) + 1}", plan if plan.title_ids else None, [plan.title_text] if plan.title_text else [])
+            s.parts.append((plan, blocks, join))
+            secs.append(s)
+        for plan in plans:
+            cur = secs[-1] if secs else None
+            t = norm_title(plan.title_text)
+            if cur is None:
+                new(plan, plan.content, "first")
+            elif not t:
+                cur.parts.append((plan, plan.content, "no_title"))
+            elif any(same_title(plan.title_text, x) for x in cur.titles):
+                cur.parts.append((plan, plan.content, "same_title"))
+                cur.titles.append(plan.title_text)
+            else:
+                lead = plan.content[:plan.title_at] if plan.title_at else []
+                if lead:
+                    cur.parts.append((plan, lead, "lead"))
+                    new(plan, plan.content[plan.title_at:], "new_title_after_lead")
+                else:
+                    new(plan, plan.content, "new_title")
+        return secs
+
+    # -------------------------------------------------------------- building
+
+    def build(self) -> dict:
+        plans = [self._plan(n) for n in sorted(self.pages)]
+        secs = self._sections(plans)
+        for plan in plans:
+            pg = self.pages[plan.n]
+            self.page_info[plan.n] = {
+                "page": plan.n, "width": round(pg["width"], 2), "height": round(pg["height"], 2), "method": pg["method"],
+                "title": plan.title_text or None, "title_ids": plan.title_ids, "model_title": plan.model_title or None,
+                "page_role": plan.role, "section_ids": [], "join": None,
+                "header_footer_ids": [], "decoration_ids": [], "dropped": [], "excluded_header_footer": [],
+                "label_problems": plan.problems, "moves": plan.moves}
+        sections = []
+        for s in secs:
+            sections.append(self._section(s))
+        for plan in plans:
+            self._hidden(plan)
+        _dedupe_slugs(sections)
+        for s in sections:
+            for blk in s["blocks"]:
+                _strip_private(blk)
+        units: set[str] = set()
+        for s in sections:
+            units |= all_units_mentioned(s.get("heading_text") or "")
+        units |= all_units_mentioned(" ".join(self.b.section_units))
+        meta = self._metadata()
+        return {"schema_version": SCHEMA_VERSION, "metadata": meta,
+                "pages": [self.page_info[n] for n in sorted(self.page_info)],
+                "sections": sections, "figures": self.b.figures, "units_mentioned": sorted(units)}
+
+    def _metadata(self) -> dict:
+        meta = {k: v for k, v in self.meta.items()}
+        meta.setdefault("source_pdf", {})
+        meta["source_pdf"].setdefault("page_count", len(self.pages))
+        meta["extraction"] = {"timestamp": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                              "pipeline_version": PIPELINE_VERSION,
+                              "methods": {str(n): pg["method"] for n, pg in sorted(self.pages.items())},
+                              "llm_assist": True}
+        return meta
+
+    def _hidden(self, plan: _Plan) -> None:
+        info = self.page_info[plan.n]
+        for b in plan.hidden:
+            kind = "header_footer" if b.get("type") == "header_footer" else "decoration"
+            for pid in block_ids(b):
+                p = self.take(pid, plan.n, kind)
+                if p is None:
+                    continue
+                info[f"{kind}_ids"].append(pid)
+                if p.is_text:
+                    info["excluded_header_footer"].append({"text": p.text, "bbox": _bbox(p.bbox), "ids": [pid],
+                                                           "reason": kind})
+        if not info["section_ids"]:
+            info["join"] = info["join"] or "no_section"
+
+    def _section(self, s: _Sec) -> dict:
+        heading: dict = {"runs": [], "ids": []}
+        src_bbox = [0.0, 0.0, 0.0, 0.0]
+        if s.title_plan is not None:
+            tp = s.title_plan
+            texts = [p for i in tp.title_ids if (p := self.take(i, tp.n, f"{s.id}:heading"))]
+            self.reserved.update(p.id for p in texts)
+            if texts:
+                heading = self.runs_of(texts, tp.n, s.id, role="heading", emphasis=False)
+                src_bbox = _bbox(union([p.bbox for p in texts]))
+        first_page = s.parts[0][0].n
+        out = {"id": s.id, "type": "other", "heading": heading["runs"], "heading_ids": heading["ids"],
+               "heading_text": collapse(" ".join(self.pieces[i].text for i in heading["ids"])),
+               "order": int(s.id[1:]), "slug": "", "pages": [],
+               "source": {"page": s.title_plan.n if s.title_plan else first_page, "bbox": src_bbox}, "blocks": []}
+        out["slug"] = _slug(out["heading_text"]) or f"page-{first_page}"
+        for plan, blocks, join in s.parts:
+            if plan.n not in out["pages"]:
+                out["pages"].append(plan.n)
+            info = self.page_info[plan.n]
+            info["section_ids"].append(s.id)
+            info["join"] = info["join"] or join
+            if join.startswith("new_title_after"):
+                info["join"] = "split"
+            self._part(out, plan, blocks, join)
+        return out
+
+    def _part(self, sec: dict, plan: _Plan, blocks: list[dict], join: str) -> None:
+        n = plan.n
+        marker: dict = {"page": n}
+        if join == "same_title" and plan.title_ids:
+            el, _ = self.element(plan.title_ids, n, sec["id"], f"{sec['id']}:repeat_title", role="heading", emphasis=False)
+            if el:
+                self.reserved.update(el["ids"])
+                marker["title"] = el
+        if join == "new_title_after_lead":
+            marker["again"] = True                   # the page began in the section before
+        queue = [b for b in blocks if any(i not in self.used for i in block_ids(b))]
+        out = sec["blocks"]
+        placed = False
+        if join in ("no_title", "same_title", "lead") and queue:
+            placed = self._continue(sec, out, queue, n, marker)
+        if not placed:
+            out.append(self._marker_block(sec["id"], n, marker))
+        for b in queue:
+            blk = self.block(b, n, sec["id"])
+            if blk:
+                out.append(blk)
+
+    def _marker_block(self, sec_id: str, n: int, marker: dict) -> dict:
+        pg = self.pages[n]
+        blk = {"id": self._bid(sec_id), "type": "page_marker", **marker,
+               "ids": list(marker.get("title", {}).get("ids", [])),
+               "source": {"page": n, "bbox": [0.0, 0.0, round(pg["width"], 2), round(pg["height"], 2)]},
+               "_last_page": n}
+        return blk
+
+    # -------------------------------------------------------------- continuations
+
+    def _continue(self, sec: dict, out: list[dict], queue: list[dict], n: int, marker: dict) -> bool:
+        if not out:
+            return False
+        nxt = queue[0]
+        t = nxt.get("type")
+        prev = out[-1]
+        # a table going on: the notes printed under its part on the page before go with that part
+        k = len(out) - 1
+        while k >= 0 and out[k]["type"] == "paragraph" and out[k].get("role") in NOTE_ROLES and out[k]["_last_page"] == n - 1:
+            k -= 1
+        tbl = out[k] if k >= 0 and out[k]["type"] == "table" and out[k]["_last_page"] == n - 1 else None
+        if t == "table" and tbl is not None and self._table_continues(tbl, nxt, n):
+            notes = out[k + 1:]
+            del out[k + 1:]
+            if notes:
+                tbl["page_groups"][-1]["notes"] = notes
+                for nb in notes:
+                    tbl["ids"] += nb["ids"]
+            queue.pop(0)
+            group = self._table_group(nxt, n, sec["id"], tbl["id"], tbl, marker)
+            tbl["page_groups"].append(group)
+            tbl["ids"] += group.pop("_ids")
+            tbl["_last_page"] = n
+            tbl["_tail"] = nxt
+            return True
+        if prev.get("_last_page") != n - 1 or prev["type"] == "page_marker":
+            return False
+        if prev["type"] == "paragraph" and t in PARA_ROLES and prev.get("role") == t \
+                and self._carries_on(prev["_tail"], prev["_tail_page"], nxt, n):
+            queue.pop(0)
+            nb = self.block(nxt, n, sec["id"])
+            if nb is None:
+                return False
+            k0 = len(prev["runs"])
+            tail = self._text(block_ids(prev["_tail"]), prev["_tail_page"]).rstrip()
+            head = self._text(block_ids(nxt), n).lstrip()
+            glue = [] if tail.endswith(("-", "‐")) and head[:1].islower() else [{"t": " "}]
+            prev["runs"] += glue + nb["runs"]
+            prev.setdefault("breaks", []).append({"at": k0 + len(glue), **marker})
+            prev["ids"] += nb["ids"] + list(marker.get("title", {}).get("ids", []))
+            prev.setdefault("parts", [dict(prev["source"])]).append(dict(nb["source"]))
+            prev["_last_page"], prev["_tail"], prev["_tail_page"] = n, nxt, n
+            return True
+        if prev["type"] == "list" and t == "list" and bool(prev.get("ordered")) == bool(nxt.get("ordered")):
+            start = self._list_start(nxt, n)
+            end = (prev.get("start") or 1) + len(prev["items"]) - 1
+            if not prev.get("ordered") or start == end + 1:
+                queue.pop(0)
+                nb = self.block(nxt, n, sec["id"])
+                if nb is None or not nb["items"]:
+                    return False
+                nb["items"][0] = {"page_start": marker, **nb["items"][0]}
+                prev["items"] += nb["items"]
+                prev["ids"] += nb["ids"] + list(marker.get("title", {}).get("ids", []))
+                prev["_last_page"], prev["_tail"], prev["_tail_page"] = n, nxt, n
+                return True
+        if prev["type"] == "chart" and t in NOTE_ROLES:
+            notes = []
+            while queue and queue[0].get("type") in NOTE_ROLES:
+                nb = self.block(queue.pop(0), n, sec["id"])
+                if nb:
+                    notes.append(nb)
+            if not notes:
+                return False
+            notes[0] = {"page_start": marker, **notes[0]}
+            prev.setdefault("notes", []).extend(notes)
+            for nb in notes:
+                prev["ids"] += nb["ids"]
+            prev["ids"] += list(marker.get("title", {}).get("ids", []))
+            prev["_last_page"] = n
+            return True
+        return False
+
+    def _carries_on(self, prev_lb: dict, prev_page: int, nxt: dict, n: int) -> bool:
+        """A paragraph cut mid-sentence at the page's end, carried on by the next page's first one:
+        it ends with no full stop, and the next begins in lower case, or it breaks after a comma or
+        a hyphen, or its last line runs to the paragraph's right edge (the line was full)."""
+        pt = self._texts_of(block_ids(prev_lb), prev_page)
+        nt = self._texts_of(block_ids(nxt), n)
+        if not pt or not nt:
+            return False
+        tail = " ".join(p.text for p in pt).rstrip()
+        head = " ".join(p.text for p in nt).lstrip()
+        if not _cut_mid_sentence(tail) or not head:
+            return False
+        if head[0].islower() or head[0] in ",;)":
+            return True
+        if tail[-1] in ",-‐–—(/&":
+            return True
+        if len(pt) >= 2:
+            right = max(p.bbox[2] for p in pt)
+            left = min(p.bbox[0] for p in pt)
+            last = pt[-1]
+            if right > left and (last.bbox[2] - left) >= FULL_LINE * (right - left):
+                return True
+        return False
+
+    def _table_shape(self, lb: dict, n: int) -> tuple[int, str]:
+        rows = self._cells(lb.get("rows"))
+        hdr = self._cells(lb.get("header_rows"))
+        ncols = max([len(r) for r in rows] or [0])
+        head = norm_title(" ".join(self._text(ids, n) for r in hdr for ids, _ in r))
+        return ncols, head
+
+    def _table_continues(self, tbl: dict, nxt: dict, n: int) -> bool:
+        """The next page's first table goes on with this one: the same header, or no header of its
+        own and the same number of columns."""
+        ncols, head = self._table_shape(nxt, n)
+        if head:
+            return head == tbl.get("_head")
+        return ncols > 0 and ncols == tbl.get("columns")
+
+    # -------------------------------------------------------------- blocks
+
+    def block(self, b: dict, n: int, sec_id: str) -> dict | None:
+        t = b.get("type")
+        bid = self._bid(sec_id)
+        if t == "heading":
+            out = self._text_block(b, n, sec_id, bid, "heading", role="heading", emphasis=False)
+            if out:
+                out["level"] = int(b.get("level") or 2)
+        elif t in PARA_ROLES or t == "paragraph":
+            out = self._text_block(b, n, sec_id, bid, "paragraph", role="caption" if t == "caption" else "text")
+            if out:
+                out["role"] = t
+        elif t == "list":
+            out = self._list(b, n, sec_id, bid)
+        elif t == "kpi_tiles":
+            out = self._kpis(b, n, sec_id, bid)
+        elif t == "table":
+            out = self._table(b, n, sec_id, bid)
+        elif t == "chart":
+            out = self._chart(b, n, sec_id, bid)
+        elif t == "diagram":
+            out = self._diagram(b, n, sec_id, bid)
+        elif t == "image":
+            out = self._image(b, n, sec_id, bid)
+        else:
+            out = self._text_block(b, n, sec_id, bid, "other", role="text")
+            if out:
+                out["label_type"] = str(t)
+                if b.get("description"):
+                    out["description"] = str(b["description"])
+        if out is None:
+            return None
+        if b.get("role") == "unlabelled":
+            out["role"] = "unlabelled"
+        out.setdefault("_last_page", n)
+        out.setdefault("_tail", b)
+        out.setdefault("_tail_page", n)
+        return out
+
+    def _decor(self, out: dict, others: list[Piece]) -> None:
+        """A block's own pictures (a logo in a card) stay with it; its drawn shapes are its decoration."""
+        imgs = [self._image_ref(p) for p in others if p.kind == "image"]
+        decor = [p.id for p in others if p.kind != "image"]
+        if imgs:
+            out.setdefault("images", []).extend(imgs)
+        if decor:
+            out.setdefault("decor_ids", []).extend(decor)
+        out["ids"] += [p.id for p in others]
+
+    def _source(self, n: int, pieces: list[Piece]) -> dict:
+        box = union([p.bbox for p in pieces])
+        return {"page": n, "bbox": _bbox(box) if box else [0.0, 0.0, 0.0, 0.0]}
+
+    def _text_block(self, b: dict, n: int, sec_id: str, bid: str, typ: str, *, role: str,
+                    emphasis: bool = True) -> dict | None:
+        ids = block_ids(b)
+        texts, others = self.take_all(ids, n, bid)
+        if not texts and not others:
+            return None
+        if not texts:
+            out = {"id": bid, "type": "decoration_only", "ids": [], "source": self._source(n, others)}
+            self._decor(out, others)
+            if out.get("images"):
+                out["type"] = "image"
+                out["image_kind"] = "other_image"
+                return out
+            self.page_info.setdefault(n, {}).get("decoration_ids", []).extend(out["decor_ids"])
+            return None
+        el = self.runs_of(texts, n, sec_id, role=role, emphasis=emphasis)
+        out = {"id": bid, "type": typ, "runs": el["runs"], "ids": el["ids"], "source": self._source(n, texts + others)}
+        self._decor(out, others)
+        return out
+
+    def _list_start(self, b: dict, n: int) -> int | None:
+        if b.get("start") not in (None, ""):
+            try:
+                return int(b["start"])
+            except (TypeError, ValueError):
+                pass
+        items = b.get("items") or []
+        if not items:
+            return None
+        texts = self._texts_of(_ids_of(items[0]), n)
+        if texts and texts[0].words:
+            return _mark_value(texts[0].words[0].text)
+        return None
+
+    def _list(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        ordered = bool(b.get("ordered"))
+        items_in = b.get("items") or []
+        if not items_in and b.get("ids"):
+            items_in = [{"ids": [i]} for i in b["ids"]]
+        items, all_ids, pieces = [], [], []
+        for it in items_in:
+            ids = _ids_of(it)
+            texts, others = self.take_all(ids, n, bid)
+            if not texts and not others:
+                continue
+            level = int(it.get("level") or 1) if isinstance(it, dict) else 1
+            item: dict = {"level": level, "page": n}
+            if texts:
+                words = [w for p in texts for w in p.words]
+                if len(words) > 1 and _MARK.match(words[0].text):
+                    head = Piece(texts[0].id, n, "text", texts[0].bbox, words[0].text, [words[0]])
+                    rest = [Piece(texts[0].id, n, "text", texts[0].bbox, "", texts[0].words[1:])] + texts[1:]
+                    item["marker"] = self.runs_of([head], n, sec_id, role="text", emphasis=False)["runs"]
+                    item.update(self.runs_of(rest, n, sec_id, role="text"))
+                    item["ids"] = [p.id for p in texts]
+                else:
+                    item.update(self.runs_of(texts, n, sec_id, role="text"))
+            else:
+                item.update({"runs": [], "ids": []})
+            if others:
+                imgs = [self._image_ref(p) for p in others if p.kind == "image"]
+                if imgs:
+                    item["images"] = imgs
+            items.append(item)
+            all_ids += [p.id for p in texts + others]
+            pieces += texts + others
+        rest_ids = [i for i in block_ids(b) if i not in all_ids]
+        texts, others = self.take_all(rest_ids, n, bid)
+        if texts:                                   # words of the block in no item: an item of their own
+            items.append({"level": 1, "page": n, **self.runs_of(texts, n, sec_id, role="text")})
+            all_ids += [p.id for p in texts]
+            pieces += texts
+        if not items:
+            return None
+        out = {"id": bid, "type": "list", "ordered": ordered, "start": self._list_start(b, n) if ordered else None,
+               "items": items, "ids": all_ids, "source": self._source(n, pieces + others)}
+        if ordered and out["start"] is None:
+            out["start"] = 1
+        self._decor(out, others)
+        return out
+
+    def _kpis(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        tiles_in = b.get("tiles") or []
+        plan: list[tuple[list[str], list[str]]] = []
+        for t in tiles_in:
+            if not isinstance(t, dict):
+                ids = _ids_of(t)
+                plan.append(([i for i in ids if _numeric(self._text([i], n))], [i for i in ids if not _numeric(self._text([i], n))]))
+                continue
+            vals = _ids_of(t.get("value_ids")) + _ids_of(t.get("value_id"))
+            labs = _ids_of(t.get("label_ids")) + _ids_of(t.get("label_id"))
+            extra = [i for i in _ids_of(t.get("ids")) if i not in vals and i not in labs]
+            vals += [i for i in extra if _numeric(self._text([i], n))]
+            labs += [i for i in extra if not _numeric(self._text([i], n))]
+            plan.append((vals, labs))
+        listed = {i for v, l in plan for i in v + l}
+        rest = [i for i in block_ids(b) if i not in listed]
+        rest_text = self._texts_of(rest, n)
+        if rest_text:
+            # no tile structure for these: each number is a tile, each other line goes with the nearest number
+            nums = [p for p in rest_text if _numeric(p.text)]
+            if not nums:
+                plan.append(([], [p.id for p in rest_text]))
+            else:
+                groups = {p.id: ([p.id], []) for p in nums}
+                for p in rest_text:
+                    if p in nums:
+                        continue
+                    near = min(nums, key=lambda q: (q.center[0] - p.center[0]) ** 2 + (q.center[1] - p.center[1]) ** 2)
+                    groups[near.id][1].append(p.id)
+                plan += [groups[p.id] for p in nums]
+        tiles, all_ids, pieces = [], [], []
+        for vals, labs in plan:
+            vt, vo = self.take_all(vals, n, bid)
+            lt, lo = self.take_all(labs, n, bid)
+            if not vt and not lt:
+                continue
+            tile: dict = {}
+            label_text = collapse(" ".join(p.text for p in lt))
+            if vt:
+                tile["value"] = self.runs_of(vt, n, sec_id, role="text", emphasis=False, row_label=label_text or None,
+                                             unit=self.meta["reporting_unit_canonical"], currency=self.meta.get("currency"))
+            if lt:
+                tile["label"] = self.runs_of(lt, n, sec_id, role="text", emphasis=False)
+            imgs = [self._image_ref(p) for p in vo + lo if p.kind == "image"]
+            if imgs:
+                tile["images"] = imgs
+            tiles.append(tile)
+            all_ids += [p.id for p in vt + lt + vo + lo]
+            pieces += vt + lt + vo + lo
+        texts, others = self.take_all([i for i in block_ids(b) if i not in all_ids], n, bid)
+        if texts:
+            tiles.append({"label": self.runs_of(texts, n, sec_id, role="text", emphasis=False)})
+            all_ids += [p.id for p in texts]
+        if not tiles:
+            return None
+        out = {"id": bid, "type": "kpi_tiles", "tiles": tiles, "ids": all_ids,
+               "source": self._source(n, pieces + texts + others)}
+        self._decor(out, others)
+        return out
+
+    # -------------------------------------------------------------- tables
+
+    def _table(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        group = self._table_group(b, n, sec_id, bid, None, None)
+        if not group["rows"] and not group["header_rows"]:
+            # no cells: its words (if any) are a note; its shapes are decoration
+            notes = group.get("notes") or []
+            if notes:
+                return {**notes[0], "id": bid, "role": "label", "ids": group["_ids"]}
+            if group.get("decor_ids"):
+                self.page_info[n]["decoration_ids"].extend(group["decor_ids"])
+            return None
+        ids = group.pop("_ids")
+        out = {"id": bid, "type": "table", "columns": group.pop("_ncols"), "col_labels": group.pop("_labels"),
+               "unit": group.pop("_unit"), "unit_source": group.pop("_unit_source"), "currency": group.pop("_currency"),
+               "periods": group.pop("_periods"), "changes": group.pop("_changes")}
+        out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]),
+                    "_head": group.pop("_head")})
+        return out
+
+    def _cells(self, rows_in: Any) -> list[list[tuple[list[str], int | None]]]:
+        out = []
+        for r in rows_in or []:
+            if isinstance(r, dict):
+                r = r.get("cells") or []
+            row = []
+            for c in r:
+                span = int(c.get("colspan")) if isinstance(c, dict) and c.get("colspan") else None
+                row.append((_ids_of(c), span))
+            out.append(row)
+        return out
+
+    def _table_group(self, b: dict, n: int, sec_id: str, bid: str, inherit: dict | None, marker: dict | None) -> dict:
+        hdr = self._cells(b.get("header_rows"))
+        body = self._cells(b.get("rows"))
+        ncols = max([len(r) for r in body] + [sum(s or 1 for _, s in r) for r in hdr] + [0])
+        if inherit:
+            ncols = max(ncols, inherit["columns"])
+        # each column's extent across the body rows
+        xr: list[tuple | None] = [None] * ncols
+        for r in body:
+            for c, (ids, _) in enumerate(r):
+                box = union([p.bbox for p in self._texts_of(ids, n)])
+                if box:
+                    xr[c] = union([xr[c], box])
+        spans = [self._spans(r, xr, ncols, n) for r in hdr]
+        own_labels = [""] * ncols
+        for r in spans:
+            for ids, start, span in r:
+                txt = self._text(ids, n)
+                for c in range(start, min(start + span, ncols)):
+                    own_labels[c] = collapse(f"{own_labels[c]} {txt}")
+        labels = own_labels if hdr or not inherit else list(inherit["col_labels"]) + [""] * (ncols - len(inherit["col_labels"]))
+        cap_ids = _ids_of(b.get("caption_ids")) + _ids_of(b.get("title_ids"))
+        cap_text = self._text(cap_ids, n)
+        unit, currency = detect_unit(cap_text)
+        unit_source = "caption" if unit else None
+        if not unit:
+            unit, currency, note = header_unit(labels)
+            unit_source = "caption" if unit else None
+            if note:
+                self.b.section_units.append(note)
+        if cap_text:
+            self.b.section_units.append(cap_text)
+        if not unit and inherit:
+            unit, currency, unit_source = inherit["unit"], inherit["currency"], inherit["unit_source"]
+        if not unit:
+            unit, unit_source = self.meta["reporting_unit_canonical"], "report_metadata"
+        currency = currency or self.meta.get("currency")
+        periods = [_period_from_label(lbl) for lbl in labels]
+        changes = [_change_kind(lbl) for lbl in labels]
+        ids_all: list[str] = []
+        pieces: list[Piece] = []
+        group: dict = {"page": n}
+        if marker is not None:
+            group["page_start"] = marker
+            ids_all += list(marker.get("title", {}).get("ids", []))
+        if cap_ids:
+            caption, co = self.element(cap_ids, n, sec_id, bid, role="caption", emphasis=False, table_id=bid)
+            if caption:
+                group["caption"] = caption
+                ids_all += caption["ids"]
+                pieces += self._texts_of(caption["ids"], n)
+            ids_all += [p.id for p in co]
+        header_rows = []
+        for r in spans:
+            row = []
+            for ids, start, span in r:
+                texts, others = self.take_all(ids, n, bid)
+                cell = {"colspan": span, **(self.runs_of(texts, n, sec_id, role="header", emphasis=False, colour=True,
+                                                         tok={"header": True}, table_id=bid)
+                                            if texts else {"runs": [], "ids": []})}
+                cell["ids"] = cell["ids"] + [p.id for p in others]
+                ids_all += cell["ids"]
+                pieces += texts + others
+                row.append(cell)
+            header_rows.append(row)
+        rows = []
+        for r in body:
+            label_text = collapse(self._text(r[0][0], n)) if r else ""
+            row_unit, row_cur = _row_unit(label_text, unit, currency or "")
+            cells = []
+            for c, (ids, _) in enumerate(r):
+                texts, others = self.take_all(ids, n, bid)
+                if not texts:
+                    cell = {"runs": [], "ids": []}
+                elif c == 0:
+                    cell = self.runs_of(texts, n, sec_id, role="row_label", emphasis=False, colour=True, table_id=bid)
+                else:
+                    period = periods[c] if c < len(periods) else None
+                    col_label = (labels[c] if c < len(labels) else "") or None
+                    cell = self.runs_of(texts, n, sec_id, role="cell", emphasis=False, colour=True, tok={"table_cell": True},
+                                        table_id=bid, row_label=label_text or None, col_label=col_label,
+                                        period=period, unit=row_unit, currency=row_cur or None)
+                    if c < len(changes) and changes[c]:
+                        for x in cell["runs"]:
+                            if "f" in x:
+                                self.b.figures[x["f"]]["change"] = changes[c]
+                imgs = [self._image_ref(p) for p in others if p.kind == "image"]
+                if imgs:
+                    cell["images"] = imgs
+                cell["ids"] = cell["ids"] + [p.id for p in others]
+                ids_all += cell["ids"]
+                pieces += texts + others
+                cells.append(cell)
+            rows.append({"cells": cells, "label_text": label_text})
+        # pieces of the block in no cell (its rules, fills, a stray word): decoration, or a note under the table
+        rest = [i for i in block_ids(b) if i not in ids_all and i not in self.used]
+        texts, others = self.take_all(rest, n, bid)
+        if texts:
+            group["notes"] = [{"id": f"{bid}n{n}", "type": "paragraph", "role": "note",
+                               **self.runs_of(texts, n, sec_id, role="text"), "source": self._source(n, texts)}]
+            ids_all += [p.id for p in texts]
+        if others:
+            group["decor_ids"] = [p.id for p in others]
+            ids_all += [p.id for p in others]
+        group.update({"header_rows": header_rows, "rows": rows,
+                      "source": self._source(n, pieces + texts + others)})
+        if not header_rows and inherit:
+            group["repeat_header"] = True            # the PDF printed no header here: the first group's is shown
+        group.update({"_ids": ids_all, "_ncols": ncols, "_labels": labels, "_unit": unit, "_unit_source": unit_source,
+                      "_currency": currency, "_periods": [p.as_json() if p else None for p in periods],
+                      "_changes": changes, "_head": norm_title(" ".join(self._text(ids, n) for r in spans for ids, _, _ in r))})
+        return group
+
+    def _spans(self, row: list[tuple[list[str], int | None]], xr: list, ncols: int, n: int) -> list[tuple[list[str], int, int]]:
+        """A header row's cells as (ids, first column, columns spanned): given spans, else each
+        cell spans the body columns whose centres lie under it; a gap before or after it is an
+        empty cell of its own."""
+        if any(s for _, s in row) or len(row) >= ncols:
+            out, pos = [], 0
+            for ids, s in row:
+                out.append((ids, pos, s or 1))
+                pos += s or 1
+            return out
+        cols = []
+        for ids, _ in row:
+            box = union([p.bbox for p in self._texts_of(ids, n)])
+            cs = [c for c in range(ncols) if xr[c] and box and box[0] - 2 <= (xr[c][0] + xr[c][2]) / 2 <= box[2] + 2]
+            cols.append(cs)
+        if any(not cs for (ids, _), cs in zip(row, cols) if self._texts_of(ids, n)) or not any(cols):
+            gap = ncols - len(row)
+            return [([], 0, gap)] + [(ids, gap + k, 1) for k, (ids, _) in enumerate(row)] if gap > 0 else \
+                [(ids, k, 1) for k, (ids, _) in enumerate(row)]
+        out, pos = [], 0
+        for (ids, _), cs in zip(row, cols):
+            if not cs:
+                cs = [pos]
+            start, end = max(min(cs), pos), max(max(cs), pos)
+            if start > pos:
+                out.append(([], pos, start - pos))
+            out.append((ids, start, end - start + 1))
+            pos = end + 1
+        if pos < ncols:
+            out.append(([], pos, ncols - pos))
+        return out
+
+    # -------------------------------------------------------------- charts, diagrams, images
+
+    def _match_label(self, label: str, pool: list[Piece]) -> Piece | None:
+        want = norm_title(label)
+        if not want:
+            return None
+        for p in pool:
+            if norm_title(p.text) == want:
+                return p
+        return None
+
+    def _chart(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        ids = block_ids(b)
+        region = self._region(b, n, ("drawing", "image")) or union(
+            [self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n])
+        out: dict = {"id": bid, "type": "chart", "chart_kind": str(b.get("chart_kind") or "other_chart")}
+        if b.get("description"):
+            out["description"] = str(b["description"])
+        all_ids: list[str] = []
+        pieces: list[Piece] = []
+        title_ids = _ids_of(b.get("title_ids"))
+        if title_ids:
+            el, oth = self.element(title_ids, n, sec_id, bid, role="caption", emphasis=False, table_id=bid)
+            if el:
+                out["title"] = el
+                all_ids += el["ids"]
+                pieces += self._texts_of(el["ids"], n)
+            all_ids += [p.id for p in oth]
+        unit = str(b.get("unit") or "")
+        if unit:
+            out["unit"] = unit if not has_digit(unit) else {"model_runs": self.model_runs(unit, n, sec_id, region, role="chart_axis", table_id=bid)}
+        points_in = [p for p in b.get("points") or [] if isinstance(p, dict)]
+        value_ids = {str(p.get("value_id")) for p in points_in if p.get("value_id")}
+        free = [p for p in self._texts_of(ids, n) if p.id not in self.used and p.id not in value_ids]
+        # series and categories: the chart's own words where it prints them, else the model's reading
+        series_names = [str(s) for s in b.get("series") or []]
+        for p in points_in:
+            if p.get("series") not in (None, "") and str(p["series"]) not in series_names:
+                series_names.append(str(p["series"]))
+        cat_names: list[str] = []
+        for p in points_in:
+            lab = str(p.get("label") if p.get("label") is not None else "")
+            if lab not in cat_names:
+                cat_names.append(lab)
+
+        def entry(name: str, role: str) -> dict:
+            hit = self._match_label(name, free)
+            if hit is not None:
+                free.remove(hit)
+                el, _ = self.element([hit.id], n, sec_id, bid, role=role, emphasis=False, tok={"header": True}, table_id=bid)
+                if el:
+                    all_ids.extend(el["ids"])
+                    pieces.append(hit)
+                    return {"name": name, **el}
+            return {"name": name, "model_runs": self.model_runs(name, n, sec_id, region, role=role, header=True, table_id=bid),
+                    "from_picture": True}
+        out["categories"] = [entry(c, "chart_axis") for c in cat_names]
+        out["series"] = [entry(s, "chart_axis") for s in series_names]
+        points = []
+        for p in points_in:
+            lab = str(p.get("label") if p.get("label") is not None else "")
+            ser = str(p["series"]) if p.get("series") not in (None, "") else None
+            val = str(p.get("value") if p.get("value") is not None else "")
+            pt: dict = {"category": cat_names.index(lab), "series": series_names.index(ser) if ser is not None else None,
+                        "value": val}
+            vid = str(p.get("value_id")) if p.get("value_id") else None
+            el = None
+            if vid:
+                el, _ = self.element([vid], n, sec_id, bid, role="chart_label", emphasis=False, table_id=bid,
+                                     row_label=lab or None, col_label=ser)
+            if el:
+                figs = [x["f"] for x in el["runs"] if "f" in x]
+                fid = next((f for f in figs if self.b.figures[f]["raw"] == val), figs[0] if figs else None)
+                pt.update({"figure": fid, "source": "text_layer", "value_id": vid, **el})
+                all_ids += el["ids"]
+                pieces += self._texts_of(el["ids"], n)
+            elif vid and self.piece_figs.get(vid):
+                figs = self.piece_figs[vid]
+                fid = next((f for f in figs if self.b.figures[f]["raw"] == val), figs[0])
+                pt.update({"figure": fid, "source": "text_layer", "value_id": vid, "shared": True})
+            else:
+                runs = self.model_runs(val, n, sec_id, region, role="chart_label", table_id=bid,
+                                       row_label=lab or None, col_label=ser)
+                fid = next((x["f"] for x in runs if "f" in x), None)
+                pt.update({"figure": fid, "source": "picture", "value_id": None, "model_runs": runs})
+                if vid:
+                    pt["value_id_unknown"] = vid           # named a piece that prints nothing usable
+            points.append(pt)
+        out["points"] = points
+        # every other word on the chart (axis ticks, a legend, a callout, data labels no point names)
+        texts = []
+        for p in self._texts_of(ids, n):
+            if p.id in self.used:
+                continue
+            el, _ = self.element([p.id], n, sec_id, bid, role="chart_axis", emphasis=False, table_id=bid)
+            if el:
+                texts.append(el)
+                all_ids += el["ids"]
+                pieces.append(p)
+        if texts:
+            out["texts"] = texts
+        _, others = self.take_all(ids, n, bid)
+        imgs = [self._image_ref(p) for p in others if p.kind == "image"]
+        if imgs:
+            out["images"] = imgs
+        decor = [p.id for p in others if p.kind != "image"]
+        if decor:
+            out["decor_ids"] = decor
+        all_ids += [p.id for p in others]
+        if not all_ids and not points:
+            return None
+        out["ids"] = all_ids
+        out["source"] = {"page": n, "bbox": _bbox(region) if region else self._source(n, pieces)["bbox"]}
+        return out
+
+    def _diagram(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        out: dict = {"id": bid, "type": "diagram", "diagram_kind": str(b.get("diagram_kind") or "other_diagram")}
+        if b.get("description"):
+            out["description"] = str(b["description"])
+        all_ids: list[str] = []
+        pieces: list[Piece] = []
+        title_ids = _ids_of(b.get("title_ids"))
+        if title_ids:
+            el, oth = self.element(title_ids, n, sec_id, bid, role="heading", emphasis=False)
+            if el:
+                out["title"] = el
+                all_ids += el["ids"]
+                pieces += self._texts_of(el["ids"], n)
+            all_ids += [p.id for p in oth]
+        nodes = []
+        for k, node in enumerate(b.get("nodes") or []):
+            texts, others = self.take_all(_ids_of(node), n, bid)
+            if not texts and not others:
+                continue
+            nd: dict = {"index": k, **(self.runs_of(texts, n, sec_id, role="text") if texts else {"runs": [], "ids": []})}
+            imgs = [self._image_ref(p) for p in others if p.kind == "image"]
+            if imgs:
+                nd["images"] = imgs
+            nd["ids"] = nd["ids"] + [p.id for p in others]
+            nodes.append(nd)
+            all_ids += nd["ids"]
+            pieces += texts + others
+        out["nodes"] = nodes
+        if b.get("edges"):
+            out["edges"] = b["edges"]
+        texts = []
+        for p in self._texts_of(block_ids(b), n):
+            if p.id in self.used:
+                continue
+            el, _ = self.element([p.id], n, sec_id, bid, role="text")
+            if el:
+                texts.append(el)
+                all_ids += el["ids"]
+                pieces.append(p)
+        if texts:
+            out["texts"] = texts
+        _, others = self.take_all(block_ids(b), n, bid)
+        if not all_ids and not others:
+            return None
+        out["ids"] = all_ids
+        self._decor(out, others)
+        out["source"] = self._source(n, pieces + others)
+        return out
+
+    def _picture_of_text(self, img: Piece, n: int) -> bool:
+        """A picture only of words that are also the page's text pieces: the text pieces lying on
+        it span most of its width and height."""
+        on = [p for p in self.pages[n]["pieces"].values() if p.is_text and inside(p.center, img.bbox, 0.0)]
+        box = union([p.bbox for p in on])
+        if not box:
+            return False
+        w, h = img.bbox[2] - img.bbox[0], img.bbox[3] - img.bbox[1]
+        if w <= 0 or h <= 0:
+            return False
+        bw = min(box[2], img.bbox[2]) - max(box[0], img.bbox[0])
+        bh = min(box[3], img.bbox[3]) - max(box[1], img.bbox[1])
+        return bw >= TEXT_COVER * w and bh >= TEXT_COVER * h
+
+    def _image(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
+        kind = str(b.get("image_kind") or "other_image")
+        ids = block_ids(b)
+        cap_ids = _ids_of(b.get("caption_ids"))
+        imgs = [self.pieces[i] for i in ids if i in self.pieces and self.pieces[i].page == n and self.pieces[i].kind == "image"
+                and i not in self.used]
+        keep, dropped = [], []
+        for p in imgs:
+            if kind not in PICTURE_KINDS and self._picture_of_text(p, n):
+                dropped.append(p)
+            else:
+                keep.append(p)
+        for p in dropped:
+            self.take(p.id, n, "dropped")
+            self.page_info[n]["dropped"].append({"ids": [p.id], "reason": "picture_of_text", "bbox": _bbox(p.bbox)})
+        if not keep:
+            # nothing left to show but its words: they stay as text
+            out = self._text_block({"ids": cap_ids + [i for i in ids if i not in cap_ids]}, n, sec_id, bid, "paragraph",
+                                   role="caption")
+            if out:
+                out["role"] = "caption"
+            return out
+        for p in keep:
+            self.take(p.id, n, bid)
+        out: dict = {"id": bid, "type": "image", "image_kind": kind, "images": [self._image_ref(p) for p in keep]}
+        all_ids = [p.id for p in keep]
+        pieces: list[Piece] = list(keep)
+        if b.get("description"):
+            out["description"] = str(b["description"])
+        cap = None
+        if cap_ids:
+            cap, co = self.element(cap_ids, n, sec_id, bid, role="caption")
+            if cap:
+                out["caption"] = cap
+                all_ids += cap["ids"]
+                pieces += self._texts_of(cap["ids"], n)
+            all_ids += [p.id for p in co]
+        overlay = []
+        for p in self._texts_of(ids, n):
+            if p.id in self.used:
+                continue
+            el, _ = self.element([p.id], n, sec_id, bid, role="caption")
+            if el:
+                overlay.append(el)
+                all_ids += el["ids"]
+                pieces.append(p)
+        if overlay:
+            if "caption" not in out:
+                out["caption"] = {"runs": [r for el in overlay for r in ([{"t": " "}] if el is not overlay[0] else []) + el["runs"]],
+                                  "ids": [i for el in overlay for i in el["ids"]]}
+            else:
+                out["overlay"] = overlay
+        alt_ids = out.get("caption", {}).get("ids") or [i for el in overlay for i in el["ids"]] or self.page_info[n]["title_ids"]
+        out["alt"] = collapse(" ".join(self.pieces[i].text for i in alt_ids if i in self.pieces))
+        _, others = self.take_all(ids, n, bid)
+        out["ids"] = all_ids
+        self._decor(out, others)
+        out["source"] = self._source(n, pieces + others)
+        return out
+
+
+def _strip_private(x: Any) -> None:
+    if isinstance(x, dict):
+        for k in [k for k in x if k.startswith("_")]:
+            del x[k]
+        for v in x.values():
+            _strip_private(v)
+    elif isinstance(x, list):
+        for v in x:
+            _strip_private(v)
+
+
+def assemble(pieces: Any, labelled_pages: list[dict], metadata: dict | None = None) -> dict:
+    """The v2 report document from the pages' pieces and their labels (see the module's docstring)."""
+    return Assembler(pieces, labelled_pages, metadata).build()

@@ -1,0 +1,394 @@
+"""v2 assemble + verify (v2/SPEC.md), on hand-made labelled pages; no network, no PDF.
+
+The demo fixture (tests/fixtures/v2/{pieces,labelled}/demo) is eight pages:
+  p1 title "Annual Results", a paragraph cut mid-sentence     p5 title "Note 9 Investments", a table
+  p2 no title: the sentence goes on; a list 1-3               p6 no title: the table goes on, header printed again
+  p3 the same title (contd.): the list goes on 4-5; a chart   p7 no title: the table goes on, no header; a footnote
+  p4 no title: the chart's source line, a paragraph           p8 a line ending the note, then the new title "Outlook"
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from app.v2.assemble import assemble, same_title
+from app.v2.verify import elements, runs_text, verify
+
+FIX = Path(__file__).parent / "fixtures" / "v2"
+META = {"company": "Demo", "currency": "INR", "reporting_unit": "₹ crore"}
+
+
+def _load(kind: str, stem: str = "demo") -> list[dict]:
+    return [json.loads(p.read_text()) for p in sorted((FIX / kind / stem).glob("p*.json"))]
+
+
+@pytest.fixture(scope="module")
+def demo():
+    pieces, labels = _load("pieces"), _load("labelled")
+    return pieces, labels, assemble(pieces, labels, META)
+
+
+def _check(report: dict, key: str) -> dict:
+    return next(c for c in report["checks"] if c["key"] == key)
+
+
+def _text(doc: dict, runs: list[dict]) -> str:
+    return runs_text(runs, doc["figures"])
+
+
+def _blocks(doc: dict, typ: str) -> list[dict]:
+    return [b for s in doc["sections"] for b in s["blocks"] if b["type"] == typ]
+
+
+# ------------------------------------------------------------------ tiny pages built in the test
+
+
+def _page(n: int, title: str | None, lines: list[str], *, body: str = "paragraph") -> tuple[dict, dict]:
+    pieces, blocks, k, y = [], [], 0, 40.0
+    title_ids = []
+    if title:
+        k += 1
+        pieces.append({"id": f"p{n}-t{k}", "text": title, "bbox": [50, y, 50 + 9 * len(title), y + 20], "size": 18, "bold": True})
+        title_ids = [f"p{n}-t{k}"]
+        blocks.append({"type": "heading", "level": 2, "ids": title_ids})
+        y += 40
+    for line in lines:
+        k += 1
+        pieces.append({"id": f"p{n}-t{k}", "text": line, "bbox": [50, y, 50 + 5 * len(line), y + 12], "size": 10})
+        blocks.append({"type": body, "ids": [f"p{n}-t{k}"]})
+        y += 20
+    return ({"page": n, "width": 600, "height": 800, "pieces": pieces},
+            {"page": n, "page_title": title, "title_ids": title_ids, "blocks": blocks})
+
+
+def _doc(pages: list[tuple[dict, dict]]) -> tuple[list, list, dict]:
+    pieces, labels = [p for p, _ in pages], [lb for _, lb in pages]
+    return pieces, labels, assemble(pieces, labels, META)
+
+
+# ------------------------------------------------------------------ sections
+
+
+def test_sections_of_the_demo(demo):
+    _, _, doc = demo
+    got = [(s["pages"], s["heading_text"]) for s in doc["sections"]]
+    assert got == [([1, 2, 3, 4], "Annual Results"), ([5, 6, 7, 8], "Note 9 Investments"), ([8], "Outlook")]
+    joins = {p["page"]: p["join"] for p in doc["pages"]}
+    assert joins == {1: "first", 2: "no_title", 3: "same_title", 4: "no_title", 5: "new_title", 6: "no_title",
+                     7: "no_title", 8: "split"}
+
+
+def test_a_new_title_starts_a_section_and_an_untitled_page_joins():
+    _, _, doc = _doc([_page(1, "Overview", ["One."]), _page(2, None, ["Two."]), _page(3, "Strategy", ["Three."])])
+    assert [s["pages"] for s in doc["sections"]] == [[1, 2], [3]]
+    assert [s["heading_text"] for s in doc["sections"]] == ["Overview", "Strategy"]
+
+
+def test_only_consecutive_pages_join():
+    # the same title again after another topic is a new section, never a jump back
+    _, _, doc = _doc([_page(1, "Overview", ["One."]), _page(2, "Strategy", ["Two."]), _page(3, "Overview", ["Three."])])
+    assert [s["pages"] for s in doc["sections"]] == [[1], [2], [3]]
+    for s in doc["sections"]:
+        assert s["pages"] == list(range(s["pages"][0], s["pages"][-1] + 1))
+
+
+def test_the_same_title_again_joins():
+    _, _, doc = _doc([_page(1, "Notes to accounts", ["One."]), _page(2, "Notes to accounts (contd.)", ["Two."]),
+                      _page(3, "NOTES TO ACCOUNTS", ["Three."]), _page(4, "Notes to accounts and more", ["Four."])])
+    assert [s["pages"] for s in doc["sections"]] == [[1, 2, 3], [4]]
+    # the repeated title is kept, as the quiet page marker's text
+    markers = [b for b in doc["sections"][0]["blocks"] if b["type"] == "page_marker"]
+    assert [m["page"] for m in markers] == [1, 2, 3]
+    assert markers[1]["title"]["ids"] == ["p2-t1"]
+
+
+def test_same_title_rule():
+    assert same_title("Note 9 Investments", "Note 9 Investments (Continued)")
+    assert same_title("Notes to accounts", "notes to accounts contd.")
+    assert not same_title("Outlook remains strong.", "Outlook remains weak.")
+    assert not same_title("Segment results", "Segment results Agri business")
+
+
+def test_content_before_a_new_title_stays_with_the_topic_before(demo):
+    _, _, doc = demo
+    s2, s3 = doc["sections"][1], doc["sections"][2]
+    assert "p8-t1" in [i for b in s2["blocks"] for i in b["ids"]]
+    assert "p8-t3" in [i for b in s3["blocks"] for i in b["ids"]]
+    assert s3["blocks"][0] == {**s3["blocks"][0], "type": "page_marker", "page": 8, "again": True}
+
+
+# ------------------------------------------------------------------ continuations
+
+
+def test_a_table_over_three_pages_is_one_table(demo):
+    _, _, doc = demo
+    tables = _blocks(doc, "table")
+    assert len(tables) == 1
+    t = tables[0]
+    assert [g["page"] for g in t["page_groups"]] == [5, 6, 7]
+    heads = [[[_text(doc, c["runs"]) for c in r] for r in g["header_rows"]] for g in t["page_groups"]]
+    assert heads[0] == heads[1] == [["Particulars", "2026", "2025"]]
+    assert heads[2] == [] and t["page_groups"][2]["repeat_header"] is True   # not printed on p7: the first group's is shown
+    labels = [_text(doc, r["cells"][0]["runs"]) for g in t["page_groups"] for r in g["rows"]]
+    assert labels == ["Quoted equity", "Mutual funds", "Bonds", "Debentures", "Total investments"]
+    # the cells' figures know their column and the table's unit (its caption on p5)
+    f = doc["figures"][t["page_groups"][1]["rows"][0]["cells"][1]["runs"][0]["f"]]
+    assert (f["raw"], f["col_label"], f["unit"], f["table_id"], f["source"]["page"]) == ("300", "2026", "crore", t["id"], 6)
+
+
+def _table_page(n: int, title: str | None, header: list[str], row: list[str]) -> tuple[dict, dict]:
+    pieces, labels = _page(n, title, [])
+    cells = []
+    for k, (y, words) in enumerate(((100, header), (120, row))):
+        line = []
+        for c, txt in enumerate(words):
+            pid = f"p{n}-t{10 * (k + 1) + c}"
+            pieces["pieces"].append({"id": pid, "text": txt, "bbox": [50 + 150 * c, y, 100 + 150 * c, y + 12]})
+            line.append([pid])
+        cells.append(line)
+    labels["blocks"].append({"type": "table", "header_rows": [cells[0]], "rows": [cells[1]]})
+    return pieces, labels
+
+
+def test_a_table_with_another_header_is_not_joined():
+    _, _, doc = _doc([_table_page(1, "Statements", ["Item", "2026", "2025"], ["Sales", "10", "9"]),
+                      _table_page(2, None, ["Item", "Q2", "Q1"], ["Sales", "4", "3"])])
+    assert len(_blocks(doc, "table")) == 2
+    _, _, doc = _doc([_table_page(1, "Statements", ["Item", "2026", "2025"], ["Sales", "10", "9"]),
+                      _table_page(2, None, ["Item", "2026", "2025"], ["Costs", "4", "3"])])
+    assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [2]
+
+
+def test_a_sentence_cut_at_the_page_end_is_joined(demo):
+    _, _, doc = demo
+    para = doc["sections"][0]["blocks"][1]
+    assert para["ids"] == ["p1-t2", "p1-t3", "p2-t1"]
+    text = _text(doc, para["runs"])
+    assert text.endswith("the margin expanded in the second half, ending the year at 18.5%.")
+    brk = para["breaks"][0]
+    assert brk["page"] == 2 and _text(doc, para["runs"][brk["at"]:]).startswith("second half")
+    assert [p["page"] for p in para["parts"]] == [1, 2]
+
+
+def test_a_finished_sentence_is_not_joined():
+    _, _, doc = _doc([_page(1, "Overview", ["Revenue grew."]), _page(2, None, ["costs fell."])])
+    paras = _blocks(doc, "paragraph")
+    assert [p["ids"] for p in paras] == [["p1-t2"], ["p2-t1"]]
+
+
+def test_a_numbered_list_counts_on(demo):
+    _, _, doc = demo
+    lists = _blocks(doc, "list")
+    assert len(lists) == 1
+    lst = lists[0]
+    assert lst["ordered"] and lst["start"] == 1
+    assert [_text(doc, i["marker"]) for i in lst["items"]] == ["1.", "2.", "3.", "4.", "5."]
+    assert [i["page"] for i in lst["items"]] == [2, 2, 2, 3, 3]
+    assert lst["items"][3]["page_start"]["page"] == 3        # the page marker sits at the break
+
+
+def test_a_list_starting_mid_count_keeps_its_number():
+    pg = _page(1, "Steps", ["7. Seventh", "8. Eighth"], body="paragraph")
+    pg[1]["blocks"] = [pg[1]["blocks"][0], {"type": "list", "ordered": True, "items": [{"ids": ["p1-t2"]}, {"ids": ["p1-t3"]}]}]
+    _, _, doc = _doc([pg])
+    assert _blocks(doc, "list")[0]["start"] == 7
+
+
+def test_a_charts_source_line_on_the_next_page_joins_it(demo):
+    _, _, doc = demo
+    chart = _blocks(doc, "chart")[0]
+    assert [n["ids"] for n in chart["notes"]] == [["p4-t1"]]
+    assert chart["notes"][0]["page_start"] == {"page": 4}
+    assert "p4-t1" in chart["ids"]
+
+
+# ------------------------------------------------------------------ charts and overlaps
+
+
+def test_chart_points_are_figures(demo):
+    _, _, doc = demo
+    chart = _blocks(doc, "chart")[0]
+    p1, p2 = chart["points"]
+    f1, f2 = doc["figures"][p1["figure"]], doc["figures"][p2["figure"]]
+    assert (p1["source"], f1["raw"], f1["method"], f1["source"]["page"]) == ("text_layer", "300", "text_layer", 3)
+    assert (p2["source"], f2["raw"], f2["method"]) == ("picture", "345", "picture")
+    assert [c["ids"] for c in chart["categories"]] == [["p3-t5"], ["p3-t6"]]      # the chart's own words
+    assert chart["decor_ids"] == ["p3-d1", "p3-d2", "p3-d3"]
+
+
+def test_numbers_on_a_chart_belong_to_the_chart():
+    pieces, labels, _ = _doc([_page(1, "Sales", [])])
+    pieces[0]["pieces"] += [{"id": "p1-d1", "bbox": [100, 100, 400, 300]}, {"id": "p1-t5", "text": "42%", "bbox": [200, 150, 230, 162]}]
+    labels[0]["blocks"] += [{"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1"], "points": []},
+                            {"type": "label", "ids": ["p1-t5"]}]
+    doc = assemble(pieces, labels, META)
+    chart = _blocks(doc, "chart")[0]
+    assert [t["ids"] for t in chart["texts"]] == [["p1-t5"]]
+    assert not _blocks(doc, "paragraph")
+    assert doc["pages"][0]["moves"]
+
+
+def test_text_on_a_photo_is_its_caption_and_a_picture_of_text_is_dropped(demo):
+    _, _, doc = demo
+    img = _blocks(doc, "image")
+    assert len(img) == 1 and img[0]["images"][0]["id"] == "p8-i1"
+    assert img[0]["caption"]["ids"] == ["p8-t4"] and img[0]["alt"] == "Our new plant"
+    p8 = doc["pages"][7]
+    assert p8["dropped"] == [{"ids": ["p8-i2"], "reason": "picture_of_text", "bbox": [320.0, 150.0, 560.0, 200.0]}]
+    # its words stay, as text
+    assert any(b["ids"] == ["p8-t5", "p8-t6"] for b in _blocks(doc, "paragraph"))
+
+
+def test_shapes_and_running_lines_are_not_content(demo):
+    _, _, doc = demo
+    p1 = doc["pages"][0]
+    assert p1["decoration_ids"] == ["p1-d1"] and p1["header_footer_ids"] == ["p1-t4"]
+    assert p1["excluded_header_footer"][0]["ids"] == ["p1-t4"]       # its digit is not a missing figure
+
+
+def test_kpi_tiles(demo):
+    _, _, doc = demo
+    tiles = _blocks(doc, "kpi_tiles")[0]["tiles"]
+    assert [(_text(doc, t["value"]["runs"]), _text(doc, t["label"]["runs"])) for t in tiles] == \
+        [("₹ 450 crore", "Capex planned"), ("12", "New stores")]
+
+
+# ------------------------------------------------------------------ verify
+
+
+def test_the_demo_passes_every_check(demo):
+    pieces, labels, doc = demo
+    report = verify(doc, pieces, labels)
+    assert report["pass"], [c["problems"] for c in report["checks"] if not c["pass"]]
+    assert [c["key"] for c in report["checks"]] == ["pages", "ids", "words", "charts", "tables", "figures"]
+    assert report["picture_values"] == [{"page": 3, "chart": _blocks(doc, "chart")[0]["id"], "label": "Q2", "series": None,
+                                         "value": "345", "figure": _blocks(doc, "chart")[0]["points"][1]["figure"]}]
+    assert _check(report, "tables")["total"] == 21
+
+
+def test_a_doubled_id_fails_verify(demo):
+    pieces, labels, _ = demo
+    labels = copy.deepcopy(labels)
+    labels[1]["blocks"][1]["ids"].append("p2-t3")         # p2-t3 is also the list's first item
+    doc = assemble(pieces, labels, META)
+    report = verify(doc, pieces, labels)
+    ids = _check(report, "ids")
+    assert not ids["pass"] and any("doubled in the labels" in p and "p2-t3" in p for p in ids["problems"])
+    # the document still shows it once
+    assert sum(b["ids"].count("p2-t3") for s in doc["sections"] for b in s["blocks"]) == 1
+
+
+def test_a_missing_id_fails_verify_but_its_words_are_kept(demo):
+    pieces, labels, _ = demo
+    labels = copy.deepcopy(labels)
+    del labels[1]["blocks"][1]                             # "Priorities for the year:" labelled nowhere
+    doc = assemble(pieces, labels, META)
+    report = verify(doc, pieces, labels)
+    ids = _check(report, "ids")
+    assert not ids["pass"] and any("missing in the labels" in p and "p2-t2" in p for p in ids["problems"])
+    assert _check(report, "words")["pass"]
+    kept = [b for b in _blocks(doc, "paragraph") if b.get("role") == "unlabelled"]
+    assert [b["ids"] for b in kept] == [["p2-t2"]]
+
+
+def test_a_doubled_id_in_the_document_fails_verify(demo):
+    pieces, labels, doc = demo
+    doc = copy.deepcopy(doc)
+    doc["pages"][0]["decoration_ids"].append("p1-t2")
+    assert not _check(verify(doc, pieces, labels), "ids")["pass"]
+
+
+def test_page_words_never_land_in_another_pages_section(demo):
+    pieces, labels, doc = demo
+    for s in doc["sections"]:
+        for el in elements(s["blocks"]):
+            for pid in el["ids"]:
+                n = int(re.match(r"p(\d+)-", pid).group(1))
+                assert n in s["pages"], (pid, s["id"], s["pages"])
+    bad = copy.deepcopy(doc)
+    moved = next(b for b in bad["sections"][2]["blocks"] if b["type"] == "kpi_tiles")
+    bad["sections"][2]["blocks"].remove(moved)
+    bad["sections"][0]["blocks"].append(moved)             # page 8's tiles in the section of pages 1-4
+    words = _check(verify(bad, pieces, labels), "words")
+    assert not words["pass"] and any("holds pages [1, 2, 3, 4]" in p for p in words["problems"])
+
+
+def test_words_out_of_order_fail_verify(demo):
+    pieces, labels, doc = demo
+    bad = copy.deepcopy(doc)
+    blocks = bad["sections"][0]["blocks"]
+    para4 = blocks.pop()                                   # page 4's paragraph before page 3's list
+    blocks.insert(3, para4)
+    words = _check(verify(bad, pieces, labels), "words")
+    assert not words["pass"] and any("out of order" in p for p in words["problems"])
+
+
+def test_changed_words_fail_verify(demo):
+    pieces, labels, doc = demo
+    bad = copy.deepcopy(doc)
+    bad["sections"][2]["blocks"][1]["runs"][0]["t"] = "We expect decline of "
+    assert not _check(verify(bad, pieces, labels), "words")["pass"]
+
+
+def test_every_digit_is_a_figure(demo):
+    pieces, labels, doc = demo
+
+    def all_runs(x):
+        if isinstance(x, dict):
+            for k, v in x.items():
+                if k in ("runs", "marker", "model_runs", "heading") and isinstance(v, list):
+                    yield from v
+                else:
+                    yield from all_runs(v)
+        elif isinstance(x, list):
+            for v in x:
+                yield from all_runs(v)
+    runs = list(all_runs(doc["sections"]))
+    assert runs and not [r for r in runs if "t" in r and re.search(r"\d", r["t"])]
+    assert all(r["f"] in doc["figures"] for r in runs if "f" in r)
+    # every digit the shown text pieces print is a text-layer figure's
+    hidden = {i for p in doc["pages"] for i in p["header_footer_ids"] + p["decoration_ids"]}
+    shown = [p for pg in pieces for p in pg["pieces"] if p.get("text") and p["id"] not in hidden]
+    digits = sum(len(re.findall(r"\d", p["text"])) for p in shown)
+    figs = sum(len(re.findall(r"\d", f["raw"])) for f in doc["figures"].values() if f["method"] == "text_layer")
+    assert digits == figs
+    # a digit slipped into plain text fails verify
+    bad = copy.deepcopy(doc)
+    bad["sections"][2]["blocks"][1]["runs"].append({"t": " 2027"})
+    assert any("digit outside a figure" in p for p in _check(verify(bad, pieces, labels), "words")["problems"])
+
+
+def test_a_chart_value_that_is_not_its_piece_fails_verify(demo):
+    pieces, labels, _ = demo
+    labels = copy.deepcopy(labels)
+    labels[2]["blocks"][2]["points"][0]["value"] = "310"
+    doc = assemble(pieces, labels, META)
+    charts = _check(verify(doc, pieces, labels), "charts")
+    assert not charts["pass"] and "prints “300”" in charts["problems"][0]
+
+
+def test_a_page_title_not_as_printed_fails_verify(demo):
+    pieces, labels, _ = demo
+    labels = copy.deepcopy(labels)
+    labels[4]["page_title"] = "Note 9: Investments"
+    doc = assemble(pieces, labels, META)
+    assert doc["sections"][1]["heading_text"] == "Note 9 Investments"      # the heading is the PDF's words
+    assert not _check(verify(doc, pieces, labels), "pages")["pass"]
+
+
+def test_figure_checks_run_on_the_table(demo):
+    pieces, labels, doc = demo
+    fig = _check(verify(doc, pieces, labels), "figures")
+    assert "arithmetic" in fig["ran"] and fig["pass"]
+    # a wrong total across the page groups is caught by today's arithmetic check
+    bad = copy.deepcopy(doc)
+    t = _blocks(bad, "table")[0]
+    total = t["page_groups"][2]["rows"][1]["cells"][1]["runs"][0]["f"]
+    bad["figures"][total].update(raw="2,500", value="2500")
+    fig = _check(verify(bad, pieces, labels), "figures")
+    assert not fig["pass"] and fig["by_check"]["arithmetic"]["blocking"] == 1

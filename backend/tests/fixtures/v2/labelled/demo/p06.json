@@ -1,0 +1,46 @@
+{
+ "page": 6,
+ "page_title": null,
+ "title_ids": [],
+ "page_role": "statement",
+ "blocks": [
+  {
+   "type": "table",
+   "header_rows": [
+    [
+     [
+      "p6-t1"
+     ],
+     [
+      "p6-t2"
+     ],
+     [
+      "p6-t3"
+     ]
+    ]
+   ],
+   "rows": [
+    [
+     [
+      "p6-t4"
+     ],
+     [
+      "p6-t5"
+     ],
+     [
+      "p6-t6"
+     ]
+    ]
+   ],
+   "ids": [
+    "p6-d1"
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p6-t7"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,98 @@
+{
+ "page": 2,
+ "width": 600.0,
+ "height": 800.0,
+ "method": "text_layer",
+ "pieces": [
+  {
+   "id": "p2-t1",
+   "text": "second half, ending the year at 18.5%.",
+   "bbox": [
+    50,
+    60,
+    240.0,
+    72.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p2-t2",
+   "text": "Priorities for the year:",
+   "bbox": [
+    50,
+    90,
+    170.0,
+    102.0
+   ],
+   "size": 10.0,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p2-t3",
+   "text": "1. Grow the core business",
+   "bbox": [
+    60,
+    110,
+    185.0,
+    122.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p2-t4",
+   "text": "2. Expand margins",
+   "bbox": [
+    60,
+    125,
+    145.0,
+    137.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p2-t5",
+   "text": "3. Invest in new capacity",
+   "bbox": [
+    60,
+    140,
+    185.0,
+    152.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p2-t6",
+   "text": "2",
+   "bbox": [
+    295,
+    770,
+    300.0,
+    782.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  }
+ ]
+}

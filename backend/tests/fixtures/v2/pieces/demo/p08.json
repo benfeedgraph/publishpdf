@@ -1,0 +1,195 @@
+{
+ "page": 8,
+ "width": 600.0,
+ "height": 800.0,
+ "method": "text_layer",
+ "pieces": [
+  {
+   "id": "p8-t1",
+   "text": "The custodian confirmed these balances.",
+   "bbox": [
+    50,
+    40,
+    245.0,
+    52.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p8-t2",
+   "text": "Outlook",
+   "bbox": [
+    50,
+    80,
+    120.0,
+    104.0
+   ],
+   "size": 20,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p8-t3",
+   "text": "We expect growth of 9% next year.",
+   "bbox": [
+    50,
+    120,
+    215.0,
+    132.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p8-i1",
+   "bbox": [
+    50,
+    150,
+    300,
+    300
+   ],
+   "xref": 11,
+   "file": "p8-i1.png"
+  },
+  {
+   "id": "p8-t4",
+   "text": "Our new plant",
+   "bbox": [
+    60,
+    280,
+    138.0,
+    294.4
+   ],
+   "size": 12,
+   "bold": true,
+   "italic": false,
+   "color": "#ffffff",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p8-i2",
+   "bbox": [
+    320,
+    150,
+    560,
+    200
+   ],
+   "xref": 12,
+   "file": "p8-i2.png"
+  },
+  {
+   "id": "p8-t5",
+   "text": "Built to last",
+   "bbox": [
+    325,
+    152,
+    555,
+    168.8
+   ],
+   "size": 14,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p8-t6",
+   "text": "for decades",
+   "bbox": [
+    325,
+    180,
+    555,
+    196.8
+   ],
+   "size": 14,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p8-t7",
+   "text": "₹ 450 crore",
+   "bbox": [
+    60,
+    330,
+    148.0,
+    349.2
+   ],
+   "size": 16,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p8-t8",
+   "text": "Capex planned",
+   "bbox": [
+    60,
+    352,
+    125.0,
+    364.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p8-t9",
+   "text": "12",
+   "bbox": [
+    300,
+    330,
+    316.0,
+    349.2
+   ],
+   "size": 16,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p8-t10",
+   "text": "New stores",
+   "bbox": [
+    300,
+    352,
+    350.0,
+    364.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p8-t11",
+   "text": "8",
+   "bbox": [
+    295,
+    770,
+    300.0,
+    782.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  }
+ ]
+}
