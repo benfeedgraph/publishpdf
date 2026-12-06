@@ -346,7 +346,7 @@ def test_a_figures_text_must_lie_by_it_and_never_in_another_figure():
     a, b = [blk for blk in labelled["blocks"] if blk["type"] == "chart"]
     assert a["text_check"] == {"ok": False, "far": ["p1-t3"], "in_other_figure": ["p1-t3"]}
     assert b["text_check"] == {"ok": True}
-    assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1}
+    assert labelled["meta"]["figures"] == {"text_far": 1, "text_in_other_figure": 1, "captions_misplaced": 0}
 
 
 def test_a_page_without_a_text_layer_is_read_from_its_picture_and_flagged():
