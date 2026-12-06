@@ -2451,10 +2451,6 @@ def _split_columns(blocks: list[dict], *, fills: list[tuple] = (), pictures: lis
     return out
 
 
-def _line_text(ln: dict) -> str:
-    return "".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln["spans"])
-
-
 def _split_bullets(b: dict) -> list[dict]:
     """A block whose lines each open with a bullet mark ("― Robust GMV growth …" / "― Network
     extended to …") holds one list item a line: a line that opens with a mark starts a block of
@@ -2956,10 +2952,6 @@ def lead_figure_line(text: str) -> bool:
     toks = text.split()
     return 2 <= len(toks) <= 6 and bool(_DIGIT.search(toks[0])) and toks[0][-1] not in ".)" \
         and not any(_DIGIT.search(t) for t in toks[1:]) and sum(ch.isalpha() for ch in " ".join(toks[1:])) >= 3
-
-
-def _line_text(ln: dict) -> str:
-    return " ".join(sp.get("text") or "".join(c["c"] for c in sp.get("chars", [])) for sp in ln["spans"]).strip()
 
 
 def _style(spans: list[dict], is_bold) -> tuple | None:
