@@ -171,8 +171,10 @@ Use each listed id at most once, and only ids from the lists."""
 PAIR_SCHEMA = _obj({"charts": _arr(_obj({"block": _INT, "title_ids": _IDS, "piece_ids": _IDS}))})
 PAIR_PROMPT = """You labelled the pieces of ONE page of a PDF. Its charts (listed below by block index, with their current title) were paired wrongly with their pictures. Look at the page picture and pair them again BY POSITION: a chart's title is printed directly above (or beside) its own picture, in the same column, with no other chart between them; its legend sits right under or beside it. For EACH listed chart give: block (its index), title_ids (its own title lines, from the listed lines) and piece_ids (the pictures and shapes that draw it: its bars or lines, its legend). Use every picture of bars, lines or numbers for some chart; a picture is never left out because it was in decoration. Use each id at most once."""
 
-TITLE_SCHEMA = _obj({"title_ids": _IDS})
-TITLE_PROMPT = """You labelled ONE page of a PDF. The line you gave as its title is printed at the same place on other pages of the document (listed below, with how many): it is a running header, not this page's own title. Which lines are this page's own title: the first top-level heading that starts on this page (a note's or section's number and name, a topic's title)? Give title_ids from the listed lines, in reading order; [] if no new topic starts on this page (it carries on the previous page's topic)."""
+TITLE_SCHEMA = _obj({"running_header": _BOOL, "title_ids": _IDS})
+TITLE_PROMPT = """You labelled ONE page of a PDF. The line you gave as its title is also printed at the same place on other pages of the document (their numbers are given below). Decide which it is:
+(a) this page's own title, a topic that carries on over several pages (the same title on a few consecutive slides or pages): running_header false, title_ids [].
+(b) a running header printed on every page of a part of the document (a chapter's or statement's name over pages that each start their own topics): running_header true, and title_ids = this page's own title: the first top-level heading that starts on this page (a note's or section's number and name, a topic's title), from the listed lines, in reading order; [] if no new topic starts on this page."""
 
 FOOTER_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks (listed below by index, type and a sample of their text). The lines listed under LINES were put in a header_footer block, but they appear on no other page of the document at that place, so they are not running headers or footers. For EACH listed line, give the ONE block it belongs to: block = the index of an existing block it is part of (a footnote, a heading, a paragraph, a caption, a chart's notes...), or -1 for a new block of type new_type (footnote for a source or a note, heading for a tagline or subtitle by the title, paragraph, caption, label...). Answer for every listed line, once each."""
 
@@ -1659,10 +1661,12 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             w, h = page["width"], page["height"]
             box = _boxes(page)
             text = {t["id"]: t["text"] for t in page["text"]}
-            others = sum(1 for pg in (all_pieces or pieces) if pg["page"] != page["page"]
-                         and any(_line_key(t) == _line_key({"text": " ".join(text[i] for i in retitle[k])}) for t in pg["text"]))
-            rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.",
-                    f"THE RUNNING HEADER: {' '.join(text[i] for i in retitle[k])} (at the same place on {max(others, 1)} other pages)",
+            key = _line_key({"text": " ".join(text[i] for i in retitle[k])})
+            others = [pg["page"] for pg in (all_pieces or pieces) if pg["page"] != page["page"]
+                      and any(_line_key(t) == key for t in pg["text"])]
+            rows = [f"PAGE {page['page']} of {n} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.",
+                    f"THE TITLE YOU GAVE: {' '.join(text[i] for i in retitle[k])}",
+                    f"ALSO AT THE SAME PLACE ON PAGES: {', '.join(map(str, others[:40]))}{' ...' if len(others) > 40 else ''} (of {n})",
                     "", "LINES (id | box | type size | style | text):"]
             for t in page["text"]:
                 if t["id"] in retitle[k]:
@@ -1681,13 +1685,14 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
 
         with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
             for k, answer, usage in ex.map(ask_title, sorted(retitle)):
-                if answer is None:
-                    continue
-                apply_title(pages[k], pieces[k], answer, retitle[k])
                 meta = pages[k]["meta"]
-                meta["title_was_running_header"] = True
                 for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                     meta[key] += usage[u]
+                if answer is None or not answer.get("running_header"):
+                    meta["title_repeats"] = "kept: the page's own title, carried over several pages"
+                    continue
+                apply_title(pages[k], pieces[k], answer, retitle[k])
+                meta["title_was_running_header"] = True
         jobs = [(k, job) for k, lp in enumerate(pages) if not lp["meta"].get("error")
                 for bi, b in enumerate(lp["blocks"]) if b["type"] == "chart"
                 for job in [chart_job(pieces[k], lp, bi, doc)] if job]
