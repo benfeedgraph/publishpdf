@@ -1,0 +1,484 @@
+"""The v2 checks (v2/SPEC.md, "Checks"), run on every assembled document.
+
+    verify(doc, pieces, labelled_pages=None, pdf_bytes=None) -> report (machine-readable)
+    markdown(report) -> a short summary
+
+1. pages     every page 1..N is present, in order, in a section; page titles equal the PDF's text
+2. ids       every piece id is used exactly once (in the labels and in the document)
+3. words     every word and number of page N lands in a section holding page N, in order, with
+             its text exactly the pieces' (and no digit outside a figure)
+4. charts    chart values with a value_id equal that piece's text; values read off the picture listed
+5. tables    every table cell traces back to its piece ids
+6. figures   the existing figure checks (app/validation.py) on the document's figures
+
+The checks read the document as the renderer does: every element that shows text is a dict with
+"runs" and "ids" (assemble.py), so each is compared with the pieces it names.
+"""
+
+from __future__ import annotations
+
+import re
+from collections import Counter
+from typing import Any, Iterator
+
+from app.extraction.numbers import has_digit
+from app.v2.assemble import block_ids, collapse, normalise_pieces, same_value, squash
+
+SKIP_KEYS = ("runs", "marker", "model_runs", "heading")
+REPORT_TYPES = ("quarterly_results", "investor_presentation", "annual_report", "other")
+PERIODS = ("q1", "q2", "q3", "q4", "h1", "h2", "9m", "fy")
+MAX_LISTED = 40
+
+
+def elements(x: Any) -> Iterator[dict]:
+    """Every dict that shows text — {"runs": [...], "ids": [...]} — in display order."""
+    if isinstance(x, dict):
+        if isinstance(x.get("runs"), list) and isinstance(x.get("ids"), list):
+            yield x
+        for k, v in x.items():
+            if k not in SKIP_KEYS:
+                yield from elements(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from elements(v)
+
+
+def runs_text(runs: list[dict], figures: dict) -> str:
+    return "".join(r["t"] if "t" in r else figures.get(r.get("f"), {}).get("raw", "�") for r in runs or [])
+
+
+def _all_runs(x: Any) -> Iterator[tuple[str, list]]:
+    """(key, run list) for every run list anywhere in the document."""
+    if isinstance(x, dict):
+        for k, v in x.items():
+            if k in ("runs", "marker", "model_runs", "heading") and isinstance(v, list):
+                yield k, v
+            else:
+                yield from _all_runs(v)
+    elif isinstance(x, list):
+        for v in x:
+            yield from _all_runs(v)
+
+
+def _check(n: int, key: str, name: str, problems: list[str], total: int, **extra) -> dict:
+    return {"n": n, "key": key, "name": name, "pass": not problems, "failed": len(problems), "total": total,
+            "problems": problems[:MAX_LISTED], **extra}
+
+
+def _page_of(pid: str) -> int | None:
+    m = re.match(r"^p(\d+)-", pid)
+    return int(m.group(1)) if m else None
+
+
+# ------------------------------------------------------------------ 1. pages and titles
+
+
+def check_pages(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | None, per_page: dict) -> dict:
+    problems: list[str] = []
+    want = sorted(pages)
+    count = doc.get("metadata", {}).get("source_pdf", {}).get("page_count") or (max(want) if want else 0)
+    have = [p["page"] for p in doc["pages"]]
+    if have != list(range(1, count + 1)):
+        problems.append(f"document pages {have[:5]}… are not 1..{count} in order")
+    sec_pages: dict[int, list[str]] = {}
+    last = 0
+    for sec in doc["sections"]:
+        ps = sec.get("pages") or []
+        if ps != sorted(ps) or any(b - a != 1 for a, b in zip(ps, ps[1:])):
+            problems.append(f"{sec['id']}: pages {ps} are not consecutive")
+        if ps and ps[0] < last:
+            problems.append(f"{sec['id']}: starts at page {ps[0]}, before the section ahead ended (page {last})")
+        if ps:
+            last = ps[-1]
+        for p in ps:
+            sec_pages.setdefault(p, []).append(sec["id"])
+        want_heading = collapse(" ".join(pages.get(_page_of(i) or 0, {}).get("pieces", {}).get(i).text
+                                         for i in sec.get("heading_ids") or [] if pages.get(_page_of(i) or 0, {}).get("pieces", {}).get(i)))
+        if collapse(sec.get("heading_text") or "") != want_heading:
+            problems.append(f"{sec['id']}: heading “{sec.get('heading_text')}” is not its pieces' text “{want_heading}”")
+    for n in range(1, count + 1):
+        row = per_page.setdefault(n, {"page": n, "problems": []})
+        row["section_ids"] = sec_pages.get(n, [])
+        if n not in sec_pages:
+            problems.append(f"page {n}: in no section")
+            row["problems"].append("in no section")
+        if labels is not None and n not in labels:
+            problems.append(f"page {n}: no labelled page")
+            row["problems"].append("no labelled page")
+    for p in doc["pages"]:
+        n = p["page"]
+        row = per_page.setdefault(n, {"page": n, "problems": []})
+        lab = (labels or {}).get(n) or {}
+        model = collapse(str(lab.get("page_title") or p.get("model_title") or ""))
+        ids = p.get("title_ids") or []
+        printed = collapse(" ".join(pages[n]["pieces"][i].text for i in ids if i in pages.get(n, {}).get("pieces", {})))
+        row["title"] = printed or None
+        ok = True
+        if model and not ids:
+            ok = False
+            problems.append(f"page {n}: title “{model}” has no pieces on the page")
+        elif model and model != printed:
+            ok = False
+            problems.append(f"page {n}: title “{model}” is not the PDF's “{printed}”")
+        row["title_ok"] = ok
+        if not ok:
+            row["problems"].append("title differs from the PDF")
+    return _check(1, "pages", "Pages 1..N present, in order; titles as printed", problems, count)
+
+
+# ------------------------------------------------------------------ 2. ids used once
+
+
+def doc_id_uses(doc: dict) -> Counter:
+    used: Counter[str] = Counter()
+    for sec in doc["sections"]:
+        used.update(sec.get("heading_ids") or [])
+        for b in sec["blocks"]:
+            used.update(b.get("ids") or [])
+    for p in doc["pages"]:
+        used.update(p.get("header_footer_ids") or [])
+        used.update(p.get("decoration_ids") or [])
+        for d in p.get("dropped") or []:
+            used.update(d.get("ids") or [])
+    return used
+
+
+def check_ids(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | None, per_page: dict) -> dict:
+    problems: list[str] = []
+    used = doc_id_uses(doc)
+    total = 0
+    for n, pg in sorted(pages.items()):
+        row = per_page.setdefault(n, {"page": n, "problems": []})
+        bad = {"doubled": [], "missing": [], "unknown": [], "label_doubled": [], "label_missing": [], "label_unknown": []}
+        for pid in pg["order"]:
+            total += 1
+            k = used.get(pid, 0)
+            if k == 0:
+                bad["missing"].append(pid)
+            elif k > 1:
+                bad["doubled"].append(pid)
+        if labels is not None:
+            counts: Counter[str] = Counter()
+            for b in (labels.get(n) or {}).get("blocks") or []:
+                counts.update(block_ids(b))
+            bad["label_doubled"] = sorted(i for i, k in counts.items() if k > 1)
+            bad["label_missing"] = [i for i in pg["order"] if i not in counts]
+            bad["label_unknown"] = sorted(i for i in counts if i not in pg["pieces"])
+        else:
+            lp = next((p.get("label_problems") or {} for p in doc["pages"] if p["page"] == n), {})
+            bad["label_doubled"] = list(lp.get("doubled") or [])
+            bad["label_missing"] = list(lp.get("missing") or [])
+            bad["label_unknown"] = list(lp.get("unknown") or [])
+        for k, v in bad.items():
+            if v:
+                where = "labels" if k.startswith("label_") else "document"
+                problems.append(f"page {n}: {len(v)} id(s) {k.replace('label_', '')} in the {where}: {', '.join(v[:6])}")
+        row["ids"] = {k: len(v) for k, v in bad.items()}
+        row["ids_ok"] = not any(bad.values())
+        if not row["ids_ok"]:
+            row["problems"].append("ids not used exactly once")
+    for pid in used:
+        n = _page_of(pid)
+        if n is None or pid not in pages.get(n, {}).get("pieces", {}):
+            problems.append(f"document uses an id that is no piece: {pid}")
+    return _check(2, "ids", "Every piece id used exactly once", problems, total)
+
+
+# ------------------------------------------------------------------ 3. words in their pages' sections
+
+
+def check_words(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
+    problems: list[str] = []
+    figures = doc["figures"]
+    pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
+    shown: set[str] = set()
+    in_element: set[str] = set()
+    last_page = 0
+    bad_pages: Counter[int] = Counter()
+    checked = 0
+    for sec in doc["sections"]:
+        holds = set(sec.get("pages") or [])
+        heading = {"runs": sec.get("heading") or [], "ids": sec.get("heading_ids") or []}
+        shown.update(i for i in heading["ids"] if i in pieces and pieces[i].is_text)
+        for b in sec["blocks"]:
+            shown.update(i for i in b.get("ids") or [] if i in pieces and pieces[i].is_text)
+        for el in [heading, *elements(sec["blocks"])]:
+            ids = [i for i in el["ids"] if i in pieces and pieces[i].is_text]
+            in_element.update(ids)
+            checked += 1
+            for pid in ids:
+                n = pieces[pid].page
+                if n not in holds:
+                    problems.append(f"{pid} (page {n}) is in {sec['id']}, which holds pages {sorted(holds)}")
+                    bad_pages[n] += 1
+                if n < last_page:
+                    problems.append(f"{pid} (page {n}) comes after page {last_page}'s words: out of order")
+                    bad_pages[n] += 1
+                last_page = max(last_page, n)
+            want = squash("".join(pieces[i].text for i in ids))
+            got = squash(runs_text(el.get("marker") or [], figures) + runs_text(el["runs"], figures))
+            if want != got:
+                where = pieces[ids[0]].page if ids else sec["pages"][0] if sec.get("pages") else 0
+                problems.append(f"{sec['id']}: text “{got[:60]}” is not its pieces' “{want[:60]}” ({', '.join(ids[:4])})")
+                bad_pages[where] += 1
+    for pid in sorted(shown - in_element):
+        problems.append(f"{pid} (page {pieces[pid].page}) is in a block but shown in none of its text")
+        bad_pages[pieces[pid].page] += 1
+    # every digit is a figure: no digit in plain text, every figure reference resolves
+    for key, runs in _all_runs(doc["sections"]):
+        for r in runs:
+            if "t" in r and has_digit(r["t"]):
+                problems.append(f"digit outside a figure: “{r['t'][:40]}”")
+            if "f" in r and r["f"] not in figures:
+                problems.append(f"figure {r['f']} referenced but missing")
+    for n, row in per_page.items():
+        row["words_ok"] = bad_pages.get(n, 0) == 0
+        if not row["words_ok"]:
+            row["problems"].append(f"{bad_pages[n]} word problem(s)")
+    return _check(3, "words", "Each page's words in its own section, in order, as printed", problems, checked)
+
+
+# ------------------------------------------------------------------ 4. charts
+
+
+def check_charts(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict], list[dict]]:
+    problems: list[str] = []
+    figures = doc["figures"]
+    pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
+    per_chart, picture = [], []
+    total = 0
+    for sec in doc["sections"]:
+        for b in sec["blocks"]:
+            if b["type"] != "chart":
+                continue
+            row = {"chart": b["id"], "page": b["source"]["page"], "kind": b.get("chart_kind"), "points": 0,
+                   "text_layer": 0, "picture": 0, "mismatches": [], "rematched": 0, "labels_from_picture": 0}
+            cats, sers = b.get("categories") or [], b.get("series") or []
+            row["labels_from_picture"] = sum(1 for c in cats + sers if c.get("from_picture") and c.get("name"))
+            for pt in b.get("points") or []:
+                row["points"] += 1
+                total += 1
+                cat = cats[pt["category"]]["name"] if pt.get("category") is not None and pt["category"] < len(cats) else ""
+                ser = sers[pt["series"]]["name"] if pt.get("series") is not None and pt["series"] < len(sers) else None
+                claimed = pt.get("labelled_value_id")
+                if claimed:
+                    # the label's value_id doesn't print the value (the document shows the piece
+                    # that does, or the value as read from the picture)
+                    printed = pieces[claimed].text if claimed in pieces else "(no such piece)"
+                    fix = f"traced to {pt['value_id']}" if pt.get("value_id") else "shown as read from the picture"
+                    msg = f"{b['id']} (page {row['page']}) {cat}/{ser}: value “{pt['value']}” but {claimed} prints “{printed}”; {fix}"
+                    row["mismatches"].append(msg)
+                    problems.append(msg)
+                    row["rematched"] += 1 if pt.get("value_id") else 0
+                if pt.get("source") == "text_layer":
+                    row["text_layer"] += 1
+                    vid = pt.get("value_id")
+                    f = figures.get(pt.get("figure") or "", {})
+                    printed = pieces[vid].text if vid in pieces else ""
+                    if not (same_value(pt["value"], f.get("raw") or "") or squash(pt["value"]) == squash(printed)):
+                        msg = f"{b['id']} (page {row['page']}) {cat}/{ser}: value “{pt['value']}” but {vid} prints “{printed}”"
+                        row["mismatches"].append(msg)
+                        problems.append(msg)
+                else:
+                    row["picture"] += 1
+                    picture.append({"page": row["page"], "chart": b["id"], "label": cat, "series": ser,
+                                    "value": pt.get("value"), "figure": pt.get("figure")})
+            per_chart.append(row)
+    return (_check(4, "charts", "Chart values equal their pieces; picture-read values listed", problems, total,
+                   picture_values=len(picture)), per_chart, picture)
+
+
+# ------------------------------------------------------------------ 5. tables
+
+
+def check_tables(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict]]:
+    problems: list[str] = []
+    figures = doc["figures"]
+    pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
+    per_table = []
+    total = 0
+    for sec in doc["sections"]:
+        for b in sec["blocks"]:
+            if b["type"] != "table":
+                continue
+            row = {"table": b["id"], "pages": [g["page"] for g in b.get("page_groups") or []], "columns": b.get("columns"),
+                   "rows": 0, "cells": 0, "traced": 0, "untraced": []}
+            for g in b.get("page_groups") or []:
+                cells = [c for r in g.get("header_rows") or [] for c in r] + [c for r in g.get("rows") or [] for c in r["cells"]]
+                row["rows"] += len(g.get("rows") or [])
+                for c in cells:
+                    if not c.get("runs") and not c.get("ids"):
+                        continue
+                    row["cells"] += 1
+                    total += 1
+                    ids = c.get("ids") or []
+                    texts = [i for i in ids if i in pieces and pieces[i].is_text]
+                    ok = bool(ids) and all(i in pieces and pieces[i].page == g["page"] for i in ids) and \
+                        squash("".join(pieces[i].text for i in texts)) == squash(runs_text(c.get("runs") or [], figures))
+                    if ok:
+                        row["traced"] += 1
+                    else:
+                        row["untraced"].append(", ".join(ids) or runs_text(c.get("runs") or [], figures)[:30])
+            for u in row["untraced"]:
+                problems.append(f"{b['id']}: cell not traced to its pieces: {u}")
+            per_table.append(row)
+    return _check(5, "tables", "Every table cell traced to its pieces", problems, total), per_table
+
+
+# ------------------------------------------------------------------ 6. the existing figure checks
+
+
+def v1_view(doc: dict, pages: dict[int, dict]) -> dict:
+    """The document as today's report schema sees it, for app/validation.py: text-layer figures
+    only (picture-read values are listed by check 4), a table's page groups as one table's rows,
+    every other text element as a paragraph."""
+    figs = {k: f for k, f in doc["figures"].items() if f.get("method") in ("text_layer", "ocr")}
+
+    def keep(runs: list[dict]) -> list[dict]:
+        return [r for r in runs or [] if "f" not in r or r["f"] in figs]
+    sections = []
+    for sec in doc["sections"]:
+        blocks = []
+        for b in sec["blocks"]:
+            if b["type"] == "table":
+                blocks.append(_v1_table(b, keep))
+                continue
+            for k, el in enumerate(elements(b)):
+                runs = keep((el.get("marker") or []) + el["runs"])
+                if runs:
+                    blocks.append({"id": f"{b['id']}e{k}", "type": "paragraph", "runs": runs, "source": b["source"]})
+        sections.append({"id": sec["id"], "type": sec.get("type") or "other", "heading": keep(sec.get("heading") or []),
+                         "heading_text": sec.get("heading_text") or "", "order": sec.get("order", 0),
+                         "slug": sec.get("slug") or "section", "source": sec.get("source") or {}, "blocks": blocks})
+    m = doc.get("metadata") or {}
+    src = m.get("source_pdf") or {}
+    meta = {"company": m.get("company") or m.get("company_name") or "unknown",
+            "report_type": m.get("report_type") if m.get("report_type") in REPORT_TYPES else "other",
+            "fiscal_year": int(m.get("fiscal_year") or 2000), "period": m.get("period") if m.get("period") in PERIODS else "fy",
+            "currency": m.get("currency") if re.fullmatch(r"[A-Z]{3}", str(m.get("currency") or "")) else "XXX",
+            "reporting_unit": m.get("reporting_unit") or "", "reporting_unit_canonical": m.get("reporting_unit_canonical") or "",
+            "source_pdf": {"sha256": src.get("sha256") or "0" * 64, "filename": src.get("filename"),
+                           "page_count": src.get("page_count") or len(doc["pages"])},
+            "extraction": {"timestamp": (m.get("extraction") or {}).get("timestamp") or "", "pipeline_version": "v2",
+                           "methods": {str(p["page"]): p["method"] for p in doc["pages"]}},
+            "version": 1}
+    v1_pages = [{"page": p["page"], "width": p.get("width") or 1, "height": p.get("height") or 1,
+                 "method": p.get("method") if p.get("method") in ("text_layer", "ocr") else "text_layer",
+                 "title": p.get("title"), "excluded_header_footer": p.get("excluded_header_footer") or []}
+                for p in doc["pages"]]
+    return {"schema_version": "1.0", "metadata": meta, "pages": v1_pages, "sections": sections, "figures": figs,
+            "units_mentioned": doc.get("units_mentioned") or []}
+
+
+def _v1_table(b: dict, keep) -> dict:
+    ncols = int(b.get("columns") or 0)
+    labels = list(b.get("col_labels") or []) + [""] * ncols
+    periods = list(b.get("periods") or []) + [None] * ncols
+    changes = list(b.get("changes") or []) + [None] * ncols
+    cols = [{"label": labels[c], "period": periods[c], "change": changes[c]} for c in range(1, ncols)]
+    rows = []
+    for g in b.get("page_groups") or []:
+        for r in g.get("rows") or []:
+            cells = r.get("cells") or []
+            vals = [{"runs": keep(c.get("runs"))} for c in cells[1:ncols]]
+            vals += [{"runs": []}] * (ncols - 1 - len(vals))
+            rows.append({"label": keep(cells[0].get("runs")) if cells else [], "label_text": r.get("label_text") or "",
+                         "cells": vals})
+    groups = b.get("page_groups") or [{}]
+    header = [[{"colspan": c.get("colspan", 1), "runs": keep(c.get("runs"))} for c in r] for r in groups[0].get("header_rows") or []]
+    return {"id": b["id"], "type": "table", "unit": b.get("unit") or "", "unit_source": b.get("unit_source") or "report_metadata",
+            "currency": b.get("currency") or "", "columns": cols, "header_rows": header, "rows": rows, "source": b["source"]}
+
+
+def check_figures(doc: dict, pages: dict[int, dict], pdf_bytes: bytes | None, *, reextract: bool = True,
+                  threshold: float = 0.95) -> dict:
+    from app import validation
+    from app.extraction.jsonschema_check import schema_errors
+    view = v1_view(doc, pages)
+    if pdf_bytes is not None:
+        artifact = {"pages": [{"page": p["page"], "method": p["method"], "image_regions": [],
+                               "words": [{"t": w.text, "b": list(w.bbox)} for pid in pages[p["page"]]["order"]
+                                         for w in pages[p["page"]]["pieces"][pid].words] if p["method"] == "ocr" else []}
+                              for p in view["pages"] if p["page"] in pages]}
+        issues, summary = validation.run_all(view, pdf_bytes, artifact, None, threshold=threshold, reextract=reextract)
+        ran = [a["key"] for a in summary.get("agents") or [] if a.get("ran", True)]
+    else:
+        issues = [validation.Issue("schema", "blocking", f"Schema document invalid: {e}") for e in schema_errors(view)]
+        for fn in (validation.check_arithmetic, validation.check_cross_tables):
+            issues += fn(view)
+        issues += validation.check_period_unit(view)
+        issues += validation.check_low_confidence(view, threshold)
+        ran = ["schema", "arithmetic", "cross_table", "period_unit", "low_confidence"]
+    by: dict[str, dict[str, int]] = {}
+    for i in issues:
+        d = by.setdefault(i.check, {"blocking": 0, "warning": 0})
+        d[i.severity] = d.get(i.severity, 0) + 1
+    blocking = [i for i in issues if i.severity == "blocking"]
+    listed = [f"[{i.check}] p{i.page or '-'} {i.fid or ''} {i.message[:140]}".replace("  ", " ") for i in blocking]
+    out = _check(6, "figures", "The existing figure checks (validation.py)", listed, len(view["figures"]),
+                 ran=ran, by_check=by, warnings=sum(1 for i in issues if i.severity == "warning"),
+                 figures=len(view["figures"]), picture_figures=len(doc["figures"]) - len(view["figures"]))
+    out["warnings_listed"] = [f"[{i.check}] p{i.page or '-'} {i.message[:140]}" for i in issues
+                              if i.severity == "warning"][:MAX_LISTED]
+    return out
+
+
+# ------------------------------------------------------------------ the report
+
+
+def verify(doc: dict, pieces: Any, labelled_pages: list[dict] | None = None, *, pdf_bytes: bytes | None = None,
+           figure_checks: bool = True, reextract: bool = True) -> dict:
+    pages = normalise_pieces(pieces)
+    labels = {int(lp["page"]): lp for lp in labelled_pages} if labelled_pages is not None else None
+    per_page: dict[int, dict] = {}
+    c1 = check_pages(doc, pages, labels, per_page)
+    c2 = check_ids(doc, pages, labels, per_page)
+    c3 = check_words(doc, pages, per_page)
+    c4, per_chart, picture = check_charts(doc, pages)
+    c5, per_table = check_tables(doc, pages)
+    checks = [c1, c2, c3, c4, c5]
+    if figure_checks:
+        checks.append(check_figures(doc, pages, pdf_bytes, reextract=reextract))
+    m = doc.get("metadata") or {}
+    return {"pdf": (m.get("source_pdf") or {}).get("filename"), "pages": len(doc["pages"]), "sections": len(doc["sections"]),
+            "section_pages": [{"id": s["id"], "pages": s["pages"], "heading": s.get("heading_text")} for s in doc["sections"]],
+            "pass": all(c["pass"] for c in checks), "checks": checks,
+            "per_page": [per_page[n] for n in sorted(per_page)], "per_chart": per_chart, "per_table": per_table,
+            "picture_values": picture}
+
+
+def markdown(report: dict) -> str:
+    out = [f"# Verify: {report.get('pdf') or 'document'}", "",
+           f"{report['pages']} pages, {report['sections']} sections. Overall: **{'PASS' if report['pass'] else 'FAIL'}**.", "",
+           "| # | Check | Result | Failed / total |", "|---|---|---|---|"]
+    for c in report["checks"]:
+        out.append(f"| {c['n']} | {c['name']} | {'pass' if c['pass'] else 'FAIL'} | {c['failed']} / {c['total']} |")
+    fig = next((c for c in report["checks"] if c["key"] == "figures"), None)
+    if fig:
+        out += ["", f"Figure checks ran: {', '.join(fig.get('ran') or [])}. "
+                    f"{fig['figures']} text-layer figures, {fig['picture_figures']} read from pictures; "
+                    f"{fig['failed']} blocking, {fig['warnings']} warnings."]
+        if fig.get("by_check"):
+            out.append("By check: " + "; ".join(f"{k} {v.get('blocking', 0)}b/{v.get('warning', 0)}w"
+                                                for k, v in sorted(fig["by_check"].items())))
+    out += ["", "## Sections", "", "| Section | Pages | Heading |", "|---|---|---|"]
+    for s in report["section_pages"]:
+        out.append(f"| {s['id']} | {', '.join(map(str, s['pages']))} | {(s['heading'] or '').replace('|', '/')[:70]} |")
+    bad = [p for p in report["per_page"] if p.get("problems")]
+    out += ["", "## Pages with problems", ""]
+    out += [f"- p{p['page']} ({', '.join(p.get('section_ids') or [])}): {'; '.join(p['problems'])}" for p in bad] or ["- none"]
+    if report["per_chart"]:
+        out += ["", "## Charts", "", "Points traced to the text layer, read from the picture (to be read again), and label "
+                "value_ids that don't print their value (re-traced to the piece that does, else shown as picture-read).", "",
+                "| Chart | Page | Kind | Points | Text layer | Picture | Bad value_id | Re-traced |", "|---|---|---|---|---|---|---|---|"]
+        for c in report["per_chart"]:
+            out.append(f"| {c['chart']} | {c['page']} | {c['kind']} | {c['points']} | {c['text_layer']} | {c['picture']} | "
+                       f"{len(c['mismatches'])} | {c['rematched']} |")
+    if report["per_table"]:
+        out += ["", "## Tables", "", "| Table | Pages | Columns | Rows | Cells traced |", "|---|---|---|---|---|"]
+        for t in report["per_table"]:
+            out.append(f"| {t['table']} | {', '.join(map(str, t['pages']))} | {t['columns']} | {t['rows']} | {t['traced']} / {t['cells']} |")
+    problems = [(c["n"], p) for c in report["checks"] for p in c["problems"]]
+    if problems:
+        out += ["", "## First problems", ""] + [f"- ({n}) {p}" for n, p in problems[:30]]
+    return "\n".join(out) + "\n"

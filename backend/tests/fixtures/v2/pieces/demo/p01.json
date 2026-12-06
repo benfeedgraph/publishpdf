@@ -1,0 +1,79 @@
+{
+ "page": 1,
+ "width": 600.0,
+ "height": 800.0,
+ "method": "text_layer",
+ "pieces": [
+  {
+   "id": "p1-t1",
+   "text": "Annual Results",
+   "bbox": [
+    50,
+    40,
+    190.0,
+    64.0
+   ],
+   "size": 20,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p1-d1",
+   "bbox": [
+    40,
+    35,
+    560,
+    70
+   ],
+   "fill": "#e0e0e0",
+   "stroke": null
+  },
+  {
+   "id": "p1-t2",
+   "text": "Revenue for the year rose 12% to ₹ 1,234 crore as demand",
+   "bbox": [
+    50,
+    100,
+    550,
+    112.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p1-t3",
+   "text": "recovered across all segments and the margin expanded in the",
+   "bbox": [
+    50,
+    112,
+    550,
+    124.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p1-t4",
+   "text": "1",
+   "bbox": [
+    295,
+    770,
+    300.0,
+    782.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  }
+ ]
+}

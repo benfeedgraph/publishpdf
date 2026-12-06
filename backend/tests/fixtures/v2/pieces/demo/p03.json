@@ -1,0 +1,161 @@
+{
+ "page": 3,
+ "width": 600.0,
+ "height": 800.0,
+ "method": "text_layer",
+ "pieces": [
+  {
+   "id": "p3-t1",
+   "text": "Annual Results (contd.)",
+   "bbox": [
+    50,
+    40,
+    280.0,
+    64.0
+   ],
+   "size": 20,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p3-t2",
+   "text": "4. Keep costs flat",
+   "bbox": [
+    60,
+    90,
+    150.0,
+    102.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p3-t3",
+   "text": "5. Return cash to shareholders",
+   "bbox": [
+    60,
+    105,
+    210.0,
+    117.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p3-t4",
+   "text": "Revenue by quarter (₹ crore)",
+   "bbox": [
+    100,
+    280,
+    240.0,
+    292.0
+   ],
+   "size": 10.0,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p3-d1",
+   "bbox": [
+    100,
+    300,
+    500,
+    500
+   ],
+   "fill": "#ffffff",
+   "stroke": null
+  },
+  {
+   "id": "p3-d2",
+   "bbox": [
+    150,
+    380,
+    220,
+    500
+   ],
+   "fill": "#1f77b4",
+   "stroke": null
+  },
+  {
+   "id": "p3-d3",
+   "bbox": [
+    300,
+    350,
+    370,
+    500
+   ],
+   "fill": "#1f77b4",
+   "stroke": null
+  },
+  {
+   "id": "p3-t5",
+   "text": "Q1",
+   "bbox": [
+    175,
+    505,
+    185.0,
+    517.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p3-t6",
+   "text": "Q2",
+   "bbox": [
+    325,
+    505,
+    335.0,
+    517.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p3-t7",
+   "text": "300",
+   "bbox": [
+    170,
+    365,
+    185.0,
+    377.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p3-t8",
+   "text": "3",
+   "bbox": [
+    295,
+    770,
+    300.0,
+    782.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  }
+ ]
+}

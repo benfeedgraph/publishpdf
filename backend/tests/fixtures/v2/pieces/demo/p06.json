@@ -1,0 +1,124 @@
+{
+ "page": 6,
+ "width": 600.0,
+ "height": 800.0,
+ "method": "text_layer",
+ "pieces": [
+  {
+   "id": "p6-t1",
+   "text": "Particulars",
+   "bbox": [
+    50,
+    40,
+    105.0,
+    52.0
+   ],
+   "size": 10.0,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p6-t2",
+   "text": "2026",
+   "bbox": [
+    330,
+    40,
+    350.0,
+    52.0
+   ],
+   "size": 10.0,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p6-t3",
+   "text": "2025",
+   "bbox": [
+    450,
+    40,
+    470.0,
+    52.0
+   ],
+   "size": 10.0,
+   "bold": true,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body-Bold"
+  },
+  {
+   "id": "p6-t4",
+   "text": "Bonds",
+   "bbox": [
+    50,
+    60,
+    75.0,
+    72.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p6-t5",
+   "text": "300",
+   "bbox": [
+    330,
+    60,
+    345.0,
+    72.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p6-t6",
+   "text": "280",
+   "bbox": [
+    450,
+    60,
+    465.0,
+    72.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p6-d1",
+   "bbox": [
+    45,
+    78,
+    560,
+    79
+   ],
+   "fill": "#000000",
+   "stroke": null
+  },
+  {
+   "id": "p6-t7",
+   "text": "6",
+   "bbox": [
+    295,
+    770,
+    300.0,
+    782.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  }
+ ]
+}

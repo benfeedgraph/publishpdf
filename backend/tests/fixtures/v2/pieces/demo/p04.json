@@ -1,0 +1,53 @@
+{
+ "page": 4,
+ "width": 600.0,
+ "height": 800.0,
+ "method": "text_layer",
+ "pieces": [
+  {
+   "id": "p4-t1",
+   "text": "Source: company filings, FY2026.",
+   "bbox": [
+    50,
+    60,
+    178.0,
+    69.6
+   ],
+   "size": 8,
+   "bold": false,
+   "italic": true,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p4-t2",
+   "text": "Cash flow stayed strong through the year.",
+   "bbox": [
+    50,
+    100,
+    255.0,
+    112.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  },
+  {
+   "id": "p4-t3",
+   "text": "4",
+   "bbox": [
+    295,
+    770,
+    300.0,
+    782.0
+   ],
+   "size": 10.0,
+   "bold": false,
+   "italic": false,
+   "color": "#222222",
+   "font": "Body"
+  }
+ ]
+}

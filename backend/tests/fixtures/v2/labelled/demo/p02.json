@@ -1,0 +1,50 @@
+{
+ "page": 2,
+ "page_title": null,
+ "title_ids": [],
+ "page_role": "content",
+ "blocks": [
+  {
+   "type": "paragraph",
+   "ids": [
+    "p2-t1"
+   ]
+  },
+  {
+   "type": "paragraph",
+   "ids": [
+    "p2-t2"
+   ]
+  },
+  {
+   "type": "list",
+   "ordered": true,
+   "items": [
+    {
+     "ids": [
+      "p2-t3"
+     ],
+     "level": 1
+    },
+    {
+     "ids": [
+      "p2-t4"
+     ],
+     "level": 1
+    },
+    {
+     "ids": [
+      "p2-t5"
+     ],
+     "level": 1
+    }
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p2-t6"
+   ]
+  }
+ ]
+}
