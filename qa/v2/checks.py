@@ -429,11 +429,13 @@ def check_figures(kind: str, items: list[dict], R: dict, n: int, loc: dict, line
             out_hay = " " + " ".join(" ".join(toks(c)) for c, o in zip(chunks, owner) if o != chosen["i"]) + " "
             outside_pdf = " " + " ".join(" ".join(toks(l["text"])) for l in lines if l not in inside) + " "
             dups = []
+            page_pdf = " " + " ".join(" ".join(toks(l["text"])) for l in lines) + " "
             for l in inside:
                 t = toks(l["text"])
                 if not t or not any(len(x) >= 2 for x in t):
                     continue
-                w, p_ = count_seq(out_hay, t), count_seq(outside_pdf, t)
+                # a single short word ("Q2", "FY27") is compared with how often the whole PDF page prints it
+                w, p_ = count_seq(out_hay, t), count_seq(page_pdf if len(t) == 1 else outside_pdf, t)
                 if w > p_:
                     dups.append(l["text"][:40])
             row["d"] = {"pass": not dups, "dups": dups[:8]}
@@ -635,6 +637,7 @@ def main():
     areas_path = Path(a.areas) if a.areas else reference.default_areas(stem, d)
     areas = reference.load_areas(areas_path)
     loc = json.loads((d / "cuts.json").read_text()) if (d / "cuts.json").exists() else {}
+    contrast = json.loads((d / "contrast.json").read_text()) if (d / "contrast.json").exists() else {}
     pdf = pdf_pages(facts)
     N = len(pdf)
     regions = {int(k): v for k, v in dom["pages"].items()}
@@ -665,9 +668,18 @@ def main():
     # on one of its lines (3+ letters each, one of 4+) that no other page has both of. A pair, not
     # a single word, so a button's "Download" never counts as page 5's "download".
     page_toks = {n: set(toks(P["all_text"])) for n, P in pdf.items()}
+    # a page also "has" a word its text layer prints glued to others (no spaces): letters-only match
+    page_letters = {n: "".join(toks(P["all_text"])) for n, P in pdf.items()}
+
+    class Has:
+        def __init__(self, n):
+            self.t, self.l = page_toks[n], page_letters[n]
+
+        def __contains__(self, w):
+            return w in self.t or (len(w) >= 3 and w in self.l)
     unique = defaultdict(set)
     for n, P in pdf.items():
-        others = [page_toks[m] for m in pdf if m != n]
+        others = [Has(m) for m in pdf if m != n]
         for line in P["all_text"].split("\n"):
             t = toks(line)
             for x in t:
@@ -720,7 +732,9 @@ def main():
         row["misplaced"] = {"pass": not mis, "under_other_pages": mis,
                             "why": "; ".join(f"under p{m}: {', '.join(w)}" for m, w in sorted(mis.items()))[:300]}
         # missing words (as a multiset) and numbers
-        wc, pc = Counter(words(R.get("text", ""))), Counter(words(P["text"]))
+        # words drawn in about the colour of what is under them can't be read: not shown
+        inv_text = " ".join(t for _, t, _ in (contrast.get(str(n)) or {}).get("low", []))
+        wc, pc = Counter(words(R.get("text", ""))) - Counter(words(inv_text)), Counter(words(P["text"]))
         rt = toks(R.get("text", ""))
         joined = {rt[i] + rt[i + 1] for i in range(len(rt) - 1)}
         # a title the PDF repeats on each page of one topic is shown once, as the heading of the web
@@ -733,7 +747,10 @@ def main():
             if " ".join(toks(l["text"])) in shown_heads:
                 repeated.update(words(l["text"]))
         pc = pc - repeated
-        shown_w = {w: c - wc[w] for w, c in pc.items() if c > wc[w] and w not in joined}
+        # a PDF page whose text layer has no spaces ("thecompanyisrequired") is matched letters-only
+        web_letters = "".join(rt)
+        shown_w = {w: c - wc[w] for w, c in pc.items() if c > wc[w] and w not in joined
+                   and not (len(w) >= 6 and w in web_letters)}
         hc = Counter(words(R.get("hidden", "")))      # screen-reader-only text: in the HTML, but not shown as text
         miss_w = {w: c - hc[w] for w, c in shown_w.items() if c > hc[w]}
         hidden_only = sum(shown_w.values()) - sum(miss_w.values())
@@ -746,10 +763,12 @@ def main():
         row["missing"] = {"words_missing": miss_w_n, "words": tot_w, "pct": round(miss_w_n / tot_w, 3) if tot_w else 0,
                           "numbers_missing": len(miss_n), "numbers": len(pdf_nums),
                           "hidden_only_words": hidden_only, "hidden_only_numbers": len(hid_n),
+                          "invisible_text": [t[:60] for _, t, _ in (contrast.get(str(n)) or {}).get("low", [])][:8],
                           "examples": sorted(miss_w, key=lambda w: -miss_w[w])[:12], "number_examples": miss_n[:12],
                           "pass": (not tot_w or miss_w_n <= 0.02 * tot_w) and not miss_n}
         row["missing"]["why"] = "" if row["missing"]["pass"] else (
-            f"{miss_w_n}/{tot_w} words, {len(miss_n)}/{len(pdf_nums)} numbers not in the HTML")
+            f"{miss_w_n}/{tot_w} words, {len(miss_n)}/{len(pdf_nums)} numbers not in the HTML"
+            + (f"; invisible (text on a same-colour ground): {', '.join(row['missing']['invisible_text'][:3])}" if row["missing"]["invisible_text"] else ""))
         dbl = []
         # a line ending in a hyphen is read together with the next one (the PDF broke a word there)
         logical, carry = [], ""

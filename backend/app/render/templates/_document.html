@@ -268,9 +268,15 @@
 </figure>
 {%- endmacro -%}
 
+{#- one image block: its picture; or its pictures (a photo with its brand's logo badge) laid out as
+    they sit on the page, scaled as one; then its caption -#}
 {%- macro v2_image(b, figures) -%}
-<figure class="v2-img v2-img-{{ b.image_kind or 'other_image' }}{% if b.files|length > 1 %} v2-img-many{% endif %}" id="{{ b.id }}">
+{%- set grp = picture_group(b.files) -%}
+<figure class="v2-img v2-img-{{ b.image_kind or 'other_image' }}{% if grp %} v2-img-group{% elif b.files|length > 1 %} v2-img-many{% endif %}" id="{{ b.id }}">
+{%- if grp %}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {{ grp.w }} {{ grp.h }}" width="100%" style="max-width:{{ grp.max }}px" role="img"{% if b.alt %} aria-labelledby="{{ b.id }}-gt"{% endif %} focusable="false">{% if b.alt %}<title id="{{ b.id }}-gt">{{ b.alt }}</title>{% endif %}{% for it in grp['items'] %}<image href="{{ base_path }}{{ it.file }}" x="{{ it.x }}" y="{{ it.y }}" width="{{ it.w }}" height="{{ it.h }}" preserveAspectRatio="xMidYMid meet"/>{% endfor %}</svg>
+{%- else %}
 {%- for im in b.files %}<img src="{{ base_path }}{{ im.file }}"{% if im.light %} class="v2-on-dark"{% endif %}{% if im.bbox and im.bbox[2] > im.bbox[0] %} style="--pw:{{ ((im.bbox[2] - im.bbox[0]) * 1.6)|round|int }}px"{% endif %} alt="{{ b.alt or '' }}"{% if b.width and b.height and b.files|length == 1 %} width="{{ b.width }}" height="{{ b.height }}"{% endif %} loading="lazy" decoding="async">{% endfor %}
+{%- endif %}
 {%- if b.caption or b.overlay %}<figcaption>{% if b.caption %}{{ runs(b.caption, figures) }}{% endif %}{% for o in b.overlay %}<span class="v2-img-o">{{ runs(o, figures) }}</span>{% endfor %}</figcaption>{% endif %}
 </figure>
 {%- endmacro -%}

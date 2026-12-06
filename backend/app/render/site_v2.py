@@ -363,6 +363,26 @@ def _image(b: dict, figures: dict) -> dict:
     return b
 
 
+GROUP_SCALE = 1.6         # a group of pictures is shown at most this many CSS px per PDF point
+
+
+def picture_group(files: list[dict]) -> dict | None:
+    """Pictures of one image block (a product photo with its brand's logo badge) laid out as they sit
+    on the page: {"w", "h", "items": [{"file", "x", "y", "w", "h"}]} in points from the group's
+    top-left corner, for an SVG of the group that scales as one. None for a single picture or
+    pictures without their places."""
+    boxes = [im for im in files if im.get("bbox") and im["bbox"][2] > im["bbox"][0] and im["bbox"][3] > im["bbox"][1]]
+    if len(files) < 2 or len(boxes) != len(files):
+        return None
+    x0 = min(im["bbox"][0] for im in boxes)
+    y0 = min(im["bbox"][1] for im in boxes)
+    x1 = max(im["bbox"][2] for im in boxes)
+    y1 = max(im["bbox"][3] for im in boxes)
+    items = [{"file": im["file"], "x": round(im["bbox"][0] - x0, 2), "y": round(im["bbox"][1] - y0, 2),
+              "w": round(im["bbox"][2] - im["bbox"][0], 2), "h": round(im["bbox"][3] - im["bbox"][1], 2)} for im in boxes]
+    return {"w": round(x1 - x0, 2), "h": round(y1 - y0, 2), "max": round((x1 - x0) * GROUP_SCALE), "items": items}
+
+
 def normalise(doc: dict) -> dict:
     """A copy of the document with every block in one regular shape, ids, slugs and each
     section's reading plan (where its page markers and anchors go)."""
@@ -868,6 +888,7 @@ V2_CSS = """
 .v2-d-texts,.v2c-texts{display:flex;flex-wrap:wrap;gap:2px 14px;margin:.6em 0 0;font-size:.84em;color:var(--c-muted)}
 .v2-img-many{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.v2-img-many figcaption{flex-basis:100%}
 .v2-img-o{display:block}
+.v2-img-group svg{display:block;height:auto;max-width:100%}
 .v2-list li{margin:.32em 0}.v2-list li::marker{color:var(--c-link)}
 /* tables: one <table>; each page group's header rows again at its top, as the PDF prints them */
 .table-wrap.v2-table{box-shadow:none;border-radius:10px}
@@ -969,6 +990,7 @@ def chart_view(b: dict, figures: dict) -> dict:
 
 site._ENV.globals["chart_view"] = chart_view
 site._ENV.globals["values_table"] = charts_svg.values_table
+site._ENV.globals["picture_group"] = picture_group
 
 
 # ------------------------------------------------------------------ charts and diagrams as the PDF prints them
@@ -1094,8 +1116,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             continue
         # (a photo, a logo or an icon is the PDF's own picture file, never a cut: only a shape with
         # words on it — a banner, a chevron, a box and its label — is cut as printed)
-        if b.get("cut") is False:
-            continue          # (assemble found other blocks filling its area: its pieces show as they are)
+        # (assemble's "cut": false — other blocks' words fill much of its area — is advice only: those
+        # words are removed from the cut, and the cut's own checks, here and in cutouts, decide)
         picture = b.get("type") == "image" and b.get("image_kind") not in PICTURE_FILES
         if b.get("type") == "image" and not picture:
             continue
@@ -1144,9 +1166,10 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # isn't cut: the block shows as itself (a picture, its words)
         if not _has_content(whole):
             continue
-        # (any unit but a chart — whose drawn bars are its content — whose words and pictures cover
-        # little of it is a frame, a band or a box with bullet marks: not cut)
-        if b.get("type") != "chart" and _content_share(whole, clip) < SHELL_SHARE:
+        # (any unit but a chart — whose drawn bars are its content — whose filled shapes mostly hold
+        # none of its words — an empty bar, a box with only a bullet mark — is a shell: not cut. A
+        # framework of boxes, each holding its words, is cut however little of it the words cover.)
+        if b.get("type") != "chart" and not _fills_hold_words(whole, clip):
             continue
         for o in blocks:
             if o["id"] in taken:
@@ -1159,6 +1182,22 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
 
 
 SHELL_SHARE = 0.2     # a shape-and-words cut whose words and pictures cover less than this share of it is a shell
+HOLDING_SHARE = 0.5   # a unit whose filled shapes hold its words in fewer than this share of them is a shell
+FILL_MIN = 0.005      # a filled shape this share of the cut or more counts as one of its boxes
+
+
+def _fills_hold_words(own: list, clip) -> bool:
+    """Whether a unit's filled shapes (its boxes, bars, bands and shape pictures) hold its words: at
+    least HOLDING_SHARE of them have one of its words (letters or digits) inside. A unit with no
+    filled shapes holds its words if it has any word or real picture at all."""
+    words = [p for p in own if p.kind == "text" and any(ch.isalnum() for ch in str(p.data.get("text") or ""))]
+    a = cutouts._area(clip)
+    fills = [p for p in own if a > 0 and cutouts._area(p.bbox) >= FILL_MIN * a
+             and ((p.kind == "drawing" and p.data.get("fill")) or (p.kind == "image" and p.data.get("plain")))]
+    if not fills:
+        return _has_content(own)
+    holding = sum(1 for f in fills if any(cutouts._centre_in(w, f.bbox) for w in words))
+    return holding >= HOLDING_SHARE * len(fills)
 
 
 def _content_share(own: list, clip) -> float:

@@ -516,3 +516,23 @@ def test_a_diagram_shown_as_boxes_never_shows_its_nodes_words_twice():
     shown = re.sub(r'<(li|span) class="sr-only">.*?</\1>', "", edges, flags=re.S)
     assert "reports back" in shown
     assert re.sub(r"<[^>]+>|\s|:", "", shown) == "reportsback"
+
+
+def test_an_image_block_of_several_pictures_is_one_figure_laid_out_as_printed():
+    """A product photo with its brand's logo badge and their caption (one image block, two pictures):
+    one <figure>, the pictures in one SVG at their places relative to each other, then the caption."""
+    doc = load("deck.json")
+    s = next(x for x in doc["sections"] if x["heading_text"] == "Creating value")
+    b = next(x for x in s["blocks"] if x["type"] == "image" and x.get("caption"))
+    b["images"] = [{"id": "p14-i8", "file": "p14-i3.png", "xref": 9, "bbox": [100, 200, 300, 330]},
+                   {"id": "p14-i9", "file": "p14-i1.png", "xref": 7, "bbox": [260, 190, 320, 214]}]
+    files = site_v2.render_report_v2(doc, theme=THEME, images=pictures())
+    page = html_pages(files)[DECK_BASE + "creating-value/index.html"]
+    fig = re.search(rf'<figure class="v2-img v2-img-photo v2-img-group" id="{b["id"]}">.*?</figure>', page, re.S).group()
+    root = ET.fromstring(re.search(r"<svg\b.*?</svg>", fig, re.S).group())
+    assert root.get("viewBox") == "0 0 220 140"
+    imgs = [(e.get("x"), e.get("y"), e.get("width"), e.get("height")) for e in root.iter(SVG + "image")]
+    assert imgs == [("0", "10", "200", "130"), ("160", "0", "60", "24")]       # the badge over the photo's corner
+    assert root.find(SVG + "title").text == "Farmers at a collection centre"
+    assert fig.index("</svg>") < fig.index("<figcaption>A collection centre run with farmer producer groups</figcaption>")
+    assert not validation.check_bundle(doc, files)

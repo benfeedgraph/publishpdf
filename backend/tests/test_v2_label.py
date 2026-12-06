@@ -94,7 +94,8 @@ def test_missing_and_doubled_ids_go_to_one_repair_call_that_lists_only_them():
     assert cov["repair"] == {"missing": 0, "doubled": 0, "cached": False}
     assert cov["unassigned"] == 0 and cov["doubles_kept_first"] == 0
     blocks = out["blocks"]
-    assert blocks[1]["ids"] == ["p1-t2", "p1-t3"] and blocks[2]["ids"] == ["p1-t4"]
+    assert blocks[1]["ids"] == ["p1-t2", "p1-t3"] and next(b for b in blocks if b["type"] == "header_footer")["ids"] == ["p1-t4"]
+    assert [b["type"] for b in blocks].index("image") < [b["type"] for b in blocks].index("header_footer")   # (where it's printed)
     assert {"type": "image", "ids": ["p1-i1"], "image_kind": "other_image"} in blocks
     assert all("p1-x9" not in lb.block_ids(b) for b in blocks)
     lb.finish(out, _page())
@@ -113,7 +114,8 @@ def test_whatever_the_repair_leaves_wrong_is_settled_by_code_never_lost():
     assert cov["assigned_once"] == 4 and cov["missing"] == 0 and cov["doubled"] == 0
     left = [b for b in out["blocks"] if b["type"] == "unassigned"]
     assert left == [{"type": "unassigned", "ids": ["p1-i1", "p1-d1"]}]
-    assert out["blocks"][1]["ids"] == ["p1-t2", "p1-t3", "p1-t4"] and all(b["type"] != "header_footer" for b in out["blocks"])
+    assert next(b for b in out["blocks"] if b["type"] == "paragraph")["ids"] == ["p1-t2", "p1-t3", "p1-t4"]
+    assert all(b["type"] != "header_footer" for b in out["blocks"])
 
 
 def test_a_failed_repair_call_still_settles_the_page(monkeypatch):
@@ -125,7 +127,7 @@ def test_a_failed_repair_call_still_settles_the_page(monkeypatch):
         return _resp({**GOOD, "blocks": GOOD["blocks"][:2]})
     out = lb.finish(_label(call), _page())
     assert out["meta"]["coverage"]["repair"] == {"error": "gmi: HTTP 500 / gmi: HTTP 500"}   # (tried twice; no fallback key)
-    assert out["blocks"][-1] == {"type": "unassigned", "ids": ["p1-t4", "p1-i1", "p1-d1"]}
+    assert next(b for b in out["blocks"] if b["type"] == "unassigned") == {"type": "unassigned", "ids": ["p1-t4", "p1-i1", "p1-d1"]}
 
 
 def test_tables_and_diagrams_come_out_in_the_specs_shape():
@@ -659,10 +661,10 @@ def test_a_title_given_without_its_lines_is_bound_to_the_pages_own_lines():
 
 def test_a_title_that_is_a_running_header_is_asked_again():
     doc = pymupdf.open()
-    for _ in range(3):
+    for _ in range(4):
         doc.new_page(width=600, height=400)
     pdf = doc.tobytes()
-    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3, 4)]
     for n, pg in enumerate(pages, 1):
         pg["page"] = n
         pg["text"][0]["text"] = "Notes to the Statements"                    # the same top line on every page
@@ -673,12 +675,46 @@ def test_a_title_that_is_a_running_header_is_asked_again():
         n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
         if schema is lb.TITLE_SCHEMA:
             asked.append(n)
-            return _resp({"title_ids": [f"p{n}-t2"] if n != 3 else []})
+            assert "ALSO AT THE SAME PLACE ON PAGES:" in parts[1]["text"]
+            return _resp({"running_header": n != 2, "title_ids": [f"p{n}-t2"] if n in (1, 4) else []})
         if schema is lb.REPAIR_SCHEMA:
             return _resp({"assign": []})
         return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
     got = lb.label(pdf, pages, provider=PROVIDER, cache_dir="", call=call)
-    assert sorted(asked) == [1, 2, 3]
-    assert [g["page_title"] for g in got] == ["9. Investments", "10. Investments", ""]
+    assert sorted(asked) == [1, 2, 3, 4]
+    assert [g["page_title"] for g in got] == ["9. Investments", "Notes to the Statements", "", "12. Investments"]   # (p2 kept)
     assert next(b for b in got[0]["blocks"] if b["type"] == "header_footer") == {"type": "header_footer", "ids": ["p1-t1", "p1-t4"]}
     assert got[2]["title_ids"] == [] and all(g["meta"]["coverage"]["assigned_once"] == 6 for g in got)
+    assert got[1]["meta"]["title_repeats"].startswith("kept") and "title_was_running_header" not in got[1]["meta"]
+
+
+def test_a_new_block_goes_where_its_lines_are_printed_not_where_the_stream_has_them():
+    page = _page()
+    page["text"].append({"id": "p1-t5", "text": "Note: data as reported", "bbox": [40, 360, 300, 370], "size": 8,
+                         "bold": False, "italic": False, "colour": "#000000", "font": "F"})
+    page["text"].insert(0, page["text"].pop())                               # (first in the content stream)
+    labelled = {"blocks": [dict(b) for b in GOOD["blocks"]]}
+    lb._insert(labelled, page, [{"type": "footnote", "ids": ["p1-t5"]}])
+    types = [b["type"] for b in labelled["blocks"]]
+    assert types.index("footnote") > types.index("paragraph") and types[0] == "heading"
+
+
+def test_a_title_carried_over_three_slides_is_never_asked_about():
+    doc = pymupdf.open()
+    for _ in range(3):
+        doc.new_page(width=600, height=400)
+    pages = [json.loads(json.dumps(_page()).replace('"p1-', f'"p{n}-')) for n in (1, 2, 3)]
+    for n, pg in enumerate(pages, 1):
+        pg["page"] = n
+        pg["text"][0]["text"] = "Key Highlights"
+    asked = []
+
+    def call(parts, schema, *, provider):
+        n = int(parts[1]["text"].split("PAGE ")[1].split()[0])
+        if schema is lb.TITLE_SCHEMA:
+            asked.append(n)
+        if schema is lb.REPAIR_SCHEMA:
+            return _resp({"assign": []})
+        return _resp(json.loads(json.dumps(GOOD).replace('"p1-', f'"p{n}-')))
+    got = lb.label(doc.tobytes(), pages, provider=PROVIDER, cache_dir="", call=call)
+    assert asked == [] and [g["page_title"] for g in got] == ["Key Highlights"] * 3

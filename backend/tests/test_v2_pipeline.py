@@ -26,8 +26,8 @@ TITLES = ("Quarterly Highlights", "Segment Revenue", "Segment Revenue")
 
 def _pdf() -> bytes:
     """Three pages: a titled page with a paragraph and a bar chart whose values are printed nowhere
-    (they can only be read off the picture); a titled page with a small table; the same title again
-    (it carries the topic on)."""
+    (they can only be read off the picture); a titled page with a small table; the same title again,
+    set lower (it carries the topic on)."""
     from reportlab.lib.pagesizes import landscape, A4
     from reportlab.pdfgen import canvas
     buf = io.BytesIO()
@@ -43,10 +43,11 @@ def _pdf() -> bytes:
     c.setFillColorRGB(0, 0, 0)
     c.showPage()
     for n in (1, 2):
+        top = 60 + 60 * (n - 1)              # (the title again, set lower: no running header)
         c.setFont("Helvetica-Bold", 22)
-        c.drawString(40, H - 60, TITLES[n])
+        c.drawString(40, H - top, TITLES[n])
         c.setFont("Helvetica", 11)
-        y = H - 110
+        y = H - top - 50
         for label, a, b in (("Consumer", "812.40", "760.15"), ("Industrial", "422.16", "401.90")):
             c.drawString(40, y, label)
             c.drawRightString(330, y, a)
@@ -558,3 +559,44 @@ def test_page_title_and_description_are_data_copies_a_note_mark_against_a_word_i
     bad = page.replace("Flow1 approaching", "Flow7 approaching")
     visible, machine = v2build.web_page_check(shown, {"a/x/index.html": bad.encode()})
     assert visible == [] and [i.actual for i in machine] == ["Flow7"]
+
+
+def _once_doc() -> dict:
+    para = lambda bid, pid, text: {"id": bid, "type": "paragraph", "runs": [{"t": text}], "ids": [pid],  # noqa: E731
+                                   "source": {"page": int(pid[1:pid.index("-")]), "bbox": [0, 0, 1, 1]}}
+    return {"schema_version": "2.0", "figures": {},
+            "metadata": {"company": "Acme", "report_type": "quarterly_results", "fiscal_year": 2027, "period": "q2",
+                         "source_pdf": {"page_count": 2}},
+            "pages": [{"page": 1}, {"page": 2}],
+            "sections": [{"id": "s1", "pages": [1, 2], "heading": [{"t": "Results"}], "heading_ids": ["p1-t1"],
+                          "heading_text": "Results", "blocks": [
+                              para("b1", "p1-t2", "Revenue grew strongly across every single segment this quarter"),
+                              {"id": "b2", "type": "page_marker", "page": 2, "ids": [], "source": {"page": 2}},
+                              para("b3", "p2-t1", "Margins held steady despite higher input costs overall"),
+                              {"id": "b4", "type": "table", "source": {"page": 2, "bbox": [0, 0, 1, 1]},
+                               "page_groups": [{"page": 2, "header_rows": [[{"runs": [{"t": "For the year ended"}],
+                                                                             "ids": ["p2-t2"]}]],
+                                                "rows": [{"cells": [{"runs": [{"t": "Sales"}], "ids": ["p2-t3"]}]}]}]}]}]}
+
+
+def test_nothing_lost_nothing_doubled_on_the_built_page():
+    doc = _once_doc()
+    base = "fy2027/q2/results/index.html"
+    page = ("<html><body><nav data-nocheck='nav'>Results</nav><article><h2>Results</h2>"
+            "<p>Revenue grew strongly across every single segment this quarter</p>"
+            "<p class='v2-pm' data-nocheck='page'>Page 2</p>"
+            "<svg><g class='v2-text-layer'><text>Margins held steady despite higher</text><text>input costs overall</text></g></svg>"
+            "<table><thead><tr><th>For the year ended</th></tr></thead><tbody><tr><th>For the year ended</th></tr>"
+            "<tr><td>Sales</td></tr></tbody></table>"
+            "<details class='chart-data'><p>Revenue grew strongly across every single segment this quarter</p></details>"
+            "</article></body></html>")
+    assert v2build.page_text_check(doc, {base: page.encode()}) == []
+    # a page's words lost: one blocking item naming them
+    lost = page.replace("<text>input costs overall</text>", "")
+    found = v2build.page_text_check(doc, {base: lost.encode()})
+    assert [(i.severity, i.page) for i in found] == [("blocking", 2)] and "3 of its" in found[0].message
+    assert "overall" in found[0].message
+    # an element shown twice on its page: blocking
+    twice = page.replace("</article>", "<p>Revenue grew strongly across every single segment this quarter</p></article>")
+    found = v2build.page_text_check(doc, {base: twice.encode()})
+    assert [(i.severity, i.page) for i in found] == [("blocking", 1)] and "2 times" in found[0].message

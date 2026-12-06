@@ -114,6 +114,8 @@ def detail(k: str, v: dict) -> str | None:
         s = f"{v['words_missing']}/{v['words']} words, {v['numbers_missing']}/{v['numbers']} numbers not in the HTML"
         if v.get("hidden_only_words") or v.get("hidden_only_numbers"):
             s += f"; only in screen-reader text (shown as a picture): {v['hidden_only_words']} words, {v['hidden_only_numbers']} numbers"
+        if v.get("invisible_text"):
+            s += "; invisible (text on a same-colour ground): " + " / ".join(html.escape(x) for x in v["invisible_text"][:4])
         if v.get("examples") or v.get("number_examples"):
             s += " — e.g. " + ", ".join((v.get("examples") or [])[:8] + (v.get("number_examples") or [])[:6])
         return s if not v["pass"] or v.get("hidden_only_words") or v.get("hidden_only_numbers") else None
@@ -204,7 +206,7 @@ def build_html(d: Path) -> Path:
     page = f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(Path(c['pdf']).stem)} gallery</title><style>{CSS}</style></head><body>
 <header><h1>{html.escape(c['pdf'])}</h1><span class="muted">{html.escape(run_json['api'])} · status {html.escape(str(run_json.get('status')))} ·
-build {run_json.get('build_s')} s · JS-off checks on the {c['site']} site</span>
+build {run_json.get('build_s')} s · publish {html.escape(str(run_json.get('publish_status')))}{(': ' + html.escape(str(run_json.get('publish_detail')))) if run_json.get('publish_detail') else ''} · JS-off checks on the {c['site']} site</span>
 <label><input type="checkbox" onchange="document.body.classList.toggle('only-fail',this.checked)"> failing pages only</label>
 <a href="../index.html">all PDFs</a></header>
 <div class="wrap">
@@ -282,6 +284,10 @@ def main():
     if a.reshoot or not (d / "dom.json").exists():
         mob = a.mobile or default_mobile(d, rj)
         run(["node", str(HERE / "shoot.mjs"), str(d), "--site", a.site] + (["--mobile", mob] if mob else []))
+        a.recheck = True
+    if not (d / "contrast.json").exists() or (d / "contrast.json").stat().st_mtime < (d / "dom.json").stat().st_mtime:
+        run([SLOT, DOCKER, "run", "--rm", "--memory", "2g", "-u", f"{os.getuid()}:{os.getgid()}",
+             "-v", f"{d}:/w", "-v", f"{HERE}:/qa:ro", IMAGE, "python", "/qa/contrast.py", "/w"])
         a.recheck = True
     if a.recheck or not (d / "cuts.json").exists() or (d / "cuts.json").stat().st_mtime < (d / "dom.json").stat().st_mtime:
         ensure_cuts(d, rj, a.areas)
