@@ -34,7 +34,7 @@ from collections import Counter
 from typing import Any, Iterator
 
 from app.extraction.numbers import has_digit
-from app.v2.assemble import block_ids, collapse, normalise_pieces, same_value, squash
+from app.v2.assemble import block_ids, collapse, norm_title, normalise_pieces, same_value, squash
 
 SKIP_KEYS = ("runs", "marker", "model_runs", "heading")
 REPORT_TYPES = ("quarterly_results", "investor_presentation", "annual_report", "other")
@@ -287,10 +287,15 @@ def block_order(doc: dict, pages: dict[int, dict], labels: dict[int, dict] | Non
     for sec in doc["sections"]:
         for b in sec["blocks"]:
             n = b["source"]["page"]
-            here = [pos[i] for i in b.get("ids") or [] if _page_of(i) == n and i in pos]
+            here = [i for i in b.get("ids") or [] if _page_of(i) == n and i in pos]
             if b["type"] == "page_marker" or not here:
                 continue
-            k = min(here)                              # (a chart's title re-paired from another block keeps its place)
+            # a figure is placed by its graphic (a title re-paired from another block doesn't move it),
+            # any other block by most of its pieces
+            pp = pages.get(n, {}).get("pieces", {})
+            graphic = [i for i in here if i in pp and not pp[i].is_text]
+            common = Counter(pos[i] for i in (graphic or here)).most_common()
+            k = min(v for v, c in common if c == common[0][1])
             if n in seen and k < seen[n][0]:
                 out.append((n, f"page {n}: {b['type']} {b['id']} shown after {seen[n][1]}, though the page sets it before"))
             if n not in seen or k >= seen[n][0]:
@@ -453,10 +458,21 @@ def check_tables(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict]]:
             if gb["page"] != ga["page"] + 1:
                 continue
             cap = lambda g: runs_text((g.get("caption") or {}).get("runs") or [], figures)
-            ca = " ".join(cap(g) for g in a["page_groups"])
+            ca = " ".join(cap(g) for g in a["page_groups"]) + " " + " ".join(
+                runs_text(c.get("runs") or [], figures) for g in a["page_groups"] for r in g.get("header_rows") or [] for c in r)
+            k = sec["blocks"].index(a) - 1                 # (and the headings set right above it)
+            while k >= 0 and sec["blocks"][k]["type"] == "heading":
+                ca += " " + runs_text(sec["blocks"][k].get("runs") or [], figures)
+                k -= 1
             words_b = set(core_words(cap(gb)))
-            if words_b and words_b <= set(core_words(ca)) | set(" ".join(ca.lower().split()).split()):
-                problems.append(f"{b['id']} (page {gb['page']}) carries on {a['id']} under its caption, but is a table of its own")
+            same_caption = bool(words_b) and words_b <= set(norm_title(ca).split())
+            nums = lambda r: [w for c in r["cells"][1:] for w in runs_text(c.get("runs") or [], figures).split() if has_digit(w)]
+            last = next((r for g in reversed(a["page_groups"]) for r in reversed(g.get("rows") or [])), None)
+            first = (gb.get("rows") or [None])[0]
+            carried = bool(last and first and nums(last) and nums(last) == nums(first))
+            if same_caption or carried:
+                why = "under its caption" if same_caption else "from the row it closed on"
+                problems.append(f"{b['id']} (page {gb['page']}) carries on {a['id']} {why}, but is a table of its own")
     return _check(5, "tables", "Every table cell traced to its pieces", problems, total), per_table
 
 
