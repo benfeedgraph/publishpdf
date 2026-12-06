@@ -29,6 +29,13 @@ def test_a_note_mark_set_against_a_word_is_found_at_its_place():
     # a figure in its own word is found as before, and a place with no word holds nothing
     assert validation._words_in([("956", [311.2, 73.8, 338.0, 91.4])], [311.2, 73.8, 338.0, 91.4]) == ["956"]
     assert validation._words_in(words, [600, 600, 610, 610]) == []
+    # a currency sign set a hair lower than its number (another font) is still on the same line,
+    # before it (01_ p13: "₹ 956" was read as "956 ₹")
+    assert validation._words_in([("956", [311.2, 73.8, 338.0, 91.4]), ("₹", [298.7, 74.04, 306.6, 91.5])],
+                                [298.67, 73.8, 337.97, 91.49]) == ["₹", "956"]
+    # a figure wrapped onto the next line reads top line first
+    assert validation._words_in([("2026", [50, 112, 75, 122]), ("30th", [50, 100, 70, 110]),
+                                 ("September", [72, 100, 120, 110])], [50, 100, 120, 122]) == ["30th", "September", "2026"]
 
 
 # ------------------------------------------------------------------ a comma as the decimal mark

@@ -79,8 +79,16 @@ def _words_in(words: list[tuple[str, list[float]]], bbox: list[float], pad: floa
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
         if x0 - pad <= cx <= x1 + pad and y0 - pad <= cy <= y1 + pad or \
                 b[0] <= fx <= b[2] and b[1] <= fy <= b[3]:
-            out.append((round(b[1] / 4), b[0], text))
-    return [t for *_, t in sorted(out)]
+            out.append((cy, b, text))
+    # in reading order: line by line (a word whose middle is within the line's height is on that
+    # line, however its font sets its top: "₹" beside "956"), left to right on each line
+    lines: list[list] = []
+    for cy, b, text in sorted(out, key=lambda w: w[0]):
+        if lines and lines[-1][0] <= cy <= lines[-1][1]:
+            lines[-1][2].append((b[0], text))
+        else:
+            lines.append([b[1], b[3], [(b[0], text)]])
+    return [t for _, _, ws in lines for _, t in sorted(ws, key=lambda w: w[0])]
 
 
 def _parts_in(raw: str, found: list[str]) -> bool:
