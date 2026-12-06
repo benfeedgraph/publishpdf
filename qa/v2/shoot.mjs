@@ -167,7 +167,14 @@ function extract() {
           const rb = pt.rows.map((x) => x.getBoundingClientRect());
           const u = rb.length ? { left: Math.min(...rb.map((b) => b.left)), top: Math.min(...rb.map((b) => b.top)), width: Math.max(...rb.map((b) => b.right)) - Math.min(...rb.map((b) => b.left)), height: Math.max(...rb.map((b) => b.bottom)) - Math.min(...rb.map((b) => b.top)) } : r;
           const rec = { box: box(u), rows: pt.rows.length, head: i === 0 ? head : 0, tbodies: el.tBodies.length, part: i, parts: parts.length,
-            headRepeated: i > 0 && !!hdrText && pt.rows.slice(0, 3).some((x) => x !== hdr && ctext(x) === hdrText),
+            // the header counts as repeated when the part's first rows hold all its words (a one-row
+            // header may come back as two rows: "As at 31st March, 2026" over "Number")
+            headRepeated: i > 0 && !!hdrText && (() => {
+              const tk = (t) => (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []);
+              const have = {}; for (const w of tk(pt.rows.slice(0, 4).filter((x) => x !== hdr).map(ctext).join(" "))) have[w] = (have[w] || 0) + 1;
+              const need = {}; for (const w of tk(hdrText)) need[w] = (need[w] || 0) + 1;
+              return Object.keys(need).length > 0 && Object.entries(need).every(([w, c]) => (have[w] || 0) >= c);
+            })(),
             cols: Math.max(0, ...pt.rows.map((x) => x.cells.length)), caption: i === 0 ? (el.caption?.textContent?.trim() || "") : "",
             cells: pt.rows.slice(0, 400).map((x) => [...x.cells].map(ctext)), el };
           if (i === 0 && pt.page == null) cur.tables.push(rec);
