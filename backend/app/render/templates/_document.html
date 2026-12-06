@@ -237,7 +237,7 @@
 <ul class="v2c-legend" aria-hidden="true">{% for l in cv.legend %}<li><i class="sw s{{ l.slot }}{% if l.line %} ln{% endif %}"></i>{{ runs(l.runs, figures) }}</li>{% endfor %}</ul>
 {%- endif %}
 {%- if cv.svg %}<div class="v2c-plot">{{ cv.svg }}</div>
-{%- elif b.image %}<img class="v2c-img" src="{{ base_path }}{{ b.image }}" alt="" loading="lazy" decoding="async">{% endif %}
+{%- elif b.image %}<img class="v2c-img" src="{{ base_path }}{{ b.image }}" alt="{{ b.image_alt or '' }}" loading="lazy" decoding="async">{% endif %}
 {%- if b.title or b.notes or (b.unit and b.unit_shown) %}
 <figcaption>{% if b.title or (b.unit and b.unit_shown) %}<span class="v2c-title">{{ runs(b.title, figures) }}{% if b.unit and b.unit_shown %} <span class="v2c-unit">({{ runs(b.unit, figures) }})</span>{% endif %}</span>{% endif %}
 {%- if b.notes %}<span class="v2c-notes">{% for n in b.notes %}<span class="v2c-note">{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{{ runs(n.runs, figures) }}</span>{% endfor %}</span>{% endif %}</figcaption>

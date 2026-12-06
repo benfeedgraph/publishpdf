@@ -393,7 +393,7 @@ def test_each_section_page_has_its_title_description_canonical_and_jsonld(deck, 
         assert f'<link rel="canonical" href="{O}/{DECK_BASE}{slug}/">' in h
         title = re.search(r"<title>(.*?)</title>", h).group(1)
         assert title.endswith("· Q2 FY27 Investor Presentation · Sample Industries Limited")
-        assert re.search(r'<meta name="description" content="Sample Industries Limited Q2 FY27 investor presentation: .+">', h)
+        assert re.search(r'<meta name="description" content="[^"]{20,}">', h)          # (its own words: test_v2_crawl)
         graph = jsonld(h)[0]["@graph"]
         types = Counter(n["@type"] for n in graph)
         assert types["WebPage"] == 1 and types["Report"] == 1
