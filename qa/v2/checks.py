@@ -600,7 +600,7 @@ def main():
     ref_path = Path(a.ref) if a.ref else reference.default_ref(stem)
     ref = reference.load(ref_path)
     # chart / diagram areas: the v2 report document (page + area + points) when there is one
-    areas_path = Path(a.areas) if a.areas else reference.default_areas(stem)
+    areas_path = Path(a.areas) if a.areas else reference.default_areas(stem, d)
     areas = reference.load_areas(areas_path)
     loc = json.loads((d / "cuts.json").read_text()) if (d / "cuts.json").exists() else {}
     pdf = pdf_pages(facts)

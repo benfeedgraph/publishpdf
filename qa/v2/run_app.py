@@ -24,6 +24,7 @@ import re
 import sys
 import time
 import urllib.parse
+import subprocess
 import uuid
 from pathlib import Path
 
@@ -180,6 +181,47 @@ def refetch(qa, out: Path, pdf: Path) -> None:
           f"{sum(1 for p in row.get('published_pages', []) if p.get('file'))} published page(s)")
 
 
+TIMEOUT = 1800
+PG_CONTAINER = None
+DOCKER = "/Applications/Docker.app/Contents/Resources/bin/docker"
+
+
+def save_build_records(c, row: dict, d: Path, V: str) -> None:
+    """The build's own records: the report document (schema.json), its validation issues, and the
+    pipeline's audit rows (v2 verify checks, stage times, model use) when the stack's database is known."""
+    for name, path in (("schema.json", "/schema"), ("issues.json", "/issues")):
+        st, b, _ = c.raw("GET", V + path)
+        if st == 200:
+            (d / name).write_bytes(b)
+    try:
+        iss = json.loads((d / "issues.json").read_text())
+        by = {}
+        for i in iss.get("issues") or []:
+            k = f"{i.get('check')}/{i.get('severity')}"
+            by[k] = by.get(k, 0) + 1
+        row["issues_by"] = by
+    except Exception:
+        pass
+    if PG_CONTAINER:
+        q = ("select after from audit_log where action in ('pipeline.extracted','pipeline.v2_skipped','pipeline.validated') "
+             f"and target_id = '{row['vid']}' order by at")
+        out = subprocess.run([DOCKER, "exec", PG_CONTAINER, "psql", "-U", "postgres", "-d", "publishpdf", "-tAc", q],
+                             capture_output=True, text=True).stdout
+        (d / "audit.jsonl").write_text(out)
+        for line in out.splitlines():
+            try:
+                a = json.loads(line)
+            except Exception:
+                continue
+            if isinstance(a.get("v2"), dict):
+                row["v2_checks"] = a["v2"].get("checks")
+                row["v2_timing"] = a["v2"].get("timing")
+                row["v2_usage"] = {k: (a["v2"].get("usage") or {}).get(k) for k in ("calls", "errors", "seconds", "tokens_in", "tokens_out")}
+                row["v2_failed_pages"] = a["v2"].get("failed_pages")
+            if "passed" in a and "blocking" in a:
+                row["validation"] = {k: a.get(k) for k in ("passed", "blocking", "warnings", "figures_checked")}
+
+
 def run_one(qa, api: str, pdf: Path, out: Path, publish: bool, again: bool) -> dict:
     d = out / pdf.stem
     d.mkdir(parents=True, exist_ok=True)
@@ -215,8 +257,8 @@ def run_one(qa, api: str, pdf: Path, out: Path, publish: bool, again: bool) -> d
     (d / "run.json").write_text(json.dumps(row, indent=1))
     print(f"building {pdf.name} ({body['build_mode']}) report {rid}", flush=True)
     V = f"{R}/{rid}/versions/{vid}"
-    # 4. wait for the build, as the dashboard's polling does
-    misses = 0
+    # 4. wait for the build, as the dashboard's polling does; record each stage it reports
+    misses, stages, last, stuck = 0, [], None, False
     while True:
         try:
             v = c.call("GET", V)
@@ -227,14 +269,32 @@ def run_one(qa, api: str, pdf: Path, out: Path, publish: bool, again: bool) -> d
                 raise
             time.sleep(10)
             continue
-        busy = v.get("status") == "processing" or any(j.get("status") in ("queued", "running") for j in v.get("jobs") or [])
+        st_ = (v.get("status"), v.get("stage"))
+        if st_ != last:
+            stages.append([round(time.time() - t0, 1), v.get("status"), v.get("stage")])
+            last = st_
+        # page images are drawn in the background for the dashboard: not part of the build
+        busy = v.get("status") == "processing" or any(j.get("status") in ("queued", "running") and j.get("kind") != "pipeline.page_images"
+                                                     for j in v.get("jobs") or [])
         if not busy:
             break
-        time.sleep(6)
-    row.update(status=v.get("status"), error=v.get("error"), open_blocking=v.get("open_blocking"),
-               build_s=round(time.time() - t0, 1), status_ok=v.get("status") not in ("failed", "processing"))
+        if time.time() - t0 > TIMEOUT:
+            stuck = True
+            break
+        time.sleep(2)
+    row.update(status=v.get("status"), error=v.get("error"), open_blocking=v.get("open_blocking"), stages=stages,
+               build_s=round(time.time() - t0, 1), stuck=stuck,
+               status_ok=not stuck and v.get("status") not in ("failed", "processing"),
+               jobs=[{k: j.get(k) for k in ("kind", "status", "started_at", "finished_at", "error")} for j in v.get("jobs") or []])
     (d / "version.json").write_text(json.dumps(v, indent=1))
-    print(f"{pdf.name}: {v.get('status')} in {row['build_s']}s", flush=True)
+    print(f"{pdf.name}: {'STUCK after ' if stuck else ''}{v.get('status')} in {row['build_s']}s", flush=True)
+    if stuck or v.get("status") == "failed":
+        if PG_CONTAINER:
+            app = PG_CONTAINER.replace("-pg-", "-app-")
+            tail = subprocess.run([DOCKER, "logs", "--tail", "60", app], capture_output=True, text=True)
+            (d / "app-log-tail.txt").write_text(tail.stdout[-8000:] + tail.stderr[-8000:])
+    else:
+        save_build_records(c, row, d, V)
     if row["status_ok"]:
         if publish:     # only when the app allows it as a user would: no open blocking issue, disclaimer set
             st, b, _ = c.raw("POST", f"{V}/publish", {"confirm_reviewed": True})
@@ -256,8 +316,12 @@ def main():
     ap.add_argument("--publish", action="store_true", help="also try to publish and save the published site")
     ap.add_argument("--again", action="store_true", help="rebuild PDFs that already have a build")
     ap.add_argument("--refetch", action="store_true", help="only fetch the site pages of the earlier builds again")
+    ap.add_argument("--timeout", type=int, default=1800, help="seconds before a build counts as stuck")
+    ap.add_argument("--pg-container", help="the stack's Postgres container, to read the pipeline's audit rows (v2 checks)")
     ap.add_argument("pdfs", nargs="+")
     a = ap.parse_args()
+    global TIMEOUT, PG_CONTAINER
+    TIMEOUT, PG_CONTAINER = a.timeout, a.pg_container
     qa = load_client(a.api.rstrip("/"))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)

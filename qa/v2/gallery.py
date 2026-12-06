@@ -85,7 +85,7 @@ def ensure_cuts(d: Path, run_json: dict, areas: str | None) -> None:
     sys.path.insert(0, str(HERE))
     import reference
     stem = Path(run_json["pdf_name"]).stem
-    ap = Path(areas) if areas else reference.default_areas(stem)
+    ap = Path(areas) if areas else reference.default_areas(stem, d)
     pages = set(reference.load_areas(ap)) if ap else set()
     dom = json.loads((d / "dom.json").read_text())
     items = [{"key": f"p{int(n):02d}-{c['i']}", "file": f"/w/{c['shot']}", "page": int(n)}
@@ -288,6 +288,9 @@ def main():
     if a.recheck or not (d / "checks.json").exists():
         run([sys.executable, "-I", str(HERE / "checks.py"), str(d)] + (["--ref", a.ref] if a.ref else []) + (["--areas", a.areas] if a.areas else []))
     print("gallery:", build_html(d))
+    # the same pairs as separate PNG files (PDF page left, web region right), for reviewers
+    run([SLOT, DOCKER, "run", "--rm", "--memory", "2g", "-u", f"{os.getuid()}:{os.getgid()}",
+         "-v", f"{d}:/w", "-v", f"{HERE}:/qa:ro", IMAGE, "python", "/qa/pairs.py", "/w"])
 
 
 def default_mobile(d: Path, rj: dict) -> str:

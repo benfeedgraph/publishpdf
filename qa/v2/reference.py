@@ -87,11 +87,19 @@ def load(path: Path | None) -> dict[int, dict]:
 ASSEMBLED = Path("/Users/diyavirmani/Desktop/pp/v2/assembled")
 
 
-def default_areas(pdf_stem: str) -> Path | None:
+def default_areas(pdf_stem: str, run_dir: Path | None = None) -> Path | None:
     """The v2 report document of this PDF, when one exists: its chart and diagram blocks carry
-    the page and the area (PDF points) they cover, and the chart points."""
+    the page and the area (PDF points) they cover, and the chart points. The assembled one in
+    ~/Desktop/pp/v2/assembled first (the same areas for every build of a Phase-1 PDF), else the
+    report document the build itself saved (run_app.py's schema.json) when it is a v2 one."""
     p = ASSEMBLED / pdf_stem / "document.json"
-    return p if p.exists() else None
+    if p.exists():
+        return p
+    if run_dir is not None and (run_dir / "schema.json").exists():
+        q = run_dir / "schema.json"
+        if load_areas(q):
+            return q
+    return None
 
 
 def _runs_text(x) -> str:
