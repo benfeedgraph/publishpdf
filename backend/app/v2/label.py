@@ -865,12 +865,13 @@ def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
 
 
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
-          cache_dir: str | None = None, call=call_model, progress=None) -> list[dict]:
+          cache_dir: str | None = None, call=call_model, progress=None, on_page=None) -> list[dict]:
     """Label every page (pieces from pieces.pieces, or some of its pages: `n_pages` is then the
     document's page count): one model call per page, in parallel (as many at once as the provider
     takes), then one focused call per chart found, in parallel too. A page whose call fails comes
     back with every id in an "unassigned" block and the error in meta. `progress(page)` is called
-    with each finished page."""
+    with each finished page; `on_page(done, total)` as each page's own call comes back (before the
+    charts are read), so a caller can show the pages moving."""
     provider = provider or provider_from_env()
     cache_dir = cache_dir if cache_dir is not None else os.environ.get("V2_CACHE_DIR")
     sha = hashlib.sha256(pdf_bytes).hexdigest()
@@ -879,12 +880,20 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
     try:
         jpegs = [page_jpeg(doc, p["page"] - 1) for p in pieces]     # (rendering stays on this thread)
 
+        done = [0]
+        done_lock = threading.Lock()
+
         def one(k: int) -> dict:
             t0 = time.time()
             try:
-                return label_page(pieces[k], n, jpegs[k], sha=sha, provider=provider, cache_dir=cache_dir, call=call)
+                out = label_page(pieces[k], n, jpegs[k], sha=sha, provider=provider, cache_dir=cache_dir, call=call)
             except LabelError as e:
-                return _failed(pieces[k], provider, str(e), time.time() - t0)
+                out = _failed(pieces[k], provider, str(e), time.time() - t0)
+            if on_page:
+                with done_lock:
+                    done[0] += 1
+                    on_page(done[0], len(pieces))
+            return out
 
         with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
             pages = list(ex.map(one, range(len(pieces))))

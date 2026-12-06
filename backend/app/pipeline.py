@@ -133,6 +133,7 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         meta["filename"] = src.original_filename if src else None
     _set_stage(ctx, vid, "extract")
     pdf = storage.get(ctx, source_key(sha))
+    v2: dict[str, Any] | None = None
     try:
         last = {"t": 0.0}
 
@@ -142,7 +143,12 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                 last["t"] = time.monotonic()
                 _set_stage(ctx, vid, f"extract: reading page {done} of {total}")
 
-        schema, artifact = extract(pdf, meta, llm=_llm_for(ctx, vid), max_pages=get_settings().max_pages, progress=on_page)
+        schema = artifact = None
+        if get_settings().pipeline_v2:
+            schema, artifact, v2 = _extract_v2(ctx, vid, sha, pdf, meta, on_page)
+        if schema is None:
+            schema, artifact = extract(pdf, meta, llm=_llm_for(ctx, vid), max_pages=get_settings().max_pages,
+                                       progress=on_page)
     except PdfError as e:
         _fail(ctx, vid, str(e))
         raise UserFacingError(str(e)) from e
@@ -156,12 +162,61 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         v.schema_sha256 = schema_sha256(schema)
         audit.record(s, ctx, "pipeline.extracted", target_type="report_version", target_id=vid,
                      after={"figures": len(schema["figures"]), "sections": len(schema["sections"]),
-                            "methods": methods, "schema_sha256": v.schema_sha256})
+                            "methods": methods, "schema_sha256": v.schema_sha256, **({"v2": v2} if v2 else {})})
         report = s.get(Report, v.report_id)
         if report is not None:
             design_from_pdf_for_new_report(s, ctx, report, v, pdf)
         enqueue_stage(s, ctx, v, "render")
-    return {"figures": len(schema["figures"]), "sections": len(schema["sections"]), "methods": methods}
+    return {"figures": len(schema["figures"]), "sections": len(schema["sections"]), "methods": methods,
+            **({"pipeline": "v2", "v2": v2} if v2 else {})}
+
+
+def _extract_v2(ctx: Context, vid: uuid.UUID, sha: str, pdf: bytes, meta: dict,
+                on_page) -> tuple[dict | None, dict | None, dict | None]:
+    """The v2 reading of the PDF (PIPELINE_V2): (schema, artifact, a short record), or Nones when
+    v2 can't read it here (no model key, the workspace's AI credits used up, no page answered),
+    and the current extractor builds it instead. The model's use goes in the AI usage ledger."""
+    from app import ai_usage
+    from app.v2 import build as v2build
+
+    if not ai_usage.can_run_automatic(ctx):
+        _v2_skipped(ctx, vid, "this month's AI credits are used up")
+        return None, None, None
+    images: list[tuple[str, bytes, str]] = []
+
+    def put_image(name: str, data: bytes) -> None:
+        key = v2build.image_key(sha, name)
+        ext = name.rsplit(".", 1)[-1].lower()
+        images.append((key, data, "image/png" if ext == "png" else "image/jpeg" if ext in ("jpg", "jpeg") else
+                       "application/octet-stream"))
+
+    def on_usage(u: dict) -> None:
+        if u.get("calls") or u.get("errors"):
+            ai_usage.record(ctx, feature=v2build.FEATURE, provider=u["provider"], model=u["model"],
+                            input_tokens=u["tokens_in"], output_tokens=u["tokens_out"] + u["tokens_thinking"],
+                            version_id=vid, ok=not u.get("errors"), seconds=u.get("seconds"))
+
+    try:
+        schema, artifact = v2build.extract_v2(pdf, meta, on_page, cache_dir=v2build.cache_dir_from_settings(),
+                                              max_pages=get_settings().max_pages, put_image=put_image,
+                                              on_usage=on_usage)
+    except v2build.V2Unavailable as e:
+        _v2_skipped(ctx, vid, str(e))
+        return None, None, None
+    _set_stage(ctx, vid, "extract: saving pictures")
+    storage.put_many(ctx, [it for it in images if not storage.exists(ctx, it[0])])
+    rec = artifact["v2"]
+    record = {"timing": rec["timing"], "usage": rec["usage"], "failed_pages": rec["failed_pages"],
+              "checks": {c["key"]: c["failed"] for c in rec["verify"].get("checks") or []},
+              "images": len(images)}
+    return schema, artifact, record
+
+
+def _v2_skipped(ctx: Context, vid: uuid.UUID, reason: str) -> None:
+    log.warning("v2 reading skipped for version %s: %s", vid, reason)
+    with db.session(ctx) as s:
+        audit.record(s, ctx, "pipeline.v2_skipped", target_type="report_version", target_id=vid,
+                     after={"reason": reason[:300]})
 
 
 # ------------------------------------------------------------------ render
@@ -185,6 +240,7 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         theme, adjustments = effective_theme(st, report)
         disclaimer = effective_disclaimer(st)
         schema, vid, v_sha = v.schema_json, v.id, v.source_sha256
+    snapshot = {"theme": theme, "contrast_adjustments": adjustments, "disclaimer": disclaimer}
     _set_stage(ctx, vid, "render")
     pdf = storage.get(ctx, source_key(v_sha))
     last = {"t": 0.0}
@@ -204,6 +260,12 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
             storage.put(ctx, thumb_key(v_sha), make_thumb(pdf), "image/webp")
     except Exception:  # noqa: BLE001 - a missing thumbnail only shows a placeholder
         log.exception("thumbnail not stored")
+    from app.v2 import build as v2build
+    if v2build.is_v2(schema):
+        # v2: the document's typed blocks drawn by our templates; no AI layout, nothing kept to reuse
+        files, page_map = _render_v2(ctx, vid, schema, v_sha, pdf, theme=theme, disclaimer=disclaimer)
+        return _store_bundle(ctx, vid, v_sha, rendered_sha, files, page_map, payload, snapshot=snapshot,
+                             artwork="v2", ai_note={"status": "v2"})
     # Design-led pages as web sections: AI layouts (cached per PDF, capped, metered). One model
     # call per page — the slowest render phase — so it reports progress to keep the bar moving.
     from app import page_layouts
@@ -251,6 +313,38 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     page_map: list[dict] = []
     files = site.render_report(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), pdf_bytes=pdf,
                                progress=on_page, layouts=layouts, landing=landing, memo=memo, page_map_sink=page_map)
+
+    def keep_drawing() -> None:
+        if not reused and memo.get("artwork"):
+            try:
+                artwork_store.save(ctx, prefix, memo, files, layouts)
+            except Exception:  # noqa: BLE001 - without it the next design change only draws the pages again
+                log.exception("drawn pages not kept")
+    return _store_bundle(ctx, vid, v_sha, rendered_sha, files, page_map, payload, snapshot=snapshot,
+                         artwork="reused" if reused else "drawn", ai_note=ai_note, after_files=keep_drawing)
+
+
+def _render_v2(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: bytes, *, theme: dict,
+               disclaimer: str | None) -> tuple[dict[str, bytes], list[dict]]:
+    """The v2 web edition, with the PDF's own picture files (stored once per PDF by extract)."""
+    from app.v2 import build as v2build
+    _set_stage(ctx, vid, "render: drawing the sections")
+    images: dict[str, bytes] = {}
+    for k in v2build.picture_keys(schema):
+        try:
+            images[k] = storage.get(ctx, v2build.image_key(v_sha, k.rsplit("/", 1)[-1]))
+        except Exception:  # noqa: BLE001 - a picture not stored: the page shows its caption only
+            log.warning("v2 picture %s not stored for version %s", k, vid)
+    return v2build.render_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), images=images,
+                             pdf_bytes=pdf)
+
+
+def _store_bundle(ctx: Context, vid: uuid.UUID, v_sha: str, rendered_sha: str | None, files: dict[str, bytes],
+                  page_map: list[dict], payload: dict[str, Any], *, snapshot: dict, artwork: str, ai_note: dict,
+                  after_files=None) -> dict[str, Any]:
+    """Store a rendered bundle (only the files that changed), then queue the checks.
+    `after_files()` runs once every file is stored, before the checks are queued."""
+    prefix = bundle_prefix(vid)
     with db.session(ctx) as s:
         cur = s.get(ReportVersion, vid)
         if cur is not None and cur.schema_sha256 != rendered_sha:
@@ -279,12 +373,8 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     # The file list goes last: its presence means the whole bundle is stored.
     storage.put(ctx, prefix + "_hashes.json", json.dumps(hashes).encode(), "application/json")
     storage.put(ctx, prefix + "_files.json", json.dumps(sorted(files)).encode(), "application/json")
-    if not reused and memo.get("artwork"):
-        try:
-            artwork_store.save(ctx, prefix, memo, files, layouts)
-        except Exception:  # noqa: BLE001 - without it the next design change only draws the pages again
-            log.exception("drawn pages not kept")
-    artwork = "reused" if reused else "drawn"
+    if after_files:
+        after_files()
     bsha = site.bundle_sha256(files)
     with db.session(ctx) as s:
         v = s.get(ReportVersion, vid)
@@ -292,7 +382,7 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         if v.schema_sha256 != rendered_sha:
             return {"skipped": "superseded by a newer edit"}
         v.bundle_key, v.bundle_sha256 = prefix, bsha
-        v.theme_snapshot = {"theme": theme, "contrast_adjustments": adjustments, "disclaimer": disclaimer}
+        v.theme_snapshot = snapshot
         if _review_only_change(s, ctx, v, bsha):
             return {"files": len(files), "bundle_sha256": bsha, "artwork": artwork, "checks": "reused",
                     "ai_layout": ai_note}
@@ -400,7 +490,17 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     got = storage.get_many(ctx, [bundle_key + n for n in names])
     files = {n: got[bundle_key + n] for n in names}
     page_map = stored_page_map(ctx, bundle_key)
-    if kept:
+    from app.v2 import build as v2build
+    if v2build.is_v2(schema):
+        # v2: today's checks on the document's text-layer figures, the web page check on every figure
+        # it shows, and the v2 checks' findings as review items (every check runs: they are quick)
+        issues, summary = v2build.validate_v2(
+            schema, pdf, artifact, files, threshold=get_settings().ocr_confidence_threshold,
+            progress=lambda name, n: _set_stage(ctx, vid, f"validate: {name} ({n} of {len(validation.AGENTS) - 1})"))
+        validation.apply_reviews(issues, schema)
+        ai_check.apply_confirmations(issues, schema)
+        kept = None
+    elif kept:
         found, prior = kept
         issues, summary = validation.run_page_checks(
             schema, pdf, artifact, files, kept=found, agents=prior["agents"], page_map=page_map,

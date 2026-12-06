@@ -26,7 +26,8 @@ from app.tenancy import Context
 log = logging.getLogger(__name__)
 
 FEATURES = {"ai_check": "AI double-check of flagged figures", "section_labels": "AI section labelling",
-            "page_layout": "AI layout of design pages", "chapters": "AI chapter detection for the sidebar"}
+            "page_layout": "AI layout of design pages", "chapters": "AI chapter detection for the sidebar",
+            "v2_read": "AI reading of the PDF's pages"}
 
 
 class LimitReached(Exception):
@@ -41,6 +42,9 @@ def usd_for(provider: str, input_tokens: int, output_tokens: int) -> float:
         pin, pout = cfg.gemini_price_in_per_m, cfg.gemini_price_out_per_m
     elif provider == "anthropic":
         pin, pout = cfg.anthropic_price_in_per_m, cfg.anthropic_price_out_per_m
+    elif provider == "gmi":
+        pin = cfg.gmi_price_in_per_m if cfg.gmi_price_in_per_m is not None else cfg.gemini_price_in_per_m
+        pout = cfg.gmi_price_out_per_m if cfg.gmi_price_out_per_m is not None else cfg.gemini_price_out_per_m
     else:
         raise ValueError(provider)
     return input_tokens * pin / 1e6 + output_tokens * pout / 1e6
@@ -56,20 +60,23 @@ def shown(credits: float) -> int:
 
 
 def record(ctx: Context, *, feature: str, provider: str, model: str, input_tokens: int,
-           output_tokens: int, version_id: uuid.UUID | None = None, ok: bool = True) -> dict[str, Any]:
+           output_tokens: int, version_id: uuid.UUID | None = None, ok: bool = True,
+           seconds: float | None = None) -> dict[str, Any]:
     """Write one ledger row now, in its own transaction. Never raises: a failed write is
-    logged loudly, but must not turn a model call that already happened into a failed job."""
+    logged loudly, but must not turn a model call that already happened into a failed job.
+    `seconds`: how long the AI work took, when the feature measures it."""
     usd = usd_for(provider, input_tokens, output_tokens)
     row = {"tenant_id": ctx.require_tenant(), "version_id": version_id, "feature": feature,
            "provider": provider, "model": model, "input_tokens": int(input_tokens),
            "output_tokens": int(output_tokens), "usd": round(usd, 6),
-           "credits": round(_credits_exact(usd), 4), "ok": ok}
+           "credits": round(_credits_exact(usd), 4), "ok": ok,
+           "seconds": None if seconds is None else round(max(0.0, float(seconds)), 2)}
     try:
         with db.session(ctx) as s:
             s.execute(text("""INSERT INTO ai_usage (tenant_id, version_id, feature, provider, model,
-                                  input_tokens, output_tokens, usd, credits, ok)
+                                  input_tokens, output_tokens, usd, credits, ok, seconds)
                               VALUES (:tenant_id, :version_id, :feature, :provider, :model,
-                                  :input_tokens, :output_tokens, :usd, :credits, :ok)"""), row)
+                                  :input_tokens, :output_tokens, :usd, :credits, :ok, :seconds)"""), row)
     except Exception:  # noqa: BLE001
         log.exception("AI usage NOT recorded: %s", row)
     return row
@@ -428,12 +435,13 @@ def _request_row(r) -> dict[str, Any]:
     return {"at": r.created_at.isoformat(), "feature": r.feature, "label": FEATURES.get(r.feature, r.feature),
             "provider": r.provider, "model": r.model, "input_tokens": r.input_tokens, "output_tokens": r.output_tokens,
             "usd": round(float(r.usd), 6), "credits": round(float(r.credits), 4), "ok": r.ok,
+            "seconds": None if r.seconds is None else float(r.seconds),
             "report": _report_label(r.company_name, r.period, r.fiscal_year),
             "report_id": str(r.report_id) if r.report_id else None, "version_no": r.version_no}
 
 
 _REQUEST_COLS = """u.id, u.created_at, u.feature, u.provider, u.model, u.input_tokens, u.output_tokens, u.usd,
-                   u.credits, u.ok, v.version_no, v.report_id, r.company_name, r.period, r.fiscal_year"""
+                   u.credits, u.ok, u.seconds, v.version_no, v.report_id, r.company_name, r.period, r.fiscal_year"""
 
 
 def request_log(ctx: Context, *, start, end, filters: dict[str, str | None], page: int = 1,

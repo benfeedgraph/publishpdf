@@ -198,6 +198,24 @@ class Settings(BaseSettings):
     # on): at most this many credits per render; cached per PDF. 0 = off (the default).
     ai_layout_max_credits: int = Field(default=0, alias="AI_LAYOUT_MAX_CREDITS")
 
+    # --- PublishPDF v2: the AI reads each page, our code draws it, our checks verify it --------
+    # On: every new build reads the PDF with app/v2 (pieces -> one model call per page -> assemble
+    # -> verify) and draws the v2 web edition (no AI layout). Off (the default): the current
+    # pipeline. A version keeps the path it was read with (its schema_version says which).
+    pipeline_v2: bool = Field(default=False, alias="PIPELINE_V2")
+    # Which model provider v2 reads pages with: "gmi" (GMI Cloud's OpenAI-compatible API, paid) or
+    # "gemini" (Google's own API, the GEMINI_API_KEY above). Unset: gmi when its key is set.
+    v2_provider: str = Field(default="", alias="V2_PROVIDER")
+    gmi_api_key: str | None = Field(default=None, alias="GMI_API_KEY")
+    gmi_base_url: str = Field(default="", alias="GMI_BASE_URL")
+    gmi_model: str = Field(default="", alias="GMI_MODEL")
+    # GMI's prices, USD per million tokens. Unset: priced at the Gemini rates above.
+    gmi_price_in_per_m: float | None = Field(default=None, alias="GMI_PRICE_IN_PER_M")
+    gmi_price_out_per_m: float | None = Field(default=None, alias="GMI_PRICE_OUT_PER_M")
+    # Where v2 keeps every model answer on disk (keyed by the PDF, page, provider, model and prompt),
+    # so building the same PDF again costs nothing. Unset: "v2-cache" next to STORAGE_LOCAL_ROOT.
+    v2_cache_dir: str = Field(default="", alias="V2_CACHE_DIR")
+
     # --- Plan payments (Razorpay Standard Checkout) ------------------------------
     # Both keys set = admins can pay for a plan on Credits & plan; unset = the page says
     # payments aren't set up. Prices are the PLAN_PRICE_INR_* settings below, never the browser's.
