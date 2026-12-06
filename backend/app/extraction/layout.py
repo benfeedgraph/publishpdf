@@ -1144,7 +1144,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     # Text set in columns: a line piece that runs across a column gutter is cut at it, so each
     # column's lines make that column's paragraphs.
     left_words = [w for i, r in enumerate(rows) if not used[i] for sg in r.segments for w in sg.words]
-    gutters = column_gutters(left_words, _obstacles(elements, left_words))
+    # (on a spread, each page's columns are its own: looked for page by page, as each page is read,
+    # spread_order — never a channel running from one page's column into the other page's)
+    halves = [left_words] if not fold else \
+        [[w for w in left_words if w.xc < (fold[0] + fold[2]) / 2], [w for w in left_words if w.xc >= (fold[0] + fold[2]) / 2]]
+    gutters = [g for half in halves if half for g in column_gutters(half, _obstacles(elements, half))]
     # (a line drawn down between two cells or columns, with no word across it, parts them as well:
     # "Gross Revenue | Net Revenue" either side of a KPI grid's line is two names, not one)
     for x0, y0, x1, y1 in p.dividers or []:
