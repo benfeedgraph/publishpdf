@@ -1158,18 +1158,20 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # label): picture and words together, as printed; a picture alone stays the PDF's own file
         if picture and not own_texts and not any(any(p.kind == "text" for p in cand[t]) for t in taken):
             continue
-        # KPI tiles become a cut only set on panels or pictures of their own (an infographic's tiles)
-        if tiles and not frames:
+        # KPI tiles become a cut only set on panels or pictures of their own (an infographic's tiles),
+        # or carrying marks of their own by their numbers (a ▲/▼ arrow, an icon, a picture: drawn as
+        # printed, so a fall never reads as growth)
+        if tiles and not frames and not any(p.kind in ("drawing", "image") for p in own):
             continue
         whole = own + [p for t in taken for p in cand[t]] + frames
         # an empty shell — its words and pictures went to other blocks, leaving frames and bands —
         # isn't cut: the block shows as itself (a picture, its words)
         if not _has_content(whole):
             continue
-        # (any unit but a chart — whose drawn bars are its content — whose filled shapes mostly hold
-        # none of its words — an empty bar, a box with only a bullet mark — is a shell: not cut. A
-        # framework of boxes, each holding its words, is cut however little of it the words cover.)
-        if b.get("type") != "chart" and not _fills_hold_words(whole, clip):
+        # a shell — the words and pictures taken out of its area cover more of it than its own — or a
+        # cut showing a light word with nothing behind it isn't cut (cutouts measures both)
+        shown, gone, _ = cutouts.split(pp[n], whole, clip, content, hf.get(n, set()) | heads, used)
+        if not cutouts.worth_cutting(whole, clip, gone) or cutouts.unreadable(shown):
             continue
         for o in blocks:
             if o["id"] in taken:
@@ -1231,7 +1233,7 @@ def _unit(n: int, own: list, page: list, clip, content, hidden_ids: set, used: s
         elif crosses and p.kind == "image":
             used.add(p.id)
     used.update(p.id for p in own if p.kind == "image")
-    return {"page": n, "own": own, "others": others}
+    return {"page": n, "own": own, "others": others, "pieces": page, "content": set(content), "hidden": set(hidden_ids)}
 
 
 def _has_content(own: list) -> bool:
@@ -1246,6 +1248,7 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
     import pymupdf
     files: dict[str, bytes] = {}
     figures = doc["figures"]
+    claimed: set[str] = set()      # pictures and loose frames an earlier cut shows (each shown once)
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
         for s in doc["sections"]:
             for b in s["blocks"]:
@@ -1271,8 +1274,10 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                 figs = [(fid, f["raw"], tuple(f["source"]["bbox"])) for fid, f in figures.items()
                         if (f.get("source") or {}).get("page") == n and f.get("raw") and f["source"].get("bbox")]
                 c = cutouts.cut(src, n, u["own"], u["others"], uid=f"{b['id']}-cut", title=title, desc=desc,
-                                text_as_path=text_as_path, figures=figs)
+                                text_as_path=text_as_path, figures=figs, page=u.get("pieces"),
+                                content=u.get("content"), hidden=u.get("hidden"), used=claimed)
                 if c is None:
+                    b["cut_empty"] = True
                     continue
                 if c.missed:
                     log.warning("v2 render: %s numbers in the cut of %s found no figure", c.missed, b["id"])
