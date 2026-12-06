@@ -171,7 +171,10 @@ def _steps_in_turn(order: list, boxes) -> list:
     title's lines or just under them, as wide as the title or wider — each step (its number, its
     title, the card's contents) is read whole, in number order, in the places the steps take in
     the reading order. A cycle laid out round the page (1 at the left, 5 at the top right, 4 under
-    it, 2 under 1, 3 at the foot) then reads 1, 2, 3, 4, 5, never as laid out."""
+    it, 2 under 1, 3 at the foot) then reads 1, 2, 3, 4, 5, never as laid out.
+    The diagram's drawing (DrawingEl: the drawn regions the steps are set on, which take none of
+    their words) is shown once, whole: one picture over those regions and every step's card, set
+    right before the first step."""
     texts = [e for e in order if isinstance(e, TextEl)]
     heads = _step_heads(texts)
     nums = sorted(n for n, _b, _t in heads)
@@ -179,6 +182,7 @@ def _steps_in_turn(order: list, boxes) -> list:
         return order
     steps = []
     claimed: set[int] = set()
+    step_cards = []
     for n, badge, title in sorted(heads, key=lambda h: h[0]):
         lh = title.lines[0][0].bbox[3] - title.lines[0][0].bbox[1]
         cards = [b for b in boxes or [] if b[0] <= title.bbox[0] + 1 and b[2] >= title.bbox[2] - 1
@@ -186,8 +190,10 @@ def _steps_in_turn(order: list, boxes) -> list:
         if not cards:
             return order
         card = min(cards, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))
+        step_cards.append(card)
         members = [badge] + ([title] if title is not badge else []) + \
-            [e for e in order if e is not badge and e is not title and _inside_box(e.bbox, card, 2.0)]
+            [e for e in order if e is not badge and e is not title and not isinstance(e, DrawingEl)
+             and _inside_box(e.bbox, card, 2.0)]
         if any(id(m) in claimed for m in members):
             return order
         claimed |= {id(m) for m in members}
@@ -199,6 +205,14 @@ def _steps_in_turn(order: list, boxes) -> list:
     out = list(order)
     for k, e in zip(at, seq):
         out[k] = e
+    drawn = [e for e in out if isinstance(e, DrawingEl) and any(
+        min(e.bbox[2], c[2]) > max(e.bbox[0], c[0]) and min(e.bbox[3], c[3]) > max(e.bbox[1], c[1]) for c in step_cards)]
+    if drawn:
+        parts = [e.bbox for e in drawn] + step_cards
+        whole = DrawingEl((min(b[0] for b in parts), min(b[1] for b in parts), max(b[2] for b in parts),
+                           max(b[3] for b in parts)), extracted=False, labels=[], axis=[])
+        out = [e for e in out if not any(e is d for d in drawn)]
+        out.insert(next(k for k, e in enumerate(out) if id(e) in claimed), whole)
     return out
 
 
@@ -507,6 +521,12 @@ class ChartEl:
     title: list[Word] = field(default_factory=list)   # the line over all its values (a small chart's name)
     from_table: bool = False                 # a table that failed the checks, kept as it looks in the PDF
     from_image: bool = False                 # read from a picture on the page (not drawn shapes)
+
+
+class DrawingEl(ChartEl):
+    """A drawing whose words are the page's text (a diagram of numbered steps drawn as boxes of
+    text, _step_diagram): shown as a picture, its words laid over it where they are printed, read
+    in the page's order. It takes none of the words: they stay the page's text blocks."""
 
 
 Element = TableEl | TextEl | ChartEl | StatEl
@@ -932,8 +952,11 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     if fold:
         vector = [_cut_at_fold(r, fold, words, seen_boxes(p)) for r in vector]
     # A diagram of numbered steps drawn as boxes of text (each step's number in its badge before
-    # its title, its passage under it) is the page's text, not a chart (_step_diagram)
-    vector = [r for r in vector if not _step_diagram(r, words)]
+    # its title, its passage under it) is the page's text, not a chart (_step_diagram); its drawing
+    # is still shown, a picture that takes none of the words (DrawingEl, joined at the end)
+    steps_drawn = [r for r in vector if _step_diagram(r, words)]
+    vector = [r for r in vector if r not in steps_drawn]
+    drawings = [DrawingEl(tuple(r[:4]), extracted=False, labels=[], axis=[]) for r in steps_drawn]
     # (nor does a drawn chart's region end inside a card of text running out under it: _above_cards)
     vector = [_above_cards(r, words, seen_boxes(p)) for r in vector]
     # Overlapping pictures are one picture (a banner set inside a text box, a picture laid on its
@@ -1075,7 +1098,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
         elements += tile_els
         words = [w for w in words if id(w) not in tiled]
     if not words:
-        return _order(elements, grid_dividers(p), seen_boxes(p))
+        return _order(elements + drawings, grid_dividers(p), seen_boxes(p))
 
     # A list whose bullets are small pictures (a red dot, a chevron) reads as a list: each such
     # picture is the mark of the line it opens (picture_marks)
@@ -1392,7 +1415,7 @@ def analyse_page(p: PageData, exclude: set[int], body_size: float) -> list[Eleme
     _steps_alike(blocks)
     _figures_under_headings(blocks)
     elements.extend(blocks)
-    return _order(elements, grid_dividers(p), seen_boxes(p))
+    return _order(elements + drawings, grid_dividers(p), seen_boxes(p))
 
 
 # A tile's lines sit closer than this many text heights; the rows of tiles are set further apart.

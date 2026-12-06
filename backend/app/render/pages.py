@@ -1112,6 +1112,8 @@ def _build_page(n: int) -> dict:
     # Phone view: each chart/graphic of this page as a crop of the same artwork, with
     # its own labels laid over it (positions relative to the crop).
     vis = {}
+    drawings = {b["id"] for sec in schema["sections"] for b in sec["blocks"]
+                if b.get("drawing") and (b.get("source") or {}).get("page") == n}
     for bid, (x0, y0, x1, y1) in _W["visuals"].get(n, []):
         y0, y1 = max(y0, c0), min(y1, c1)
         if x1 - x0 < 20 or y1 - y0 < 20:
@@ -1125,14 +1127,58 @@ def _build_page(n: int) -> dict:
         x0, x1 = max(0.0, x0), min(W, x1)
         rw, rh = x1 - x0, y1 - y0
         # (in reading order, row by row: a cut-out of a diagram reads as it is laid out, not in
-        # the order its words were written into the file)
-        ov = pieces_html(overlay_order(own),
+        # the order its words were written into the file; a drawing whose words are the page's
+        # text reads them as the page does, text_order)
+        ov = pieces_html(in_text_order(own, text_order(schema, n, (x0, y0, x1, y1))) if bid in drawings
+                         else overlay_order(own),
                          lambda p: piece_html(p, rw, rh, figures, y0, x0))
         vis[bid] = {"w": rw, "h": rh, "img_w": _n(W / rw * 100), "left": _n((x0) / rw * 100),
                     "top": _n((y0 - c0) / rh * 100), "html": ov, "box": (x0, y0, x1, y1)}
     return {"n": n, "kind": "part", "W": W, "c0": c0, "c1": c1, "webp": webp(crop), "pdf_page": printed, "bg_w": crop.width,
             "bg_h": crop.height, "body": pieces_html(inside, lambda p: piece_html(p, W, H, figures, c0)), "ocr": ocr,
             "vis": vis}
+
+
+def text_order(schema: dict, n: int, box: tuple) -> list[tuple]:
+    """The boxes of page n's text set on `box` (their middle on it), in the order the page reads
+    them: section by section, its heading, then its blocks — the extractor's reading order (a
+    diagram of numbered steps step by step, layout._steps_in_turn)."""
+    def on(bb) -> bool:
+        return bool(bb) and box[0] - 1 <= (bb[0] + bb[2]) / 2 <= box[2] + 1 and box[1] - 1 <= (bb[1] + bb[3]) / 2 <= box[3] + 1
+    out = []
+    for sec in schema.get("sections") or []:
+        src = sec.get("source") or {}
+        if src.get("page") == n and sec.get("heading") and on(src.get("bbox")):
+            out.append(tuple(src["bbox"]))
+        for b in sec.get("blocks") or []:
+            s = b.get("source") or {}
+            if s.get("page") == n and b.get("type") != "chart" and on(s.get("bbox")):
+                out.append(tuple(s["bbox"]))
+    return out
+
+
+def in_text_order(ps: list[Piece], boxes: list[tuple]) -> list[Piece]:
+    """The words laid over a cut-out read box by box, in the order of `boxes` (text_order): each
+    word in the smallest box holding its middle, the words of one box as overlay_order reads them
+    — but a box's lone number or mark set before all its lines, left of every other word of it (a
+    step's badge centred on its two-line title: "3" | "Develop Materiality Matrix" / "& Identify
+    …"), opens it, as the page reads it; a word in no box after them all, as overlay_order reads."""
+    base = overlay_order(ps)
+    at = {id(q): k for k, q in enumerate(base)}
+
+    def box_of(q: Piece) -> int:
+        x, y = (q.x0 + q.x1) / 2, q.baseline - 0.3 * q.size
+        hit = [k for k, b in enumerate(boxes) if b[0] - 1 <= x <= b[2] + 1 and b[1] - 1 <= y <= b[3] + 1]
+        return min(hit, key=lambda k: (boxes[k][2] - boxes[k][0]) * (boxes[k][3] - boxes[k][1])) if hit else len(boxes)
+    where = {id(q): box_of(q) for q in base}
+    lead: set[int] = set()
+    for k in set(where.values()) - {len(boxes)}:
+        mine = [q for q in base if where[id(q)] == k]
+        first = min(mine, key=lambda q: q.x0)
+        if len(mine) > 1 and not any(ch.isalpha() for ch in first.text) and len(first.text.strip()) <= 3 \
+                and all(first.x1 < q.x0 for q in mine if q is not first):
+            lead.add(id(first))
+    return sorted(base, key=lambda q: (where[id(q)], id(q) not in lead, at[id(q)]))
 
 
 def words_on(box: tuple, pieces: list) -> list:

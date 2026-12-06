@@ -344,6 +344,26 @@ def graphic_labels(paras: list[dict]) -> list[dict]:
     return [b for b in paras if 0 < _words(b) <= GRAPHIC_FRAGMENT_WORDS and b.get("list") is None]
 
 
+def drawing_parts(bl: list[dict]) -> list[tuple[str, tuple, list[str]]]:
+    """A page's drawings whose words are the page's text (the extractor's "drawing" blocks: a
+    diagram of numbered steps drawn as boxes of text), each one cut-out: [(its id, its box, the ids
+    of the blocks it shows in page order)]. Its blocks are the paragraphs set on it (their middle on
+    it), laid over it where they are printed and read in the page's order (pages.in_text_order),
+    never repeated as text; the box is grown to the whole of each, so none of their words is cut."""
+    out = []
+    paras = [b for b in bl if b["type"] == "paragraph" and (b.get("source") or {}).get("bbox")]
+    for d in bl:
+        if d["type"] != "chart" or not d.get("drawing") or not (d.get("source") or {}).get("bbox"):
+            continue
+        db = d["source"]["bbox"]
+        on = [b for b in paras if db[0] <= (b["source"]["bbox"][0] + b["source"]["bbox"][2]) / 2 <= db[2]
+              and db[1] <= (b["source"]["bbox"][1] + b["source"]["bbox"][3]) / 2 <= db[3]]
+        box = (min([db[0]] + [b["source"]["bbox"][0] for b in on]), min([db[1]] + [b["source"]["bbox"][1] for b in on]),
+               max([db[2]] + [b["source"]["bbox"][2] for b in on]), max([db[3]] + [b["source"]["bbox"][3] for b in on]))
+        out.append((d["id"], box, [b["id"] for b in bl if b is d or any(b is o for o in on)]))
+    return out
+
+
 def running_pictures(page_blocks: dict[int, list]) -> set[str]:
     """The pictures that are page furniture (a logo in the page's corner): the same box, to the
     point, on RUNNING_PAGES or more pages — as a running title is (page_titles.RUNNING_PAGES) —
@@ -1025,8 +1045,9 @@ def design_led_pages(schema: dict) -> set[int]:
         if any(b["type"] == "table" or b.get("from_table") for b in bl):
             continue
         # (a run of small logos is shown, but doesn't make a page a picture page)
+        # (nor does a drawing whose words are the page's text, as a photo behind a passage doesn't)
         charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox") and not b.get("pictures")
-                  and not b.get("backdrop")]
+                  and not b.get("backdrop") and not b.get("drawing")]
         paras = [b for b in bl if b["type"] == "paragraph"]
         w, h = sizes.get(pg, (595.0, 842.0))
         share = sum((b["source"]["bbox"][2] - b["source"]["bbox"][0]) * (b["source"]["bbox"][3] - b["source"]["bbox"][1])
@@ -2847,6 +2868,16 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 continue
             charts = [b for b in bl if b["type"] == "chart" and b["source"].get("bbox")]
             paras = [b for b in bl if b["type"] == "paragraph" and b["source"].get("bbox")]
+            # A drawing whose words are the page's text: one cut-out, its paragraphs laid over it
+            # and never repeated as text, drawn where the first of them stands (drawing_parts)
+            drawn_vis = []
+            for did, dbox, ids in drawing_parts(bl):
+                drawn_vis.append((did, dbox))
+                region_at[ids[0]] = did
+                region_members[did] = ids
+                in_graphic.update(ids)
+            charts = [b for b in charts if not b.get("drawing")]
+            paras = [b for b in paras if b["id"] not in in_graphic]
             frags = graphic_labels(paras)
             # (a running logo — the same picture at the same place page after page — is page
             # furniture, part of no graphic: it would stretch the graphic's cut-out to the page's
@@ -2868,7 +2899,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                 members += [b for b in paras if b not in members and inside(b["source"]["bbox"])]
                 heads = [x for x in sections if (x.get("source") or {}).get("page") == pg and x.get("heading")
                          and (x.get("source") or {}).get("bbox")]
-                vis_boxes[pg] = []
+                vis_boxes[pg] = list(drawn_vis)
                 for k, (part_box, ids) in enumerate(graphic_parts(members, box, bl, heads)):
                     rid = f"graphic-p{pg}" + (f"-{k + 1}" if k else "")
                     vis_boxes[pg].append((rid, part_box))
@@ -2890,7 +2921,7 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
                         a[0] = nxt[2] + 2
                     else:
                         a[3] = max(a[1] + 20, nxt[1] - 2)
-            vis_boxes[pg] = [(bid, tuple(bb)) for bid, bb in boxes]
+            vis_boxes[pg] = drawn_vis + [(bid, tuple(bb)) for bid, bb in boxes]
             # (a table row named by a picture, a brand's logo in a ruled grid: its name cell, cut out)
             vis_boxes[pg] += [(f"{b['id']}-r{k}", tuple(r["picture"])) for b in bl if b["type"] == "table"
                               for k, r in enumerate(b["rows"]) if r.get("picture")]
@@ -3448,7 +3479,7 @@ def render_markdown(schema: dict, base: str) -> str:
                     for p in b["points"]:
                         out.append(f"| {_md_runs(p['label'], f)} | {_md_runs(p['value'], f)} |")
                     out.append("")
-                elif not b.get("extracted"):
+                elif not b.get("extracted") and not b.get("drawing"):
                     out += ["_Chart shown as an image in the PDF; values not reproduced._", ""]
     return "\n".join(out) + "\n"
 
