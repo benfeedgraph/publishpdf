@@ -759,7 +759,7 @@ def render_markdown_v2(doc: dict, base: str) -> str:
            f"> The PDF filing is the official document: [original PDF]({ORIGIN_PLACEHOLDER}{base}source.pdf). "
            "Figures below are copied from it unchanged.", ""]
     for s in doc["sections"]:
-        out += [f"## {_md(s['heading'], f) or s['slug']}", ""]
+        out += [f"## {_md(s['heading'], f) or 'Section'}", ""]      # (a slug may hold a page number: no number of our own)
         for it in s["plan"]:
             for b in it.get("gallery") or ([it["b"]] if it["b"] else []):
                 out += _md_block(b, f, base)
@@ -1113,7 +1113,7 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                 # (an SVG's <title> and <desc> carry no number: one there couldn't be marked as the
                 # document's figure; the numbers are the cut's own text and the values table)
                 if b["type"] == "chart":
-                    title = charts_svg.wordy(_plain(b["title"], figures))
+                    title = charts_svg.wordy(_plain(b["title"], figures)) or charts_svg.wordy(s["heading_plain"])
                     desc = charts_svg.describe(charts_svg.model(b, figures))
                 elif b["type"] == "diagram":
                     title = charts_svg.wordy(_plain(b["title"], figures) or s["heading_plain"])
