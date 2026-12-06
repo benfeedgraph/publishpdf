@@ -247,9 +247,20 @@ def test_a_row_name_that_recurs_with_a_different_amount_in_every_table_is_not_on
 
 
 def _table(schema, bid, cols, rows):
-    """Add a table to the document: its column names and row names."""
+    """Add a table to the document: its column names and row names (a name, or its words and a
+    note mark set raised: ("3C. Investment Property ", "3"))."""
+    out = []
+    for r in rows:
+        if isinstance(r, tuple):
+            words, mark = r
+            fid = f"{bid}-sup{len(out)}"
+            schema["figures"][fid] = {"id": fid, "kind": "identifier", "raw": mark, "role": "row_label", "sup": True,
+                                      "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+            out.append({"label_text": f"{words}{mark}", "label": [{"t": words}, {"f": fid}], "cells": []})
+        else:
+            out.append({"label_text": r, "cells": []})
     schema["sections"][0]["blocks"].append({"id": bid, "type": "table", "columns": [{"label": c} for c in cols],
-                                            "rows": [{"label_text": r, "cells": []} for r in rows]})
+                                            "rows": out})
 
 
 def _put(schema, f, fid, name, raw, bid):
@@ -321,6 +332,26 @@ def test_a_name_on_several_rows_of_one_table_is_not_one_line_item():
     _put(schema, f, "p9c", "DSP Mutual Fund", "32.45", "bOther")
     _only(schema, "p9a", "p9b", "p9c")
     assert _flagged(schema) == []
+
+
+def test_a_note_table_is_held_to_the_statement_line_it_details():
+    """The balance sheet's "(c) Investment Property" 378.03 is the note's "3C. Investment Property"
+    (a raised note mark "3") net book value 378.03: both confirmed. The note's gross block 496.64,
+    the same rows on the page before (a part of the same note table), is another column of it,
+    not a mismatch with the balance sheet."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    note = [("3C. Investment Property ", "3"), ("3D. Goodwill ", "4")]
+    _table(schema, "bSheet", ["As at 31st March, 2026"], ["(c) Investment Property", "(d) Goodwill", "Total"])
+    _table(schema, "bGross", ["Gross Block As at 31st March, 2026"], note)
+    _table(schema, "bNet", ["Net Book Value As at 31st March, 2026"], note)
+    _put(schema, f, "p9a", "(c) Investment Property", "378.03", "bSheet")
+    _put(schema, f, "p9b", "3C. Investment Property 3", "496.64", "bGross")
+    _put(schema, f, "p9c", "3C. Investment Property 3", "378.03", "bNet")
+    _only(schema, "p9a", "p9b", "p9c")
+    confirmed: set[str] = set()
+    assert validation.check_cross_tables(schema, confirmed) == []
+    assert confirmed == {"p9a", "p9c"}
 
 
 def test_digits_are_part_of_a_row_name_but_a_bracket_of_sums_is_not():
