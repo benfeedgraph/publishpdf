@@ -116,7 +116,7 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
             # Re-read the text layer from the PDF itself (not our extraction copy).
             page_words[p["page"]] = []
             from app.extraction.pdf import text_layer_words
-            for w in text_layer_words(doc[p["page"] - 1])[0]:
+            for w in text_layer_words(doc[p["page"] - 1], turned_numbers=True)[0]:
                 page_words[p["page"]].append((w.text, list(w.bbox)))
     for f in _active(schema):
         if f.get("edited"):
@@ -255,6 +255,12 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
             hpad = max(3.0, side * h)
             clip = pymupdf.Rect(x0 - hpad, y0 - vpad, x1 + hpad, y1 + vpad) & page.rect
             im = ocr.dark_on_light(ocr.render(page, dpi, clip))
+            way = f["source"].get("turn")
+            if way:
+                # a value printed up or down the page is read the way its line runs: turned upright
+                # (nothing is painted out: the edges of a turned crop are its line's ends)
+                ims.append(im.rotate(-90 if way[1] < 0 else 90, expand=True, fillcolor=255))
+                continue
             # Only the figure's own glyphs: a neighbour's edge inside the side padding
             # ("480 001" -> "1001") is painted out. The exact-match rule is unchanged.
             k = dpi / 72
@@ -505,7 +511,7 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
         cores = {joined, _split_punct(joined)[1]} | {_split_punct(w)[1] for w in found}
         raw = _same_glyphs(f["raw"])
         seen = _visible(raw)
-        if raw in cores or raw in joined or (seen and seen in _visible(joined)):
+        if raw in cores or raw in joined or (seen and seen in _visible(joined)) or _turned_reads(f, words):
             if verified is not None:
                 verified.add(f["id"])
             continue
@@ -513,6 +519,23 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
                                  "A second, independent PDF parser reads something different at this position.",
                                  expected=f["raw"], actual=joined or "(nothing at that location)"))
     return issues
+
+
+def _turned_reads(f: dict, words: dict) -> bool:
+    """A value printed up or down the page (source "turn", a bar's label along its bar): the second
+    parser may give it back as one turned word or as its characters one by one. Its digits, read in
+    the order its line runs, must be the value's digits exactly; nothing else counts."""
+    way = f["source"].get("turn")
+    want = re.sub(r"[^0-9]", "", f["raw"])
+    if not way or not want:
+        return False
+    x0, y0, x1, y1 = f["source"]["bbox"]
+    pad = 2.5
+    inside = [(t, b) for t, b in words.get(f["source"]["page"], [])
+              if x0 - pad <= (b[0] + b[2]) / 2 <= x1 + pad and y0 - pad <= (b[1] + b[3]) / 2 <= y1 + pad]
+    inside.sort(key=lambda tb: (tb[1][1] + tb[1][3]) / 2, reverse=way[1] < 0)
+    got = "".join(re.sub(r"[^0-9]", "", _same_glyphs(t) or "") for t, _ in inside)
+    return got == want or (len(inside) == 1 and want in got)
 
 
 # ------------------------------------------------------------------ 3b. cross-table consistency

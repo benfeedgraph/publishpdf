@@ -307,14 +307,15 @@ def words_once():
     The words are exactly what a fresh read gives. One PDF at a time in this process."""
     from app.extraction import pdf as px
     original = px.text_layer_words
-    memo: dict[int, tuple] = {}
+    memo: dict[tuple, tuple] = {}
 
-    def once(page, *, hidden: list | None = None):
+    def once(page, *, hidden: list | None = None, turned_numbers: bool = False):
         if hidden is not None:
-            return original(page, hidden=hidden)
-        if page.number not in memo:
-            memo[page.number] = original(page)
-        return copy.deepcopy(memo[page.number])
+            return original(page, hidden=hidden, turned_numbers=turned_numbers)
+        key = (page.number, turned_numbers)
+        if key not in memo:
+            memo[key] = original(page, turned_numbers=turned_numbers)
+        return copy.deepcopy(memo[key])
     px.text_layer_words = once
     try:
         yield

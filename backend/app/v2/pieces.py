@@ -107,7 +107,7 @@ def _word_lines(page: pymupdf.Page, words: list | None = None) -> list[list]:
     come in the order the lines are read, so each is matched to the next line, from the last one
     matched on, whose box holds its centre."""
     if words is None:
-        words, _total, _bad = px.text_layer_words(page)
+        words, _total, _bad = px.text_layer_words(page, turned_numbers=True)
     boxes = _line_boxes(page)
     groups: list[list] = []
     k, cur = 0, None
@@ -243,6 +243,9 @@ def _text_pieces(page: pymupdf.Page, n: int, words: list | None = None, marks: l
                 piece["hidden_layer"] = True              # set unpainted (an OCR layer over a scan)
             if any(w.turned for w in ws):
                 piece["turned"] = True
+                way = next((w.turn_dir for w in ws if w.turn_dir), ())
+                if way:
+                    piece["dir"] = [way[0], way[1]]       # the way its line runs as the page is shown
             out.append(piece)
     return out
 
@@ -648,7 +651,8 @@ def pieces(pdf_bytes: bytes) -> list[dict]:
         read = []
         for i in range(doc.page_count):
             p = doc[i]
-            read.append(px.PageData(i + 1, p.rect.width, p.rect.height, "text_layer", px.text_layer_words(p)[0], ""))
+            read.append(px.PageData(i + 1, p.rect.width, p.rect.height, "text_layer",
+                                     px.text_layer_words(p, turned_numbers=True)[0], ""))
         px.font_marks(read)
         glued = mark_glyphs(doc)
         return [page_pieces(doc[i], files, read[i].words, glued.get(i)) for i in range(doc.page_count)]
