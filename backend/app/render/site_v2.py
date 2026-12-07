@@ -1436,11 +1436,24 @@ def regroup_units(blocks: list, pp: dict, hidden: dict, inner: dict, units: dict
             """A shape or picture holding another block's content: a frame round others, nobody's own."""
             return p.kind != "text" and bool(foreign(uid, p.bbox, skip={p.id}))
 
+        def anchors(p, pieces) -> bool:
+            """Whether `p` is the nearest piece to one of the unit's pictures (frames round that
+            picture not counted)."""
+            for q in pieces:
+                if q is p or q.kind != "image" or not _real(q):
+                    continue
+                others = [r for r in pieces if r is not q and (r is p or not cutouts._centre_in(q, r.bbox))]
+                if others and min(others, key=lambda r: cutouts._gap(q.bbox, r.bbox)) is p:
+                    return True
+            return False
+
         # 1. a unit spanning others: its main group by nearness
         for uid, u in U.items():
             if not foreign(uid, box(u["main"])):
                 continue
-            members = [p for p in u["main"] if not shared(uid, p)]
+            # (a shape or picture round another block's words is nobody's own — unless a picture of
+            # the unit's sits by it and nothing else of the unit's: it holds that picture in the cut)
+            members = [p for p in u["main"] if not shared(uid, p) or anchors(p, u["main"])]
             fr = frames_of(uid, members)
             near = NEAR_LINES * u["L"]
             left = members + fr
@@ -1477,9 +1490,25 @@ def regroup_units(blocks: list, pp: dict, hidden: dict, inner: dict, units: dict
             frames = {bid: frames_of(bid, bu["main"] + bu["in"]) for bid, bu in U.items()}
             for aid, a in U.items():
                 cand = [p for p in a["out"] + a["strays"] if not shared(aid, p)]
+                groups: dict[str, list] = {}
+                # (a shape or picture of its own that holds another unit's words and nothing of its
+                # own — the banner under a neighbour's title — is that unit's backdrop: it goes there)
+                for p in a["out"] + a["strays"]:
+                    if p.kind == "text" or not shared(aid, p) or anchors(p, a["main"] + a["out"] + a["strays"]):
+                        continue
+                    held = {where.get(q.id) or owner.get(q.id) for q in foreign(aid, p.bbox, skip={p.id})}
+                    mine_in = any(cutouts._centre_in(q, p.bbox) for q in a["main"] + a["in"] if _real(q))
+                    if len(held) == 1 and not mine_in:
+                        (bid,) = held
+                        if bid in U and bid != aid and not foreign(bid, box(U[bid]["main"] + U[bid]["in"] + [p]),
+                                                                   box(U[bid]["main"] + U[bid]["in"]), skip={p.id}):
+                            U[bid]["in"].append(p)
+                            U[bid]["touched"] = a["touched"] = moved = True
+                            a["out"] = [q for q in a["out"] if q is not p]
+                            a["strays"] = [q for q in a["strays"] if q is not p]
+                            where[p.id] = bid
                 if not cand:
                     continue
-                groups: dict[str, list] = {}
                 for p in cand:
                     # (a word reaches as far as the frame it sits in: a label on its pill)
                     reach = [p] + [f for f in loose_frames if cutouts._centre_in(p, f.bbox)]

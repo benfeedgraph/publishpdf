@@ -283,3 +283,21 @@ def test_a_scanned_page_shows_its_picture_once_and_its_read_text_as_its_text_lay
     pic, layer = main.index("x18.jpeg"), main.index('v2-scan-text"')
     assert pic < layer < main.rindex("Strong performance") and main.index("Farm leading the way") > layer
     assert main.count("Farm leading the way") == 1
+
+
+def test_a_banner_given_to_a_chart_but_holding_its_neighbours_title_goes_to_the_neighbour():
+    chart = [P("p1-t1", "text", (100, 270, 160, 285), {"text": "Revenue"}), P("p1-d1", "drawing", (100, 290, 490, 500), {"fill": "#ffffff"}),
+             P("p1-d2", "drawing", (130, 330, 430, 460), {"fill": "#b4c7e7"}), P("p1-t2", "text", (130, 470, 160, 482), {"text": "FY20"})]
+    banner = P("p1-i3", "image", (530, 264, 860, 306), {})                       # labelled to the chart
+    title = P("p1-t3", "text", (547, 275, 849, 291), {"text": "Digital-First Portfolio", "colour": "#ffffff"})
+    blocks = [{"id": "a", "type": "chart", "ids": [p.id for p in chart] + ["p1-i3"], "source": {"page": 1},
+               "crop_bbox": [100, 264, 860, 500]},
+              {"id": "b", "type": "diagram", "ids": ["p1-t3"], "source": {"page": 1}, "crop_bbox": [547, 275, 849, 291]}]
+    out = site_v2.regroup_units(blocks, {1: chart + [banner, title]}, {}, {}, {})
+    assert "p1-i3" in {p.id for p in out["b"]["own"]} and out["a"]["moved_out"].get("p1-i3") == "b"
+    # a logo of the chart's own printed under the banner, by nothing else of the chart's: the banner
+    # holds it in the chart's cut, as before (nothing it shows is lost)
+    logo = P("p1-i5", "image", (570, 320, 680, 380), {})
+    blocks[0]["ids"].append("p1-i5")
+    out = site_v2.regroup_units(blocks, {1: chart + [banner, title, logo]}, {}, {}, {})
+    assert "p1-i3" not in {p.id for p in (out.get("b") or {"own": []})["own"]}
