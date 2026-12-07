@@ -522,6 +522,58 @@ def normalise(doc: dict) -> dict:
         _RUNNING.reset(token)
 
 
+def place_icons(doc: dict, pp: dict) -> None:
+    """An icon is read with the words it is printed beside: an icon block (one small picture, no
+    caption) whose nearest block of words in its own panel (the smallest filled shape round it, or none
+    for both) — on its own row first — lies within the icon's own size of it, but which the reading
+    puts elsewhere, moves next to those words: before them when printed to their left, after them
+    otherwise. An icon already read next to words of its panel it is printed by (within its size), or
+    with none near it, stays."""
+    for s in doc.get("sections") or []:
+        blocks = s.get("blocks") or []
+        for b in [b for b in blocks if b.get("type") == "image" and b.get("image_kind") == "icon"
+                  and not b.get("caption_ids") and not b.get("caption") and not b.get("taken_into")]:
+            n = _page_of(b)
+            if n not in pp:
+                continue
+            on_page = {p.id: p for p in pp[n]}
+            area = cutouts._area((0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n])))
+            frames = [p for p in pp[n] if p.kind == "drawing" and p.data.get("fill") and PANEL_MIN * area <= cutouts._area(p.bbox)
+                      < cutouts.GROUND_SHARE * area]
+
+            def box(o):
+                ps = [on_page[i] for i in o.get("ids") or [] if i in on_page]
+                return cutouts._union([p.bbox for p in ps]) if ps else None
+
+            def panel(bx):
+                c = cutouts.Piece("", "text", bx)
+                held = [f for f in frames if cutouts._centre_in(c, f.bbox)]
+                return min(held, key=lambda f: cutouts._area(f.bbox)).id if held else None
+            bb = box(b)
+            if not bb:
+                continue
+            size = max(bb[2] - bb[0], bb[3] - bb[1])
+            mine = panel(bb)
+            words = [o for o in blocks if o is not b and _page_of(o) == n and o.get("type") in TEXT_TYPES
+                     and not o.get("taken_into") and box(o) and panel(box(o)) == mine]
+            row = [o for o in words if min(bb[3], box(o)[3]) - max(bb[1], box(o)[1]) > 0]
+            if not (row or words):
+                continue
+            live = [o for o in blocks if not o.get("taken_into") and o.get("type") != "page_marker"]
+            at = live.index(b)
+            # (already read with words it is printed by: it stays)
+            if any(any(o is w for w in words) and cutouts._gap(bb, box(o)) <= size for o in live[max(0, at - 1):at] + live[at + 1:at + 2]):
+                continue
+            near = min(row or words, key=lambda o: (cutouts._gap(bb, box(o)), blocks.index(o)))
+            if cutouts._gap(bb, box(near)) > size:
+                continue
+            if abs(at - live.index(near)) == 1:
+                continue
+            blocks.remove(b)
+            k = blocks.index(near)
+            blocks.insert(k if (bb[0] + bb[2]) / 2 < box(near)[0] else k + 1, b)
+
+
 def _normalise(doc: dict) -> dict:
     figures = doc.setdefault("figures", {})
     for fid, f in figures.items():
@@ -1961,6 +2013,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     # composition (a label split one model into its parts): the enclosing one is planned first and
     # takes it in whole; a part not taken in is planned after, as itself
     inner = _inner_diagrams(blocks, pp)
+    strays: list = []
     # (a chart or diagram whose labelled pieces span other blocks keeps its own graphic: its far
     # words are shown beside its cut, a part of a neighbour goes to that neighbour)
     regrouped = regroup_units(blocks, pp, {n: hf.get(n, set()) | heads for n in pp}, inner, units)
@@ -1996,6 +2049,13 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             own = list(rg["own"])
         if not own:
             continue
+        # (a diagram of boxes: its pictures printed outside every box are a row of their own — the
+        # brands' logos under the boxes — cut as printed beside it, never set into its boxes)
+        if b.get("type") == "diagram":
+            row = _row_outside_boxes(own, pp[n])
+            if row:
+                own = [p for p in own if p not in row]
+                strays.append((b, row))
         # (a photo printed under the unit's own words, mostly behind them — a tile's faded backdrop —
         # is the unit's ground: cut with it as printed, never a picture of its own beside it)
         backs = _backdrops(own, blocks, b, on_page, n, units)
@@ -2100,6 +2160,31 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             units[b["id"]]["alt"] = alt_unit
         if far:
             b["far_text"] = far_text(b, set(far), on_page, clip)
+    # each row of pictures a diagram's boxes left out stands after it, cut as printed
+    running = frozenset(running_pictures(doc))
+    for b, row in strays:
+        if b["id"] not in units:
+            continue
+        n = _page_of(b)
+        page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
+        tall = max(p.bbox[3] - p.bbox[1] for p in row)
+        loose = [p for p in pp[n] if p.kind == "image" and p not in row and _beside_row(p, row)
+                 and p.bbox[3] - p.bbox[1] <= 2 * tall and str(p.data.get("file") or "") not in running
+                 and not any(p.id in (o.get("ids") or []) for o in blocks)]
+        row = sorted(row + loose, key=lambda p: (p.bbox[0], p.bbox[1]))
+        rid = f"{b['id']}r"
+        clip = cutouts.area_of(row, page_rect)
+        content = {i: o["id"] for o in blocks for i in o.get("ids") or [] if i not in {p.id for p in row}}
+        hidden_n = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}.get(n, set())
+        units[rid] = _unit(n, row, pp[n], clip, content, hidden_n, used)
+        units[rid]["page_w"] = page_rect[2] - page_rect[0]
+        for s in doc.get("sections") or []:
+            k = next((k for k, o in enumerate(s.get("blocks") or []) if o is b), None)
+            if k is not None:
+                s["blocks"].insert(k + 1, {"id": rid, "type": "image", "image_kind": "logo", "ids": [p.id for p in row], "_row_of": b["id"],
+                                           "images": [{"id": p.id, "file": p.data.get("file"), "bbox": list(p.bbox)} for p in row],
+                                           "caption": [], "source": {"page": n, "bbox": list(clip)}})
+                break
     # each photo taken into a cut is named there by its own alt text (digit-free, as every name)
     for o in blocks:
         t = o.get("taken_into")
@@ -2140,6 +2225,47 @@ def _backdrops(own: list, blocks: list, b: dict, on_page: dict, n: int, units: d
         else:
             out.append(o)
     return out
+
+
+def _boxes_of(own: list, page: list) -> list:
+    """A unit's boxes: the filled shapes (its own or the page's) its words sit in."""
+    words = [p for p in own if p.kind == "text" and _real(p)]
+    return [f for f in page if f.kind == "drawing" and f.data.get("fill") and any(cutouts._centre_in(w, f.bbox) for w in words)
+            and not cutouts._inside(f.bbox, cutouts._union([w.bbox for w in words]) or f.bbox, 0)]
+
+
+def _row_outside_boxes(own: list, page: list) -> list:
+    """A diagram's pictures lying outside every box its words sit in, when all its words sit in boxes
+    and the boxes hold some of its pictures too: a row printed apart (logos under the panel)."""
+    words = [p for p in own if p.kind == "text" and _real(p)]
+    pics = [p for p in own if p.kind == "image" and _real(p)]
+    boxes = [f for f in _boxes_of(own, page) if cutouts._area(f.bbox) < cutouts.GROUND_SHARE * cutouts._area(
+        (0, 0, max(q.bbox[2] for q in page), max(q.bbox[3] for q in page)))]
+    if not words or not pics or not boxes or not all(any(cutouts._centre_in(w, f.bbox) for f in boxes) for w in words):
+        return []
+    span = cutouts._union([f.bbox for f in boxes])
+    # (small pictures — logos — each at most half as tall as the boxes: a panel's own picture is none)
+    out = [p for p in pics if not any(cutouts._centre_in(p, f.bbox) for f in boxes)
+           and p.bbox[3] - p.bbox[1] <= (span[3] - span[1]) / 2]
+    if not out:
+        return []
+    # (a row of its own: wholly above or below the boxes, and reaching past them sideways — not the
+    # boxes' own icons set over each card)
+    row = cutouts._union([p.bbox for p in out])
+    apart = row[1] >= span[3] or row[3] <= span[1]
+    wider = row[0] < span[0] - cutouts.INSIDE or row[2] > span[2] + cutouts.INSIDE
+    return out if apart and wider else []
+
+
+def _beside_row(p, row: list) -> bool:
+    """A picture set in the row: sharing half its height with one of the row, no further from it
+    than its own height."""
+    for q in row:
+        share = min(p.bbox[3], q.bbox[3]) - max(p.bbox[1], q.bbox[1])
+        h = min(p.bbox[3] - p.bbox[1], q.bbox[3] - q.bbox[1])
+        if h > 0 and share >= h / 2 and cutouts._gap(p.bbox, q.bbox) <= p.bbox[3] - p.bbox[1]:
+            return True
+    return False
 
 
 SHELL_SHARE = 0.2     # a shape-and-words cut whose words and pictures cover less than this share of it is a shell
@@ -2387,8 +2513,12 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         doc = copy.deepcopy(doc)
         pp = cutouts.page_pieces(pieces)
         units = plan_units(doc, pp)
+        place_icons(doc, pp)
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
+    for s_ in doc["sections"]:
+        # (a row of pictures set apart from its boxes shows only as its cut)
+        s_["blocks"] = [b for b in s_["blocks"] if not (b.get("_row_of") and not b.get("cutout"))]
     release_taken(doc)
     for s_ in doc["sections"]:
         _rows(s_)

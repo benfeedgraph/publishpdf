@@ -272,3 +272,39 @@ def test_a_cut_keeps_to_the_light_ground_it_sits_on():
     assert cutouts._off_the_ground(clip, own + [ground, header], {"p1-i1", "p1-i2"}) == (60.0, 76, 431.0, 295.0)
     title = _txt("p1-t1", (100, 72, 200, 75.5), "Brands")
     assert cutouts._off_the_ground(clip, own + [ground, header, title], {"p1-i1", "p1-i2", "p1-t1"}) == clip
+
+
+def test_an_icon_is_read_with_the_words_it_is_printed_beside_in_its_own_panel():
+    """Two panels side by side. The labels put two icons at the end: the chart icon printed right of
+    the left panel's first line, the rupee icon right of the right panel's heading. Each moves next
+    to its words; an icon already next to its words stays."""
+    pp = {1: [P("p1-d1", "drawing", (15, 91, 473, 512), {"fill": "#deebf7"}), P("p1-d2", "drawing", (495, 92, 947, 261), {"fill": "#e2f0d9"}),
+              _txt("p1-t3", (28, 103, 400, 121), "Expected to be EPS accretive"), _txt("p1-t5", (28, 189, 359, 207), "Drive improvement"),
+              _txt("p1-t12", (28, 446, 342, 464), "Additional capacity"), _txt("p1-t13", (506, 137, 859, 155), "Capital Allocation"),
+              _pic("p1-i4", (415, 97, 459, 151)), _pic("p1-i3", (883, 172, 935, 224)), _pic("p1-i5", (406, 408, 463, 464))]}
+    blocks = [_blk("s1b1", "paragraph", ["p1-t3"], role="paragraph"), _blk("s1b2", "heading", ["p1-t5"], level=3),
+              _blk("s1b3", "list", ["p1-t12"]), _blk("s1b4", "image", ["p1-i5"], image_kind="icon"),
+              _blk("s1b5", "heading", ["p1-t13"], level=3), _blk("s1b6", "image", ["p1-i3"], image_kind="icon"),
+              _blk("s1b7", "image", ["p1-i4"], image_kind="icon")]
+    doc = _doc(blocks, page=(960, 540))
+    site_v2.place_icons(doc, pp)
+    assert [b["id"] for b in doc["sections"][0]["blocks"]] == ["s1b1", "s1b7", "s1b2", "s1b3", "s1b4", "s1b5", "s1b6"]
+
+
+def test_a_row_of_logos_printed_under_a_panel_of_boxes_is_its_own_unit_not_the_boxes_icons():
+    """Four strength boxes on one white panel, each with its icon; the brands' logos printed in a row
+    under the panel, reaching past it to the left. The labels gave the logos to the boxes: they are a
+    row of their own. Icons set over each card of a row of cards stay the cards'."""
+    panel = P("p1-d5", "drawing", (573, 88, 946, 446), {"fill": "#ffffff"})
+    words = [_txt(f"p1-t{k}", (664, 110 + 95 * k, 880, 125 + 95 * k), f"Strength {k}") for k in range(4)]
+    icons = [_pic(f"p1-i{k}", (592, 100 + 95 * k, 648, 150 + 95 * k)) for k in range(4)]
+    logos = [_pic("p1-i11", (370, 472, 451, 538)), _pic("p1-i12", (444, 457, 613, 540)), _pic("p1-i13", (595, 469, 763, 535))]
+    own = words + icons[:1] + logos
+    page = [panel] + words + icons + logos
+    assert {p.id for p in site_v2._row_outside_boxes(own, page)} == {"p1-i11", "p1-i12", "p1-i13"}
+    assert site_v2._beside_row(_pic("p1-i14", (213, 480, 341, 533)), logos)
+    # cards in a row, each icon over its card's box: no row of its own
+    cards = [P(f"p1-d{k}", "drawing", (60 + 200 * k, 120, 220 + 200 * k, 200), {"fill": "#eeeeee"}) for k in range(3)]
+    cwords = [_txt(f"p1-t{k}", (70 + 200 * k, 140, 210 + 200 * k, 155), f"Card {k}") for k in range(3)]
+    cicons = [_pic(f"p1-i{k}", (110 + 200 * k, 60, 170 + 200 * k, 110)) for k in range(3)]
+    assert site_v2._row_outside_boxes(cwords + cicons, cards + cwords + cicons) == []
