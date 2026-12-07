@@ -1264,3 +1264,20 @@ def test_a_new_heading_after_a_table_still_starts_its_own_table():
     p2 = _note_page(2, None, ["Brought forward", "Bond B"])
     pieces, labels, doc = _doc([p1, p2])
     assert len(_blocks(doc, "table")) == 2
+
+
+def test_a_one_page_documents_labelled_footer_in_its_margin_is_page_furniture():
+    pieces, labels = _page(1, "Statement of Profit and Loss", ["Revenue from operations 100", "Other income 20"])
+    pieces["pieces"].append({"id": "p1-t80", "text": "ITC Limited REPORT AND ACCOUNTS 2026 131", "bbox": [355, 770, 558, 781]})
+    labels["blocks"].append({"type": "header_footer", "ids": ["p1-t80"]})
+    pieces2, labels2, doc = _doc([(pieces, labels)])
+    assert not [b for s in doc["sections"] for b in s["blocks"] if "p1-t80" in (b.get("ids") or [])]
+    assert _check(verify(doc, pieces2, labels2), "hidden_text")["pass"]
+
+
+def test_a_labelled_footer_line_in_the_content_area_of_a_one_page_document_is_still_shown():
+    pieces, labels = _page(1, "Statement of Profit and Loss", ["Revenue from operations 100", "Other income 20"])
+    pieces["pieces"].append({"id": "p1-t80", "text": "Notes form part of the statement", "bbox": [50, 95, 300, 106]})
+    labels["blocks"].append({"type": "header_footer", "ids": ["p1-t80"]})
+    _p, _l, doc = _doc([(pieces, labels)])
+    assert [b for s in doc["sections"] for b in s["blocks"] if "p1-t80" in (b.get("ids") or [])]
