@@ -1906,6 +1906,9 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             for o in page_blocks:
                 if released & set(o.get("ids") or []):
                     o["ids"] = [i for i in o["ids"] if i not in released]
+                    # (nor is it shown with the words any more: the panel's cut shows it, once)
+                    if o.get("images"):
+                        o["images"] = [im for im in o["images"] if im.get("id") not in released]
             for o in group:
                 if o is not lead:
                     o["taken_into"] = lead["id"]
