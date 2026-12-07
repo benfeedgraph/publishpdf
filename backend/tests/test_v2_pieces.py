@@ -245,3 +245,23 @@ def test_a_picture_drawn_again_over_itself_a_little_shifted_shows_once():
     p.insert_image(pymupdf.Rect(300, 40, 380, 100), xref=x)                  # ...and once more, apart
     ims = pc.pieces(doc.tobytes())[0]["images"]
     assert [im.get("hidden", False) for im in ims] == [True, False, False]
+
+
+def _logo(colour) -> bytes:
+    pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 20, 20), False)
+    pix.set_rect(pix.irect, (255, 255, 255))
+    for k in range(0, 20, 4):                                                # (stripes: a picture, not a flat colour)
+        pix.set_rect(pymupdf.IRect(k, 0, k + 2, 20), colour)
+    return pix.tobytes("png")
+
+
+def test_a_copy_of_a_picture_under_other_pictures_is_hidden_when_another_copy_shows():
+    doc = pymupdf.open()
+    p = doc.new_page(width=600, height=400)
+    logo = p.insert_image(pymupdf.Rect(40, 40, 120, 100), stream=_logo((200, 30, 30)))             # an older layer...
+    p.insert_image(pymupdf.Rect(30, 30, 130, 80), stream=_logo((30, 30, 200)))                     # ...mostly under another logo
+    p.insert_image(pymupdf.Rect(300, 40, 380, 100), xref=logo)                                     # the copy that shows
+    p.insert_image(pymupdf.Rect(40, 200, 120, 260), stream=_logo((30, 200, 30)))                   # one picture,
+    p.insert_image(pymupdf.Rect(300, 200, 380, 260), stream=_logo((90, 90, 90)))                   # each shown once
+    ims = pc.pieces(doc.tobytes())[0]["images"]
+    assert [im.get("hidden", False) for im in ims] == [True, False, False, False, False]

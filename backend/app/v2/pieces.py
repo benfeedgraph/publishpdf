@@ -35,6 +35,9 @@ MIN_IMAGE_PT = 1.0
 COVER_GRID = 5
 # The same picture drawn again over this share of its area (or of the copy's) is a stacked copy.
 SAME_COPY = 0.5
+# A copy of a picture shown elsewhere on the page, with this share of it covered by what is painted
+# after it, is hidden (an older layer of a logo strip under the shown one).
+MOSTLY_COVERED = 0.5
 # A picture whose pixels change at a steady rate (the change from one pixel to the next differs from
 # the next change by less than this on average, of 255, on a small copy of it, across and down) shows
 # one flat colour or a smooth gradient: a backdrop, a fade or a glow, not a picture of anything.
@@ -330,6 +333,18 @@ def _covered(r: pymupdf.Rect, over: list[pymupdf.Rect]) -> bool:
     return True
 
 
+def _cover_share(r: pymupdf.Rect, over: list[pymupdf.Rect]) -> float:
+    """The share of a grid over `r` (as _covered) that lies in one of `over`."""
+    e = 0.01
+    hit = 0
+    for a in range(COVER_GRID):
+        for b in range(COVER_GRID):
+            x = r.x0 + e + (r.width - 2 * e) * a / (COVER_GRID - 1)
+            y = r.y0 + e + (r.height - 2 * e) * b / (COVER_GRID - 1)
+            hit += any(o.x0 <= x <= o.x1 and o.y0 <= y <= o.y1 for o in over)
+    return hit / (COVER_GRID * COVER_GRID)
+
+
 def _see_through(doc: pymupdf.Document, info: dict) -> bool:
     """A placed picture that lets what is under it show: it has a soft mask or a mask (a logo cut
     out of its background), or is a stencil."""
@@ -356,6 +371,7 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         return []
     inline: dict[int, dict] | None = None
     out = []
+    shares: dict[int, float] = {}
     shown_all = []
     for info in infos:
         r = pymupdf.Rect(info["bbox"])
@@ -426,9 +442,27 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
             piece["sha1"] = hashlib.sha1(got[0]).hexdigest()
         if hidden:
             piece["hidden"] = True                 # (opaque pictures drawn after it cover it whole: nobody sees it)
+        # (how much of it the pictures and opaque shapes painted after it cover: for its copies, below)
+        later = [shown_all[j] for j in range(at + 1, len(infos)) if not shown_all[j].is_empty and shown_all[j].intersects(shown)]
+        if order:
+            later += [r for seq, r in fills if seq > order[at] and r.intersects(shown)]
+        shares[len(out)] = _cover_share(shown, later) if later else 0.0
         if got and _plain(got[0], files, key):
             piece["plain"] = True                  # (one flat colour or a smooth gradient: shows nothing)
         out.append(piece)
+    # the same picture placed more than once: a copy mostly covered by what is painted after it
+    # (an older layer of a logo strip under the shown one) is hidden, when a less covered copy shows
+    copies: dict[int, list[int]] = {}
+    for k, piece in enumerate(out):
+        if piece["xref"] and not piece.get("hidden") and not piece.get("plain"):
+            copies.setdefault(piece["xref"], []).append(k)
+    for ks in copies.values():
+        if len(ks) < 2:
+            continue
+        keep = min(ks, key=lambda k: (shares[k], -k))
+        for k in ks:
+            if k != keep and shares[k] >= MOSTLY_COVERED:
+                out[k]["hidden"] = True
     return out
 
 
