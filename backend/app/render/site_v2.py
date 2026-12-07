@@ -906,8 +906,8 @@ def front_section(doc: dict) -> dict | None:
     return None
 
 
-def title_heading(doc: dict, front: dict | None, *, home: bool) -> tuple[list, str | None] | None:
-    """(its runs, the id of the section it heads, or None for a heading block) of the first heading
+def title_heading(doc: dict, front: dict | None, *, home: bool) -> tuple[list, str | None, dict] | None:
+    """(its runs, the id of the section it heads, or None for a heading block, its section) of the first heading
     the report's main web page shows under its hero, when that heading says the document's printed
     title (docmeta.says_title: a statement or a media statement headed by its own title). The hero
     then shows that heading, with its figures, as the page's one h1, and the page doesn't show it a
@@ -920,14 +920,14 @@ def title_heading(doc: dict, front: dict | None, *, home: bool) -> tuple[list, s
     if s is None or not m.get("title"):
         return None
     if s.get("heading") and docmeta.says_title(m, s["heading_plain"]):
-        return s["heading"], s["id"]
+        return s["heading"], s["id"], s
     # (a cover headed by the company's logo name, then its title: its first heading block)
     for it in s.get("plan") or []:
         b = it.get("b")
         if b is not None and b.get("type") == "heading" and not b.get("cutout"):
             if docmeta.says_title(m, _plain(b.get("runs"), doc.get("figures") or {})):
                 b["in_hero"] = True
-                return b["runs"], None
+                return b["runs"], None, s
             return None
     return None
 
@@ -2557,10 +2557,17 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     front_in_hero = bool(front) and (docmeta.legacy(m) or docmeta.is_title(m, front["heading_plain"]))
     cover_title = front["heading"] if front_in_hero else None
     in_hero = None
+    hero_anchor = None
     if not front_in_hero and not docmeta.legacy(m):
         in_hero = title_heading(doc, front, home=bool(chapters(doc, front["id"] if front else None)))
         if in_hero:
             cover_title = in_hero[0]
+            # (the page the title is printed on starts at the title: its anchor moves into the hero,
+            # before the h1, and the section's page marker stays, without it)
+            hm = in_hero[2].get("head_marker")
+            if hm and hm.get("anchor"):
+                hero_anchor = hm["page"]
+                in_hero[2]["head_marker"] = {**hm, "anchor": False}
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=css, company=m["company"],
         report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=href(""),
@@ -2577,7 +2584,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         front=front, cover_title=cover_title, inline_anchors=inline,
         # (the section whose own heading the hero shows: not shown again in it; a cover's heading
         # the hero doesn't show, the company's logo name over its title, is shown in its section)
-        hero_heading_of=front["id"] if front_in_hero else in_hero[1] if in_hero else None,
+        hero_heading_of=front["id"] if front_in_hero else in_hero[1] if in_hero else None, hero_anchor=hero_anchor,
         sections_by_id={s["id"]: s for s in sections},
     )
     # a picture of one flat colour alone (a box or band whose words are elsewhere) isn't shown

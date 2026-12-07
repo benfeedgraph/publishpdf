@@ -284,6 +284,8 @@ def test_a_first_heading_that_is_the_printed_title_is_the_pages_one_h1_shown_onc
     assert "sr-only" not in h1s[0] and 'hidden' not in html.split("<h1")[1].split(">")[0]
     assert "data-fig=" in h1s[0] or not re.search(r"\d", title)        # its figures as figures
     assert 'class="v2-sec-h"' not in html                              # the section doesn't repeat it
+    # the page the title is printed on starts at the title: its one anchor comes before the h1
+    assert html.count('id="p1"') == 1 and html.index('id="p1"') < html.index("<h1")
     visible, machine = v2build.web_page_check(_shown(doc), files)
     assert visible + machine == []
     # a first heading that says another line keeps its own place, under the title
