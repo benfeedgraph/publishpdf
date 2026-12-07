@@ -473,3 +473,40 @@ def test_a_kpi_tiles_value_and_label_are_words_apart_in_the_pages_text():
                                                    "change": [{"t": "up 3%"}]}]}, figures={})
     words = bd._words(bd.site_text({"x.html": html.encode()}))
     assert words[:5] == ["45", "external", "stakeholders", "up", "3"]
+
+
+def test_goal_tiles_on_one_column_ground_are_cut_one_per_heading():
+    """A column of three goal tiles on one pale ground, each read after its own heading and photo: three
+    cuts, each standing under its heading, never one cut of the column under the first heading."""
+    pieces = [P("p1-d4", "drawing", (990, 140, 1191, 755), {"fill": "#efe5e8"})]
+    blocks = []
+    for k in range(3):
+        y = 150 + 205 * k
+        b = 10 * k
+        pieces += [_txt(f"p1-t{b + 1}", (656, y, 740, y + 30), f"Goal {k}"), _pic(f"p1-i{k + 1}", (645, y - 10, 986, y + 185)),
+                   _txt(f"p1-t{b + 2}", (1001, y, 1092, y + 22), "Promote practices"),
+                   _txt(f"p1-t{b + 3}", (1051, y + 70, 1135, y + 100), "4 million acres"),
+                   _txt(f"p1-t{b + 4}", (1051, y + 110, 1135, y + 140), "3.19 million acres")]
+        blocks += [_blk(f"s1b{b + 1}", "heading", [f"p1-t{b + 1}"], level=2),
+                   _blk(f"s1b{b + 2}", "image", [f"p1-i{k + 1}"], image_kind="photo"),
+                   _blk(f"s1b{b + 3}", "paragraph", [f"p1-t{b + 2}"], role="paragraph"),
+                   _blk(f"s1b{b + 4}", "kpi_tiles", [f"p1-t{b + 3}", f"p1-t{b + 4}"])]
+    units: dict = {}
+    site_v2.plan_panels(_doc(blocks, page=(1191, 842)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b13", "s1b23", "s1b3"]
+    assert {b["id"]: b.get("taken_into") for b in blocks if b.get("taken_into")} == {"s1b4": "s1b3", "s1b14": "s1b13", "s1b24": "s1b23"}
+    # (the column's ground is no unit's own: each cut clips it as the backdrop of its words)
+    assert all("p1-d4" not in {p.id for p in u["own"]} for u in units.values())
+
+
+def test_an_infographic_whose_headings_sit_on_its_panels_stays_one_panel():
+    """Tiles under "Economic" and "Social", both headings printed on the panels' own ground: one
+    infographic, one cut, as before."""
+    pieces = [P("p1-d1", "drawing", (20, 50, 560, 400), {"fill": "#3f4aa0"}),
+              _txt("p1-t1", (30, 55, 120, 70), "Economic"), _txt("p1-t2", (30, 80, 200, 110), "808.67 billion"),
+              _txt("p1-t3", (300, 55, 380, 70), "Social"), _txt("p1-t4", (300, 80, 480, 110), "82 Employee Index")]
+    blocks = [_blk("s1b1", "heading", ["p1-t1"], level=2), _blk("s1b2", "kpi_tiles", ["p1-t2"]),
+              _blk("s1b3", "heading", ["p1-t3"], level=2), _blk("s1b4", "kpi_tiles", ["p1-t4"])]
+    units: dict = {}
+    site_v2.plan_panels(_doc(blocks, page=(1191, 842)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b1"] and blocks[3].get("taken_into") == "s1b1"
