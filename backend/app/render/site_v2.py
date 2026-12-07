@@ -1572,7 +1572,8 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         such band across it, or to the foot of the page's content;
       - a grid of pictures set edge to edge (_picture_grids), which grows to the blocks it touches;
       - diagrams dealt each other's pictures (_interleaved).
-    Each is (box, the ground's shapes, kind: False for a ground or a band, True for a grid, "cards")."""
+    Each is (box, the ground's shapes, kind: False for a ground, "band", True for a grid, "cards", and
+    for a band the id of its heading)."""
     on_page = {p.id: p for p in pp[n]}
     area = cutouts._area(page_rect)
     content = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
@@ -1597,14 +1598,25 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         held = [p for p in pp[n] if p.kind == "drawing" and p.data.get("fill") and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area
                 and p.bbox[3] - p.bbox[1] <= BAND_LINES * line and all(cutouts._centre_in(w, p.bbox) for w in words)]
         if held:
-            bands.append(min(held, key=lambda p: cutouts._area(p.bbox)).bbox)
+            bands.append((min(held, key=lambda p: cutouts._area(p.bbox)).bbox, o["id"], cutouts._union([w.bbox for w in words])))
+    # (one band shape under several headings set side by side — two panels' titles on one strip — is
+    # each heading's band only across its own part: up to halfway to the next heading on it)
+    split = []
+    for b, head, wb in bands:
+        side = sorted(w for c, _h, w in bands if c == b)
+        k = side.index(wb)
+        x0 = b[0] if k == 0 else (side[k - 1][2] + wb[0]) / 2
+        x1 = b[2] if k == len(side) - 1 else (wb[2] + side[k + 1][0]) / 2
+        split.append(((x0, b[1], x1, b[3]), head))
+    bands = split
     under = []
     foot = max((p.bbox[3] for p in pp[n] if p.id in content), default=page_rect[3])
-    for b in bands:
-        below = [c[1] for c in bands if c is not b and c[1] >= b[3] - ABUT and min(b[2], c[2]) - max(b[0], c[0]) > 0]
-        under.append(((b[0], b[3], b[2], min(below + [foot])), []))
-    return [(*r, False) for r in grounds] + [(*r, False) for r in sorted(under, key=lambda r: (r[0][1], r[0][0]))] \
-        + [(r, [], True) for r in _picture_grids(pp[n], running, area)] + [(r, [], "cards") for r in _interleaved(blocks, on_page)]
+    for b, head in bands:
+        below = [c[1] for c, _h in bands if c is not b and c[1] >= b[3] - ABUT and min(b[2], c[2]) - max(b[0], c[0]) > 0]
+        under.append(((b[0], b[3], b[2], min(below + [foot])), [], "band", head))
+    return [(*r, False, None) for r in grounds] + sorted(under, key=lambda r: (r[0][1], r[0][0])) \
+        + [(r, [], True, None) for r in _picture_grids(pp[n], running, area)] \
+        + [(r, [], "cards", None) for r in _interleaved(blocks, on_page)]
 
 
 def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
@@ -1698,7 +1710,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
         page_blocks = [o for o in blocks if _page_of(o) == n]
         if not page_blocks:
             continue
-        for box, ground, grows in _collage_regions(n, pp, page_blocks, page_rect, running):
+        for box, ground, grows, head in _collage_regions(n, pp, page_blocks, page_rect, running):
             here = [o for o in page_blocks if not o.get("taken_into") and o["id"] not in units
                     and o.get("type") not in SHOWN_NOWHERE and not furniture(o, on_page)]
 
@@ -1737,18 +1749,24 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 log.debug("collage p%s %s: headings of panels of their own", n, box)
                 continue
             reading = [o for o in page_blocks if o.get("type") not in SHOWN_NOWHERE and not furniture(o, on_page)]
-            at = sorted(next(k for k, x in enumerate(reading) if x is o) for o in touching)
+            # (a banded panel is read with its heading: a photo the reading put just before the heading
+            # is still the panel's)
+            run = touching + [o for o in reading if head and o["id"] == head and o not in touching]
+            at = sorted(next(k for k, x in enumerate(reading) if x is o) for o in run)
             if at[-1] - at[0] + 1 != len(at):
                 log.debug("collage p%s %s: its blocks are not read in one go", n, box)
                 continue
             pics = [p for o in touching for p in pieces(o) if p.kind == "image" and _real(p)]
             kind = "diagram" if grows == "cards" else "image"
             split = [o for o in touching if o.get("type") == kind and any(p.kind == "image" and _real(p) for p in pieces(o))]
-            if len(pics) < COLLAGE_PICTURES or len(split) < COLLAGE_SPLIT:
+            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) < COLLAGE_SPLIT:
                 log.debug("collage p%s %s: %s pictures in %s blocks", n, box, len(pics), len(split))
                 continue
             group = sorted(touching, key=lambda o: order[o["id"]])
             lead = next((o for o in group if o.get("type") != "heading"), group[0])
+            if head and head in order:
+                # (the panel's cut stands under its heading)
+                lead = next((o for o in group if o.get("type") != "heading" and order[o["id"]] > order[head]), lead)
             content = {i: o["id"] for o in blocks if o not in group for i in o.get("ids") or [] if i in on_page}
             # (the panel's loose shapes and pictures lying wholly in it are its own: a brand's logo drawn
             # as shapes, a caption's dark plate — even one the labels set aside as the page's furniture)
@@ -1770,7 +1788,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                     o["_collage"] = lead["id"]
             units[lead["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
             units[lead["id"]].update(page_w=page_rect[2] - page_rect[0], collage=[o["id"] for o in group],
-                                     region="cards" if grows == "cards" else "grid" if grows else "ground" if ground else "band")
+                                     region="cards" if grows == "cards" else "band" if grows == "band" else "grid" if grows else "ground")
 
 
 def _words_on_own_picture(b: dict, page: list | None) -> bool:
