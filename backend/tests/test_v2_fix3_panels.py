@@ -437,3 +437,27 @@ def test_a_banded_panel_opening_with_running_text_is_cut_under_those_words():
     assert sorted(units) == ["s1b3"]
     assert "p1-i4" in {p.id for p in units["s1b3"]["own"]} and blocks[1]["ids"] == ["p1-t5"]
     assert not blocks[1].get("taken_into") and blocks[3].get("taken_into") == "s1b3"
+
+
+def test_a_panels_caption_printed_under_its_cut_is_read_right_after_it():
+    pp = {1: [_txt("p1-t1", (290, 290, 560, 305), "Increasing affluence"), _txt("p1-t2", (110, 490, 370, 505), "Rapidly urbanising"),
+              _pic("p1-i1", (280, 110, 575, 280)), _pic("p1-i2", (100, 330, 360, 480))]}
+    blocks = [_blk("s1b1", "table", ["p1-i1"]), _blk("s1b2", "chart", ["p1-i2"]),
+              _blk("s1b3", "heading", ["p1-t1"], level=2), _blk("s1b4", "heading", ["p1-t2"], level=2)]
+    doc = _doc(blocks, page=(960, 540))
+    units = {"s1b1": {"own": [pp[1][2]]}, "s1b2": {"own": [pp[1][3]]}}
+    site_v2.place_captions(doc, pp, units)
+    assert [b["id"] for b in doc["sections"][0]["blocks"]] == ["s1b1", "s1b3", "s1b2", "s1b4"]
+
+
+def test_a_heading_over_a_unit_and_a_source_line_under_a_heading_stay_where_they_are_read():
+    pp = {1: [_txt("p1-t1", (280, 60, 560, 75), "Strengthening Relationships"), _pic("p1-i1", (290, 85, 560, 300)),
+              _txt("p1-t2", (20, 330, 300, 337), "A Bouquet of Brands"), _txt("p1-t3", (20, 340, 200, 350), "(Source: Panel)"),
+              _pic("p1-i2", (20, 200, 260, 328))]}
+    blocks = [_blk("s1b1", "paragraph", [], role="paragraph"), _blk("s1b2", "heading", ["p1-t1"], level=2),
+              _blk("s1b3", "diagram", ["p1-i1"]), _blk("s1b4", "chart", ["p1-i2"]), _blk("s1b5", "heading", ["p1-t2"], level=2),
+              _blk("s1b6", "paragraph", ["p1-t3"], role="caption")]
+    doc = _doc(blocks, page=(600, 400))
+    order = [b["id"] for b in blocks]
+    site_v2.place_captions(doc, pp, {"s1b3": {"own": [pp[1][1]]}, "s1b4": {"own": [pp[1][4]]}})
+    assert [b["id"] for b in doc["sections"][0]["blocks"]] == order

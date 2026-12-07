@@ -577,6 +577,61 @@ def normalise(doc: dict) -> dict:
         _RUNNING.reset(token)
 
 
+CAPTION_TYPES = ("heading", "caption", "label")
+
+
+def place_captions(doc: dict, pp: dict, units: dict) -> None:
+    """A panel's caption is read with its panel: a heading, caption or label block printed right under
+    (or over) a unit cut from the page — across at least half of the narrower of the two, no further
+    from it than two of its own lines — that the reading puts elsewhere, moves right after (or before)
+    that unit. One already next to its unit stays."""
+    for s in doc.get("sections") or []:
+        blocks = s.get("blocks") or []
+        for c in [b for b in blocks if (b.get("type") in CAPTION_TYPES or b.get("role") in CAPTION_TYPES)
+                  and not b.get("taken_into") and b.get("type") != "page_marker"]:
+            n = _page_of(c)
+            if n not in pp:
+                continue
+            on_page = {p.id: p for p in pp[n]}
+            ws = [on_page[i] for i in c.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+            if not ws:
+                continue
+            cb = cutouts._union([w.bbox for w in ws])
+            line = max(w.bbox[3] - w.bbox[1] for w in ws)
+            best = None
+            for u in blocks:
+                if u["id"] not in units or u.get("taken_into") or _page_of(u) != n or u is c:
+                    continue
+                ub = cutouts._union([p.bbox for p in units[u["id"]]["own"]])
+                if not ub:
+                    continue
+                across = min(cb[2], ub[2]) - max(cb[0], ub[0])
+                gap = max(cb[1] - ub[3], ub[1] - cb[3])
+                if across >= 0.5 * min(cb[2] - cb[0], ub[2] - ub[0]) and -line <= gap <= 2 * line:
+                    if best is None or gap < best[0]:
+                        best = (gap, u, cb[1] >= ub[1])
+            if best is None:
+                continue
+            gap, u, below = best
+            # (a heading set over a unit heads what follows it, not the unit alone: only a caption or a
+            # label printed over its panel names it; and a caption goes with its unit only when nothing
+            # else of the page lies nearer it — a source line set under a heading stays with it)
+            if not below and c.get("type") == "heading":
+                continue
+            near = [o for o in blocks if o is not c and o is not u and _page_of(o) == n and not o.get("taken_into")
+                    and o.get("type") not in SHOWN_NOWHERE]
+            ob = [cutouts._union([on_page[i].bbox for i in o.get("ids") or [] if i in on_page]) for o in near]
+            if any(b and min(cb[2], b[2]) - max(cb[0], b[0]) > 0 and max(cb[1] - b[3], b[1] - cb[3]) < gap for b in ob):
+                continue
+            live = [o for o in blocks if not o.get("taken_into") and o.get("type") != "page_marker"]
+            k, at = live.index(u), live.index(c)
+            if (below and at == k + 1) or (not below and at == k - 1):
+                continue
+            blocks.remove(c)
+            j = blocks.index(u)
+            blocks.insert(j + 1 if below else j, c)
+
+
 def place_icons(doc: dict, pp: dict) -> None:
     """An icon is read with the words it is printed beside: an icon block (one small picture, no
     caption) whose nearest block of words in its own panel (the smallest filled shape round it, or none
@@ -2678,6 +2733,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         pp = cutouts.page_pieces(pieces)
         units = plan_units(doc, pp)
         place_icons(doc, pp)
+        place_captions(doc, pp, units)
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
     for s_ in doc["sections"]:
