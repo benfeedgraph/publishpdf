@@ -287,6 +287,7 @@ def test_a_note_number_in_its_own_printed_column_stays_in_that_column():
     assert got["bands"] == 4
     assert block["header_rows"] == [[[], ["h1"], ["h2"], ["h3"]]]
     assert block["rows"] == [[["a1"], ["a2"], ["a3"], ["a4"]], [["b1"], ["b2"], ["b3"], ["b4"]], [["c1"], [], ["c2"], ["c3"]]]
+    assert block["note_columns"] == [1] and got["note_column"] == 1
 
 
 def test_a_header_centred_over_the_labels_heads_no_column_of_its_own():
@@ -299,7 +300,7 @@ def test_a_header_centred_over_the_labels_heads_no_column_of_its_own():
     block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [[["h1"], ["h2"]]],
              "rows": [[["a1", "a2"], ["a3"]], [["b1", "b2"], ["b3"]], [["c1", "c2"], ["c3"]]]}
     got = tables.columns(block, page)
-    assert got["bands"] == 2
+    assert got["bands"] == 2 and "note_columns" not in block
     assert block["rows"] == [[["a1", "a2"], ["a3"]], [["b1", "b2"], ["b3"]], [["c1", "c2"], ["c3"]]]
 
 

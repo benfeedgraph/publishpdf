@@ -795,7 +795,9 @@ def _v1_table(b: dict, keep, groups: list[dict]) -> dict:
     labels = list(b.get("col_labels") or []) + [""] * ncols
     periods = list(b.get("periods") or []) + [None] * ncols
     changes = list(b.get("changes") or []) + [None] * ncols
-    cols = [{"label": labels[c], "period": periods[c], "change": changes[c]} for c in range(1, ncols)]
+    notes = set(b.get("note_columns") or ())
+    cols = [{"label": labels[c], "period": periods[c], "change": changes[c], **({"role": "note"} if c in notes else {})}
+            for c in range(1, ncols)]
     rows = []
     for g in groups:
         for r in g.get("rows") or []:

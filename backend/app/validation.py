@@ -673,7 +673,8 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
             ncols = len(blk["columns"])
             matrix = [[_val(schema, r["cells"][c]["runs"]) if c < len(r["cells"]) else (None, None)
                        for c in range(ncols)] for r in rows]
-            numeric_cols = [c for c in range(ncols) if not blk["columns"][c].get("change")]
+            numeric_cols = [c for c in range(ncols) if not blk["columns"][c].get("change")
+                            and blk["columns"][c].get("role") != "note"]          # (note references add up nothing)
             # --- totals = sum of the rows since the previous total
             start = 0
             for i, r in enumerate(rows):
@@ -860,8 +861,8 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                                     None, src["page"], sec["id"], src["bbox"],
                                     expected=meta["reporting_unit"], actual=blk["unit"]))
             for c, col in enumerate(blk["columns"]):
-                if col.get("period") or col.get("change") or _numbers_rows(schema, blk, c):
-                    continue
+                if col.get("period") or col.get("change") or col.get("role") == "note" or _numbers_rows(schema, blk, c):
+                    continue                     # (a column of note references holds no values: no period)
                 if any(c < len(r["cells"]) and r["cells"][c]["runs"] for r in blk["rows"]):
                     issues.append(Issue("period_unit", "warning",
                                         f"Column {c + 1} (“{col['label'] or 'no header'}”) has no identifiable period.",
@@ -872,6 +873,8 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                         if "f" not in r:
                             continue
                         f = schema["figures"][r["f"]]
+                        if c < len(blk["columns"]) and blk["columns"][c].get("role") == "note":
+                            continue
                         colp = blk["columns"][c].get("period") if c < len(blk["columns"]) else None
                         if colp and f.get("period") and f["period"].get("key") != colp.get("key"):
                             issues.append(_fig_issue("period_unit", "blocking", f,

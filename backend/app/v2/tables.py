@@ -29,7 +29,8 @@ between two columns there is a strip of the page that no row prints anything in.
     and the tiles go to the table's own pieces (the labels' backdrops, shown as no picture).
 
 columns() returns the block's counts: cells whose lines lie in more than one band before and after
-(after is 0 by construction), and the bands found.
+(after is 0 by construction), and the bands found. A Note column of its own (_own_header_column)
+is marked on the block: `note_columns`, its column's index.
 """
 
 from __future__ import annotations
@@ -120,6 +121,7 @@ def columns(block: dict, page: dict) -> dict:
     noted = _own_header_column(head, body, box, size, bands, {t["id"]: t["text"] for t in page["text"]}) if bands else None
     if noted:
         bands = noted
+    block.pop("note_columns", None)
     if len(bands) < 2:
         return {"bands": len(bands), "cells_over_bands_before": 0, "cells_over_bands_after": 0,
                 **({"rows_by_tiles": tiled} if tiled else {})}
@@ -161,6 +163,10 @@ def columns(block: dict, page: dict) -> dict:
         rows += parts
     block["rows"] = [rebuild(row, r, False) for r, row in enumerate(rows)]
     moved = _figures_to_their_lines(block, box, words, bands)
+    # (the notes' own column: a reference to the notes, no values; the value checks leave it out)
+    note = [k for k, (a, _z) in enumerate(bands) if noted and a == noted[1][0]]
+    if note:
+        block["note_columns"] = note
     if spans:
         block["header_spans"] = spans
     else:
@@ -169,7 +175,8 @@ def columns(block: dict, page: dict) -> dict:
     return {"bands": len(bands), "cells_over_bands_before": before, "cells_over_bands_after": after,
             "rows_split": split, **({"rows_by_tiles": tiled} if tiled else {}),
             **({"figures_to_their_rows": moved} if moved else {}),
-            **({"header_tiers_split": tiers} if tiers else {}), **({"bands_joined_under_headers": True} if merged else {})}
+            **({"header_tiers_split": tiers} if tiers else {}), **({"bands_joined_under_headers": True} if merged else {}),
+            **({"note_column": note[0]} if note else {})}
 
 
 STAGGERED = 0.8              # sub-columns one header heads, filled one at a time in at least this share of rows
