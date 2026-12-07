@@ -523,9 +523,9 @@ def test_a_photo_in_its_frame_takes_one_place_in_a_row_of_photos():
     assert site_v2.group_share(strip, 595.28) is not None
 
 
-def test_pale_words_on_a_pale_panel_are_its_lettering_and_shown_nowhere():
+def test_pale_words_on_a_pale_panel_are_its_lettering_cut_as_printed():
     """Words printed faded into a plain panel ("aluminium upstream …" behind a panel's title) are the
-    backdrop's lettering: their list is shown nowhere. Dark words on the same panel stay."""
+    backdrop's lettering: their list is cut as printed, never set as bullets. Dark words stay text."""
     pdf = pymupdf.open()
     page = pdf.new_page(width=600, height=400)
     page.draw_rect(pymupdf.Rect(0, 60, 250, 380), color=None, fill=(0.875, 0.914, 0.937))
@@ -538,5 +538,6 @@ def test_pale_words_on_a_pale_panel_are_its_lettering_and_shown_nowhere():
              for k, w in enumerate(("aluminium", "upstream", "copper"))]
     note = P("p1-t9", "text", (30, 288, 160, 304), {"text": "Novelis shipments", "colour": "#1a1a1a"})
     doc = _doc([_blk("s1b1", "list", [w.id for w in words]), _blk("s1b2", "paragraph", ["p1-t9"], role="paragraph")], page=(600, 400))
-    site_v2.faded_blocks(doc, {1: words + [note]}, data)
-    assert [b["type"] for b in doc["sections"][0]["blocks"]] == ["decoration", "paragraph"]
+    units: dict = {}
+    site_v2.faded_blocks(doc, {1: words + [note]}, data, units)
+    assert sorted(units) == ["s1b1"] and {p.id for p in units["s1b1"]["own"]} == {w.id for w in words}

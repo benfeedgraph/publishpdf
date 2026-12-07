@@ -690,24 +690,29 @@ def _faded(page, box, colour) -> bool:
     return spread < FADED_PLAIN and _contrast(ink, mid) < FADED
 
 
-def faded_blocks(doc: dict, pp: dict, pdf_bytes: bytes) -> None:
+def faded_blocks(doc: dict, pp: dict, pdf_bytes: bytes, units: dict) -> None:
     """A list or paragraph every line of which is printed faded into the plain ground under it (pale
     words on a pale panel, set behind its title like a watermark: _faded) is the backdrop's
-    lettering, not words to read: shown nowhere, as the page's decoration isn't."""
+    lettering, not a list to read: it is cut as printed, faded on its ground (its words in the cut's
+    text layer, so none is lost), never set as bullets."""
     import pymupdf
     try:
         src = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     except Exception:  # noqa: BLE001 - no PDF to measure: every block is shown
         return
-    for s in doc.get("sections") or []:
-        for b in s.get("blocks") or []:
-            n = _page_of(b)
-            if b.get("type") not in FADED_TYPES or b.get("taken_into") or n not in pp or not 0 < n <= src.page_count:
-                continue
-            on_page = {p.id: p for p in pp[n]}
-            words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
-            if words and all(_faded(src[n - 1], w.bbox, w.data.get("colour")) for w in words):
-                b["type"] = "decoration"
+    hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
+    heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or []]
+    for b in blocks:
+        n = _page_of(b)
+        if b.get("type") not in FADED_TYPES or b.get("taken_into") or b.get("id") in units or n not in pp \
+                or not 0 < n <= src.page_count:
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+        if words and all(_faded(src[n - 1], w.bbox, w.data.get("colour")) for w in words):
+            content = {i for o in blocks if o is not b for i in o.get("ids") or []}
+            units[b["id"]] = _unit(n, words, pp[n], None, content, hf.get(n, set()) | heads, set())
 
 
 def place_icons(doc: dict, pp: dict) -> None:
@@ -2848,7 +2853,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         pp = cutouts.page_pieces(pieces)
         units = plan_units(doc, pp)
         place_icons(doc, pp)
-        faded_blocks(doc, pp, pdf_bytes)
+        faded_blocks(doc, pp, pdf_bytes, units)
         place_captions(doc, pp, units)
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
