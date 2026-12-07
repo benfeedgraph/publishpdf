@@ -74,6 +74,25 @@ def test_traceability_finds_a_turned_value_at_its_place():
     assert validation.check_traceability(schema, doc, artifact) == []
 
 
+def test_traceability_reads_turned_numbers_only_on_pages_that_have_one(monkeypatch):
+    # every other page is read the way the completeness check reads it, so one memo serves both
+    doc = pymupdf.open()
+    for _ in range(3):
+        doc.new_page(width=400, height=300)
+    asked = []
+    real = px.text_layer_words
+
+    def spy(page, **kw):
+        asked.append((page.number + 1, kw.get("turned_numbers", False)))
+        return real(page, **kw)
+    monkeypatch.setattr(px, "text_layer_words", spy)
+    figs = {"p2f1": {**_figure([195, 180, 210, 225], [0.0, -1.0]), "id": "p2f1"}}
+    figs["p2f1"]["source"] = {**figs["p2f1"]["source"], "page": 2}
+    artifact = {"pages": [{"page": n, "method": "text_layer"} for n in (1, 2, 3)]}
+    validation.check_traceability({"figures": figs}, doc, artifact)
+    assert asked == [(1, False), (2, True), (3, False)]
+
+
 def test_second_parser_reads_a_turned_value_char_by_char_in_line_order():
     f = _figure([195, 180, 210, 225], [0.0, -1.0])
     # upward line: its first character is the lowest on the page
