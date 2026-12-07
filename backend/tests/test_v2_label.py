@@ -1240,3 +1240,25 @@ def test_a_pages_charts_are_read_row_by_row():
                                                        chart("p5-i4")]}
     assert lb.charts_in_rows(page, labelled) == 2
     assert [b["ids"] for b in labelled["blocks"]] == [["p5-i1"], ["p5-i2"], ["p5-i4"], [], ["p5-i3"]]
+
+
+def test_pictures_go_into_the_panel_of_their_own_heading():
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p1-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 1, "width": 600, "height": 800,
+            "text": [t(1, "Title", [40, 20, 300, 40]), t(2, "Left panel", [40, 100, 200, 112]), t(3, "Right panel", [320, 100, 480, 112]),
+                     t(4, "Lower panel", [40, 420, 200, 432]), t(5, "a crop", [40, 312, 200, 322]), t(6, "a field", [40, 600, 200, 610])],
+            "images": [im(1, [40, 130, 280, 300]), im(2, [320, 130, 560, 300]), im(3, [40, 450, 280, 590])], "drawings": []}
+    blocks = [{"type": "heading", "level": 1, "ids": ["p1-t1"]}, {"type": "heading", "level": 2, "ids": ["p1-t2"]},
+              {"type": "heading", "level": 2, "ids": ["p1-t3"]},
+              {"type": "image", "image_kind": "photo", "ids": ["p1-i3", "p1-i1"], "caption_ids": ["p1-t5", "p1-t6"]},
+              {"type": "heading", "level": 2, "ids": ["p1-t4"]},
+              {"type": "image", "image_kind": "photo", "ids": ["p1-i2"], "caption_ids": []}]
+    labelled = {"page": 1, "title_ids": ["p1-t1"], "blocks": blocks}
+    assert lb.pictures_under_headings(page, labelled) == 2
+    got = [(b["type"], b.get("ids"), b.get("caption_ids")) for b in labelled["blocks"]]
+    assert got == [("heading", ["p1-t1"], None), ("heading", ["p1-t2"], None),
+                   ("image", ["p1-i1"], ["p1-t5"]),                          # (the left panel's photo, its caption)
+                   ("heading", ["p1-t3"], None), ("image", ["p1-i2"], []),   # (the right panel's photo)
+                   ("heading", ["p1-t4"], None), ("image", ["p1-i3"], ["p1-t6"])]
