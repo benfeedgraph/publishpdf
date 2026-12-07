@@ -3999,6 +3999,198 @@ def _backdrop(page: dict, i: str, fig: dict) -> bool:
     return any(_inside(box[t], r) for t in fig.get("title_ids") or () if t in box)
 
 
+# ---------------------------------------------------------------------------------------------
+# a targeted repair call: text blocks scattered over a page's panels, grouped again by panel
+
+PANELS_SCHEMA = _obj({"blocks": _arr({"anyOf": [
+    _obj({"type": _one_of(["heading"]), "level": _INT, "ids": _IDS}),
+    _obj({"type": _one_of(["paragraph", "label", "note", "footnote", "caption"]), "ids": _IDS}),
+    _obj({"type": _one_of(["list"]), "ordered": _BOOL, "start": _INT, "items": _arr(_obj({"ids": _IDS, "level": _INT}))}),
+    _obj({"type": _one_of(["kpi_tiles"]), "tiles": _arr(_obj({"value_ids": _IDS, "label_ids": _IDS}))}),
+    _obj({"type": _one_of(["image"]), "image_kind": _one_of(IMAGE_KINDS), "ids": _IDS, "caption_ids": _IDS}),
+]})})
+PANELS_PROMPT = """You labelled the pieces of ONE page of a PDF, but some of its blocks hold lines printed in several separate places of the page (panels, cards, tiles or columns, each with its own words), so they read as one run-on text. Below are those pieces: text lines and pictures, with ids, boxes (x0,y0,x1,y1 on a 0-1000 scale of the page's width and height), type size and style. Look at the page picture and group them again BY WHERE THEY ARE PRINTED. Return blocks in reading order: each panel or card whole before the next (panels side by side left to right, then the next row; cards stacked in a column top to bottom), and inside it: its title, its picture, its text, then its labels and tiles. Every block holds pieces of ONE panel or card only.
+Block types: heading (a panel's title: level 2; a card's title inside a panel: level 3), paragraph (sentences), list (lines that start with a list mark: one item each), label (a short tag or status set apart), kpi_tiles (a number with the words that say what it is: one tile per number, value_ids = the number's lines, label_ids = its own words, such as its target, year or what it counts), footnote, image (a listed picture: ids = its picture ids, caption_ids = [], image_kind).
+Use EVERY listed id exactly once, never an id that is not listed."""
+SCATTER_PLACES = 3          # a text block whose lines stand in this many separate places or more is scattered
+SCATTER_TYPES = ("paragraph", "label", "caption", "note", "quote", "heading")
+PANEL_SHARE = 0.8           # ...when they hold at least this share of the text lines in their area
+
+
+def text_places(page: dict, ids: list[str]) -> list[list[str]]:
+    """A block's text lines in the places they stand: lines set one under another (a gap under
+    1.5 line heights, overlapping across) or side by side on one row (a gap under 2 line heights)
+    are one place."""
+    box = _boxes(page)
+    ids = [i for i in ids if _is_text(i) and i in box]
+    parent = {i: i for i in ids}
+
+    def find(i: str) -> str:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+    for n, a in enumerate(ids):
+        A = box[a]
+        for b in ids[n + 1:]:
+            B = box[b]
+            ha, hb = A[3] - A[1], B[3] - B[1]
+            h = max(ha, hb)
+            across = _overlap(A[0], A[2], B[0], B[2]) > 0 and max(A[1], B[1]) - min(A[3], B[3]) <= 1.5 * h
+            row = _overlap(A[1], A[3], B[1], B[3]) > 0.5 * min(ha, hb) and max(A[0], B[0]) - min(A[2], B[2]) <= 2 * h
+            if across or row:
+                parent[find(a)] = find(b)
+    out: dict[str, list[str]] = {}
+    for i in ids:
+        out.setdefault(find(i), []).append(i)
+    return list(out.values())
+
+
+def _panel_of(page: dict, r: pymupdf.Rect):
+    """The smallest filled shape or picture (smaller than half the page) a place stands in."""
+    area_p = page["width"] * page["height"]
+    cx, cy = (r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2
+    shapes = [d["bbox"] for d in page["drawings"] if d.get("fill")] + [im["bbox"] for im in page["images"] if not im.get("plain")]
+    got = [b for b in shapes if (b[2] - b[0]) * (b[3] - b[1]) < 0.5 * area_p and b[0] <= cx <= b[2] and b[1] <= cy <= b[3]]
+    return tuple(min(got, key=lambda b: (b[2] - b[0]) * (b[3] - b[1]))) if got else None
+
+
+def scattered(page: dict, labelled: dict) -> list[int]:
+    """The page's text blocks scattered over its panels: a block (not the title) whose worded lines
+    stand in SCATTER_PLACES places or more, in that many different panels (filled shapes or
+    pictures) or more, with text running over two lines or more in that many places; and the
+    scattered blocks hold PANEL_SHARE of the text lines in their area. When one is, every text block of the page whose lines stand in
+    SCATTER_PLACES places or more goes with it to the repair call. [] when none is."""
+    box = _boxes(page)
+    title = set(labelled.get("title_ids") or ())
+    text = {t["id"]: t["text"] for t in page["text"]}
+    spread, hit = [], False
+    for k, b in enumerate(labelled["blocks"]):
+        ids = list(b.get("ids") or ())
+        if b["type"] not in SCATTER_TYPES or set(ids) & title or b.get("source") == "picture":
+            continue
+        places = text_places(page, ids)
+        if len(places) < SCATTER_PLACES:
+            continue
+        spread.append(k)
+        worded = [g for g in places if any(_lettered(text.get(i, "")) for i in g)]
+        panels = {_panel_of(page, _union([box[i] for i in g])) for g in worded}
+        running = [g for g in worded if len(g) >= 2]         # (text running over lines, not a repeated tag)
+        hit = hit or (len(running) >= SCATTER_PLACES and len(panels) >= SCATTER_PLACES)
+    if not hit:
+        return []
+    # (only where they hold the area's text: regrouping a few of its blocks would set them apart
+    # from the blocks read with them)
+    lines = {i for k in spread for i in labelled["blocks"][k].get("ids") or () if _is_text(i) and i in box}
+    area = _union([box[i] for i in lines])
+    furniture = {i for b in labelled["blocks"] if b["type"] in STAY_PUT for i in block_ids(b)}
+    inside = {t["id"] for t in page["text"] if t["id"] not in furniture and t["id"] not in title and _inside(t["bbox"], area)}
+    return spread if len(lines) >= PANEL_SHARE * len(inside | lines) else []
+
+
+def _shown_picture(page: dict, im: dict) -> bool:
+    """A picture that shows: not plain, and not hidden unless only plain pictures (overlays) lie
+    over it (a see-through overlay taken for an opaque cover)."""
+    if im.get("plain"):
+        return False
+    if not im.get("hidden") or im.get("shown_hidden"):
+        return True
+    r = pymupdf.Rect(im["bbox"])
+    later = page["images"][page["images"].index(im) + 1:]
+    return not any(not o.get("plain") and (r & pymupdf.Rect(o["bbox"])).get_area() >= 0.5 * r.get_area() for o in later)
+
+
+def panels_job(page: dict, labelled: dict, spread: list[int]) -> tuple[str, list[str], list[str]] | None:
+    """(the repair request, the text ids it regroups, the pictures it may place) for a page's
+    scattered blocks, with the pictures that stand in their area."""
+    box = _boxes(page)
+    w, h = page["width"], page["height"]
+    blocks = labelled["blocks"]
+    lines = [i for k in spread for i in blocks[k].get("ids") or () if _is_text(i) and i in box]
+    area = _union([box[i] for i in lines])
+    if area is None:
+        return None
+    owner = _owner(blocks)
+    pics = [im["id"] for im in page["images"] if im["id"] in owner and _shown_picture(page, im)
+            and _inside(im["bbox"], area) and blocks[owner[im["id"]]]["type"] in ("image", "decoration")]
+    text = {t["id"]: t for t in page["text"]}
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+            "TEXT LINES (id | box | type size | style | text):"]
+    for i in sorted(lines, key=lambda i: (box[i][1], box[i][0])):
+        t = text[i]
+        style = " ".join(x for x in ("bold" if t["bold"] else "", "italic" if t["italic"] else "", t["colour"]) if x)
+        rows.append(f"{i} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+    rows += ["", "PICTURES (id | box):"] + [f"{i} | {_scale(box[i], w, h)}" for i in pics] if pics else []
+    return "\n".join(rows), lines, pics
+
+
+def apply_panels(page: dict, labelled: dict, answer: dict | None, spread: list[int], lines: list[str],
+                 pics: list[str]) -> dict:
+    """The repair call's blocks in place of the scattered blocks (where the first of them was), with
+    the pictures it placed (out of their blocks; a hidden one it placed is shown). Every regrouped
+    line is used once: a line it leaves out joins the block slot printed nearest to it; a line or
+    picture it names twice stays in the first. Kept as labelled when the answer uses fewer than half
+    the lines. Returns what was done."""
+    if not answer:
+        return {"applied": False, "reason": "no answer"}
+    box = _boxes(page)
+    allowed_text, allowed_pics = set(lines), set(pics)
+    seen: set[str] = set()
+    out: list[dict] = []
+    for b in answer.get("blocks") or ():
+        b = copy.deepcopy(b)
+        typ = b.get("type")
+        ok = allowed_pics if typ == "image" else allowed_text
+        for holder, key in list(_slots(b)):
+            holder[key] = [i for i in holder[key] if isinstance(i, str) and (i in ok or (typ == "image" and key == "caption_ids"
+                           and i in allowed_text)) and not (i in seen or seen.add(i))]
+        if typ == "image":
+            b = {"type": "image", "image_kind": b.get("image_kind") or "photo", "ids": b.get("ids") or [],
+                 "caption_ids": b.get("caption_ids") or []}
+        elif typ == "list":
+            b["items"] = [it for it in b.get("items") or () if it.get("ids")]
+        elif typ == "kpi_tiles":
+            b["tiles"] = [t for t in b.get("tiles") or () if t.get("value_ids") or t.get("label_ids")]
+        if block_ids(b):
+            out.append(b)
+    used = {i for b in out for i in block_ids(b) if _is_text(i)}
+    if len(used) < 0.5 * len(lines):
+        return {"applied": False, "reason": f"the answer placed {len(used)} of {len(lines)} lines"}
+    missing = [i for i in lines if i not in used]
+    for i in missing:
+        best = None
+        for b in out:
+            if b["type"] == "image":
+                continue
+            for holder, key in _slots(b):
+                r = _union([box[j] for j in holder[key] if j in box])
+                if r is not None and (best is None or _gap(box[i], r) < best[0]):
+                    best = (_gap(box[i], r), holder, key)
+        if best is None:
+            out.append({"type": "paragraph", "ids": [i]})
+        else:
+            best[1][best[2]].append(i)
+    placed = {i for b in out if b["type"] == "image" for i in b["ids"]}
+    blocks = labelled["blocks"]
+    gone = set(lines) | placed
+    keep = []
+    for k, b in enumerate(blocks):
+        if k in spread:
+            continue
+        _drop(b, gone)
+        if _kept(b) or b["type"] in FIGURES:
+            keep.append(b)
+    pos = sum(1 for k in range(spread[0]) if k not in spread and (_kept(blocks[k]) or blocks[k]["type"] in FIGURES))
+    labelled["blocks"] = keep[:pos] + out + keep[pos:]
+    shown = 0
+    for im in page["images"]:
+        if im["id"] in placed and im.get("hidden"):
+            im.pop("hidden", None)
+            shown += 1
+    return {"applied": True, "blocks": len(out), "lines": len(lines), "left_out": len(missing),
+            "pictures_placed": len(placed), "hidden_shown": shown}
+
+
 OWN_TITLE_SCHEMA = _obj({"title_ids": _IDS, "continues_previous": _BOOL})
 OWN_TITLE_PROMPT = """You labelled ONE page of a PDF whose pages carry a running header (the document's, chapter's or statement's name repeated at the top of every page), so that header is not the page's own title. Give:
 - title_ids: the lines of the first top-level heading that STARTS a new topic on this page (a note's or section's number and name, such as "12. Borrowings", or a topic's own title), from the listed lines, in reading order. Never a running header, a label on a picture or chart, or a column or row heading of a table. A heading that repeats the previous page's topic, marked as continued, starts no new topic. [] if no new topic starts on this page.
@@ -4542,6 +4734,34 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                     lp["meta"]["copies_unseen"] = got
     finally:
         doc.close()
+    # text blocks scattered over a page's panels (run on): one targeted repair call per such page,
+    # grouping their lines (and the pictures among them) again by panel; other pages make no call
+    spread = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+              for got in [scattered(pieces[k], lp)] if got}
+
+    def regroup_panels(k: int):
+        job = panels_job(pieces[k], pages[k], spread[k])
+        if job is None:
+            return k, None, None, dict(_NO_USE), False, None
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "panels", PANELS_PROMPT + job[0]),
+                                             [{"text": PANELS_PROMPT}, {"text": job[0]}, img], PANELS_SCHEMA,
+                                             provider=provider, call=call)
+            return k, job, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return k, job, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, job, answer, usage, cached, by in ex.map(regroup_panels, sorted(spread)):
+            meta = pages[k]["meta"]
+            rec = {"blocks_scattered": len(spread[k])}
+            if job is not None:
+                rec.update(apply_panels(pieces[k], pages[k], answer, spread[k], job[1], job[2]))
+                rec.update({"cached": cached, "by": by, "tokens_in": usage["in"], "tokens_out": usage["out"]})
+            meta["panels"] = rec
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
     # (after every call, so each request's text, and its cached answer, stays as it was: running
     # lines read as content on a few pages)
     running_headers_everywhere(pages, pieces)

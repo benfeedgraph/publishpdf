@@ -1852,6 +1852,48 @@ def test_a_running_header_read_as_a_heading_on_a_few_pages_is_a_running_header_o
         assert next(b for b in lp["blocks"] if b["type"] == "header_footer")["ids"] == [f"p{lp['page']}-t1"]
 
 
+def test_text_scattered_over_panels_goes_to_one_repair_call_and_comes_back_by_panel():
+    page = {"page": 26, "width": 1190, "height": 842,
+            "text": [_T(26, 1, "Ambitions", [40, 76, 239, 94], 16, True),
+                     _T(26, 21, "Agriculture", [656, 148, 738, 166], 14, True), _T(26, 8, "Promote climate smart practices", [1001, 148, 1092, 158]),
+                     _T(26, 9, "across agriculture", [1001, 160, 1084, 170]), _T(26, 42, "by 2030", [1001, 373, 1115, 383]),
+                     _T(26, 26, "provided by nature", [1000, 571, 1127, 581]),
+                     _T(26, 11, "4 million", [1052, 229, 1110, 246]), _T(26, 39, "Livelihoods", [657, 361, 739, 379], 14, True),
+                     _T(26, 41, "Supporting livelihoods for many", [1001, 361, 1138, 371]), _T(26, 44, "10 million", [1052, 440, 1116, 457]),
+                     _T(26, 23, "Biodiversity", [657, 559, 741, 577], 14, True), _T(26, 25, "Revive ecosystem services", [1000, 559, 1117, 569]),
+                     _T(26, 31, "1 million", [1051, 644, 1104, 661])],
+            "images": [_I(26, 3, [645, 140, 986, 335], hidden=True), _I(26, 4, [637, 131, 994, 337], plain=True),
+                       _I(26, 7, [646, 350, 986, 538]), _I(26, 5, [645, 551, 985, 747])],
+            "drawings": [{"id": f"p26-d{n}", "bbox": b, "fill": "#9c416f", "stroke": None, "paths": 1}
+                         for n, b in ((1, [990, 140, 1150, 335]), (2, [990, 350, 1150, 538]), (3, [990, 551, 1150, 747]))]}
+    para = {"type": "paragraph", "ids": ["p26-t8", "p26-t9", "p26-t11", "p26-t41", "p26-t42", "p26-t44", "p26-t25", "p26-t26", "p26-t31"]}
+    heads = {"type": "heading", "ids": ["p26-t21", "p26-t39", "p26-t23"]}
+    labelled = {"page": 26, "title_ids": ["p26-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p26-t1"]}, heads, {"type": "image", "image_kind": "photo", "ids": ["p26-i7"], "caption_ids": []},
+        para, {"type": "image", "image_kind": "photo", "ids": ["p26-i5"], "caption_ids": []},
+        {"type": "decoration", "ids": ["p26-i3", "p26-i4", "p26-d1", "p26-d2", "p26-d3"]}]}
+    spread = lb.scattered(page, labelled)
+    assert spread == [1, 3]
+    text, lines, pics = lb.panels_job(page, labelled, spread)
+    assert set(lines) == set(heads["ids"]) | set(para["ids"]) and pics == ["p26-i3", "p26-i7", "p26-i5"]
+    assert "p26-i4" not in text and "p26-t1 " not in text
+    answer = {"blocks": [
+        {"type": "heading", "level": 2, "ids": ["p26-t21"]}, {"type": "image", "image_kind": "photo", "ids": ["p26-i3"], "caption_ids": []},
+        {"type": "paragraph", "ids": ["p26-t8", "p26-t9"]}, {"type": "kpi_tiles", "tiles": [{"value_ids": ["p26-t11"], "label_ids": []}]},
+        {"type": "heading", "level": 2, "ids": ["p26-t39", "p26-t39"]}, {"type": "image", "image_kind": "photo", "ids": ["p26-i7"], "caption_ids": []},
+        {"type": "paragraph", "ids": ["p26-t41", "p26-t42", "p26-x99"]}, {"type": "kpi_tiles", "tiles": [{"value_ids": ["p26-t44"], "label_ids": []}]},
+        {"type": "heading", "level": 2, "ids": ["p26-t23"]}, {"type": "image", "image_kind": "photo", "ids": ["p26-i5"], "caption_ids": []},
+        {"type": "paragraph", "ids": ["p26-t25", "p26-t26"]}]}             # (p26-t31 left out)
+    got = lb.apply_panels(page, labelled, answer, spread, lines, pics)
+    assert got["applied"] and got["left_out"] == 1 and got["hidden_shown"] == 1
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "heading", "image", "paragraph", "kpi_tiles", "heading", "image",
+                                                       "paragraph", "kpi_tiles", "heading", "image", "paragraph", "decoration"]
+    assert labelled["blocks"][11]["ids"] == ["p26-t25", "p26-t26", "p26-t31"]
+    assert labelled["blocks"][-1]["ids"] == ["p26-i4", "p26-d1", "p26-d2", "p26-d3"]
+    assert lb.coverage(lb.all_ids(page), labelled["blocks"])["missing"] == []
+    assert lb.apply_panels(page, {"page": 26, "title_ids": [], "blocks": [dict(heads)]}, {"blocks": []}, [0], lines, pics)["applied"] is False
+
+
 def test_a_running_line_set_sideways_at_the_page_edge_is_furniture_wherever_it_was_read():
     pieces, pages = [], []
     for n in range(1, 6):
