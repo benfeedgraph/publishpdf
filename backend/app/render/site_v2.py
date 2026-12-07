@@ -2698,7 +2698,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     base = report_base_path(m)
     figures = doc["figures"]
     sections = doc["sections"]
-    # named by what the PDF prints (docmeta): its period and kind, else its own title
+    # named by what the PDF prints (docmeta): its own printed title
     named = docmeta.name(m)
     title = f"{named} · {m['company']}" if named else m["company"]
     href = lambda rel: f"{ORIGIN_PLACEHOLDER}{base}{rel}"  # noqa: E731
@@ -2716,8 +2716,9 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=css, company=m["company"],
         report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=href(""),
-        hero_period=docmeta.period_shown(m), hero_kind=docmeta.kind_shown(m, REPORT_TYPE_TITLE),
-        hero_title=None if docmeta.all_printed(m) else m.get("title"),
+        # (named by the PDF's own printed title and the period it prints: docmeta)
+        hero_period=docmeta.period_shown(m) if docmeta.legacy(m) else docmeta.period_extra(m),
+        hero_kind=docmeta.kind_shown(m, REPORT_TYPE_TITLE), hero_title=None if docmeta.legacy(m) else m.get("title"),
         pdf_href=href("source.pdf"), disclaimer_html=Markup(disclaimer_html(disclaimer)), logo_src=logo_src,
         powered_by=powered_by_html(theme), fonts_href=theming.google_fonts_href(theme),
         downloads=[{"href": href("report.md"), "title": "Markdown"}, {"href": href("figures.json"), "title": "Figures (JSON)"},
@@ -2725,7 +2726,10 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         alternates=[{"type": "text/markdown", "href": href("report.md"), "title": "Markdown version"},
                     {"type": "application/json", "href": href("figures.json"), "title": "Figures as JSON"},
                     {"type": "text/csv", "href": href("figures.csv"), "title": "Figures as CSV"}],
-        front=front, cover_title=front["heading"] if front else None, inline_anchors=inline,
+        # the hero's title: the cover's own, unless the document's printed title is another line (a
+        # cover headed by the company's logo name: docmeta.doc_title)
+        front=front, cover_title=front["heading"] if front and (docmeta.legacy(m) or docmeta.is_title(m, front["heading_plain"]))
+        else None, inline_anchors=inline,
         sections_by_id={s["id"]: s for s in sections},
     )
     # a picture of one flat colour alone (a box or band whose words are elsewhere) isn't shown

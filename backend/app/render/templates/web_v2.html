@@ -12,12 +12,12 @@
     <div class="web-hero-in">
       <div class="web-hero-text">
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
-        {#- the report's period and kind only as far as the PDF states them (docmeta); a document
-            that states neither is titled by its own printed title -#}
+        {#- the report named by the PDF's own printed title, and the period it prints when the
+            title doesn't say it (docmeta); its kind is never claimed from its words -#}
         {%- if cover_title or hero_title %}
         <h1 class="web-hero-title">{% if cover_title %}{{ runs(cover_title, figures) }}{% else %}{{ hero_title }}{% endif %}</h1>
         {%- if hero_period or hero_kind %}
-        <p class="web-hero-kind">{% if hero_period %}{{ meta("period_label", hero_period) }} {% endif %}{{ hero_kind }}</p>
+        <p class="web-hero-kind">{% if hero_period %}{{ meta("period_label", hero_period) }}{% endif %}{% if hero_period and hero_kind %} {% endif %}{{ hero_kind }}</p>
         {%- endif %}
         {%- else %}
         <h1>{% if hero_period %}{{ meta("period_label", hero_period) }} {% endif %}<span>{{ hero_kind or company }}</span></h1>
