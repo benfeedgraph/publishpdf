@@ -72,7 +72,7 @@ PHOTO_KINDS = ("photo", "product_photo")
 PICTURE_KINDS = PHOTO_KINDS + ("map_image", "qr_code")   # never a mere picture of text
 
 _ID = re.compile(r"^p(\d+)-(t|img|i|d)(\d+)$")
-_ID_KEY = re.compile(r"^(ids|.+_ids|value_id|rows|header_rows|nodes|cells|items|tiles)$")
+_ID_KEY = re.compile(r"^(ids|.+_ids|value_id|value_id_mismatch|rows|header_rows|nodes|cells|items|tiles)$")
 # a list item's own number or bullet, as its first word: "5." "(b)" "iv)" "•"
 _MARK = re.compile(r"^(?:\(?(\d{1,3})[.)]|\(?([A-Za-z])[.)]|\(?([ivxlcdm]{2,6}|[IVXLCDM]{2,6})[.)]|[•●▪■◦○‣∙·►▶➢➤✓✔\-–—*])$")
 _TERMINAL = ".!?…:;"
@@ -417,7 +417,15 @@ class RunningLines:
         shown blocks' graphics)."""
         if self.shown is None:
             return True
-        others = [o.bbox for o in self.shown.get(q.page, ()) if o.id != q.id]
+        # (a shape or picture right behind the line and holding no other shown words — the band or
+        # pill a running label is printed on — goes with the line, not with the page's content; a
+        # chart's panel, holding the chart's words too, stays content)
+        page = self.shown.get(q.page, ())
+        words = [o for o in page if o.is_text and o.id != q.id]
+
+        def backdrop(o) -> bool:
+            return not o.is_text and inside(q.center, o.bbox, 0.0) and not any(inside(w.center, o.bbox, 0.0) for w in words)
+        others = [o.bbox for o in page if o.id != q.id and not backdrop(o)]
         if not others:
             return True
         b, t = q.bbox, 0.5
@@ -431,14 +439,19 @@ class RunningLines:
         cx, cy = q.center[0] / w, q.center[1] / h
         if re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text)) and (cy <= EDGE or cy >= 1 - EDGE):
             return True
-        if not self.outside(q):
-            return False
 
         def margin(x: float, y: float) -> bool:
             return min(x, 1 - x, y, 1 - y) <= EDGE
 
         def like(x: float, y: float) -> bool:
             return abs(cy - y) <= REPEAT_AT and (abs(cx - x) <= REPEAT_AT or abs(1 - cx - x) <= REPEAT_AT)
+        # (the same words at a like place on several other pages — a running header or a section's
+        # label on every page — are a running line wherever the page's content reaches; a line
+        # printed again on just one other page must lie outside the content on both)
+        if len({m for m, x, y, _ in self.where.get(_running_key(q.text), []) if m != q.page and like(x, y)}) >= 2:
+            return True
+        if not self.outside(q):
+            return False
         if any(m != q.page and (like(x, y) or (margin(cx, cy) and margin(x, y))) and self.outside(o)
                for m, x, y, o in self.where.get(_running_key(q.text), [])):
             return True
@@ -1740,10 +1753,12 @@ class Assembler:
                     groups[near.id][1].append(p.id)
                 plan += [groups[p.id] for p in nums]
         tiles, all_ids, pieces = [], [], []
+        loose: list[Piece] = []
         for vals, labs in plan:
             vt, vo = self.take_all(vals, n, bid)
             lt, lo = self.take_all(labs, n, bid)
             if not vt and not lt:
+                loose += vo + lo                         # (a tile of a picture or shape alone: kept below)
                 continue
             tile: dict = {}
             label_text = collapse(" ".join(p.text for p in lt))
@@ -1758,10 +1773,18 @@ class Assembler:
             tiles.append(tile)
             all_ids += [p.id for p in vt + lt + vo + lo]
             pieces += vt + lt + vo + lo
-        texts, others = self.take_all([i for i in block_ids(b) if i not in all_ids], n, bid)
+        texts, others = self.take_all([i for i in block_ids(b) if i not in all_ids and i not in {p.id for p in loose}], n, bid)
         if texts:
             tiles.append({"label": self.runs_of(texts, n, sec_id, role="text", emphasis=False)})
             all_ids += [p.id for p in texts]
+        # pictures the labels set as a tile of their own (an icon, an arrow) stay with the tiles, shown;
+        # a bare shape is the tiles' decoration
+        pics = [p for p in loose if p.kind == "image"]
+        if pics:
+            tiles.append({"images": [self._image_ref(p) for p in pics]})
+            all_ids += [p.id for p in pics]
+            pieces += pics
+        others += [p for p in loose if p.kind != "image"]
         if not tiles:
             return None
         out = {"id": bid, "type": "kpi_tiles", "tiles": tiles, "ids": all_ids,
@@ -2202,6 +2225,35 @@ class Assembler:
             or union([self.pieces[i].bbox for i in ids if i in self.pieces and self.pieces[i].page == n])
         return _bbox(box) if box else [0.0, 0.0, 0.0, 0.0]
 
+    def _own_graphic(self, own: list[Piece], frames: set[str], n: int) -> list[Piece]:
+        """A figure's own shapes and pictures (no frame round other blocks' words), less the strays a
+        label gave it from elsewhere on the page: a drawn shape lying apart from its biggest one whose
+        nearest words are another block's, not its own (a KPI tile's arrow above a chart). Pictures
+        are never strays."""
+        shapes = [p for p in own if not p.is_text and p.id not in frames]
+        if len(shapes) < 2:
+            return shapes
+        mine = {p.id for p in own}
+        hidden = self._hidden_ids.get(n, set())
+        theirs = [p for p in self.pages[n]["pieces"].values()
+                  if p.is_text and p.text.strip() and p.id not in mine and p.id not in hidden]
+        words = [p for p in own if p.is_text and p.text.strip()]
+        seed = max(shapes, key=lambda p: (p.bbox[2] - p.bbox[0]) * (p.bbox[3] - p.bbox[1]))
+
+        def gap(a, b) -> float:
+            dx = max(a[0] - b[2], b[0] - a[2], 0.0)
+            dy = max(a[1] - b[3], b[1] - a[3], 0.0)
+            return (dx * dx + dy * dy) ** 0.5
+        kept = []
+        for p in shapes:
+            if p is not seed and p.kind == "drawing" and gap(p.bbox, seed.bbox) > 0:
+                to_theirs = min((gap(p.bbox, o.bbox) for o in theirs), default=float("inf"))
+                to_mine = min([gap(p.bbox, o.bbox) for o in words] + [gap(p.bbox, seed.bbox)])
+                if to_theirs < to_mine:
+                    continue
+            kept.append(p)
+        return kept
+
     def _cut(self, ids: list[str], n: int, graphic: bool = True) -> tuple[list[float] | None, bool]:
         """(The area a chart or diagram is cut from, whether to cut it.) The area is its own graphic
         (pictures and drawn shapes, no frame round other blocks' words) and those of its own words that
@@ -2214,7 +2266,7 @@ class Assembler:
         own = [pp[i] for i in ids if i in pp]
         frames = frames_in(ids, pp)
         if graphic:
-            g = union([p.bbox for p in own if not p.is_text and p.id not in frames])
+            g = union([p.bbox for p in self._own_graphic(own, frames, n)])
             if not g:
                 return None, False
             parts = [g]

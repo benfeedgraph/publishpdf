@@ -343,3 +343,14 @@ def test_a_tile_of_a_shown_group_holding_only_removed_words_is_left_out():
     drop = cutouts.shape_dropper(own + [group], [tile_word], (0, 0, 300, 100))
     out = cutouts.prune_svg(svg, 300, 100, drop_shape=drop)
     assert "M10 10H90" in out and "M110 10H190" not in out
+
+
+def test_a_running_headers_white_label_left_in_a_cut_doesnt_stop_the_cut():
+    # the page's header pill ("Introduction", white on its band) lies inside a whole-page diagram's
+    # area; its band is the page's, not the unit's. That decoration word is no word of the unit's,
+    # so it never turns a real diagram into loose text; a white word of the unit's own still does
+    P = cutouts.Piece
+    nav = P("p12-t179", "text", (857, 35, 903, 44), {"text": "Introduction", "colour": "#ffffff"})
+    word = P("p12-t5", "text", (100, 100, 160, 110), {"text": "Inputs", "colour": "#ffffff"})
+    assert cutouts.unreadable([nav, word], {"p12-t5"}) == ["p12-t5"]
+    assert cutouts.unreadable([nav], {"p12-t5"}) == []
