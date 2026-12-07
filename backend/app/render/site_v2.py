@@ -1111,6 +1111,19 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
         units[lead["id"]]["page_w"] = page_rect[2] - page_rect[0]
 
 
+def _words_on_own_picture(b: dict, page: list | None) -> bool:
+    """An image block holding a picture its own words are printed on (a caption box or a badge
+    under a photo): the block is cut whole, as printed — the photo inside the cut as itself, the
+    words in its text layer — so the box never shows bare beside its words."""
+    if not page:
+        return False
+    on_page = {p.id: p for p in page}
+    own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+    pics = [p for p in own if p.kind == "image"]
+    words = [p for p in own if p.kind == "text" and str(p.data.get("text") or "").strip()]
+    return len(pics) >= 2 and any(any(cutouts._centre_in(w, p.bbox) for w in words) for p in pics)
+
+
 def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     """{block id: {"page", "own", "others"}} for every chart, diagram and picture table — every
     picture with words laid on it, and KPI tiles set on panels of their own — cut from its page
@@ -1133,7 +1146,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # words on it — a banner, a chevron, a box and its label — is cut as printed)
         # (assemble's "cut": false — other blocks' words fill much of its area — is advice only: those
         # words are removed from the cut, and the cut's own checks, here and in cutouts, decide)
-        picture = b.get("type") == "image" and b.get("image_kind") not in PICTURE_FILES
+        picture = b.get("type") == "image" and (b.get("image_kind") not in PICTURE_FILES or _words_on_own_picture(b, pp.get(n)))
         if b.get("type") == "image" and not picture:
             continue
         tiles = b.get("type") == "kpi_tiles"

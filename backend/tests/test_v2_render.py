@@ -561,3 +561,17 @@ def test_blocks_taken_into_a_unit_that_isnt_cut_show_as_themselves():
         else:
             assert sorted(back) == sorted(b["id"] for b in took)
             assert [i for i in order if i in ids] == ids            # back in their own places
+
+
+def test_a_photo_block_with_words_on_its_caption_box_is_cut_whole():
+    # a photo, and under it a brown caption box (a picture) with the block's words printed on it:
+    # the block is cut as printed, so the box never shows bare beside its words; a photo with its
+    # caption printed beside it (no words on any of its pictures) stays the PDF's own picture
+    from app.render import cutouts
+    P = cutouts.Piece
+    page = [P("p8-i1", "image", (50, 200, 195, 390), {}), P("p8-i2", "image", (50, 392, 195, 540), {}),
+            P("p8-t2", "text", (60, 400, 180, 412), {"text": "Water positive for"}),
+            P("p8-t9", "text", (220, 400, 300, 412), {"text": "Caption beside"})]
+    assert site_v2._words_on_own_picture({"ids": ["p8-i1", "p8-i2", "p8-t2"]}, page)
+    assert not site_v2._words_on_own_picture({"ids": ["p8-i1", "p8-t9"]}, page)
+    assert not site_v2._words_on_own_picture({"ids": ["p8-i1", "p8-i2", "p8-t9"]}, page)
