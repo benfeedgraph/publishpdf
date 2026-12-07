@@ -3908,8 +3908,11 @@ def pictures_cut_at_captions(page: dict, labelled: dict) -> int:
             continue
         r, up, down = split
         low = _union([box[i] for i in down])
-        caps_up = [i for u in units for i in u if _union([box[j] for j in u]).y0 < low.y0]
-        caps_down = [i for i in _caps(b) if i not in caps_up]
+        # (each part's caption lines in the order the block read them: units of lines set tight can
+        # interleave, and a caption read out of its own order is a caption rewritten)
+        above = {i for u in units for i in u if _union([box[j] for j in u]).y0 < low.y0}
+        caps_up = [i for i in _caps(b) if i in above]
+        caps_down = [i for i in _caps(b) if i not in above]
         first = {**b, "ids": [i for i in b["ids"] if i in up or (i not in pics)], "caption_ids": caps_up}
         second = {x: v for x, v in b.items() if x not in ("ids", "caption_ids", "description")}
         second.update({"ids": down, "caption_ids": caps_down})

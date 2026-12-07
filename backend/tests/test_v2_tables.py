@@ -250,3 +250,22 @@ def test_figures_in_the_first_cell_label_no_row():
     got = tables.columns(block, page)
     assert got["bands"] == 3 and "figures_to_their_rows" not in got
     assert block["rows"] == [[["a1", "a2"], ["b1"], []], [[], ["b2"], ["c1", "c2"]]]
+
+
+def test_a_header_over_two_columns_keeps_the_lines_stacked_on_it_in_print_order():
+    # "As at" (set right, over the date's end), "31st March, 2026" over Current | Non-Current, and
+    # its unit under it: one header over both columns, read top to bottom, not cut by columns
+    text = [_t("h1", 410, 433, 117, "As at"), _t("h2", 363, 430, 127, "31st March, 2026"), _t("h3", 381, 430, 137, "(₹ in Crores)"),
+            _t("h4", 516, 538, 117, "As at"), _t("h5", 470, 536, 127, "31st March, 2025"), _t("h6", 489, 536, 137, "(₹ in Crores)"),
+            _t("s1", 345, 380, 157, "Current"), _t("s2", 392, 440, 157, "Non-Current"), _t("s3", 452, 488, 157, "Current"),
+            _t("s4", 500, 550, 157, "Non-Current"),
+            _t("a1", 40, 200, 175, "Security deposits"), _t("a2", 350, 380, 175, "1.0"), _t("a3", 400, 440, 175, "2.0"),
+            _t("a4", 455, 488, 175, "3.0"), _t("a5", 510, 550, 175, "4.0")]
+    page = {"page": 1, "width": 640, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[[], ["h2", "h1", "h3"], ["h5", "h4", "h6"]], [[], ["s1"], ["s2"], ["s3"], ["s4"]]],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]]]}
+    got = tables.columns(block, page)
+    assert "header_tiers_split" not in got
+    assert block["header_rows"][0] == [[], ["h1", "h2", "h3"], [], ["h4", "h5", "h6"], []]
+    assert block["header_spans"] == [[0, 1, 2], [0, 3, 2]]
