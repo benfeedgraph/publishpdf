@@ -17,8 +17,11 @@ import glob
 import hashlib
 import json
 import os
+import logging
 import sys
 import time
+
+log = logging.getLogger(__name__)
 
 V2_ROOT = os.environ.get("V2_ROOT", "/Users/diyavirmani/Desktop/pp/v2")
 
@@ -75,8 +78,10 @@ def attach_words(pdf_bytes: bytes, pieces: list[dict]) -> tuple[int, int]:
     """Each text piece's words with their exact boxes and styles, from the PDF's own text layer:
     every visible word goes to the text piece whose box holds its centre and whose text holds it.
     A piece keeps them only when they spell its text exactly (else its words are cut from its
-    line's box). Returns (pieces given words, text pieces)."""
+    line's box). Each page also gets its direction marks (`marks`: the arrows and triangles printed
+    by its numbers, marks.find). Returns (pieces given words, text pieces)."""
     from app.extraction import pdf as px
+    from app.v2 import marks
     from app.v2.assemble import inside, squash
     doc = px.open_pdf(pdf_bytes)
     got = total = 0
@@ -100,6 +105,11 @@ def attach_words(pdf_bytes: bytes, pieces: list[dict]) -> tuple[int, int]:
             if not texts or pg["page"] not in read:
                 continue
             words = read[pg["page"]]
+            # the arrows and triangles printed by its numbers, which way each points (marks.py)
+            try:
+                pg["marks"] = marks.find(doc[pg["page"] - 1], pg, words)
+            except Exception:  # noqa: BLE001 - no marks read: its numbers keep their printed signs
+                log.exception("v2: direction marks of page %s", pg["page"])
             buckets: dict[str, list] = {p["id"]: [] for p in texts}
             for w in words:
                 c = (w.xc, w.yc)

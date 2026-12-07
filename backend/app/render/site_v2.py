@@ -839,6 +839,8 @@ def _md(runs, figures: dict) -> str:
         if "f" in r:
             f = figures.get(r["f"])
             raw = f["raw"] if f else ""
+            if f and f.get("mark_drawn") and f.get("direction") in ("up", "down"):
+                raw = ("▼ " if f["direction"] == "down" else "▲ ") + raw   # (its drawn arrow, as a glyph)
             if out and out[-1] and not out[-1][-1].isspace():
                 out.append(" ")
             out.append(raw)
@@ -1726,6 +1728,12 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             own = list(rg["own"])
         if not own:
             continue
+        # (a photo printed under the unit's own words, mostly behind them — a tile's faded backdrop —
+        # is the unit's ground: cut with it as printed, never a picture of its own beside it)
+        backs = _backdrops(own, blocks, b, on_page, n, units)
+        for o in backs:
+            own += [on_page[i] for i in o.get("ids") or [] if i in on_page]
+        merged += backs
         page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
         for pg in doc.get("pages") or []:
             if pg.get("page") == n and pg.get("width"):
@@ -1833,6 +1841,38 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     return units
 
 
+BACKDROP_SHARE = 0.5  # a photo at least this share of which lies under a unit's own words and marks is its backdrop
+
+
+def _backdrops(own: list, blocks: list, b: dict, on_page: dict, n: int, units: dict) -> list[dict]:
+    """The picture blocks on page `n` that are the backdrop of a unit (`own`: its pieces): a picture
+    alone (no words of its own) with some of the unit's words printed on it, at least BACKDROP_SHARE
+    of it lying under the unit's own words and marks — a KPI tile's faded photo. A page-wide ground
+    lies mostly elsewhere and is no unit's backdrop."""
+    words = [p for p in own if p.kind == "text" and _real(p)]
+    if not words:
+        return []
+    area = cutouts._union([p.bbox for p in own if p.kind in ("text", "drawing") or _real(p)])
+    if not area:
+        return []
+    out = []
+    for o in blocks:
+        if o is b or o.get("type") != "image" or o.get("taken_into") or o["id"] in units:
+            continue
+        ids = o.get("ids") or []
+        ps = [on_page[i] for i in ids if i in on_page]
+        if not ps or len(ps) != len(ids) or any(p.kind != "image" for p in ps):
+            continue
+        for p in ps:
+            pa = cutouts._area(p.bbox)
+            if pa <= 0 or not any(cutouts._centre_in(w, p.bbox) for w in words) \
+                    or cutouts._area(cutouts._inter(p.bbox, area)) < BACKDROP_SHARE * pa:
+                break
+        else:
+            out.append(o)
+    return out
+
+
 SHELL_SHARE = 0.2     # a shape-and-words cut whose words and pictures cover less than this share of it is a shell
 HOLDING_SHARE = 0.5   # a unit whose filled shapes hold its words in fewer than this share of them is a shell
 FILL_MIN = 0.005      # a filled shape this share of the cut or more counts as one of its boxes
@@ -1893,6 +1933,21 @@ def _has_content(own: list) -> bool:
                or (p.kind == "image" and not p.data.get("plain") and not p.data.get("hidden")) for p in own)
 
 
+_LAYER_FIG = re.compile(r'<tspan data-fig="([^"]+)">')
+
+
+def signed_layer(svg: str, figures: dict) -> str:
+    """A cut's text layer with each figure printed by an arrow or triangle (marks.py) carrying its
+    signed value: <tspan data-fig data-value="-17">17%</tspan> for a fall, as <data value> does
+    in the page's text. Every other figure's tspan as it is."""
+    def one(m: re.Match) -> str:
+        f = figures.get(m.group(1)) or {}
+        if f.get("direction") in ("up", "down") and f.get("value") not in (None, ""):
+            return f'<tspan data-fig="{m.group(1)}" data-value="{f["value"]}">'
+        return m.group(0)
+    return _LAYER_FIG.sub(one, svg) if svg and "data-fig" in svg else svg
+
+
 def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -> dict[str, bytes]:
     """Each unit cut from its page (b["cutout"]); returns the picture files the cuts point at."""
     import pymupdf
@@ -1949,7 +2004,7 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                 if c.missed:
                     log.warning("v2 render: %s numbers in the cut of %s found no figure", c.missed, b["id"])
                 words = charts_svg.wordy(" ".join(p.data.get("text", "") for p in u["own"] if p.kind == "text"))
-                b["cutout"] = {"kind": c.kind, "svg": c.svg, "w": c.width, "h": c.height, "title": title, "desc": desc,
+                b["cutout"] = {"kind": c.kind, "svg": signed_layer(c.svg, figures), "w": c.width, "h": c.height, "title": title, "desc": desc,
                             "missed": c.missed, "alt": words[:300] or title, "page": n,
                             "bbox": ",".join(f"{v:.2f}" for v in c.clip),
                             "file": bundle_path(c.file) if c.file else None, "key": c.file,

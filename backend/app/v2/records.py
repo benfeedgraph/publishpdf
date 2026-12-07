@@ -485,7 +485,7 @@ def attach(doc: dict, boxes: dict | None = None) -> dict:
     return doc
 
 
-EXPORT_FIELDS = ["id", "page", "section", "table", "row_label", "column", "period", "basis", "raw", "value", "kind",
+EXPORT_FIELDS = ["id", "page", "section", "table", "row_label", "column", "period", "basis", "raw", "value", "direction", "kind",
                  "unit", "unit_from", "scale", "currency", "method", "bbox"]
 
 
@@ -494,7 +494,9 @@ def export_rows(doc: dict) -> list[dict]:
     unit as printed for it, `scale` its money scale ("crore", or "absolute" for an amount in the
     currency itself) when the printed unit names one, `unit_from` where it is printed. A table's
     figure whose page prints no unit for it has the document's unit, marked
-    `unit_from: "document (assumed)"`; any other figure with no printed unit has none."""
+    `unit_from: "document (assumed)"`; any other figure with no printed unit has none. `direction`:
+    "up" or "down" for a figure printed by an arrow or triangle (marks.py; a down one's value is
+    negative), else empty."""
     if any("unit_from" not in f for f in (doc.get("figures") or {}).values()):
         doc = attach(copy.deepcopy(doc))
     figures = doc.get("figures") or {}
@@ -510,6 +512,7 @@ def export_rows(doc: dict) -> list[dict]:
             "id": fid, "page": src.get("page"), "section": titles.get(f.get("section_id")) or f.get("section_id"),
             "table": f.get("table_id"), "row_label": f.get("row_label"), "column": f.get("col_label"),
             "period": per.get("raw"), "basis": f.get("basis"), "raw": f.get("raw"), "value": f.get("value"),
+            "direction": f.get("direction"),
             "kind": f.get("kind"), "unit": doc_unit if assumed else f.get("unit_text"),
             "unit_from": "document (assumed)" if assumed else f.get("unit_from"),
             "scale": unit if unit in MONEY and (assumed or f.get("unit_from")) else None,

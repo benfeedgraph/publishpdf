@@ -2459,5 +2459,13 @@ def assemble(pieces: Any, labelled_pages: list[dict], metadata: dict | None = No
     with decimal_comma(decimal_mark(texts) == ","):
         asm = Assembler(pieces, labelled_pages, metadata)
         doc = asm.build()
-    from app.v2 import records      # each figure's row, period, basis and unit as its page prints them
-    return records.attach(doc, {pid: p.bbox for pid, p in asm.pieces.items()})
+    from app.v2 import marks, records  # each figure's row, period, basis and unit as its page prints them
+    doc = records.attach(doc, {pid: p.bbox for pid, p in asm.pieces.items()})
+    # (a number printed by a down arrow or triangle is a fall: negative, whatever its digits say)
+    pages = pieces.get("pages") if isinstance(pieces, dict) else pieces
+    if isinstance(pages, list):
+        pages = [pg for pg in pages if isinstance(pg, dict) and pg.get("marks")]
+        words = {pg.get("page"): [tuple(w.bbox) for t in pg.get("text") or [] for w in t.get("words") or []
+                                  if hasattr(w, "bbox")] for pg in pages}
+        marks.signs(doc, pages, words)
+    return doc
