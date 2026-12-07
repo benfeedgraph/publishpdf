@@ -29,6 +29,7 @@ import random
 import re
 import threading
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -1572,6 +1573,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "pictures_to_their_figures": pictures_to_their_figures(page, labelled),
             "headings_kept_to_their_style": headings_by_style(page, labelled),
             "marked_lines_made_a_list": marked_lines_to_list(page, labelled),
+            "lists_nested_by_indent": lists_nested_by_indent(page, labelled),
             "tagline_after_the_title": tagline_after_title(page, labelled),
             "kicker_over_the_title": kicker_over_title(page, labelled),
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
@@ -3846,6 +3848,70 @@ def marked_lines_to_list(page: dict, labelled: dict) -> int:
         labelled["blocks"][k] = {"type": "list", "ordered": False, "start": 1, "items": items,
                                  **({"continues_previous": True} if b.get("continues_previous") else {})}
         made += 1
+    return made
+
+
+def lists_nested_by_indent(page: dict, labelled: dict) -> int:
+    """A list's levels as printed, by its marked lines' indents: a later line of an item that starts
+    with a list mark (a dash, a symbol or a bullet: never text's own & or /) and is set at least a
+    type size further right than the item's first line starts a sub-item (a line without a mark
+    carries on the item above it); an item whose first line is marked and set that much further
+    right than the item above it, under it, is a level deeper than that item (an item set back to
+    an indent above takes that indent's level; marks a few points out of line stay siblings).
+    Levels only ever deepen (to 3 at most); items side by side in columns are not stacked, so they
+    nest nothing. Returns how many items are new or set deeper."""
+    text = {t["id"]: t for t in page["text"]}
+    gap = spacing(page)                   # (a level deeper: set at least a type size further right)
+
+    def marked(i: str) -> bool:                # (a list mark: a dash, a symbol or a bullet, never text's & or /)
+        m = _MARKED.match(text[i]["text"]) if i in text else None
+        if not m:
+            return False
+        ch = m.group(1)
+        return unicodedata.category(ch) in ("Pd", "Sm", "So") or "BULLET" in unicodedata.name(ch, "")
+    made = 0
+    for b in labelled["blocks"]:
+        if b["type"] != "list" or not b.get("items"):
+            continue
+        before = {(tuple(it.get("ids") or ()), int(it.get("level") or 1)) for it in b["items"]}
+        out: list[dict] = []
+        for it in b["items"]:
+            ids = list(it.get("ids") or ())
+            first = next((i for i in ids if i in text), None)
+            if first is None:
+                out.append(it)
+                continue
+            cur = {**it, "ids": []}
+            out.append(cur)
+            for j, i in enumerate(ids):
+                if j and i in text and marked(i) and text[i]["bbox"][0] > text[first]["bbox"][0] + gap:
+                    cur = {"ids": [i], "level": int(it.get("level") or 1)}
+                    out.append(cur)
+                else:
+                    cur["ids"].append(i)
+        stack: list[tuple[float, int]] = []          # (indent, level) of the items above, outermost first
+        prev = None
+        for it in out:
+            first = next((i for i in it.get("ids") or () if i in text), None)
+            if first is None:
+                continue
+            r = text[first]["bbox"]
+            lvl = int(it.get("level") or 1)
+            under = prev is not None and r[1] >= prev[1] and r[0] < prev[2]
+            if not under:
+                stack = []
+            while stack and r[0] < stack[-1][0] - gap:
+                stack.pop()
+            if stack and marked(first):
+                x, top = stack[-1]
+                want = top + 1 if r[0] > x + gap else top
+                if want > lvl:
+                    it["level"] = lvl = min(want, 3)
+            if not stack or r[0] > stack[-1][0] + gap:
+                stack.append((r[0], lvl))
+            prev = r
+        b["items"] = out
+        made += sum(1 for it in out if (tuple(it.get("ids") or ()), int(it.get("level") or 1)) not in before)
     return made
 
 
