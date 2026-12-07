@@ -1014,6 +1014,32 @@ def front_section(doc: dict) -> dict | None:
     return None
 
 
+def title_heading(doc: dict, front: dict | None, *, home: bool) -> tuple[list, str | None] | None:
+    """(its runs, the id of the section it heads, or None for a heading block) of the first heading
+    the report's main web page shows under its hero, when that heading says the document's printed
+    title (docmeta.says_title: a statement or a media statement headed by its own title). The hero
+    then shows that heading, with its figures, as the page's one h1, and the page doesn't show it a
+    second time. `home`: the main page is a long report's home page (only the cover's section is
+    on it). None when the page's first heading is another line."""
+    from app.v2 import docmeta
+    m = doc.get("metadata") or {}
+    secs = doc.get("sections") or []
+    s = front if home else (secs[0] if secs else None)
+    if s is None or not m.get("title"):
+        return None
+    if s.get("heading") and docmeta.says_title(m, s["heading_plain"]):
+        return s["heading"], s["id"]
+    # (a cover headed by the company's logo name, then its title: its first heading block)
+    for it in s.get("plan") or []:
+        b = it.get("b")
+        if b is not None and b.get("type") == "heading" and not b.get("cutout"):
+            if docmeta.says_title(m, _plain(b.get("runs"), doc.get("figures") or {})):
+                b["in_hero"] = True
+                return b["runs"], None
+            return None
+    return None
+
+
 # ------------------------------------------------------------------ crawlability
 
 
@@ -2713,6 +2739,16 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     logo_file = logo_picture(own_logo, images, pdf_bytes, theme) if own_logo else None
     if logo_file:
         logo_src = href(logo_file[0])
+    # the hero's title: the cover's own, unless the document's printed title is another line (a
+    # cover headed by the company's logo name: docmeta.doc_title); else the first heading the page
+    # shows, when it is that printed title (it is then shown once, as the page's h1)
+    front_in_hero = bool(front) and (docmeta.legacy(m) or docmeta.is_title(m, front["heading_plain"]))
+    cover_title = front["heading"] if front_in_hero else None
+    in_hero = None
+    if not front_in_hero and not docmeta.legacy(m):
+        in_hero = title_heading(doc, front, home=bool(chapters(doc, front["id"] if front else None)))
+        if in_hero:
+            cover_title = in_hero[0]
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=css, company=m["company"],
         report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=href(""),
@@ -2726,10 +2762,10 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         alternates=[{"type": "text/markdown", "href": href("report.md"), "title": "Markdown version"},
                     {"type": "application/json", "href": href("figures.json"), "title": "Figures as JSON"},
                     {"type": "text/csv", "href": href("figures.csv"), "title": "Figures as CSV"}],
-        # the hero's title: the cover's own, unless the document's printed title is another line (a
-        # cover headed by the company's logo name: docmeta.doc_title)
-        front=front, cover_title=front["heading"] if front and (docmeta.legacy(m) or docmeta.is_title(m, front["heading_plain"]))
-        else None, inline_anchors=inline,
+        front=front, cover_title=cover_title, inline_anchors=inline,
+        # (the section whose own heading the hero shows: not shown again in it; a cover's heading
+        # the hero doesn't show, the company's logo name over its title, is shown in its section)
+        hero_heading_of=front["id"] if front_in_hero else in_hero[1] if in_hero else None,
         sections_by_id={s["id"]: s for s in sections},
     )
     # a picture of one flat colour alone (a box or band whose words are elsewhere) isn't shown

@@ -216,3 +216,98 @@ def test_the_web_page_names_the_report_by_its_own_title_when_the_pdf_states_no_p
     assert "web-hero-kind" not in hero
     md = files["proposed-demerger-of-hotels-business/report.md"].decode()
     assert md.splitlines()[0].endswith(": Proposed Demerger of Hotels Business")
+
+
+# ------------------------------------------------------------------ the title on the page, checked and shown once
+
+
+def _shown(doc: dict) -> dict:
+    """The document as validate_v2 hands it to the web page check."""
+    from app.v2.verify import v1_view
+    pages = [{"method": "text_layer", **p} for p in doc.get("pages") or []]     # (a fixture's pages say no method)
+    return {**v1_view({**doc, "pages": pages}, {}), "metadata": doc["metadata"], "figures": doc["figures"]}
+
+
+def _named(doc: dict, title: str, **printed) -> dict:
+    m = doc["metadata"]
+    m.update(printed={"year": True, "period": True, "in_title": True, **printed}, title=title)
+    m["site_path"] = docmeta.site_path(m, 4)
+    return doc
+
+
+def _visible(html: str) -> str:
+    import re
+    body = re.sub(r"<(script|style|title)\b.*?</\1>", " ", html, flags=re.S)
+    return " ".join(re.sub(r"<[^>]+>", " ", body).split())
+
+
+def test_the_numbers_of_the_printed_title_the_hero_shows_are_known_text_and_nothing_else_is():
+    from app.v2 import build as v2build
+    title = "Standalone Balance Sheet as at 31st March, 2026"
+    doc = _named(json.loads((FIX / "statements.json").read_text()), title)
+    files = site_v2.render_report_v2(doc, theme=theming.validate({}))
+    home = doc["metadata"]["site_path"].lstrip("/") + "index.html"
+    html = files[home].decode()
+    hero = html.split('<header class="web-hero">')[1].split("</header>")[0]
+    assert f'<span data-meta="title">{title}</span>' in hero          # the hero says which text it is
+    visible, machine = v2build.web_page_check(_shown(doc), files)
+    assert [(i.actual, i.message) for i in visible + machine] == []
+    # no hole: a number the schema doesn't have still blocks, in the hero or anywhere on the page
+    for bad, got in ((html.replace("</header>", "<p>About 99 stores</p></header>", 1), "99"),
+                     (html.replace(f">{title}</span>", f">{title.replace('2026', '2027')}</span>", 1), None),
+                     (html.replace(f'<span data-meta="title">{title}</span>', f"<span>{title}</span>", 1), "31st"),
+                     (html.replace("</body>", "<p>As at 30th June, 2031</p></body>"), "30th")):
+        visible, _ = v2build.web_page_check(_shown(doc), {home: bad.encode()})
+        assert visible and all(i.severity == "blocking" for i in visible), bad[:80]
+        assert got is None or got in [i.actual for i in visible]
+    # the title's own numbers are accepted only as that title: the same digits in other words are not
+    other = html.replace("</body>", "<p>31st 2026</p></body>")
+    visible, _ = v2build.web_page_check(_shown(doc), {home: other.encode()})
+    assert sorted(i.actual for i in visible) == ["2026", "31st"]
+
+
+def test_a_first_heading_that_is_the_printed_title_is_the_pages_one_h1_shown_once():
+    import re
+    from app.v2 import build as v2build
+    title = "Financial Results for the Quarter ended 30th June, 2026"
+    body = "Gross Revenue up 12% at Rs. 22,374 crores"
+    pages = [_content(1, title, body)]
+    doc = _assemble(pages, {**META, "report_type": "quarterly_results"})
+    assert doc["sections"][0]["heading_text"] == title
+    doc = _named(doc, title)
+    files = site_v2.render_report_v2(doc, theme=theming.validate({}))
+    html = files[doc["metadata"]["site_path"].lstrip("/") + "index.html"].decode()
+    h1s = re.findall(r"<h1\b[^>]*>(.*?)</h1>", html, re.S)
+    assert len(h1s) == 1 and " ".join(re.sub(r"<[^>]+>", "", h1s[0]).split()) == title
+    assert 'class="web-hero-title"' in html.split("</h1>")[0]          # in the hero
+    assert _visible(html).count(title) == 1                            # shown once, not hidden
+    assert "sr-only" not in h1s[0] and 'hidden' not in html.split("<h1")[1].split(">")[0]
+    assert "data-fig=" in h1s[0] or not re.search(r"\d", title)        # its figures as figures
+    assert 'class="v2-sec-h"' not in html                              # the section doesn't repeat it
+    visible, machine = v2build.web_page_check(_shown(doc), files)
+    assert visible + machine == []
+    # a first heading that says another line keeps its own place, under the title
+    doc2 = _named(_assemble(pages, {**META, "report_type": "quarterly_results"}), "Media Statement")
+    html2 = site_v2.render_report_v2(doc2, theme=theming.validate({}))[doc2["metadata"]["site_path"].lstrip("/") + "index.html"].decode()
+    assert _visible(html2).count(title) == 1 and 'class="v2-sec-h"' in html2
+    assert len(re.findall(r"<h1\b", html2)) == 1
+
+
+def test_a_cover_heading_that_is_the_printed_title_is_shown_once():
+    import re
+    first, second = "HINDALCO", "Earnings Presentation / Q2 FY26"
+    page = _cover(first, second)
+    page[1].update(page_title=first, title_ids=["p1-t1"])
+    page[1]["blocks"] = [{"type": "heading", "level": 1, "ids": ["p1-t1"]}, {"type": "heading", "level": 2, "ids": ["p1-t2"]}]
+    doc = _assemble([page, _content(2, "Highlights", "Revenue up 12%")],
+                    {**META, "company": "Hindalco Industries Limited", "fiscal_year": 2026,
+                     "fiscal_year_label": "FY26", "period": "q2", "period_label": "Q2 FY26"})
+    doc = _named(doc, second)
+    files = site_v2.render_report_v2(doc, theme=theming.validate({}))
+    html = files[doc["metadata"]["site_path"].lstrip("/") + "index.html"].decode()
+    h1s = re.findall(r"<h1\b[^>]*>(.*?)</h1>", html, re.S)
+    assert len(h1s) == 1 and " ".join(re.sub(r"<[^>]+>", "", h1s[0]).split()) == second
+    assert _visible(html).count(second) == 1
+    # the cover's own heading, the logo name the hero doesn't show, is still on the page (not lost)
+    assert re.search(r'<h2 id="[^"]*" class="v2-sec-h">(?:<[^>]+>)*HINDALCO(?:<[^>]+>)*</h2>', html)
+    assert _visible(html).count("HINDALCO") == 1

@@ -1753,7 +1753,7 @@ WEB_CSS = """
 .web-eyebrow::before{content:"";width:30px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--c-primary) 30%, #fff)}
 .web-hero h1{margin:0;color:#fff;font-size:clamp(2.5em,5.8vw,4.3em);line-height:1.02;letter-spacing:-.022em;text-wrap:balance}
 .web-cover-line{margin:18px 0 0;color:rgba(255,255,255,.86);font-size:1.05em;line-height:1.5}
-.web-hero h1.web-hero-title{font-size:clamp(1.9em,3.8vw,3em);line-height:1.12;letter-spacing:-.015em}
+.web-hero h1.web-hero-title{font-size:clamp(1.9em,3.8vw,3em);line-height:1.22;letter-spacing:-.015em}
 .web-hero-kind{margin:.7em 0 0;font-weight:500;color:rgba(255,255,255,.74);font-size:1.15em;line-height:1.3}
 .web-hero h1>span:not([data-meta]){display:block;margin-top:.4em;font-weight:500;color:rgba(255,255,255,.74);font-size:.4em;letter-spacing:.005em;line-height:1.3}
 .web-actions{display:flex;gap:12px;flex-wrap:wrap;margin:clamp(28px,4vw,40px) 0 0}
