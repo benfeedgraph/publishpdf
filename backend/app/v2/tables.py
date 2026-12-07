@@ -197,13 +197,14 @@ def _on_line(a: list[float], b: list[float]) -> bool:
 
 def _figures_to_their_lines(block: dict, box: dict, text: dict, bands: list) -> int:
     """A figure is the figure of the row whose label is printed on its line. A figure line in a
-    value column (or among the table's pieces but in no cell) that is not on a label line of its
-    own row and is on the label line of exactly one other body row moves to that row's cell of its
-    column, when that cell holds nothing else (a total printed at the foot of the page that the
-    labels gave to a row at its top; a row's figures the labels set as a row of their own under a
-    heading). Rows left with nothing go. Returns how many moved."""
+    value column (or among the table's pieces but in no cell) that is not on a label line (a worded
+    line of the first cell) of its own row and is on the label line of exactly one other body row
+    moves to that row's cell of its column, when that cell holds nothing else (a total printed at
+    the foot of the page that the labels gave to a row at its top; a row's figures the labels set
+    as a row of their own under a heading). Rows left with nothing go. Returns how many moved."""
     rows = block.get("rows") or []
-    labels = [[box[i] for i in r[0] if i in box] if r else [] for r in rows]
+    # (a row's label lines: its first cell's worded lines; a first cell of figures labels nothing)
+    labels = [[box[i] for i in r[0] if i in box and not _FIGURE.match(text.get(i, ""))] if r else [] for r in rows]
 
     def home(i: str, r: int | None) -> int | None:
         if r is not None and any(_on_line(box[i], b) for b in labels[r]):

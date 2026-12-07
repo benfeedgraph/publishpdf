@@ -237,3 +237,16 @@ def test_a_figure_on_its_own_rows_line_or_into_a_filled_cell_stays():
     got = tables.columns(block, page)
     assert "figures_to_their_rows" not in got
     assert block["rows"] == [[["a1"], ["a2", "x1"], ["a3"]], [["b1"], ["b2"], ["b3"]]]
+
+
+def test_figures_in_the_first_cell_label_no_row():
+    # a staircase of shares over a baseline of years, labelled as a table: "2020" is on the line of
+    # the first row's "2000", but that row's first cell holds figures, not a label
+    text = [_t("a1", 40, 70, 60, "28%"), _t("a2", 40, 70, 100, "2000"), _t("b1", 140, 170, 60, "31%"),
+            _t("b2", 140, 170, 80, "2010"), _t("c1", 240, 270, 40, "35%"), _t("c2", 240, 270, 100, "2020")]
+    page = {"page": 1, "width": 640, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [],
+             "rows": [[["a1", "a2"], ["b1"], []], [[], ["b2"], ["c1", "c2"]]]}
+    got = tables.columns(block, page)
+    assert got["bands"] == 3 and "figures_to_their_rows" not in got
+    assert block["rows"] == [[["a1", "a2"], ["b1"], []], [[], ["b2"], ["c1", "c2"]]]
