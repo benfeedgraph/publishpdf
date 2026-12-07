@@ -3368,7 +3368,8 @@ def tie_text(page: dict, readings: list[dict]) -> str:
                         f"{_scale(area, w, h) if area is not None else '-'} | pictures and shapes: {listed or 'none'}{more}")
         if not figs:
             rows.append("  figures: none")
-        other = sorted(in_fig[1 - n] - in_fig[n], key=lambda i: (box[i][1], box[i][0]))
+        # (by position, then id: the request is the same on every run, whatever order the set holds)
+        other = sorted(in_fig[1 - n] - in_fig[n], key=lambda i: (box[i][1], box[i][0], i))
         if other:
             rows.append("  in no figure here: " + ", ".join(
                 f"{i} {_scale(by_id[i]['bbox'], w, h)} ({r['blocks'][owner[i]]['type'] if i in owner else 'no block'})"

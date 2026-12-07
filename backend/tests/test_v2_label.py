@@ -1611,3 +1611,15 @@ def test_a_picture_marked_hidden_that_the_page_shows_is_shown_again():
     labelled = {"page": 1, "title_ids": [], "blocks": [{"type": "decoration", "ids": [im["id"]]}], "meta": {}}
     lb.finish(labelled, page)
     assert not im.get("hidden") and labelled["meta"]["hidden_pictures_shown"] == 1
+def test_the_tie_break_request_lists_pieces_at_one_place_in_id_order():
+    # two pictures stacked at the same place, in a figure in one reading and in none in the other:
+    # the request lists them in one order on every run (by place, then id), never a set's order
+    im = lambda k: {"id": f"p2-i{k}", "bbox": [100, 100, 200, 200], "xref": k, "pixels": [9, 9], "format": "png",  # noqa: E731
+                    "name": f"{k}.png"}
+    page = {"page": 2, "width": 600, "height": 800, "text": [], "drawings": [], "images": [im(12), im(3)]}
+    a = {"page_title": "", "blocks": [{"type": "decoration", "ids": ["p2-i12", "p2-i3"]}]}
+    b = {"page_title": "", "blocks": [{"type": "diagram", "diagram_kind": "other_diagram", "ids": ["p2-i12", "p2-i3"],
+                                       "nodes": [], "title_ids": []}]}
+    text = lb.tie_text(page, [a, b])
+    line = next(r for r in text.splitlines() if "in no figure here" in r)
+    assert line.index("p2-i12") < line.index("p2-i3")
