@@ -17,7 +17,14 @@ between two columns there is a strip of the page that no row prints anything in.
   - a body row the model made of lines stacked one under another is cut where a line is set in
     another style (weight, slant or colour) than the line above it: a sub-heading ("Quoted",
     a lender's name) over an item's line is a row of its own, while a label wrapped onto a second
-    line in the same style stays one row.
+    line in the same style stays one row. It is also cut where a line prints its own label AND its
+    own figures after a line of the row that printed figures: items set one under another (a
+    statement's sub-items, each with its numbers) are rows of their own, while a label wrapped
+    above or below its figures stays one row.
+
+  - a table whose row labels are printed on tiles (a picture or filled shape per row in its first
+    column, one under another) has one row per tile: rows cut out of one tile's height are joined,
+    and the tiles go to the table's own pieces (the labels' backdrops, shown as no picture).
 
 columns() returns the block's counts: cells whose lines lie in more than one band before and after
 (after is 0 by construction), and the bands found.
@@ -25,6 +32,7 @@ columns() returns the block's counts: cells whose lines lie in more than one ban
 
 from __future__ import annotations
 
+import re
 from statistics import median
 
 
@@ -58,14 +66,20 @@ def columns(block: dict, page: dict) -> dict:
     box = {t["id"]: t["bbox"] for t in page["text"]}
     size = {t["id"]: t["size"] or 1.0 for t in page["text"]}
     head = [list(r) for r in block.get("header_rows") or []]
+    tiled = _tile_rows(block, page, box)
     body = [list(r) for r in block.get("rows") or []]
     bands = _bands(body, box, size)
     if len(bands) < 2:
-        return {"bands": len(bands), "cells_over_bands_before": 0, "cells_over_bands_after": 0}
+        return {"bands": len(bands), "cells_over_bands_before": 0, "cells_over_bands_after": 0,
+                **({"rows_by_tiles": tiled} if tiled else {})}
 
     def over(rows) -> int:
         return sum(1 for r in rows for c in r if len({_band_of(box[i], bands)[0] for i in c if i in box}) > 1)
     before = over(head) + over(body)
+    head, tiers = _tiers(head, box, bands)
+    merged = _merge_under_headers(head, body, box, bands)
+    if merged:
+        bands = merged
     spans = []
 
     def rebuild(row: list[list[str]], r: int, header: bool) -> list[list[str]]:
@@ -84,9 +98,10 @@ def columns(block: dict, page: dict) -> dict:
         return cells
     block["header_rows"] = [rebuild(row, r, True) for r, row in enumerate(head)]
     style = {t["id"]: (t["bold"], t["italic"], t["colour"]) for t in page["text"]}
+    words = {t["id"]: t["text"] for t in page["text"]}
     rows, split = [], 0
     for row in body:
-        parts = _stacked(row, box, style)
+        parts = _stacked(row, box, style, words)
         split += len(parts) - 1
         rows += parts
     block["rows"] = [rebuild(row, r, False) for r, row in enumerate(rows)]
@@ -96,13 +111,134 @@ def columns(block: dict, page: dict) -> dict:
         block.pop("header_spans", None)
     after = over(block["header_rows"]) + over(block["rows"])
     return {"bands": len(bands), "cells_over_bands_before": before, "cells_over_bands_after": after,
-            "rows_split": split}
+            "rows_split": split, **({"rows_by_tiles": tiled} if tiled else {}),
+            **({"header_tiers_split": tiers} if tiers else {}), **({"bands_joined_under_headers": True} if merged else {})}
 
 
-def _stacked(row: list[list[str]], box: dict, style: dict) -> list[list[list[str]]]:
+STAGGERED = 0.8              # sub-columns one header heads, filled one at a time in at least this share of rows
+
+
+def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[list[list[str]]], int]:
+    """A header row holding a line set over several columns (a year over its sub-columns) and,
+    below every such line, lines set within one column (each column's own name): two header rows,
+    the spanning lines' tier above the columns' names. Returns (the rows, how many were split)."""
+    out, made = [], 0
+    for row in head:
+        ids = [i for c in row for i in c if i in box]
+        wide = [i for i in ids if _band_of(box[i], bands)[1] > 1]
+        if not wide:
+            out.append(row)
+            continue
+        cut = max(box[i][3] for i in wide)
+
+        def under(i: str) -> bool:                # (set below every spanning line: the sub-columns' tier)
+            h = box[i][3] - box[i][1]
+            return i not in wide and box[i][1] >= cut - 0.25 * h
+        low = {i for i in ids if under(i)}
+        if not low or len(low) == len(ids):
+            out.append(row)
+            continue
+        out.append([[i for i in c if i not in low] for c in row])
+        out.append([[i for i in c if i in low] for c in row])
+        made += 1
+    return out, made
+
+
+def _merge_under_headers(head: list[list[list[str]]], body: list[list[list[str]]], box: dict, bands: list) -> list | None:
+    """Columns one header cell is set over, that no header line names one by one, and that the rows
+    fill one at a time (a year's items and its subtotals, set in two staggered columns under one
+    year): one column, the header's. Returns the bands joined, or None when none are."""
+    if not head:
+        return None
+    reach: dict[tuple[int, int], bool] = {}
+    for row in head:
+        for c in row:
+            for i in c:
+                if i in box:
+                    k, n = _band_of(box[i], bands)
+                    reach[(k, n)] = True
+    groups = [(k, n) for k, n in reach if n > 1]
+    join = []
+    for k, n in groups:
+        if any(a < k + n and a + m > k and (a > k or a + m < k + n) for a, m in reach if (a, m) != (k, n)):
+            continue                              # (a header line names part of them)
+        filled = [sum(1 for j in range(k, k + n) if any(i in box and _band_of(box[i], bands)[0] == j for c in r for i in c))
+                  for r in body]
+        used = [f for f in filled if f]
+        if len(used) >= 3 and sum(1 for f in used if f == 1) >= STAGGERED * len(used):
+            join.append((k, n))
+    if not join:
+        return None
+    out, k = [], 0
+    while k < len(bands):
+        g = next(((a, m) for a, m in join if a == k), None)
+        if g:
+            out.append((bands[k][0], max(b[1] for b in bands[k:k + g[1]])))
+            k += g[1]
+        else:
+            out.append(bands[k])
+            k += 1
+    return out
+
+
+def _mid_in(b: list[float], r: list[float]) -> bool:
+    cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+    return r[0] <= cx <= r[2] and r[1] <= cy <= r[3]
+
+
+def _tile_rows(block: dict, page: dict, box: dict) -> int:
+    """A table whose row labels are printed on tiles (pictures or filled shapes in its first column,
+    one per row, set one under another): each tile's height is one row. Rows the model cut out of
+    one tile's height (a label or a description wrapped over several lines) are joined, cell by
+    cell, in their order; and the tiles, the backdrops of their labels, leave the cells for the
+    table's own pieces (shown as no picture). Returns how many rows were joined into others."""
+    rows = [list(map(list, r)) for r in block.get("rows") or []]
+    shapes = {p["id"]: p["bbox"] for kind in ("images", "drawings") for p in page.get(kind) or ()}
+    labels = [i for r in rows if r for i in r[0] if i in box]
+    tiles = [i for r in rows if r for i in r[0] if i in shapes and any(_mid_in(box[t], shapes[i]) for t in labels)]
+    if len(tiles) < 2:
+        return 0
+    tb = [shapes[i] for i in tiles]
+    # (one column of tiles, one under another)
+    if any(min(a[2], b[2]) <= max(a[0], b[0]) for a in tb for b in tb):
+        return 0
+    if any(min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * min(a[3] - a[1], b[3] - b[1]) for n, a in enumerate(tb) for b in tb[n + 1:]):
+        return 0
+
+    def tile_of(row: list[list[str]]) -> int | None:
+        mids = [(box[i][1] + box[i][3]) / 2 for c in row for i in c if i in box]
+        mids += [(shapes[i][1] + shapes[i][3]) / 2 for c in row for i in c if i in tiles]
+        got = {k for y in mids for k, t in enumerate(tb) if t[1] <= y <= t[3]}
+        inside = all(any(t[1] <= y <= t[3] for t in tb) for y in mids)
+        return next(iter(got)) if len(got) == 1 and inside else None
+    out: list[list[list[str]]] = []
+    last = None
+    joined = 0
+    for row in rows:
+        k = tile_of(row)
+        if k is not None and k == last and out:
+            prev = out[-1]
+            prev += [[] for _ in range(len(row) - len(prev))]
+            for c, ids in enumerate(row):
+                prev[c] += ids
+            joined += 1
+        else:
+            out.append(row)
+        last = k
+    gone = set(tiles)
+    block["rows"] = [[[i for i in c if i not in gone] for c in r] for r in out]
+    block["ids"] = list(block.get("ids") or []) + [i for i in tiles if i not in (block.get("ids") or [])]
+    return joined
+
+
+_FIGURE = re.compile(r"^\s*[(\[]?[-–−+]?\s*\W{0,2}\s*[\d][\d.,\s]*[%)\]]?\s*$")
+
+
+def _stacked(row: list[list[str]], box: dict, style: dict, text: dict | None = None) -> list[list[list[str]]]:
     """A row cut into the rows its lines make: its lines gathered into visual lines (boxes that
     overlap up and down by half the lower one), top to bottom; a new row starts at a visual line
     whose first line is set in another style than the first line of the visual line above it."""
+    text = text or {}
     ids = [i for c in row for i in c if i in box]
     if len(ids) < 2:
         return [row]
@@ -118,7 +254,16 @@ def _stacked(row: list[list[str]], box: dict, style: dict) -> list[list[list[str
     if len(lines) < 2:
         return [row]
     first = [min(ln, key=lambda i: box[i][0]) for ln in lines]
-    cuts = [0] + [n for n in range(1, len(lines)) if style.get(first[n]) != style.get(first[n - 1])]
+    cell = {i: k for k, c in enumerate(row) for i in c}
+    label = [any(cell.get(i) == 0 for i in ln) for ln in lines]
+    figures = [any(cell.get(i, 0) > 0 and i in text and _FIGURE.match(text[i]) for i in ln) for ln in lines]
+    cuts = [0]
+    for n in range(1, len(lines)):
+        # (a visual line printing its own label and its own figures, after a line with figures of
+        # its own in this row: an item of its own, not a label wrapped onto a second line)
+        own_item = label[n] and figures[n] and any(figures[cuts[-1]:n])
+        if style.get(first[n]) != style.get(first[n - 1]) or own_item:
+            cuts.append(n)
     if len(cuts) == 1:
         return [row]
     where = {i: n for n, ln in enumerate(lines) for i in ln}

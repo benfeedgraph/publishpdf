@@ -77,3 +77,79 @@ def test_a_sub_heading_stacked_over_an_items_line_is_a_row_of_its_own():
     assert block["rows"][1:] == [[["q1", "q2"], [], [], [], []],
                                  [["c1"], ["c2"], ["c3"], [], []],
                                  [["w1", "w2"], ["w3"], ["w4"], [], []]]
+
+
+def test_items_stacked_in_one_row_each_with_its_own_figures_are_rows_of_their_own():
+    # a statement row whose sub-items (each a label with its own figures, one under another) the
+    # model put in one row; a sub-item's label wraps onto a line of its own under its figures
+    page = _page()
+    page["text"] += [_t("o1", 40, 200, 85, "OTHER COMPREHENSIVE INCOME"), _t("o2", 330, 360, 85, "(178.27)"),
+                     _t("o3", 395, 420, 85, "443.11"),
+                     _t("i1", 40, 190, 97, "A (i) Items not reclassified"), _t("i2", 330, 360, 97, "(179.03)"),
+                     _t("i3", 395, 420, 97, "463.54"),
+                     _t("j1", 40, 200, 110, "(ii) Income tax relating to items"), _t("j2", 330, 360, 111, "23.44"),
+                     _t("j3", 395, 420, 111, "(64.34)"), _t("j4", 50, 120, 117, "to profit or loss"),
+                     _t("w1", 40, 200, 140, "A label wrapped"), _t("w2", 330, 360, 146, "12.5"), _t("w3", 395, 420, 146, "7"),
+                     _t("w4", 40, 160, 152, "onto a second line")]
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]],
+                      [["o1", "i1", "j1", "j4"], ["o2", "i2", "j2"], ["o3", "i3", "j3"], [], []],
+                      [["w1", "w4"], ["w2"], ["w3"], [], []]]}               # (figures between its two lines: one row)
+    got = tables.columns(block, page)
+    assert got["rows_split"] == 2
+    assert block["rows"][1:] == [[["o1"], ["o2"], ["o3"], [], []],
+                                 [["i1"], ["i2"], ["i3"], [], []],
+                                 [["j1", "j4"], ["j2"], ["j3"], [], []],
+                                 [["w1", "w4"], ["w2"], ["w3"], [], []]]
+
+
+def test_rows_cut_out_of_one_label_tile_are_one_row_and_the_tile_is_its_backdrop():
+    # a panel of rows, each label printed on a dark tile (a picture) with an icon beside it, and a
+    # description wrapped over lines; the model cut the first tile's height into 3 rows
+    text = [_t("l1", 602, 630, 134, "Retail"), _t("l2", 605, 627, 152, "Tech"),
+            _t("d1", 660, 872, 121, "• App for online ordering with"), _t("d2", 669, 722, 134, "top outlets"),
+            _t("d3", 660, 822, 149, "• Virtual Salesman App"), _t("d4", 669, 831, 162, "ordering"),
+            _t("l3", 606, 626, 205, "POS"), _t("d5", 665, 878, 205, "AI driven offers")]
+    pic = lambda i, b: {"id": i, "bbox": b, "xref": 1, "pixels": [9, 9]}  # noqa: E731
+    page = {"page": 19, "width": 960, "height": 540, "text": text, "drawings": [],
+            "images": [pic("t1", [579, 118, 652, 184]), pic("c1", [551, 126, 575, 163]),
+                       pic("t2", [579, 181, 652, 246]), pic("c2", [549, 200, 573, 226])]}
+    block = {"type": "table", "title_ids": [], "ids": ["frame"], "header_rows": [],
+             "rows": [[["t1", "c1"], ["d1"]], [["l1", "l2"], ["d2", "d3"]], [[], ["d4"]],
+                      [["t2", "c2", "l3"], ["d5"]]]}
+    got = tables.columns(block, page)
+    assert got["rows_by_tiles"] == 2
+    assert block["rows"] == [[["c1", "l1", "l2"], ["d1", "d2", "d3", "d4"]], [["c2", "l3"], ["d5"]]]
+    assert block["ids"] == ["frame", "t1", "t2"]
+
+
+def test_a_header_row_holding_a_years_line_and_its_sub_columns_names_is_two_header_rows():
+    page = _page()
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[[], ["h1", "h3"], ["h4"], ["h2", "h5"], ["h6"]]],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]], [["b1"], ["b2"], ["b3"], ["b4"], ["b5"]]]}
+    got = tables.columns(block, page)
+    assert got["header_tiers_split"] == 1
+    assert block["header_rows"] == [[[], ["h1"], [], ["h2"], []], [[], ["h3"], ["h4"], ["h5"], ["h6"]]]
+
+
+def test_a_years_items_and_subtotals_in_staggered_columns_under_one_header_are_one_column():
+    text = [_t("y1", 340, 430, 10, "For the year 2026"), _t("y2", 460, 540, 10, "For the year 2025")]
+    rows = []
+    for n, (a, sub) in enumerate([(1, 0), (1, 0), (1, 0), (0, 1), (1, 0), (0, 1)]):
+        y = 30 + 12 * n
+        text += [_t(f"l{n}", 40, 200, y, f"item {n}")]
+        cells = [[f"l{n}"]]
+        text += [_t(f"c{n}", 345 if a else 395, 383 if a else 434, y, "12.5")]       # 2026: items and subtotals bridged
+        cells.append([f"c{n}"])
+        text += [_t(f"p{n}", 444 if a else 495, 488 if a else 539, y, "7.25")]       # 2025: two staggered sub-columns
+        cells.append([f"p{n}"])
+        rows.append(cells)
+    text += [_t("br", 349, 431, 110, "(226.08) (2721.53)")]
+    rows.append([[], ["br"], []])
+    page = {"page": 5, "width": 595, "height": 842, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [[[], ["y1"], ["y2"]]], "rows": rows}
+    got = tables.columns(block, page)
+    assert got["bands"] == 3 and got["bands_joined_under_headers"]
+    assert all(len(r) == 3 for r in block["rows"])
+    assert [r[2] for r in block["rows"][:4]] == [["p0"], ["p1"], ["p2"], ["p3"]]

@@ -1509,6 +1509,60 @@ def test_side_by_side_panels_own_what_is_printed_under_their_headings():
                    ("image", ["p17-i5"], [])]
 
 
+def test_centred_panel_headings_own_their_panels_from_gutter_to_gutter():
+    # three framed panels side by side, each heading centred over its panel and its bullets set from
+    # the panel's left edge: the right panel's bullets start left of its own heading
+    t = lambda k, text, box: {"id": f"p11-t{k}", "text": text, "bbox": box, "size": 16,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    d = lambda k, box: {"id": f"p11-d{k}", "bbox": box, "fill": None, "stroke": "#000000", "paths": 1}  # noqa: E731
+    page = {"page": 11, "width": 960, "height": 540, "images": [],
+            "text": [t(1, "Focus areas", [340, 28, 619, 57]), t(2, "Environment", [94, 121, 237, 150]),
+                     t(3, "• Water", [35, 186, 226, 208]), t(4, "Social", [450, 121, 521, 150]),
+                     t(5, "• Livelihoods", [308, 186, 544, 208]), t(6, "Governance", [732, 125, 879, 154]),
+                     t(7, "• Ethics", [684, 225, 869, 248])],
+            "drawings": [d(1, [0, 0, 960, 540]), d(2, [27, 174, 286, 505]), d(3, [301, 174, 659, 532]),
+                         d(4, [676, 174, 935, 489])]}
+    b = lambda typ, ids, **kw: {"type": typ, "ids": [f"p11-{i}" for i in ids], **kw}  # noqa: E731
+    blocks = [b("heading", ["t1"], level=1), b("heading", ["t2"], level=2), b("list", ["t3"]),
+              b("heading", ["t4"], level=2), b("list", ["t5"]), b("heading", ["t6"], level=2), b("list", ["t7"]),
+              b("decoration", ["d1", "d2", "d3", "d4"])]
+    labelled = {"page": 11, "title_ids": ["p11-t1"], "blocks": [dict(x) for x in blocks]}
+    assert lb.blocks_in_their_regions(page, labelled) == 0          # (each list already under its own heading)
+    assert [x["ids"] for x in labelled["blocks"]] == [x["ids"] for x in blocks]
+    _heads, _hbox, home = lb._heading_homes(page, labelled)
+    assert home([684, 225, 869, 248], rows=False) is labelled["blocks"][5]     # (Governance's, not Social's)
+    assert home([308, 186, 544, 208], rows=False) is labelled["blocks"][3]     # (Social's, not Environment's)
+
+
+def test_a_picture_block_over_four_panels_is_cut_per_panel():
+    # 2 x 2 panels, headings centred over them; one picture block holds the first panel's photos,
+    # the second panel's photos and a third panel's photo
+    t = lambda k, text, box: {"id": f"p2-t{k}", "text": text, "bbox": box, "size": 12,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p2-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 2, "width": 960, "height": 540,
+            "text": [t(1, "Title", [204, 29, 757, 57]), t(2, "Marketer", [155, 112, 335, 130]),
+                     t(3, "Hotels", [506, 111, 915, 130]), t(4, "Agri", [68, 330, 420, 346]),
+                     t(5, "Paper", [498, 329, 922, 345])],
+            "images": [im(6, [40, 142, 169, 258]), im(13, [182, 144, 300, 209]), im(14, [290, 148, 335, 185]),
+                       im(30, [310, 266, 447, 309]), im(31, [379, 138, 462, 177]),
+                       im(10, [502, 138, 633, 227]), im(11, [639, 136, 783, 311]), im(5, [35, 358, 271, 490]),
+                       im(37, [276, 359, 453, 512]), im(35, [494, 358, 641, 508])],
+            "drawings": [{"id": "p2-d5", "bbox": [23, 105, 932, 350], "fill": "#1d1815", "stroke": None, "paths": 1}]}
+    b = lambda typ, ids, **kw: {"type": typ, "ids": [f"p2-{i}" for i in ids], **kw}  # noqa: E731
+    blocks = [b("heading", ["t1"], level=1), b("heading", ["t2"], level=2),
+              b("image", ["i6", "i13", "i14", "i30", "i31", "i10", "i11", "i5"], caption_ids=[]),
+              b("heading", ["t3"], level=2), b("heading", ["t4"], level=2), b("image", ["i37"], caption_ids=[]),
+              b("heading", ["t5"], level=2), b("image", ["i35"], caption_ids=[]), b("decoration", ["d5"])]
+    labelled = {"page": 2, "title_ids": ["p2-t1"], "blocks": blocks}
+    assert lb.blocks_in_their_regions(page, labelled) == 2
+    got = [(x["type"], x["ids"]) for x in labelled["blocks"]]
+    assert got == [("heading", ["p2-t1"]), ("heading", ["p2-t2"]), ("image", ["p2-i6", "p2-i13", "p2-i14", "p2-i30", "p2-i31"]),
+                   ("heading", ["p2-t3"]), ("image", ["p2-i10", "p2-i11"]),
+                   ("heading", ["p2-t4"]), ("image", ["p2-i5"]), ("image", ["p2-i37"]),
+                   ("heading", ["p2-t5"]), ("image", ["p2-i35"]), ("decoration", ["p2-d5"])]
+
+
 def test_panels_stacked_one_under_another_are_left_to_pictures_under_headings():
     t = lambda k, text, box: {"id": f"p2-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
                               "bold": False, "italic": False, "colour": "#000000", "font": "F"}
@@ -1652,3 +1706,249 @@ def test_the_tie_break_request_lists_pieces_at_one_place_in_id_order():
     text = lb.tie_text(page, [a, b])
     line = next(r for r in text.splitlines() if "in no figure here" in r)
     assert line.index("p2-i12") < line.index("p2-i3")
+
+
+# ---- fix round l3: post-steps on the page's own geometry and styles, and the panels repair call
+
+def _T(n: int, k, text: str, box, size: float = 10, bold: bool = False, colour: str = "#000000") -> dict:
+    return {"id": f"p{n}-t{k}", "text": text, "bbox": box, "size": size, "bold": bold, "italic": False,
+            "colour": colour, "font": "F"}
+
+
+def _I(n: int, k, box, **kw) -> dict:
+    return {"id": f"p{n}-i{k}", "bbox": box, "xref": 100 + k, "pixels": [9, 9], "format": "png", "name": f"{k}.png", **kw}
+
+
+def test_a_card_heading_keeps_its_own_lines_and_its_label_and_description_are_blocks_of_their_own():
+    page = {"page": 23, "width": 1190, "height": 842, "images": [], "drawings": [],
+            "text": [_T(23, 1, "Strategic Risk", [40, 76, 238, 94], 16, True),
+                     _T(23, 59, "Diversified", [109, 431, 174, 447], 14, True, "#9c416f"),
+                     _T(23, 60, "Business Portfolio", [109, 447, 220, 463], 14, True, "#9c416f"),
+                     _T(23, 73, "10", [300, 431, 316, 450], 16, True, "#ffffff"),
+                     _T(23, 61, "Risk Description", [109, 471, 168, 480], 8, True, "#45559c"),
+                     _T(23, 62, "Increasing complexity of operations", [109, 481, 232, 489], 7.5),
+                     _T(23, 63, "in a diversified portfolio.", [109, 490, 232, 499], 7.5)]}
+    h = {"type": "heading", "level": 2, "ids": ["p23-t61", "p23-t62", "p23-t63", "p23-t59", "p23-t60", "p23-t73"]}
+    labelled = {"page": 23, "title_ids": ["p23-t1"], "blocks": [{"type": "heading", "level": 1, "ids": ["p23-t1"]}, h]}
+    assert lb.headings_by_style(page, labelled) == 3
+    assert [(b["type"], b["ids"]) for b in labelled["blocks"][1:]] == [
+        ("heading", ["p23-t59", "p23-t60"]), ("label", ["p23-t73"]), ("label", ["p23-t61"]),
+        ("paragraph", ["p23-t62", "p23-t63"])]
+
+
+def test_a_two_colour_heading_and_its_footnote_mark_stay_one_heading():
+    page = {"page": 8, "width": 960, "height": 540, "images": [], "drawings": [],
+            "text": [_T(8, 1, "Market Expansion", [12, 21, 341, 40], 19, True, "#ffffff"),
+                     _T(8, 2, "Amongst the highest", [12, 44, 349, 63], 19, True, "#ffff00"),
+                     _T(8, 3, "3", [350, 44, 356, 52], 9, True, "#ffff00")]}
+    labelled = {"page": 8, "title_ids": [], "blocks": [{"type": "heading", "level": 2, "ids": ["p8-t1", "p8-t2", "p8-t3"]}]}
+    assert lb.headings_by_style(page, labelled) == 0
+    assert labelled["blocks"][0]["ids"] == ["p8-t1", "p8-t2", "p8-t3"]
+
+
+def test_a_paragraph_of_marked_lines_is_a_list():
+    page = {"page": 16, "width": 960, "height": 540, "images": [], "drawings": [],
+            "text": [_T(16, 23, "▪ Dairy, Snacks (20%+ growth)", [44, 104, 716, 123]),
+                     _T(16, 24, "▪ Atta performance reflects impact", [44, 133, 778, 151]),
+                     _T(16, 25, "of transient factors", [58, 143, 400, 160]),
+                     _T(16, 26, "▪ Notebooks business rebound", [44, 162, 371, 180])]}
+    labelled = {"page": 16, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ["p16-t23", "p16-t24", "p16-t25", "p16-t26"]}]}
+    assert lb.marked_lines_to_list(page, labelled) == 1
+    b = labelled["blocks"][0]
+    assert b["type"] == "list" and [it["ids"] for it in b["items"]] == [["p16-t23"], ["p16-t24", "p16-t25"], ["p16-t26"]]
+    plain = {"page": 16, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ["p16-t25", "p16-t23"]}]}
+    assert lb.marked_lines_to_list(page, plain) == 0
+
+
+def test_a_tagline_on_the_title_row_reads_right_after_the_title():
+    page = {"page": 16, "width": 960, "height": 540, "images": [], "drawings": [],
+            "text": [_T(16, 19, "FMCG Others", [29, 24, 160, 48], 24, True), _T(16, 27, "Robust growth", [681, 14, 856, 32], 18, True),
+                     _T(16, 28, "+16%", [704, 36, 833, 54], 18, True), _T(16, 23, "Some text", [44, 104, 716, 123])]}
+    tag = {"type": "heading", "level": 2, "ids": ["p16-t27", "p16-t28"]}
+    labelled = {"page": 16, "title_ids": ["p16-t19"], "blocks": [{"type": "heading", "level": 1, "ids": ["p16-t19"]},
+                                                                 {"type": "paragraph", "ids": ["p16-t23"]}, tag]}
+    assert lb.tagline_after_title(page, labelled) == 1
+    assert labelled["blocks"][1] is tag
+    assert lb.tagline_after_title(page, labelled) == 0
+
+
+def test_a_sentence_cut_at_a_column_foot_carries_on_at_the_next_column_head():
+    page = {"page": 9, "width": 1190, "height": 842, "images": [], "drawings": [],
+            "text": [_T(9, 26, "• Build robust business models", [51, 673, 206, 683]),
+                     _T(9, 30, "leveraging enterprise strengths", [63, 721, 200, 731]),
+                     _T(9, 91, "and megatrends of Digital", [232, 157, 346, 167]),
+                     _T(9, 92, "to address opportunities.", [232, 169, 374, 179]),
+                     _T(9, 96, "−Horizon 1: Extend and Defend", [232, 223, 367, 233])]}
+    a = {"type": "list", "ordered": False, "start": 1, "items": [{"ids": ["p9-t26", "p9-t30"], "level": 1}]}
+    b = {"type": "list", "ordered": False, "start": 1, "items": [{"ids": ["p9-t91", "p9-t92"], "level": 1},
+                                                                  {"ids": ["p9-t96"], "level": 1}]}
+    labelled = {"page": 9, "title_ids": [], "blocks": [a, b]}
+    assert lb.carried_over_columns(page, labelled) == 1
+    assert a["items"][-1]["ids"] == ["p9-t26", "p9-t30", "p9-t91", "p9-t92"]
+    assert [it["ids"] for it in b["items"]] == [["p9-t96"]]
+
+
+def test_one_caption_under_two_picture_blocks_reads_after_both():
+    page = {"page": 9, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(9, 2, "Solving the time crunch", [101, 355, 479, 369])],
+            "images": [_I(9, 1, [47, 157, 355, 345]), _I(9, 18, [361, 245, 595, 345])]}
+    a = {"type": "image", "image_kind": "product_photo", "ids": ["p9-i1"], "caption_ids": ["p9-t2"]}
+    b = {"type": "image", "image_kind": "product_photo", "ids": ["p9-i18"], "caption_ids": []}
+    labelled = {"page": 9, "title_ids": [], "blocks": [a, b]}
+    assert lb.caption_under_two(page, labelled) == 1
+    assert labelled["blocks"] == [{**a, "ids": ["p9-i1", "p9-i18"]}]
+
+
+def test_a_picture_block_in_two_tiers_is_cut_at_the_caption_between_them():
+    page = {"page": 9, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(9, 5, "Allowing consumers to create their own atta", [81, 511, 506, 524]),
+                     _T(9, 6, "of staples for local tastes", [204, 520, 383, 533]),
+                     _T(9, 4, "Developing spice mixes", [187, 607, 400, 621])],
+            "images": [_I(9, 12, [92, 416, 338, 509]), _I(9, 14, [259, 432, 595, 513]), _I(9, 17, [45, 544, 555, 604])]}
+    b = {"type": "image", "image_kind": "product_photo", "ids": ["p9-i12", "p9-i14", "p9-i17"], "caption_ids": ["p9-t5", "p9-t6"]}
+    labelled = {"page": 9, "title_ids": [], "blocks": [b, {"type": "paragraph", "ids": ["p9-t4"]}]}
+    assert lb.pictures_cut_at_captions(page, labelled) == 1
+    assert [(x["ids"], x["caption_ids"]) for x in labelled["blocks"]] == [
+        (["p9-i12", "p9-i14"], ["p9-t5", "p9-t6"]), (["p9-i17"], ["p9-t4"])]
+
+
+def test_a_photo_grid_read_out_of_its_columns_and_rows_is_read_by_its_columns():
+    # three columns of captioned photos; the labels read the third column's middle photo first
+    page = {"page": 9, "width": 960, "height": 540, "drawings": [], "text": [],
+            "images": [_I(9, 6, [12, 0, 309, 232]), _I(9, 3, [13, 236, 309, 366]), _I(9, 8, [12, 371, 309, 515]),
+                       _I(9, 10, [313, 77, 630, 366]), _I(9, 9, [312, 371, 630, 515]),
+                       _I(9, 11, [633, 77, 949, 222]), _I(9, 12, [634, 226, 950, 366]), _I(9, 4, [634, 371, 950, 515])]}
+    order = [6, 3, 8, 10, 12, 11, 9, 4]
+    labelled = {"page": 9, "title_ids": [], "blocks": [{"type": "image", "image_kind": "photo", "ids": [f"p9-i{n}"], "caption_ids": []}
+                                                       for n in order]}
+    assert lb.pictures_in_page_order(page, labelled) > 0
+    assert [b["ids"][0] for b in labelled["blocks"]] == [f"p9-i{n}" for n in (6, 3, 8, 10, 9, 11, 12, 4)]
+    again = [b["ids"][0] for b in labelled["blocks"]]
+    assert lb.pictures_in_page_order(page, labelled) == 0 and [b["ids"][0] for b in labelled["blocks"]] == again
+
+
+def test_charts_framed_together_are_put_in_rows_by_their_own_lines():
+    # a 2 x 2 grid of charts; one chart holds a frame round all four, another the page's backdrop
+    page = {"page": 7, "width": 960, "height": 540, "images": [],
+            "text": [_T(7, 40, "Room Inventory", [200, 80, 300, 95]), _T(7, 38, "FY03", [228, 267, 246, 276]),
+                     _T(7, 21, "Revenue", [600, 80, 700, 95]), _T(7, 17, "FY03", [523, 268, 545, 279]),
+                     _T(7, 11, "EBITDA", [200, 300, 300, 315]), _T(7, 7, "FY03", [183, 490, 205, 501]),
+                     _T(7, 31, "EBIT", [600, 300, 700, 315]), _T(7, 27, "FY03", [522, 491, 544, 502])],
+            "drawings": [{"id": "p7-d5", "bbox": [145, 72, 811, 509], "fill": None, "stroke": "#000000", "paths": 1},
+                         {"id": "p7-d3", "bbox": [0, 125, 960, 540], "fill": "#1f4e79", "stroke": None, "paths": 1},
+                         {"id": "p7-d6", "bbox": [485, 73, 811, 285], "fill": "#ffffff", "stroke": None, "paths": 1},
+                         {"id": "p7-d13", "bbox": [520, 330, 700, 480], "fill": "#002060", "stroke": None, "paths": 1}]}
+    c = lambda t, ids: {"type": "chart", "chart_kind": "bar_vertical", "title_ids": [t], "ids": ids, "points": []}  # noqa: E731
+    room, ebitda = c("p7-t40", ["p7-t38", "p7-d5"]), c("p7-t11", ["p7-t7", "p7-d3"])
+    ebit, rev = c("p7-t31", ["p7-t27", "p7-d13"]), c("p7-t21", ["p7-t17", "p7-d6"])
+    labelled = {"page": 7, "title_ids": [], "blocks": [room, ebitda, ebit, rev]}
+    assert lb.charts_in_rows(page, labelled) > 0
+    assert labelled["blocks"] == [room, rev, ebitda, ebit]
+
+
+def test_a_charts_pictures_under_another_figures_title_go_to_that_figure():
+    page = {"page": 16, "width": 960, "height": 540,
+            "text": [_T(16, 20, "Revenue", [268, 271, 326, 287]), _T(16, 2, "Q1", [127, 472, 143, 486]),
+                     _T(16, 22, "Digital-First Portfolio", [547, 275, 849, 291])],
+            "images": [_I(16, 3, [532, 264, 863, 306]), _I(16, 6, [570, 309, 677, 379]), _I(16, 7, [709, 318, 835, 374]),
+                       _I(16, 5, [572, 394, 680, 490]), _I(16, 4, [697, 378, 847, 500])],
+            "drawings": [{"id": "p16-d4", "bbox": [100, 290, 494, 508], "fill": "#ffffff", "stroke": None, "paths": 1},
+                         {"id": "p16-d9", "bbox": [89, 277, 875, 512], "fill": None, "stroke": "#000000", "paths": 1}]}
+    chart = {"type": "chart", "chart_kind": "bar_vertical", "title_ids": ["p16-t20"], "points": [],
+             "ids": ["p16-d4", "p16-d9", "p16-t2", "p16-i3", "p16-i6", "p16-i7", "p16-i5"]}
+    diagram = {"type": "diagram", "diagram_kind": "other_diagram", "title_ids": ["p16-t22"], "nodes": [[], [], [], []], "ids": []}
+    logo = {"type": "image", "image_kind": "logo", "ids": ["p16-i4"], "caption_ids": []}
+    labelled = {"page": 16, "title_ids": [], "blocks": [chart, diagram, logo]}
+    assert lb.pictures_to_their_figures(page, labelled) == 5
+    assert chart["ids"] == ["p16-d4", "p16-d9", "p16-t2"]
+    assert diagram["ids"] == ["p16-i3"] and diagram["nodes"] == [["p16-i6"], ["p16-i7"], ["p16-i5"], ["p16-i4"]]
+    assert labelled["blocks"] == [chart, diagram]
+
+
+def test_a_running_header_read_as_a_heading_on_a_few_pages_is_a_running_header_on_all():
+    pieces, pages = [], []
+    for n in range(1, 7):
+        text = [_T(n, 1, "Chapter: Building the Future", [40, 62, 390, 82], 12), _T(n, 2, f"Topic {n}", [40, 90, 300, 110], 20, True)]
+        pieces.append({"page": n, "width": 595, "height": 842, "text": text, "images": [], "drawings": []})
+        head = {"type": "heading" if n in (2, 5) else "header_footer", "ids": [f"p{n}-t1"]}
+        if n in (2, 5):
+            head["level"] = 2
+        pages.append({"page": n, "page_title": f"Topic {n}", "title_ids": [f"p{n}-t2"], "meta": {},
+                      "blocks": [head, {"type": "heading", "level": 1, "ids": [f"p{n}-t2"]}]})
+    assert lb.running_headers_everywhere(pages, pieces) == 2
+    for lp in pages:
+        assert [b["type"] for b in lp["blocks"]] in (["header_footer", "heading"], ["heading", "header_footer"])
+        assert next(b for b in lp["blocks"] if b["type"] == "header_footer")["ids"] == [f"p{lp['page']}-t1"]
+
+
+def test_text_scattered_over_panels_goes_to_one_repair_call_and_comes_back_by_panel():
+    page = {"page": 26, "width": 1190, "height": 842,
+            "text": [_T(26, 1, "Ambitions", [40, 76, 239, 94], 16, True),
+                     _T(26, 21, "Agriculture", [656, 148, 738, 166], 14, True), _T(26, 8, "Promote climate smart practices", [1001, 148, 1092, 158]),
+                     _T(26, 9, "across agriculture", [1001, 160, 1084, 170]), _T(26, 42, "by 2030", [1001, 373, 1115, 383]),
+                     _T(26, 26, "provided by nature", [1000, 571, 1127, 581]),
+                     _T(26, 11, "4 million", [1052, 229, 1110, 246]), _T(26, 39, "Livelihoods", [657, 361, 739, 379], 14, True),
+                     _T(26, 41, "Supporting livelihoods for many", [1001, 361, 1138, 371]), _T(26, 44, "10 million", [1052, 440, 1116, 457]),
+                     _T(26, 23, "Biodiversity", [657, 559, 741, 577], 14, True), _T(26, 25, "Revive ecosystem services", [1000, 559, 1117, 569]),
+                     _T(26, 31, "1 million", [1051, 644, 1104, 661])],
+            "images": [_I(26, 3, [645, 140, 986, 335], hidden=True), _I(26, 4, [637, 131, 994, 337], plain=True),
+                       _I(26, 7, [646, 350, 986, 538]), _I(26, 5, [645, 551, 985, 747])],
+            "drawings": [{"id": f"p26-d{n}", "bbox": b, "fill": "#9c416f", "stroke": None, "paths": 1}
+                         for n, b in ((1, [990, 140, 1150, 335]), (2, [990, 350, 1150, 538]), (3, [990, 551, 1150, 747]))]}
+    para = {"type": "paragraph", "ids": ["p26-t8", "p26-t9", "p26-t11", "p26-t41", "p26-t42", "p26-t44", "p26-t25", "p26-t26", "p26-t31"]}
+    heads = {"type": "heading", "ids": ["p26-t21", "p26-t39", "p26-t23"]}
+    labelled = {"page": 26, "title_ids": ["p26-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p26-t1"]}, heads, {"type": "image", "image_kind": "photo", "ids": ["p26-i7"], "caption_ids": []},
+        para, {"type": "image", "image_kind": "photo", "ids": ["p26-i5"], "caption_ids": []},
+        {"type": "decoration", "ids": ["p26-i3", "p26-i4", "p26-d1", "p26-d2", "p26-d3"]}]}
+    spread = lb.scattered(page, labelled)
+    assert spread == [1, 3]
+    text, lines, pics = lb.panels_job(page, labelled, spread)
+    assert set(lines) == set(heads["ids"]) | set(para["ids"]) and pics == ["p26-i3", "p26-i7", "p26-i5"]
+    assert "p26-i4" not in text and "p26-t1 " not in text
+    answer = {"blocks": [
+        {"type": "heading", "level": 2, "ids": ["p26-t21"]}, {"type": "image", "image_kind": "photo", "ids": ["p26-i3"], "caption_ids": []},
+        {"type": "paragraph", "ids": ["p26-t8", "p26-t9"]}, {"type": "kpi_tiles", "tiles": [{"value_ids": ["p26-t11"], "label_ids": []}]},
+        {"type": "heading", "level": 2, "ids": ["p26-t39", "p26-t39"]}, {"type": "image", "image_kind": "photo", "ids": ["p26-i7"], "caption_ids": []},
+        {"type": "paragraph", "ids": ["p26-t41", "p26-t42", "p26-x99"]}, {"type": "kpi_tiles", "tiles": [{"value_ids": ["p26-t44"], "label_ids": []}]},
+        {"type": "heading", "level": 2, "ids": ["p26-t23"]}, {"type": "image", "image_kind": "photo", "ids": ["p26-i5"], "caption_ids": []},
+        {"type": "paragraph", "ids": ["p26-t25", "p26-t26"]}]}             # (p26-t31 left out)
+    got = lb.apply_panels(page, labelled, answer, spread, lines, pics)
+    assert got["applied"] and got["left_out"] == 1 and got["hidden_shown"] == 1
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "heading", "image", "paragraph", "kpi_tiles", "heading", "image",
+                                                       "paragraph", "kpi_tiles", "heading", "image", "paragraph", "decoration"]
+    assert labelled["blocks"][11]["ids"] == ["p26-t25", "p26-t26", "p26-t31"]
+    assert labelled["blocks"][-1]["ids"] == ["p26-i4", "p26-d1", "p26-d2", "p26-d3"]
+    assert lb.coverage(lb.all_ids(page), labelled["blocks"])["missing"] == []
+    assert lb.apply_panels(page, {"page": 26, "title_ids": [], "blocks": [dict(heads)]}, {"blocks": []}, [0], lines, pics)["applied"] is False
+
+
+def test_a_running_line_set_sideways_at_the_page_edge_is_furniture_wherever_it_was_read():
+    pieces, pages = [], []
+    for n in range(1, 6):
+        side = {**_T(n, 1, f"REPORT AND ACCOUNTS 2026 {130 + n}", [570, 300, 582, 540], 8), "turned": True, "dir": [0, -1]}
+        text = [side, _T(n, 2, f"Note {n}", [40, 90, 300, 110], 14, True), _T(n, 3, "12.5", [400, 200, 430, 210], 8)]
+        pieces.append({"page": n, "width": 595, "height": 842, "text": text, "images": [], "drawings": []})
+        blocks = [{"type": "heading", "level": 1, "ids": [f"p{n}-t2"]},
+                  {"type": "table", "title_ids": [], "ids": [], "header_rows": [], "rows": [[[f"p{n}-t3"], [f"p{n}-t1"]]]}
+                  if n % 2 else {"type": "table", "title_ids": [], "ids": [], "header_rows": [], "rows": [[[f"p{n}-t3"]]]}]
+        if not n % 2:
+            blocks.append({"type": "paragraph", "ids": [f"p{n}-t1"]})
+        pages.append({"page": n, "page_title": f"Note {n}", "title_ids": [f"p{n}-t2"], "meta": {}, "blocks": blocks})
+    assert lb.running_headers_everywhere(pages, pieces) == 5
+    for lp in pages:
+        assert next(b for b in lp["blocks"] if b["type"] == "header_footer")["ids"] == [f"p{lp['page']}-t1"]
+        assert lp["blocks"][1]["rows"] == [[[f"p{lp['page']}-t3"], []]] or lp["blocks"][1]["rows"] == [[[f"p{lp['page']}-t3"]]]
+
+
+def test_a_line_over_the_title_in_its_style_is_a_heading_of_its_own():
+    page = {"page": 1, "width": 595, "height": 842, "images": [], "drawings": [],
+            "text": [_T(1, 4, "Media Statement", [263, 87, 339, 97], 10.56, True), _T(1, 5, "November 2, 2026", [261, 103, 341, 114], 10.56, True),
+                     _T(1, 6, "Financial Results for the Quarter", [168, 119, 435, 131], 10.56, True),
+                     _T(1, 8, "Robust growth across segments", [64, 378, 337, 391], 10.56, False)]}
+    labelled = {"page": 1, "title_ids": ["p1-t6"], "blocks": [{"type": "heading", "level": 1, "ids": ["p1-t6"]},
+                                                              {"type": "paragraph", "ids": ["p1-t4", "p1-t5"]},
+                                                              {"type": "paragraph", "ids": ["p1-t8"]}]}
+    assert lb.kicker_over_title(page, labelled) == 1
+    assert [(b["type"], b["ids"]) for b in labelled["blocks"]] == [("heading", ["p1-t6"]), ("heading", ["p1-t4"]),
+                                                                   ("paragraph", ["p1-t5"]), ("paragraph", ["p1-t8"])]
