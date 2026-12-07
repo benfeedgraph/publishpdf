@@ -39,6 +39,8 @@ def test_is_unit_note(note, table_level, bracketed, want):
     ("₹ in Crores", ("crore", "INR", "₹ in Crores")),
     ("Rs. Cr.", ("crore", "INR", "Rs. Cr.")),
     ("Lakhs", ("lakh", None, "Lakhs")),                    # a scale alone names no currency
+    ("₹ in crore, except per share data", ("₹ in crore, except per share data", None,
+                                           "₹ in crore, except per share data")),   # two units: as printed
     ("in million kilolitres", ("million kilolitres", None, "million kilolitres")),
     ("in GJ/Million USD", ("GJ/Million USD", None, "GJ/Million USD")),            # a ratio of a measure
     ("tonnes of CO2 equivalent/ Crore INR", ("tonnes of CO2 equivalent/ Crore INR", None,
@@ -130,13 +132,25 @@ def test_table_unit_from_its_corner_note_and_no_report_unit_in_the_export():
     f = doc["figures"]["a"]
     assert f["unit_from"] == "table header" and "TJ" in f["unit_text"] and f["currency"] is None
     assert doc["sections"][0]["blocks"][0]["unit_source"] == "caption"
-    # a table with no unit printed anywhere: the document keeps the report's unit as its
-    # assumption, the export names no unit and no scale
+    # a table with no unit printed anywhere: the document's unit, marked as assumed
     doc2 = records.attach(_doc([_row("Number of employees", _cell(fid="b"))], {"b": _fig("b", "683")},
                                ["Category", "FY 2025-26"]))
     assert doc2["figures"]["b"]["unit_from"] == "report" and doc2["figures"]["b"]["unit"] == "lakh"
     row = records.export_rows(doc2)[0]
-    assert row["unit"] is None and row["scale"] is None and row["currency"] is None and row["unit_from"] == "not printed"
+    assert (row["unit"], row["unit_from"], row["scale"]) == ("₹ lakh", "document (assumed)", "lakh")
+
+
+def test_nearest_printed_unit_wins_and_a_two_unit_note_stays_unparsed():
+    """Caption "(₹ in crore, except per share data)": a row's own "(in ₹)" wins for that row; a row
+    with no unit of its own gets the caption's note as printed, with no scale guessed from it."""
+    figs = {"a": _fig("a", "16.20"), "b": _fig("b", "81640.11")}
+    rows = [_row("(a) Basic (in ₹)", _cell(fid="a")), _row("Revenue From Operations", _cell(fid="b"))]
+    doc = records.attach(_doc(rows, figs, ["Particulars", "Year ended 31st March, 2026"],
+                              caption="Statement of Profit and Loss (₹ in crore, except per share data)"))
+    a, b = doc["figures"]["a"], doc["figures"]["b"]
+    assert (a["unit"], a["unit_from"]) == ("absolute", "row label")
+    assert (b["unit"], b["currency"], b["unit_text"], b["unit_from"]) == \
+        ("₹ in crore, except per share data", None, "₹ in crore, except per share data", "caption")
 
 
 def test_chart_with_periods_along_its_axis():

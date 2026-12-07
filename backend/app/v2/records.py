@@ -26,9 +26,12 @@ A figure's record, all from the page itself:
               such as a per-share amount); else the printed unit itself (a physical quantity or a
               ratio: "million kilolitres", "GJ/Million USD"), with no currency. A percent, a
               multiple or bps keeps its own sign's unit.
-  When the page prints no unit: a table's figure keeps the report's unit inside the document as
-  the assumption the figure checks already flag (`unit_from: "report"`), and the export shows no
-  unit and no scale for it; a chart's or a tile's figure gets no unit at all.
+  The nearest printed unit wins: a row's own "(in ₹)" over its column's "(₹ in Crores)", that over
+  the table's caption. A note naming more than one unit ("₹ in crore, except per share data") is
+  kept as printed, unparsed, as the unit of the figures nothing nearer names a unit for. When the
+  page prints no unit: a table's figure has the document's unit, as an assumption
+  (`unit_from: "report"`, exported as "document (assumed)"), which the figure checks flag; a
+  chart's or a tile's figure has no unit.
 
 What reads as a unit — no list of units or of metrics: the only words read are the preposition
 "in" that opens a unit note, and the currency signs and money scales tokens.py already knows:
@@ -98,15 +101,14 @@ def notes(text: str) -> list[str]:
 def _scale(text: str) -> tuple[str | None, str | None, bool]:
     """(money scale, currency, the scale scales a measure) a text names, where the scale stands as
     a word of its own. A scale followed by a word ("million kilolitres", "million-person hours")
-    scales that measure (the words that only qualify a unit statement, "except …", "excluding …",
-    "unless …", don't)."""
+    scales that measure; with a currency named, it is money all the same ("₹ in crore except …")."""
     for m in _UNIT_RE.finditer(text or ""):
         a = m.start("unit")
         if a > 0 and text[a - 1].isalnum():
             continue
         cur = m["cur"] or m["cur2"]
         rest = text[m.end():]
-        measure = bool(re.match(r"[\s-]+[^\W\d_]{2,}", rest)) and not re.match(r"(?i)\s+(?:except|excluding|unless)\b", rest)
+        measure = bool(re.match(r"[\s-]+[^\W\d_]{2,}", rest))
         return UNIT_CANON[m["unit"].lower()], CURRENCY_CODES.get(cur.lower()) if cur else None, measure
     return None, None, False
 
@@ -151,6 +153,10 @@ def unit_of(note: str) -> tuple[str, str | None, str]:
     scale, cur, measure = _scale(num)
     cur = cur or currency_of(num)
     if scale and (cur or not measure) and not (ratio and not cur):
+        if _WORD.search(_UNIT_RE.sub("", num)):
+            # more than one unit in it ("₹ in crore, except per share data"): kept as printed,
+            # unparsed; a row's or a column's own unit, nearer, is read before it
+            return shown, None, shown
         return scale, cur, shown
     if not ratio and _currency_alone(num):
         return "absolute", currency_of(num), shown
@@ -235,8 +241,8 @@ def _set_unit(f: dict, found: tuple[str, str] | None, rep: tuple, *, assumed: bo
 
 
 def _own_sign(f: dict) -> str:
-    m = re.search(r"%|bps|[x×]$", f.get("raw") or "", re.I)
-    return m.group() if m else ""
+    """A percent's, a multiple's or a bps figure's own sign, as printed after its digits."""
+    return re.sub(r"^[^\d]*[\d.,]+", "", f.get("raw") or "").strip(" )")
 
 
 def header_period(label: str):
@@ -485,25 +491,28 @@ EXPORT_FIELDS = ["id", "page", "section", "table", "row_label", "column", "perio
 
 def export_rows(doc: dict) -> list[dict]:
     """figures.csv / figures.json: one row per figure, its record beside its value. `unit` is the
-    unit as printed for it (empty when the page prints none), `scale` its money scale ("crore", or
-    "absolute" for an amount in the currency itself) when the printed unit names one; a figure
-    with no printed unit has neither, never the report's."""
+    unit as printed for it, `scale` its money scale ("crore", or "absolute" for an amount in the
+    currency itself) when the printed unit names one, `unit_from` where it is printed. A table's
+    figure whose page prints no unit for it has the document's unit, marked
+    `unit_from: "document (assumed)"`; any other figure with no printed unit has none."""
     if any("unit_from" not in f for f in (doc.get("figures") or {}).values()):
         doc = attach(copy.deepcopy(doc))
     figures = doc.get("figures") or {}
     titles = {s["id"]: s.get("heading_text") or "" for s in doc.get("sections") or []}
+    doc_unit = (doc.get("metadata") or {}).get("reporting_unit") or None
     rows = []
     for fid, f in figures.items():
         src = f.get("source") or {}
         per = f.get("period") if isinstance(f.get("period"), dict) else {}
-        printed = f.get("unit_from") not in (None, "report")
-        unit = f.get("unit") if printed else None
+        assumed = f.get("unit_from") == "report"
+        unit = f.get("unit")
         rows.append({
             "id": fid, "page": src.get("page"), "section": titles.get(f.get("section_id")) or f.get("section_id"),
             "table": f.get("table_id"), "row_label": f.get("row_label"), "column": f.get("col_label"),
             "period": per.get("raw"), "basis": f.get("basis"), "raw": f.get("raw"), "value": f.get("value"),
-            "kind": f.get("kind"), "unit": f.get("unit_text") if printed else None,
-            "unit_from": f.get("unit_from") if printed else ("not printed" if f.get("kind") in VALUE_KINDS else None),
-            "scale": unit if unit in MONEY else None, "currency": f.get("currency") if printed else None,
+            "kind": f.get("kind"), "unit": doc_unit if assumed else f.get("unit_text"),
+            "unit_from": "document (assumed)" if assumed else f.get("unit_from"),
+            "scale": unit if unit in MONEY and (assumed or f.get("unit_from")) else None,
+            "currency": f.get("currency") if (assumed or f.get("unit_from")) and f.get("kind") in VALUE_KINDS else None,
             "method": f.get("method"), "bbox": src.get("bbox")})
     return rows
