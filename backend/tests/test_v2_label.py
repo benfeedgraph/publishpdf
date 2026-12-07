@@ -404,6 +404,35 @@ def test_a_bad_answer_is_never_cached_and_goes_on_to_the_fallback_provider(tmp_p
     assert len(cached) == 1 and "gemini-" in cached[0]                       # only the good answer was kept
 
 
+def test_an_answer_the_fallback_already_gave_is_used_before_any_new_call(tmp_path, monkeypatch):
+    # GMI ran out of credit, the fallback read the page, then GMI came back: the page is not read again.
+    gmi = lb.Provider("gmi", "google/gemini-x", "secret-key", "https://example.invalid/v1", 2)
+    monkeypatch.setenv("GEMINI_API_KEY", "k2")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-x")
+    tried = []
+
+    def call(parts, schema, *, provider):
+        tried.append(provider.name)
+        if provider.name == "gmi":
+            raise lb.LabelError("HTTP 402: no credit")
+        return _resp(GOOD)
+    first = lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call)
+    assert tried == ["gmi", "gmi", "gemini"] and first["meta"]["provider"] == "gemini"
+
+    tried.clear()
+
+    def call_ok(parts, schema, *, provider):
+        tried.append(provider.name)
+        return _resp(GOOD)
+    again = lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call_ok)
+    assert tried == [] and again["blocks"] == first["blocks"]
+
+    # an answer from another model is never taken for this one
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-y")
+    lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call_ok)
+    assert tried == ["gmi"]
+
+
 def test_a_page_every_provider_fails_is_flagged_never_dropped(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     doc = pymupdf.open()

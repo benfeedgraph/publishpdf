@@ -425,19 +425,29 @@ def call_model(parts: list, schema: dict, *, provider: Provider, post=_post, sle
     raise LabelError(f"gave up after {k + 1} tries: {last}")
 
 
+def _cache_path(cache_dir: str | None, key_parts: tuple, provider: Provider) -> str | None:
+    """The file an answer is kept in, named by everything the answer depends on: the PDF (sha256),
+    the page, the provider and model, the prompt version and the request's text."""
+    if not cache_dir:
+        return None
+    sha, page, kind, text = key_parts
+    h = hashlib.sha256("\n".join((provider.name, provider.model, PROMPT_VERSION, text)).encode()).hexdigest()[:16]
+    return os.path.join(cache_dir, sha[:16], re.sub(r"[^\w.-]", "_", f"{provider.name}-{provider.model}"),
+                        PROMPT_VERSION, f"p{page:03d}-{kind}-{h}.json")
+
+
+def _same_model(a: Provider, b: Provider) -> bool:
+    """GMI names a model with its maker in front ("google/…"); Google's own API names it bare."""
+    return a.model.rsplit("/", 1)[-1] == b.model.rsplit("/", 1)[-1]
+
+
 def _cached_call(cache_dir: str | None, key_parts: tuple, parts: list, schema: dict, *, provider: Provider,
                  call=call_model) -> tuple[dict, bool]:
-    """(response, from cache). The cache file is named by everything the answer depends on: the
-    PDF (sha256), the page, the provider and model, the prompt version and the request's text."""
-    path = None
-    if cache_dir:
-        sha, page, kind, text = key_parts
-        h = hashlib.sha256("\n".join((provider.name, provider.model, PROMPT_VERSION, text)).encode()).hexdigest()[:16]
-        path = os.path.join(cache_dir, sha[:16], re.sub(r"[^\w.-]", "_", f"{provider.name}-{provider.model}"),
-                            PROMPT_VERSION, f"p{page:03d}-{kind}-{h}.json")
-        if os.path.exists(path):
-            with open(path) as f:
-                return json.load(f), True
+    """(response, from cache)."""
+    path = _cache_path(cache_dir, key_parts, provider)
+    if path and os.path.exists(path):
+        with open(path) as f:
+            return json.load(f), True
     resp = call(parts, schema, provider=provider)
     _answer(resp)                               # (an answer that isn't JSON is never kept: LabelError)
     if path:
@@ -457,10 +467,19 @@ def fallback_of(provider: Provider) -> Provider | None:
 
 
 def _call_chain(cache_dir, key_parts, parts, schema, *, provider: Provider, call=call_model) -> tuple[dict, bool, Provider]:
-    """(response, from cache, the provider that answered): the provider, once more, then the
-    fallback provider. A call that fails every way raises LabelError with each reason."""
+    """(response, from cache, the provider that answered). An answer already kept for this very
+    request is used first, whichever provider gave it, when it came from the same model: a page
+    read once is not read again (and so not read differently) because the provider it went to
+    changed. Otherwise: the provider, once more, then the fallback provider. A call that fails
+    every way raises LabelError with each reason."""
+    back = [p for p in [fallback_of(provider)] if p]
+    for prov in [provider] + [p for p in back if _same_model(p, provider)]:
+        path = _cache_path(cache_dir, key_parts, prov)
+        if path and os.path.exists(path):
+            with open(path) as f:
+                return json.load(f), True, prov
     errors = []
-    for prov in [provider, provider] + [p for p in [fallback_of(provider)] if p]:
+    for prov in [provider, provider] + back:
         try:
             resp, cached = _cached_call(cache_dir, key_parts, parts, schema, provider=prov, call=call)
             return resp, cached, prov
