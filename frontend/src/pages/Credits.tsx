@@ -1,12 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import AiUsagePanel, { type AiUsageSummary } from "../components/AiUsage";
 import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
-import { CHECKOUT_DID_NOT_LOAD, checkoutLoadError, checkoutOptions, loadCheckout, type Order, type RazorpaySuccess } from "../checkout";
+import { type Order, payOrder } from "../checkout";
+import { type PayMethod, PayMethodChooser } from "../components/PayMethodChooser";
 
 interface Plan {
   key: string; name: string; price_inr_month: number | null; credits: number | null; blurb: string; features: string[];
@@ -114,7 +115,9 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
-  const failed = useRef(false);
+  // After picking a plan: choose how to pay, then pay.
+  const [choosing, setChoosing] = useState(false);
+  const [method, setMethod] = useState<PayMethod | null>("razorpay");
   const [msg, setMsg] = useState<string | null>(null);
   const ask = useMutation({
     mutationFn: (key: string) => post(`${base}/plan/request`, { plan: key }),
@@ -123,64 +126,50 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
   });
   const chosen = data.plans.find((p) => p.key === selected) ?? null;
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ["payments", tenantId] });
-
-  async function verify(r: RazorpaySuccess) {
-    try {
-      const out = await post<Verified>(`${base}/plan/checkout/verify`, r);
-      qc.setQueryData(["plan", tenantId], out.plan_state);
-      const p = out.payment;
-      setSelected(null);
-      setNotice({ kind: "ok", body: <>
-        <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
-        {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
-      </> });
-    } catch (e) {
-      setNotice({ kind: "bad", body: (e as Error).message });
-    } finally {
-      setBusy(false);
-      refresh();
-    }
-  }
+  const refresh = () => {
+    for (const k of ["payments", "transactions", "credits", "payment-methods"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
+  };
+  const reset = () => { setSelected(null); setChoosing(false); setNotice(null); };
 
   async function pay() {
-    if (!chosen) return;
+    if (!chosen || method !== "razorpay") return;
     setNotice(null);
     setBusy(true);
-    failed.current = false;
     let order: Order;
     try {
       order = await post<Order>(`${base}/plan/checkout`, { plan: chosen.key });
-      await loadCheckout();
     } catch (e) {
       setBusy(false);
-      const m = (e as Error).message;
-      setNotice({ kind: "bad", body: checkoutLoadError(m) ? CHECKOUT_DID_NOT_LOAD : m });
+      setNotice({ kind: "bad", body: (e as Error).message });
       return;
     }
-    const rzp = new window.Razorpay!({
-      ...checkoutOptions(order),
-      handler: (r: RazorpaySuccess) => { void verify(r); },
-      modal: {
-        ondismiss: () => {
-          setBusy(false);
-          if (!failed.current) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; pick a plan to try again." });
-        },
+    // The same Checkout path as credit packs: verified on the server, a close recorded as void.
+    await payOrder<Verified>(base, order, {
+      paid: (out) => {
+        setBusy(false);
+        qc.setQueryData(["plan", tenantId], out.plan_state);
+        const p = out.payment;
+        setSelected(null);
+        setChoosing(false);
+        setNotice({ kind: "ok", body: <>
+          <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
+          {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
+        </> });
+        refresh();
       },
+      failed: (why) => {
+        setNotice({ kind: "bad", body: <>
+          <strong>The payment didn't go through.</strong> {why} Your plan hasn't changed. If money left your account, Razorpay
+          refunds it automatically. You can pick a plan and try again.
+        </> });
+      },
+      closed: (afterFailure) => {
+        setBusy(false);
+        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; pick a plan to try again." });
+        refresh();
+      },
+      error: (m) => { setBusy(false); setNotice({ kind: "bad", body: m }); refresh(); },
     });
-    rzp.on("payment.failed", (r) => {
-      failed.current = true;
-      const why = r.error?.description ?? "";
-      setNotice({ kind: "bad", body: <>
-        <strong>The payment didn't go through.</strong> {why} Your plan hasn't changed. If money left your account, Razorpay
-        refunds it automatically. You can pick a plan and try again.
-      </> });
-      post(`${base}/plan/checkout/failed`, {
-        razorpay_order_id: r.error?.metadata?.order_id ?? order.order_id,
-        razorpay_payment_id: r.error?.metadata?.payment_id, description: why || undefined,
-      }).catch(() => undefined).finally(refresh);
-    });
-    rzp.open();
   }
 
   return (
@@ -230,7 +219,19 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
           return canPick ? <label key={p.key} className={`${cls} pickable`}>{body}</label> : <div key={p.key} className={cls}>{body}</div>;
         })}
       </div>
-      {isAdmin && (chosen ? (
+      {isAdmin && (chosen && choosing ? (
+        <div className="pay-choose" role="region" aria-label="Choose how to pay">
+          <p className="bp-paysum"><strong>{chosen.name} · 1 month</strong>{chosen.price_inr_month !== null && <span>{inr(chosen.price_inr_month)}</span>}</p>
+          <PayMethodChooser value={method} onChange={setMethod} disabled={busy} />
+          <div className="pay-actions">
+            <button type="button" className="secondary lg" disabled={busy} onClick={() => { setChoosing(false); setNotice(null); }}>Back</button>
+            <Button className="primary lg" busy={busy} busyLabel="Opening Razorpay checkout" disabled={method !== "razorpay"}
+              onClick={() => { void pay(); }}>
+              Pay{chosen.price_inr_month !== null && ` ${inr(chosen.price_inr_month)}`}
+            </Button>
+          </div>
+        </div>
+      ) : chosen ? (
         <div className="pay-bar" role="region" aria-label="Pay for a plan">
           <div>
             <strong>{chosen.name} · 1 month</strong>
@@ -240,10 +241,8 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
             </div>
           </div>
           <div className="pay-actions">
-            <button type="button" className="secondary lg" disabled={busy} onClick={() => { setSelected(null); setNotice(null); }}>Cancel</button>
-            <Button className="primary lg" busy={busy} busyLabel="Opening Razorpay checkout" onClick={() => { void pay(); }}>
-              Pay{chosen.price_inr_month !== null && ` ${inr(chosen.price_inr_month)}`}
-            </Button>
+            <button type="button" className="secondary lg" onClick={reset}>Cancel</button>
+            <button type="button" className="primary lg" onClick={() => { setNotice(null); setChoosing(true); }}>Continue</button>
           </div>
         </div>
       ) : (

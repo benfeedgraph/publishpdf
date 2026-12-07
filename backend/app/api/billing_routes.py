@@ -113,14 +113,25 @@ def checkout_closed(body: CheckoutClosedIn, ctx: Context = Depends(require("team
         raise _failed(e) from None
 
 
+@router.post("/billing/reconcile")
+def reconcile_now(ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Ask Razorpay now about this workspace's orders nobody settled (waiting longer than
+    RAZORPAY_RECONCILE_AFTER_MINUTES, or closed / failed and never checked). The worker does the
+    same for every workspace every few minutes."""
+    out = payments.reconcile(tenant_id=ctx.require_tenant())
+    return {**out, "credits": billing.credits(ctx)}
+
+
 # ------------------------------------------------------------------ billing
 
 
 @router.get("/billing/transactions")
-def get_transactions(limit: int = Query(5, ge=1, le=200), offset: int = Query(0, ge=0),
+def get_transactions(limit: int = Query(5, ge=1, le=200), offset: int = Query(0, ge=0), pending: bool = Query(False),
                      ctx: Context = Depends(require("report.view"))) -> dict:
-    """Plan months and credit packs: paid, failed, refunded or void, newest first."""
-    return payments.transactions(ctx, limit=limit, offset=offset)
+    """Plan months and credit packs: paid, failed, refunded or void (pending=true: also orders
+    still waiting for their payment, status "pending"), newest first, each with its amount,
+    date, method (how Razorpay says it was paid) and receipt id."""
+    return payments.transactions(ctx, limit=limit, offset=offset, pending=pending)
 
 
 @router.get("/billing/profile")

@@ -35,6 +35,7 @@ from app import ai_usage, audit, db, payments
 from app.tenancy import Context, system_context
 
 log = logging.getLogger(__name__)
+log.addFilter(payments.RedactFilter())
 
 PROFILE_FIELDS = ("email", "name", "address_line1", "address_line2", "city", "state", "postal_code", "country")
 # The page says this while automatic reload can't charge anyone (see the module docstring).
