@@ -354,3 +354,16 @@ def test_a_running_headers_white_label_left_in_a_cut_doesnt_stop_the_cut():
     word = P("p12-t5", "text", (100, 100, 160, 110), {"text": "Inputs", "colour": "#ffffff"})
     assert cutouts.unreadable([nav, word], {"p12-t5"}) == ["p12-t5"]
     assert cutouts.unreadable([nav], {"p12-t5"}) == []
+
+
+def test_a_shared_box_group_backs_the_units_words_but_only_its_own_boxes_are_drawn():
+    own = [P("p1-t1", "text", (60, 40, 120, 50), {"text": "General Trade", "colour": "#ffffff"})]
+    group = P("p1-d3", "drawing", (50, 30, 300, 90), {"fill": "#1f6f5c"})       # one teal group, labelled to another block
+    other_word = P("p1-t2", "text", (210, 40, 290, 50), {"text": "250+ factories", "colour": "#ffffff"})
+    shown, gone, _ = cutouts.split(own + [group, other_word], own, cutouts.area_of(own, (0, 0, 400, 200)), {"p1-d3", "p1-t2"})
+    assert "p1-d3" in {p.id for p in shown} and cutouts.unreadable(shown, {"p1-t1"}) == []
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200" viewBox="0 0 400 200">'
+           '<path d="M50 30H130V60H50Z" fill="#1f6f5c"/><path d="M200 30H300V90H200Z" fill="#1f6f5c"/></svg>')
+    drop = cutouts.shape_dropper(shown, gone, (0, 0, 400, 200), [group], {"p1-t1"})
+    out = cutouts.prune_svg(svg, 400, 200, drop_shape=drop)
+    assert "M50 30H130" in out and "M200 30H300" not in out        # the other block's panel is not drawn twice

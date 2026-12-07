@@ -1124,6 +1124,28 @@ def _words_on_own_picture(b: dict, page: list | None) -> bool:
     return len(pics) >= 2 and any(any(cutouts._centre_in(w, p.bbox) for w in words) for p in pics)
 
 
+def _inner_diagrams(blocks: list, pp: dict) -> set[str]:
+    """Ids of diagram blocks whose pieces all lie within another, larger diagram's area on the same
+    page (both areas trimmed to their crop as plan_units does)."""
+    areas = []
+    for b in blocks:
+        n = _page_of(b)
+        if b.get("type") != "diagram" or not n or n not in pp:
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        own, _ = cutouts.trim([on_page[i] for i in b.get("ids") or [] if i in on_page], b.get("crop_bbox"))
+        box = cutouts.area_of(own, (0.0, 0.0, 1e9, 1e9)) if own else None
+        if box:
+            areas.append((b["id"], n, box))
+    out = set()
+    for bid, n, box in areas:
+        for oid, m, obox in areas:
+            if oid != bid and m == n and cutouts._area(obox) > cutouts._area(box) and cutouts._inside(box, obox):
+                out.add(bid)
+                break
+    return out
+
+
 def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     """{block id: {"page", "own", "others"}} for every chart, diagram and picture table — every
     picture with words laid on it, and KPI tiles set on panels of their own — cut from its page
@@ -1138,7 +1160,11 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     units: dict[str, dict] = {}
     used: set[str] = set()
     plan_panels(doc, pp, units, used)
-    for b in blocks:
+    # a diagram whose pieces all lie within another diagram's area on its page is a part of that
+    # composition (a label split one model into its parts): the enclosing one is planned first and
+    # takes it in whole; a part not taken in is planned after, as itself
+    inner = _inner_diagrams(blocks, pp)
+    for b in [b for b in blocks if b["id"] not in inner] + [b for b in blocks if b["id"] in inner]:
         n = _page_of(b)
         if b.get("taken_into") or b["id"] in units:
             continue
@@ -1170,7 +1196,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             ids = [i for i in o.get("ids") or [] if i in on_page]
             for i in ids:
                 content[i] = o["id"]
-            if o.get("taken_into") or o["id"] in units or o.get("type") not in TAKEN_TYPES:
+            if o.get("taken_into") or o["id"] in units or (o.get("type") not in TAKEN_TYPES and o["id"] not in inner):
                 continue
             # (a photo lying wholly inside the cut is taken in and shown there, once, as printed —
             # the lead's decision; one crossing its edge or outside stays its own picture file)
