@@ -539,6 +539,7 @@ def _image(b: dict, figures: dict) -> dict:
 
 
 GROUP_SCALE = 1.6         # a group of pictures is shown at most this many CSS px per PDF point
+NEST_SLACK = 0.5          # points: a picture this little past another's edge is still held by it
 
 
 def picture_group(files: list[dict]) -> dict | None:
@@ -559,9 +560,22 @@ def picture_group(files: list[dict]) -> dict | None:
     return {"w": round(x1 - x0, 2), "h": round(y1 - y0, 2), "max": round((x1 - x0) * GROUP_SCALE), "items": items}
 
 
+def _nested(grp: dict) -> bool:
+    """One picture of the group holds all the others (a photo set in its frame, a badge on a photo):
+    the group is one picture, not a strip of them."""
+    its = grp.get("items") or []
+
+    def holds(a: dict, b: dict) -> bool:
+        return (a["x"] <= b["x"] + NEST_SLACK and a["y"] <= b["y"] + NEST_SLACK
+                and a["x"] + a["w"] >= b["x"] + b["w"] - NEST_SLACK and a["y"] + a["h"] >= b["y"] + b["h"] - NEST_SLACK)
+    return len(its) > 1 and any(all(o is a or holds(a, o) for o in its) for a in its)
+
+
 def group_share(grp: dict | None, page_w) -> float | None:
-    """The share of its page's width (%) a group of pictures is printed at."""
-    if not grp or not page_w:
+    """The share of its page's width (%) a group of pictures is printed at — a strip of them, which
+    takes a row of pictures to itself. None for one picture set in another (_nested): it takes one
+    place in the row, as the pictures beside it do."""
+    if not grp or not page_w or _nested(grp):
         return None
     return round(min(100.0, 100.0 * grp["w"] / float(page_w)), 1)
 
