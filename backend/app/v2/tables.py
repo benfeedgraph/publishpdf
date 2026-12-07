@@ -87,15 +87,19 @@ def columns(block: dict, page: dict) -> dict:
     def rebuild(row: list[list[str]], r: int, header: bool) -> list[list[str]]:
         cells: list[list[str]] = [[] for _ in bands]
         rest: list[str] = []
+        # (a header line stacked on a line set over several columns is that header's: its band)
+        stuck = _stuck(row, box, bands) if header else {}
         for c in row:
             for i in c:
                 if i not in box:
                     rest.append(i)                  # (not a text line: kept, in the first cell)
                     continue
-                k, n = _band_of(box[i], bands)
+                k, n = (stuck[i], 1) if i in stuck else _band_of(box[i], bands)
                 cells[k].append(i)
                 if header and n > 1 and [r, k, n] not in spans:
                     spans.append([r, k, n])
+        for k in {stuck[i] for i in stuck}:          # (that header's lines as printed, top to bottom)
+            cells[k].sort(key=lambda i: (box[i][1], box[i][0]) if i in box else (0.0, 0.0))
         cells[0] = rest + cells[0]
         return cells
     block["header_rows"] = [rebuild(row, r, True) for r, row in enumerate(head)]
@@ -138,7 +142,7 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
         def under(i: str) -> bool:                # (set below every spanning line: the sub-columns' tier)
             h = box[i][3] - box[i][1]
             return i not in wide and box[i][1] >= cut - 0.25 * h
-        low = {i for i in ids if under(i)}
+        low = {i for i in ids if under(i)} - set(_stuck(row, box, bands))
         # (a column's own header wrapped over lines, starting above the cut, stays whole in the upper row)
         for c in row:
             lines = [i for i in c if i in box]
@@ -151,6 +155,34 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
         out.append([[i for i in c if i in low] for c in row])
         made += 1
     return out, made
+
+
+def _stuck(row: list[list[str]], box: dict, bands: list) -> dict[str, int]:
+    """The lines of a header row that are part of a header set over several columns: lines stacked
+    right on a spanning line (within a line's height, one over another), their middles within its
+    width: those above it ("As at" set over "31st March, 2026"), and those under it when they
+    stand in one column only (its unit, "(₹ in Crores)"; lines under it in two columns or more are
+    the sub-columns' own names). {line: the spanning line's first band}."""
+    ids = [i for c in row for i in c if i in box]
+    wide = [i for i in ids if _band_of(box[i], bands)[1] > 1]
+    out: dict[str, int] = {}
+    for w in wide:
+        W, k = box[w], _band_of(box[w], bands)[0]
+        inside = [i for i in ids if i not in wide and W[0] <= (box[i][0] + box[i][2]) / 2 <= W[2]]
+        above = sorted((i for i in inside if box[i][3] <= W[1] + 0.5 * (box[i][3] - box[i][1])), key=lambda i: -box[i][1])
+        below = sorted((i for i in inside if i not in above), key=lambda i: box[i][1])
+        edge = W[1]
+        for i in above:
+            if edge - box[i][3] > box[i][3] - box[i][1]:
+                break
+            out[i], edge = k, box[i][1]
+        if len({_band_of(box[i], bands)[0] for i in below}) == 1:
+            edge = W[3]
+            for i in below:
+                if box[i][1] - edge > box[i][3] - box[i][1]:
+                    break
+                out[i], edge = k, box[i][3]
+    return out
 
 
 def _merge_under_headers(head: list[list[list[str]]], body: list[list[list[str]]], box: dict, bands: list) -> list | None:

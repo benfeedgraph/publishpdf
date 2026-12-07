@@ -1985,3 +1985,19 @@ def test_no_module_constant_or_step_is_defined_twice():
                 names.append(node.name)
         assert not {n for n in names if names.count(n) > 1}, mod.__name__
     assert lb.PANEL_SHARE == 0.6 and lb.SCATTER_SHARE == 0.8
+
+
+def test_pictures_cut_at_their_captions_keep_each_captions_lines_in_order():
+    # a logo, a six-line caption set tight under it (each box starting 2 pt above the last one's
+    # foot), the products under the caption: the caption keeps its lines' order
+    page = {"page": 12, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(12, 7, "The range comprises certified organic", [46, 230, 199, 243]),
+                     _T(12, 8, "products grown without synthetic", [46, 241, 180, 254]),
+                     _T(12, 9, "pesticides or chemicals, while promoting", [46, 252, 210, 265]),
+                     _T(12, 10, "sustainable farming and offering a", [46, 263, 186, 276])],
+            "images": [_I(12, 1, [78, 183, 122, 228]), _I(12, 2, [110, 300, 400, 360])]}
+    caps = ["p12-t7", "p12-t8", "p12-t9", "p12-t10"]
+    labelled = {"page": 12, "title_ids": [], "blocks": [
+        {"type": "image", "image_kind": "other_image", "ids": ["p12-i1", "p12-i2"], "caption_ids": caps}]}
+    assert lb.pictures_cut_at_captions(page, labelled) == 1
+    assert labelled["blocks"][0]["caption_ids"] == caps and labelled["blocks"][1]["ids"] == ["p12-i2"]
