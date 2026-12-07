@@ -43,6 +43,7 @@ import pymupdf
 MARGIN = 2.0            # points around the block's own pieces, so no stroke is cut at the edge
 SHRINK = 0.6            # points a removed text line's box is drawn in, so a neighbour's glyphs stay
 INSIDE = 2.0            # points of slack when testing that a shape lies inside the cut
+SAME_SHAPE = 0.5        # points: a path whose box is within this of a shape's box is that shape's
 PICTURE_SHARE = 0.8     # one picture covering this much of the cut, nothing else: a picture chart
 BACKGROUND_SHARE = 0.95 # a light fill covering this much of the cut is the page's ground, not the chart's
 LIGHT = 0.96            # luminance (0-1) of a fill that counts as the page's white ground
@@ -490,6 +491,10 @@ def shape_dropper(shown: list[Piece], gone: list[Piece], clip, shared: list[Piec
                  for p in shown if p.kind == "text" and p.id in set(own_ids)]
     own_shapes = [move(p.bbox) for p in shown if p.kind == "drawing" and p.id in set(own_ids)]
     keep_only = [move((p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)) for p in shared]
+    # (a path whose box is a removed shape's own box, and no shown shape's, is that shape: it goes,
+    # whatever shown shape lies around it — a footer band on the slide's ground)
+    gone_shapes = [move(p.bbox) for p in gone if p.kind == "drawing" and _area(_inter(p.bbox, clip)) > 0]
+    shown_shapes = [move(p.bbox) for p in shown if p.kind == "drawing"]
     if not rects and not removed_words and not keep_only:
         return None
 
@@ -498,6 +503,8 @@ def shape_dropper(shown: list[Piece], gone: list[Piece], clip, shared: list[Piec
         return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and ar < a for x, y, ar in pts)
 
     def drop(b, tag: str = "path") -> bool:
+        if tag == "path" and any(_same(b, g, SAME_SHAPE) for g in gone_shapes) and not any(_same(b, s, SAME_SHAPE) for s in shown_shapes):
+            return True
         if any(_inside(b, r, 0.0) and not any(_inside(b, g, 0.0) for g in guards) for r, guards in rects):
             return True
         if tag != "image" and any(_inside(b, r, 0.0) for r in keep_only) and not holds(b, own_words) \

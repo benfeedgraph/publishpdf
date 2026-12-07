@@ -366,3 +366,19 @@ def test_a_pale_bar_under_a_subtitle_is_its_ground_and_a_product_photo_on_white_
     buf = io.BytesIO()
     photo.save(buf, "PNG")
     assert not site_v2.light_card(buf.getvalue())
+
+
+def test_a_footer_band_on_the_slides_ground_is_left_out_of_the_cut():
+    """The footer band (removed with the page number on it) lies on the slide's light ground, whose
+    box ends a hair short of the page corner: the band's own path goes from the cut's SVG all the
+    same; the ground's stays."""
+    ground = P("p1-d4", "drawing", (0, 76.38, 959.97, 540), {"fill": "#fdfdfd", "paths": 1})
+    band = P("p1-d5", "drawing", (799.98, 521.4, 960, 540), {"fill": "#00153e", "paths": 1})
+    clip = (0, 76.38, 916.7, 540)
+    drop = cutouts.shape_dropper([ground], [band], clip)
+    assert drop((799.98, 445.02, 960.04, 463.62))                     # the band's path
+    assert not drop((0, 0, 959.97, 463.62))                           # the ground's
+    assert not drop((900, 450, 910, 460))                             # a small shape on the ground, in the band's box
+    # a shown shape with the band's own box keeps that path
+    twin = P("p1-d9", "drawing", (799.98, 521.4, 960, 540), {"fill": "#ffffff", "paths": 1})
+    assert not cutouts.shape_dropper([ground, twin], [band], clip)((799.98, 445.02, 960.04, 463.62))
