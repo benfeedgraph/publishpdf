@@ -817,3 +817,13 @@ def test_a_mark_on_a_row_with_no_name_is_not_row_numbering():
     from app import validation
     schema = _block_with_column(["1", "2", "3"], labels=["Revenue", "", "Total"])
     assert any("no identifiable period" in i.message for i in validation.check_period_unit(schema))
+
+
+def test_a_note_column_holds_no_values_to_check():
+    # a statement's Note column (tables.py marks it): no period to find, no total to add up
+    from app import validation
+    schema = _block_with_column(["3A", "3B", "22A, 22B"], labels=["Property", "Capital work", "Revenue"])
+    blk = schema["sections"][0]["blocks"][0]
+    assert any("no identifiable period" in i.message for i in validation.check_period_unit(schema))
+    blk["columns"][0]["role"] = "note"
+    assert not any("no identifiable period" in i.message for i in validation.check_period_unit(schema))

@@ -1884,6 +1884,9 @@ class Assembler:
         out = {"id": bid, "type": "table", "columns": group.pop("_ncols"), "col_labels": group.pop("_labels"),
                "unit": group.pop("_unit"), "unit_source": group.pop("_unit_source"), "currency": group.pop("_currency"),
                "periods": group.pop("_periods"), "changes": group.pop("_changes")}
+        notes = [c for c in b.get("note_columns") or () if isinstance(c, int) and 0 < c < out["columns"]]
+        if notes:
+            out["note_columns"] = notes                  # (a reference to the notes: no values)
         out["_head0"] = group.pop("_head0", Counter())
         out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
                     "cut": group.get("cut", True),

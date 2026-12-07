@@ -29,7 +29,8 @@ between two columns there is a strip of the page that no row prints anything in.
     and the tiles go to the table's own pieces (the labels' backdrops, shown as no picture).
 
 columns() returns the block's counts: cells whose lines lie in more than one band before and after
-(after is 0 by construction), and the bands found.
+(after is 0 by construction), and the bands found. A Note column of its own (_own_header_column)
+is marked on the block: `note_columns`, its column's index.
 """
 
 from __future__ import annotations
@@ -54,6 +55,52 @@ def _bands(rows: list[list[list[str]]], box: dict, size: dict) -> list[tuple[flo
     return [(a, b) for a, b in out]
 
 
+OWN_COLUMN_ROWS = 2          # lines printed under a header line in the labels' band, in this many rows or more, are its column
+
+
+def _own_header_column(head: list, body: list, box: dict, size: dict, bands: list, text: dict) -> list | None:
+    """A header line printed over the right part of the labels' band ("Note"), with lines of their
+    own under it (each its own line, apart from the row's label, set to the header's left, right
+    or middle and at most twice its width, the last of its row in the band, only the row's worded
+    label left of it: "3A", "22A, 22B") in OWN_COLUMN_ROWS rows or more,
+    heads a column of its own: the labels' band is cut at the left edge of those lines (a label
+    line reaching into it stays the label's). The new bands, or None."""
+    a, z = bands[0]
+    gap = 0.5 * median(size[i] for row in body for c in row for i in c if i in box) if body else 0.0
+    for row in head:
+        for c in row:
+            for h in (i for i in c if i in box):
+                hb = box[h]
+                if not (a + 2 * gap < hb[0] and hb[2] <= z + gap):
+                    continue
+                w = hb[2] - hb[0]
+
+                def aligned(b: list[float]) -> bool:
+                    return b[2] - b[0] <= 2 * w and (abs(b[0] - hb[0]) <= gap or abs(b[2] - hb[2]) <= gap
+                                                      or abs(b[0] + b[2] - hb[0] - hb[2]) <= 2 * gap)
+                under = []
+                for r in body:
+                    lines = [i for cell in r for i in cell if i in box]
+                    mine = [i for i in lines if aligned(box[i])]
+                    rest = [i for i in lines if i not in mine and box[i][0] < hb[0]]
+                    if len(mine) != 1 or not rest:
+                        continue
+                    m = box[mine[0]]
+                    if any(i not in mine and i not in rest and box[i][0] < z and box[i][0] >= m[0] for i in lines) or \
+                            any(not re.search(r"[^\W\d_]", text.get(i, "")) for i in rest):
+                        continue                # (more of the row printed right of it in the band, or figures
+                                                # left of it: columns of figures, no row's label and its note)
+                    beside = [i for i in rest if min(box[i][3], m[3]) > max(box[i][1], m[1])]
+                    # (apart from the row's label, and shorter than it: a note by its item)
+                    if beside and all(box[i][2] + gap < m[0] for i in beside) and \
+                            m[2] - m[0] < max(box[i][2] - box[i][0] for i in beside):
+                        under.append(mine[0])
+                if len(under) >= OWN_COLUMN_ROWS:
+                    cut = min(min(box[i][0] for i in under), hb[0])
+                    return [(a, cut - gap), (cut, z)] + list(bands[1:])
+    return None
+
+
 def _band_of(b: list[float], bands: list[tuple[float, float]]) -> tuple[int, int]:
     """(first band, how many bands) a line's box reaches over; a line in a gap goes to the nearest."""
     hit = [k for k, (a, z) in enumerate(bands) if b[0] < z and b[2] > a]
@@ -71,6 +118,10 @@ def columns(block: dict, page: dict) -> dict:
     tiled = _tile_rows(block, page, box)
     body = [list(r) for r in block.get("rows") or []]
     bands = _bands(body, box, size)
+    noted = _own_header_column(head, body, box, size, bands, {t["id"]: t["text"] for t in page["text"]}) if bands else None
+    if noted:
+        bands = noted
+    block.pop("note_columns", None)
     if len(bands) < 2:
         return {"bands": len(bands), "cells_over_bands_before": 0, "cells_over_bands_after": 0,
                 **({"rows_by_tiles": tiled} if tiled else {})}
@@ -112,6 +163,10 @@ def columns(block: dict, page: dict) -> dict:
         rows += parts
     block["rows"] = [rebuild(row, r, False) for r, row in enumerate(rows)]
     moved = _figures_to_their_lines(block, box, words, bands)
+    # (the notes' own column: a reference to the notes, no values; the value checks leave it out)
+    note = [k for k, (a, _z) in enumerate(bands) if noted and a == noted[1][0]]
+    if note:
+        block["note_columns"] = note
     if spans:
         block["header_spans"] = spans
     else:
@@ -120,7 +175,8 @@ def columns(block: dict, page: dict) -> dict:
     return {"bands": len(bands), "cells_over_bands_before": before, "cells_over_bands_after": after,
             "rows_split": split, **({"rows_by_tiles": tiled} if tiled else {}),
             **({"figures_to_their_rows": moved} if moved else {}),
-            **({"header_tiers_split": tiers} if tiers else {}), **({"bands_joined_under_headers": True} if merged else {})}
+            **({"header_tiers_split": tiers} if tiers else {}), **({"bands_joined_under_headers": True} if merged else {}),
+            **({"note_column": note[0]} if note else {})}
 
 
 STAGGERED = 0.8              # sub-columns one header heads, filled one at a time in at least this share of rows

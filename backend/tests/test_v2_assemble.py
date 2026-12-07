@@ -1281,3 +1281,14 @@ def test_a_labelled_footer_line_in_the_content_area_of_a_one_page_document_is_st
     labels["blocks"].append({"type": "header_footer", "ids": ["p1-t80"]})
     _p, _l, doc = _doc([(pieces, labels)])
     assert [b for s in doc["sections"] for b in s["blocks"] if "p1-t80" in (b.get("ids") or [])]
+
+def test_a_tables_note_column_is_carried_to_the_view_the_checks_read():
+    from app.v2.verify import v1_view
+    pieces, labels = _note_page(1, "Balance Sheet", ["Property", "Capital work"], title="Balance Sheet")
+    labels["blocks"][-1]["note_columns"] = [1]
+    _p, _l, doc = _doc([(pieces, labels)])
+    t = _blocks(doc, "table")[0]
+    assert t["note_columns"] == [1]
+    view = v1_view(doc, {})
+    vt = next(b for s in view["sections"] for b in s["blocks"] if b["type"] == "table")
+    assert vt["columns"][0].get("role") == "note" and "role" not in vt["columns"][1]
