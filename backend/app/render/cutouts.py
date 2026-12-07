@@ -299,8 +299,15 @@ def split(page: list[Piece], own: list[Piece], clip, content, hidden=(), used=()
     mine = {p.id for p in own}
     content, hidden, used = set(content or ()), set(hidden or ()), set(used or ())
     clip = tuple(clip)
-    gone: dict[str, Piece] = {p.id: p for p in page if p.id not in mine and (p.id in content or p.id in hidden)}
-    loose = [p for p in page if p.id not in mine and p.id not in gone]
+    # (a shape of another block that the unit's own words sit on — one group of same-styled boxes
+    # behind two halves of a composition — stays as their backdrop; in the SVG only its boxes that
+    # hold the unit's own words are kept: shared_dropper)
+    words = [q for q in own if q.kind == "text" and _content(q)]
+    shared = {p.id: p for p in page if p.id not in mine and p.id in content and p.id not in hidden
+              and p.kind == "drawing" and any(_on(q, p) for q in words)}
+    gone: dict[str, Piece] = {p.id: p for p in page if p.id not in mine and p.id not in shared
+                              and (p.id in content or p.id in hidden)}
+    loose = [p for p in page if p.id not in mine and p.id not in gone and p.id not in shared]
     seen = [p for p in page if p.kind in ("text", "image")]
     for _ in range(3):
         grown = clip
@@ -334,7 +341,8 @@ def split(page: list[Piece], own: list[Piece], clip, content, hidden=(), used=()
         if grown == clip:
             break
         clip = grown
-    shown = list(own) + [p for p in loose if p.id not in gone and _area(_inter(p.bbox, clip)) > 0]
+    shown = list(own) + [p for p in loose if p.id not in gone and _area(_inter(p.bbox, clip)) > 0] \
+        + [p for p in shared.values() if _area(_inter(p.bbox, clip)) > 0]
     return shown, list(gone.values()), clip
 
 
@@ -463,7 +471,7 @@ def _shape_rects(shown: list[Piece], gone: list[Piece], clip, pictures: bool = F
     return out
 
 
-def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
+def shape_dropper(shown: list[Piece], gone: list[Piece], clip, shared: list[Piece] = (), own_ids=()):
     """drop_shape(box) for prune_svg: a shape lying within a removed shape's box, and within no
     shown shape's box partly among it, is left out (as MuPDF's covered-path redaction would, but
     exactly: that redaction skips paths when several of its boxes overlap)."""
@@ -476,7 +484,13 @@ def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
                      for p in gone if p.kind == "text" and _content(p) and _area(_inter(p.bbox, clip)) > 0]
     shown_things = [((p.bbox[0] + p.bbox[2]) / 2 - ox, (p.bbox[1] + p.bbox[3]) / 2 - oy, _area(p.bbox))
                     for p in shown if p.kind in ("text", "image") or p.kind == "drawing"]
-    if not rects and not removed_words:
+    # (another block's shape kept as the backdrop of the unit's words: only its boxes holding one of
+    # the unit's own words stay; its other boxes are that block's, shown with it)
+    own_words = [((p.bbox[0] + p.bbox[2]) / 2 - ox, (p.bbox[1] + p.bbox[3]) / 2 - oy, _area(p.bbox))
+                 for p in shown if p.kind == "text" and p.id in set(own_ids)]
+    own_shapes = [move(p.bbox) for p in shown if p.kind == "drawing" and p.id in set(own_ids)]
+    keep_only = [move((p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)) for p in shared]
+    if not rects and not removed_words and not keep_only:
         return None
 
     def holds(b, pts) -> bool:
@@ -485,6 +499,9 @@ def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
 
     def drop(b, tag: str = "path") -> bool:
         if any(_inside(b, r, 0.0) and not any(_inside(b, g, 0.0) for g in guards) for r, guards in rects):
+            return True
+        if tag != "image" and any(_inside(b, r, 0.0) for r in keep_only) and not holds(b, own_words) \
+                and not any(_inside(b, g, 0.5) for g in own_shapes):
             return True
         # (a picture is never such a panel: a photo stays, whoever's words lie on it)
         return tag != "image" and bool(removed_words) and holds(b, removed_words) and not holds(b, shown_things)
@@ -1174,8 +1191,10 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     if page is not None:
         ids = set(content) if content is not None else {p.id for p in others}
         shown, gone, clip = split(page, own, clip, ids, hidden or (), used or ())
+        ids_all = ids
     else:
         shown, gone = list(own), list(others)
+        ids_all = set()
     clip = (max(page_rect[0], clip[0]), max(page_rect[1], clip[1]), min(page_rect[2], clip[2]), min(page_rect[3], clip[3]))
     if not worth_cutting(own, clip, gone) or unreadable(shown, {p.id for p in own}):
         return None
@@ -1188,7 +1207,7 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
         named = [((p.bbox[0] - clip[0], p.bbox[1] - clip[1], p.bbox[2] - clip[0], p.bbox[3] - clip[1]), alts[p.id])
                  for p in shown if p.kind == "image" and alts and alts.get(p.id)]
         label = (lambda b: next((a for r, a in named if _same(b, r, 1.5)), None)) if named else None
-        svg, files = web_svg(_vector(tmp, clip, w, h, text_as_path, drop, shape_dropper(shown, gone, clip), label),
+        svg, files = web_svg(_vector(tmp, clip, w, h, text_as_path, drop, shape_dropper(shown, gone, clip, [p for p in shown if p.kind == "drawing" and p.id in ids_all], {p.id for p in own}), label),
                              uid, w, h, title, desc, pictures_at, clip=clip, figures=None if text_as_path else figures)
         drawn = "vector"
     finally:
