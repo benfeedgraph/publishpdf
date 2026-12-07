@@ -14,8 +14,8 @@ from its words; a period or year the PDF doesn't state is left out of the page a
   printed    {"year", "period", "in_title"}: whether the PDF states the report's fiscal year and
              its period (for a whole year's report: its year), and whether its title itself does
   title      the document's own printed title (its cover's title, else its first page's), or None
-  site_path  the report's web address: the period it prints and its title
-             ("/fy2027/q2/q2-fy27-results/", "/key-ratios-for-itc-ltd-standalone/")
+  site_path  the report's web address: the period it prints, then its title without the period
+             ("/fy2027/q2/results/" for "Q2 FY27 Results", "/key-ratios-for-itc-ltd-standalone/")
 A document built before this has none of them and is named and addressed as it always was.
 """
 
@@ -231,7 +231,7 @@ def decide(schema: dict, pdf_bytes: bytes | None, labels: list[dict] | None = No
     in_title = (m["period"], fy) in own["periods"] if period and m.get("period") not in (None, "fy") else fy in own["years"]
     out = {"printed": {"year": year, "period": period, "in_title": bool(in_title and (year or period))},
            "title": title}
-    out["site_path"] = site_path({**m, **out})
+    out["site_path"] = site_path({**m, **out}, fs)
     return out
 
 
@@ -293,24 +293,79 @@ def listing_labels(m: dict) -> tuple[str, str]:
 # ------------------------------------------------------------------ the web address
 
 
-def title_slug(title: str | None) -> str:
-    """A title as a web address part: its letters and digits, lower case, joined by hyphens, cut
-    after a whole word at TITLE_SLUG_MAX; "" when it has no Latin letters to spell it with."""
-    t = unicodedata.normalize("NFKD", title or "")
+def _slug(text: str) -> str:
+    t = unicodedata.normalize("NFKD", text or "")
     t = "".join(c for c in t if not unicodedata.combining(c)).lower().replace("&", " and ")
-    s = re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’]", "", t)).strip("-")
-    if not re.search(r"[a-z]", s):
+    return re.sub(r"[^a-z0-9]+", "-", re.sub(r"['’]", "", t)).strip("-")
+
+
+# where a title's phrase ends inside it: a comma, colon, semicolon, bar or a dash set apart
+_PHRASE_END = re.compile(r"(?:[,;:|]|\s[–—-])\s")
+
+
+def _whole(text: str) -> str:
+    """`text` without a phrase it stops in the middle of: joining marks at its ends, and the words
+    after the last word a title-case title can end on (assemble.mid_phrase: "... Results for the"
+    -> "... Results")."""
+    from app.v2.assemble import mid_phrase
+    t = " ".join(text.split()).strip(" ,;:|/&+-–—(")
+    while t and mid_phrase(t):
+        t = t.rsplit(" ", 1)[0].strip(" ,;:|/&+-–—(") if " " in t else ""
+    return t
+
+
+def title_slug(title: str | None) -> str:
+    """A title as a web address part: its letters and digits, lower case, joined by hyphens; "" when
+    it has no Latin letters to spell it with. A title longer than TITLE_SLUG_MAX is cut after a whole
+    word, back to where a phrase of it ends when it has one there, and never on a word its phrase
+    goes on after (_whole)."""
+    t = " ".join((title or "").split())
+    if not re.search(r"[a-z]", _slug(t)):
         return ""
-    if len(s) > TITLE_SLUG_MAX:
-        s = s[:TITLE_SLUG_MAX + 1].rsplit("-", 1)[0] if "-" in s[:TITLE_SLUG_MAX + 1] else s[:TITLE_SLUG_MAX]
-    return s
+    if len(_slug(t)) > TITLE_SLUG_MAX:
+        words, kept = t.split(" "), []
+        for w in words:
+            if kept and len(_slug(" ".join(kept + [w]))) > TITLE_SLUG_MAX:
+                break
+            kept.append(w)
+        cut = " ".join(kept)
+        ends = [m.start() for m in _PHRASE_END.finditer(cut + " ")]
+        if ends and _slug(cut[:ends[-1]]):
+            cut = cut[:ends[-1]]
+        t = _whole(cut) or cut
+    s = _slug(t)
+    return s[:TITLE_SLUG_MAX].rstrip("-") if len(s) > TITLE_SLUG_MAX else s
 
 
-def site_path(m: dict) -> str:
+def address_title(m: dict, fy_start: int | None = None) -> str:
+    """The title's words for the web address: without the period phrases its year and period parts
+    already say ("Q2 FY27 Results" under /fy2027/q2/ -> "Results"; "... Financial Results for the
+    Quarter ended 30th June, 2026" under /fy2027/q1/ -> "... Financial Results"), as detect.stated
+    reads them, and without a phrase that removal leaves cut (_whole)."""
+    from app.extraction.detect import fiscal_start, stated
+    t = unicodedata.normalize("NFKC", " ".join(str(m.get("title") or "").split()))
+    pr = m.get("printed") or {}
+    if not t or not (pr.get("year") or pr.get("period")):
+        return t
+    fy, period = m.get("fiscal_year"), m.get("period") or "fy"
+    fs = fy_start if fy_start is not None else fiscal_start("", m.get("currency"))
+    drop = [(a, b) for a, b, periods, years in stated(t, fs)["spans"]
+            if (pr.get("period") and (period, fy) in periods)
+            or (pr.get("year") and not periods and years == {fy})]
+    if not drop:
+        return t
+    keep = [c for i, c in enumerate(t) if not any(a <= i < b for a, b in drop)]
+    return _whole("".join(keep))
+
+
+def site_path(m: dict, fy_start: int | None = None) -> str:
     """The report's web address (see the module's note): the year and period the PDF prints, then
-    its printed title ("/fy2027/q2/q2-fy27-results/", "/fy2026/<title>/", "/<title>/"); "/report/"
-    when it prints none of them (reports.unique_site_path tells two such reports apart). A document
-    built before docmeta: "/fy<year>/<period>/<kind>/", as it always was."""
+    its printed title without the period they already say ("/fy2027/q2/results/" for "Q2 FY27
+    Results", "/fy2026/<title>/", "/<title>/"); "/report/" when it prints none of them
+    (reports.unique_site_path tells two such reports apart). `fy_start`: the month the report's
+    fiscal year starts (detect.fiscal_start), for a title that dates its period ("Quarter ended
+    30th June, 2026"). A document built before docmeta: "/fy<year>/<period>/<kind>/", as it
+    always was."""
     from app.render.site import REPORT_TYPE_SLUG
     period = m.get("period") or "fy"
     if legacy(m):
@@ -322,6 +377,6 @@ def site_path(m: dict) -> str:
         segs.append(f"fy{m['fiscal_year']}")
     if pr.get("period") and period != "fy":
         segs.append(period)
-    if slug := title_slug(m.get("title")):
+    if slug := title_slug(address_title(m, fy_start)):
         segs.append(slug)
     return "/" + "/".join(segs or [REPORT_TYPE_SLUG["other"]]) + "/"

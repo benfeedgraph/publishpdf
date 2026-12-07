@@ -65,7 +65,7 @@ def test_a_tagline_in_another_type_under_a_whole_title_is_still_its_own_heading(
 def test_only_what_the_words_state_outright():
     said = stated("Q2 FY27 Results 2nd November, 2026", 4)
     assert ("q2", 2027) in said["periods"] and 2027 in said["years"]
-    assert set(said) == {"periods", "years"}                      # no kind is read from words
+    assert set(said) == {"periods", "years", "spans"}             # no kind is read from words
     said = stated("Statement of Unaudited Consolidated Financial Results for the Quarter and Six Months ended "
                   "30th September, 2026", 4)
     assert {("q2", 2027), ("h1", 2027)} <= said["periods"]
@@ -86,7 +86,7 @@ def _m(year: bool = False, period: bool = False, in_title: bool = False, **more)
 
 def test_a_report_is_named_by_its_printed_title_and_the_period_it_prints():
     m = _m(year=True, period=True, in_title=True, title="Q1 FY27 Results")
-    assert docmeta.site_path(m) == "/fy2027/q1/q1-fy27-results/"
+    assert docmeta.site_path(m) == "/fy2027/q1/results/"          # the period the path says, once
     assert docmeta.name(m) == "Q1 FY27 Results"
     assert docmeta.period_extra(m) == ""                         # the title says it already
     assert docmeta.listing_labels(m) == ("", "Q1 FY27 Results")
@@ -95,6 +95,25 @@ def test_a_report_is_named_by_its_printed_title_and_the_period_it_prints():
     assert docmeta.period_extra(m) == "Q1 FY27" and docmeta.name(m) == m["title"]
     old = dict(META)                                     # a document built before: as it always was
     assert site.report_base_path(old) == "/fy2027/q1/investor-presentation/" and docmeta.name(old) == "Q1 FY27 Investor Presentation"
+
+
+def test_an_address_says_its_period_once_and_never_stops_mid_phrase():
+    m = _m(year=True, period=True, in_title=True, currency="INR",
+           title="Statement of Unaudited Consolidated Financial Results for the Quarter ended 30th June, 2026")
+    assert docmeta.site_path(m, 4) == "/fy2027/q1/statement-of-unaudited-consolidated-financial-results/"
+    m = _m(year=True, period=True, in_title=True, title="RESULTS UPDATE & FAQ Q1 FY27")
+    assert docmeta.site_path(m) == "/fy2027/q1/results-update-and-faq/"
+    m = _m(year=True, period=True, in_title=True, title="Q1 FY27")      # nothing left but the period
+    assert docmeta.site_path(m) == "/fy2027/q1/"
+    m = _m(year=True, period=True, title="Q2 FY26 Results")             # another period: kept in the title
+    assert docmeta.site_path(m) == "/fy2027/q1/q2-fy26-results/"
+    # a long title is cut after a whole word, back to where its phrase ends, never on a joining word
+    long = ("Creating Multiple Drivers of Growth through Responsible Competitiveness and Sustainable Value "
+            "Creation for All Stakeholders")
+    slug = docmeta.title_slug(long)
+    assert len(slug) <= docmeta.TITLE_SLUG_MAX and not slug.endswith(("-and", "-for", "-of", "-through"))
+    assert docmeta.title_slug("Business Responsibility and Sustainability Report: Principle-wise Performance "
+                              "Disclosures for Employees and Workers") == "business-responsibility-and-sustainability-report"
 
 
 def test_a_period_the_pdf_does_not_state_is_left_out_for_its_own_title():
@@ -161,7 +180,7 @@ def test_a_cover_that_prints_its_period_is_addressed_by_it_and_its_title():
     doc = _assemble([page], {**META, "report_type": "quarterly_results"})
     got = docmeta.decide(doc, pdf)
     assert got["printed"] == {"year": True, "period": True, "in_title": True}
-    assert got["title"] == first and got["site_path"] == "/fy2027/q1/q1-fy27-results/"
+    assert got["title"] == first and got["site_path"] == "/fy2027/q1/results/"
 
 
 def test_a_cover_title_that_is_the_companys_short_name_is_not_the_documents_title():
@@ -175,7 +194,7 @@ def test_a_cover_title_that_is_the_companys_short_name_is_not_the_documents_titl
     got = docmeta.decide(doc, pdf)
     assert got["title"] == second
     assert got["printed"] == {"year": True, "period": True, "in_title": True}
-    assert got["site_path"] == "/fy2026/q2/earnings-presentation-q2-fy26/"
+    assert got["site_path"] == "/fy2026/q2/earnings-presentation/"
 
 
 # ------------------------------------------------------------------ the web page
