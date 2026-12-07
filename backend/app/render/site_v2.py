@@ -1324,6 +1324,67 @@ def _picture_table(b: dict) -> bool:
     return any(str(i).split("-")[1].startswith("i") for i in b.get("ids") or [] if "-" in str(i))
 
 
+def _tile_table(b: dict) -> bool:
+    """A table of a row or two (header rows counted): figures set out side by side, as tiles are."""
+    if b.get("type") != "table":
+        return False
+    rows = sum(len(g.get("rows") or []) + len(g.get("header_rows") or []) for g in b.get("page_groups") or [b])
+    return 0 < rows <= 2
+
+
+def _marks_by(b: dict, on_page: dict, marks: list, blocks: list) -> list:
+    """The drawn direction marks of a page (assemble's `marks`) set by the block's words — on their
+    line, or over or under a number — that no other block holds."""
+    from app.v2 import marks as mk
+    words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+    if not words or not marks:
+        return []
+    others = {i for o in blocks if o is not b for i in o.get("ids") or []}
+    boxes = [tuple(w.bbox) for w in words]
+    nums = [tuple(w.bbox) for w in words if any(ch.isdigit() for ch in str(w.data.get("text") or ""))]
+    out = []
+    for m in marks:
+        p = on_page.get(m["id"])
+        if p is None or (m["id"] in others and m["id"] not in (b.get("ids") or [])):
+            continue
+        if m["id"] in (b.get("ids") or []) or mk._by_number(tuple(m["bbox"]), nums) or mk._by_words(tuple(m["bbox"]), boxes):
+            out.append(p)
+    return out
+
+
+def _tile_crops(blocks: list, pp: dict, marks_of: dict) -> tuple[dict, set]:
+    """For each table set out as tiles with direction marks by its words (_tile_table, _marks_by): the
+    box it is cut to — its cells' words and its marks, not the rules and frames its label reached out
+    to — and the words of its caption printed apart from it, inside another such table's box: those
+    are that table's lettering (a row of tile names the reading gave the wrong table), shown in its
+    cut as printed and no one else's."""
+    crops: dict[str, tuple] = {}
+    pages: dict[str, int] = {}
+    caps: dict[str, list] = {}
+    for b in blocks:
+        n = _page_of(b)
+        if not n or n not in pp or not _tile_table(b) or b.get("taken_into"):
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        marked = _marks_by(b, on_page, marks_of.get(n) or [], blocks)
+        if not marked:
+            continue
+        cap = {i for g in b.get("page_groups") or [b] for i in ((g.get("caption") or {}).get("ids") or [])}
+        words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text" and i not in cap]
+        if not words:
+            continue
+        crops[b["id"]] = cutouts._union([p.bbox for p in words + marked])
+        pages[b["id"]] = n
+        caps[b["id"]] = [on_page[i] for i in cap if i in on_page]
+    released: set[str] = set()
+    for bid, words in caps.items():
+        for w in words:
+            if not cutouts._centre_in(w, crops[bid]) and any(
+                    o != bid and pages[o] == pages[bid] and cutouts._centre_in(w, box) for o, box in crops.items()):
+                released.add(w.id)
+    return crops, released
+
+
 def _stepped_table(b: dict) -> bool:
     """A "table" whose every row holds one filled cell, the filled column moving across the table
     from row to row (28% under 2000, 31% under 2010…; award boxes set four to a row): no table but
@@ -2069,6 +2130,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     # takes it in whole; a part not taken in is planned after, as itself
     inner = _inner_diagrams(blocks, pp)
     strays: list = []
+    marks_of = {p.get("page"): p.get("marks") for p in doc.get("pages") or [] if p.get("marks")}
+    tile_crops, released = _tile_crops(blocks, pp, marks_of)
     # (a chart or diagram whose labelled pieces span other blocks keeps its own graphic: its far
     # words are shown beside its cut, a part of a neighbour goes to that neighbour)
     regrouped = regroup_units(blocks, pp, {n: hf.get(n, set()) | heads for n in pp}, inner, units)
@@ -2084,14 +2147,18 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         if b.get("type") == "image" and not picture:
             continue
         tiles = b.get("type") == "kpi_tiles"
-        if not n or n not in pp or not (b.get("type") in UNIT_TYPES or _picture_table(b) or _stepped_table(b)
-                                        or picture or tiles):
+        if not n or n not in pp:
             continue
         on_page = {p.id: p for p in pp[n]}
-        own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+        # (KPI tiles, or a table of a row or two set out as tiles, whose words have their direction
+        # marks drawn by them — "S. Acid Price ↑", "▼ 6%" — are cut as printed, the marks with them)
+        marked = _marks_by(b, on_page, marks_of.get(n) or [], blocks) if tiles or _tile_table(b) else []
+        if not (b.get("type") in UNIT_TYPES or _picture_table(b) or _stepped_table(b) or picture or tiles or marked):
+            continue
+        own = [on_page[i] for i in b.get("ids") or [] if i in on_page] + [p for p in marked if p.id not in (b.get("ids") or [])]
         # (a shape or picture the label gave the unit from elsewhere on the page doesn't stretch its cut;
         # a stepped table's graphic is where its words are)
-        crop = b.get("crop_bbox")
+        crop = tile_crops.get(b["id"]) or b.get("crop_bbox")
         if not crop and _stepped_table(b):
             crop = cutouts._union([p.bbox for p in own if p.kind == "text"])
         own, _strays = cutouts.trim(own, crop)
@@ -2128,7 +2195,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
                 continue
             ids = [i for i in o.get("ids") or [] if i in on_page]
             for i in ids:
-                content[i] = o["id"]
+                if i not in released:
+                    content[i] = o["id"]
             if o.get("taken_into") or o["id"] in units or (o.get("type") not in TAKEN_TYPES and not _title_only(o)) \
                     or any(o is x for x in merged):
                 continue
