@@ -561,6 +561,9 @@ def test_blocks_taken_into_a_unit_that_isnt_cut_show_as_themselves():
         else:
             assert sorted(back) == sorted(b["id"] for b in took)
             assert [i for i in order if i in ids] == ids            # back in their own places
+            planned = [x["id"] for it in s["plan"] for x in ([it["b"]] if it.get("b") else []) + (it.get("gallery") or [])[1:]]
+            assert all(b["id"] in planned for b in took)            # and in the reading plan the page is drawn from
+            assert [i for i in ids if i in planned] == [i for i in planned if i in ids]
 
 
 def test_a_photo_block_with_words_on_its_caption_box_is_cut_whole():

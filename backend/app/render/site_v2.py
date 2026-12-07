@@ -1345,7 +1345,30 @@ def release_taken(doc: dict) -> list[str]:
             s["blocks"].insert(min(b.pop("_at"), len(s["blocks"])), b)
             b.pop("taken_into", None)
             back.append(b["id"])
+        if out and s.get("plan") is not None:
+            _replan(s, {b["id"] for b in out})
     return back
+
+
+def _replan(s: dict, back: set[str]) -> None:
+    """Put blocks that came back into the section's reading plan, each right after the plan item
+    of the block before it (the page's marker when it is the first of its page)."""
+    plan = s["plan"]
+    blocks = s["blocks"]
+    for k, b in enumerate(blocks):
+        if b["id"] not in back:
+            continue
+        at = 0
+        for j in range(k - 1, -1, -1):
+            prev = blocks[j]
+            hit = next((i for i, it in enumerate(plan) if it.get("b") is prev or any(g is prev for g in it.get("gallery") or [])), None)
+            if hit is not None:
+                at = hit + 1
+                break
+        else:
+            n = _page_of(b)
+            at = next((i + 1 for i, it in enumerate(plan) if it.get("marker") == n), 0)
+        plan.insert(at, {"b": b, "marker": None, "anchor": False, "title": [], "page": _page_of(b)})
 
 
 def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, logo_src: str | None = None,
