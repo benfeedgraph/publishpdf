@@ -87,7 +87,6 @@ export default function Home() {
   return (
     <div className="home">
       <PageHeader
-        eyebrow={me?.tenants.find((t) => t.id === tenantId)?.name}
         title={greeting()}
         subtitle={empty ? "Let's put your first report online. It takes about ten minutes of your time." : "Upload a report, check its numbers, pick a design, publish. Here's where everything stands."}
         actions={<>
