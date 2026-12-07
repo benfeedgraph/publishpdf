@@ -16,9 +16,20 @@ for d in $OUT/*/; do python3 -I $H/gallery.py "$d"; done
 # 3. one summary over all PDFs
 python3 -I $H/gallery.py --index $OUT          # -> $OUT/summary.md, $OUT/index.html
 ```
+Or the whole thing for a list, two builds at a time, with regressions against earlier runs:
+```sh
+python3 -I $H/run_set.py --api http://127.0.0.1:<port> --out $OUT --pg-container <stack pg container> \
+    --lanes 2 --baseline ~/Desktop/pp/v2/harness/baseline --prev <previous run dir> --commit <app commit> --list <pdfs.txt>
+```
+`run_set.py` writes `$OUT/progress.log` (one line per PDF), `results.jsonl`, `index.html`, `summary.md`,
+`compare.md` (baseline → previous run → this run) and appends every regression (a page/check pair that
+passed before and fails now, by owner) to `regressions.md` next to `$OUT`. `touch $OUT/HOLD` pauses new
+uploads (builds in flight finish); `accepted.txt` (pdf|pN|check  # why) leaves judged items out of
+the regression list; `$OUT/known.txt` lines show at the top of every gallery of the run.
 `run_app.py --refetch` saves the site pages of earlier builds again (no new build).
-`gallery.py --reshoot / --recheck` redo the screenshots / checks; `--ref` picks another reference
-(for example the v2 labelled pages); `--mobile 1,4,9` picks the 390 px sample.
+`gallery.py --refacts / --reshoot / --recheck` redo the PDF facts / screenshots / checks; `--ref` picks
+another reference (for example the v2 labelled pages), `--areas` another document for chart areas;
+`--mobile 1,4,9` picks the 390 px sample. Each PDF also gets `pairs/pair-NN.png` (PDF left, web right).
 
 ## Files
 
@@ -28,14 +39,19 @@ python3 -I $H/gallery.py --index $OUT          # -> $OUT/summary.md, $OUT/index.
 | `pdf_facts.py` | the PDF's own lines (text, box, size, bold, content and top-to-bottom order), running headers/footers, page images | dev image (pymupdf), via `slot.sh`, `--memory 2g` |
 | `shoot.mjs` | per PDF page, the web region from anchor `#pN` to the next page's anchor: screenshot at 1440 px (and 390 px for a sample), visible text, screen-reader-only text, pictures, SVGs, tables, headings, text-over-text, white boxes | Chrome (playwright-core), one browser |
 | `locate.py` | where on its PDF page each chart/diagram cut comes from (screenshot matching) | dev image |
+| `contrast.py` | text drawn in about the colour of what is under it (from the screenshot): unreadable, counted as missing | dev image (PIL) |
 | `checks.py` | the checks below → `checks.json`, `summary.md` | host Python (stdlib) |
+| `regress.py` | page/check pairs that passed in the previous run or the baseline and fail now, by owner (read, assemble, cuts, render, integration) | host Python |
+| `run_set.py` | a list of PDFs through run_app + gallery + regress, two builds at a time, one browser | host Python |
+| `pairs.py` | each page's PDF/web pair as its own PNG, failing checks in the header | dev image (PIL) |
 | `reference.py` | charts (points), tables, diagrams, page titles from a model's reading of each page: the content inventory by default, or v2 labelled pages | — |
 | `gallery.py` | runs the steps above when their output is missing and writes `gallery.html` (PDF left, web right, the page's pass/fail row) | host Python |
 | `cases.json` | the user's earlier complaints as named test cases (PDF + pages + checks) | — |
 
 ## Checks (per PDF page)
-present · title · order (DOM reading order vs the PDF's content, top-to-bottom and column order,
-best of the three, ≥90%) · misplaced (a word only page N has, under another page) · missing (>2% of
+present · title (only titles the page prints) · order (DOM reading order vs the best of eight
+readings of the PDF page — content stream, top-to-bottom, cuts by widest gap/columns/rows, and the
+same cuts over whole text blocks on pages of titled units — ≥90%) · misplaced (a word only page N has, under another page) · missing (>2% of
 words, or any 2+ digit number, absent from the HTML; screen-reader-only text counted apart as
 "shown only as a picture") · doubled (a 4+ word PDF line shown more often than printed) · charts and diagrams, placed as they
 are in the PDF (below) · tables (real
@@ -43,7 +59,11 @@ are in the PDF (below) · tables (real
 HTML) · visual (no text over text, no white box on a non-white page, at 1440 and 390 px).
 Site (JavaScript off): numbers anywhere, one h1 per page, titles as headings, JSON-LD valid, Dataset
 links resolve (page + anchor exist, or the file answers 200), canonical absolute, image alt filled.
-Text repeated on most web pages and absent from the PDF (a footer note) is treated as site chrome.
+Text repeated on most web pages and absent from the PDF (a footer note, and its variants) is site
+chrome. Both sides are normalised alike: a hyphen between letters is dropped with its line break, a
+PDF text layer without spaces is matched letters-only, and a font used only for one letter at line
+heads (a symbol font's bullet stored as "z") is read as a list mark. Text in a closed `<details>`,
+screen-reader-only text and transparent SVG text are "in the HTML, not shown".
 
 ### Charts and diagrams (placed as they are in the PDF)
 A chart or diagram is shown as a **cut**: an `<img>` (the PDF's own picture or a cut of the page)
