@@ -260,3 +260,15 @@ def test_a_panels_cut_led_by_a_logo_is_no_member_of_the_logo_row_before_it():
     assert 'id="s1b3"' in main and "v2-unit" in main.split('id="s1b3"')[0][-200:]       # the grid is a cut
     gal = main.split('<div class="v2-gallery')
     assert all('id="s1b3"' not in g.split("</div>")[0] for g in gal[1:])                 # not inside the logo row
+
+
+def test_a_cut_keeps_to_the_light_ground_it_sits_on():
+    """Photos on a near-white panel that starts 4 pt into the cut, under a header band: the strip
+    above the panel holds nothing of the unit's and is left out; a strip holding its own title stays."""
+    own = [_pic("p1-i1", (175, 74, 316, 161)), _pic("p1-i2", (62, 176, 429, 293))]
+    ground = P("p1-d4", "drawing", (0, 76, 960, 540), {"fill": "#fdfdfd"})
+    header = P("p1-d2", "drawing", (0, 0, 960, 77), {"fill": "#797b7c"})
+    clip = (60.0, 72.0, 431.0, 295.0)
+    assert cutouts._off_the_ground(clip, own + [ground, header], {"p1-i1", "p1-i2"}) == (60.0, 76, 431.0, 295.0)
+    title = _txt("p1-t1", (100, 72, 200, 75.5), "Brands")
+    assert cutouts._off_the_ground(clip, own + [ground, header, title], {"p1-i1", "p1-i2", "p1-t1"}) == clip

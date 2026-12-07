@@ -1156,6 +1156,32 @@ SLICE_INK = 0.9          # a side strip of a cut this share of whose pixels are 
 SLICE_NEAR = 60          # (a pixel within this summed RGB distance, of 765, of the panel's colour is its colour)
 
 
+def _off_the_ground(clip, page_pieces: list[Piece], own_ids: set) -> tuple:
+    """The cut kept to the page's light ground it sits on: where a light filled shape that is none of
+    the unit's covers most of the cut (BACKGROUND_SHARE) and its edge runs inside the cut, the strip
+    past that edge — the bottom of a header band, the corner of a side panel's diagonal — holds no
+    centre of any word, picture or shape of the unit's, so it is left out (with the ground dropped,
+    what the page paints under it there would otherwise show)."""
+    x0, y0, x1, y1 = clip
+    a = _area(clip)
+    if a <= 0:
+        return clip
+    mine = [p for p in page_pieces if p.id in own_ids and _area(p.bbox) < GROUND_SHARE * a * 4]
+    out = [x0, y0, x1, y1]
+    for g in page_pieces:
+        fill = str(g.data.get("fill") or "")
+        if g.kind != "drawing" or g.id in own_ids or not fill.startswith("#") or _lum(fill) < LIGHT \
+                or _area(_inter(g.bbox, clip)) < BACKGROUND_SHARE * a:
+            continue
+        b = g.bbox
+        for side, edge, strip in ((1, b[1], (x0, y0, x1, b[1])), (3, b[3], (x0, b[3], x1, y1)),
+                                  (0, b[0], (x0, y0, b[0], y1)), (2, b[2], (b[2], y0, x1, y1))):
+            inside = (y0 < edge < y1) if side in (1, 3) else (x0 < edge < x1)
+            if inside and not any(_centre_in(p, strip) for p in mine):
+                out[side] = max(out[side], edge) if side in (0, 1) else min(out[side], edge)
+    return tuple(out)
+
+
 def trim_slices(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone: list[Piece], own_ids: set,
                 page_pieces: list[Piece]) -> tuple:
     """The cut with a slice of a neighbouring panel along its edge left out: a dark filled shape that
@@ -1185,6 +1211,9 @@ def trim_slices(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone:
     # (a strip holding a word of the unit's own shows it: it stays)
     words = [p for p in page_pieces if p.id in own_ids and p.kind == "text" and _content(p)]
     strips = [s for s in strips if not any(_centre_in(w, s[0]) for w in words)]
+    clip = _off_the_ground(clip, page_pieces, own_ids)
+    x0, y0, x1, y1 = clip
+    strips = [s for s in strips if _area(_inter(s[0], clip)) > 0]
     if not strips:
         return clip
     tmp = cleaned_page(src, pno, clip, shown, gone, text_as_path=True, words=True, page_pieces=page_pieces)
