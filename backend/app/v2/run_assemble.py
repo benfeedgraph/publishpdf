@@ -86,7 +86,7 @@ def attach_words(pdf_bytes: bytes, pieces: list[dict]) -> tuple[int, int]:
         read: dict[int, list] = {}
         for i in range(doc.page_count):
             try:
-                read[i + 1] = px.text_layer_words(doc[i])[0]
+                read[i + 1] = px.text_layer_words(doc[i], turned_numbers=True)[0]
             except Exception:  # noqa: BLE001 - that page's words are cut from their lines' boxes instead
                 pass
         try:

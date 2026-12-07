@@ -88,7 +88,10 @@ class Builder:
             "table_id": table_id,
             "section_id": section_id,
             "role": role,
-            "source": {"page": page, "bbox": _bbox(tok.source_bbox)},
+            "source": {"page": page, "bbox": _bbox(tok.source_bbox),
+                       # a value printed up or down the page (a bar label): the way its line runs
+                       **({"turn": list(next(w.turn_dir for w in tok.words if w.turn_dir))}
+                          if any(getattr(w, "turn_dir", ()) for w in tok.words) else {})},
             "method": method,
             "confidence": round(tok.conf, 3),
             "status": "active",

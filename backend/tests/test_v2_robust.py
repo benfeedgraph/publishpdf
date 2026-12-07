@@ -105,7 +105,7 @@ def test_a_bullet_line_keeps_its_words_exact_boxes(monkeypatch):
     data = doc.tobytes()
     words = [px.Word("z", (303.3, 609.9, 310.1, 619.9)), px.Word("98", (314.7, 609.8, 325.8, 620.0)),
              px.Word("PPPs", (328.0, 609.8, 352.0, 620.0))]
-    monkeypatch.setattr(px, "text_layer_words", lambda page: (list(words), len(words), 0))
+    monkeypatch.setattr(px, "text_layer_words", lambda page, **kw: (list(words), len(words), 0))
 
     def marks(pages):
         for pd in pages:
