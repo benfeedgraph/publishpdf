@@ -451,7 +451,8 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
             piece["plain"] = True                  # (one flat colour or a smooth gradient: shows nothing)
         out.append(piece)
     # the same picture placed more than once: a copy mostly covered by what is painted after it
-    # (an older layer of a logo strip under the shown one) is hidden, when a less covered copy shows
+    # (an older layer of a logo strip under the shown one) is marked covered_copy, when a less
+    # covered copy shows
     copies: dict[int, list[int]] = {}
     for k, piece in enumerate(out):
         if piece["xref"] and not piece.get("hidden") and not piece.get("plain"):
@@ -462,7 +463,9 @@ def _image_pieces(page: pymupdf.Page, n: int, files: dict) -> list[dict]:
         keep = min(ks, key=lambda k: (shares[k], -k))
         for k in ks:
             if k != keep and shares[k] >= MOSTLY_COVERED:
-                out[k]["hidden"] = True
+                # (marked, not hidden: the model is shown the page's pieces as before; labelling's last
+                # step puts such a copy in decoration, label.finish)
+                out[k]["covered_copy"] = True
     return out
 
 

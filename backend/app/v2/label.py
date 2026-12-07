@@ -1378,6 +1378,15 @@ def finish(labelled: dict, page: dict) -> dict:
     (tables.columns: a cell holding two columns' lines is split), check every chart, and record the
     final coverage."""
     meta = labelled.setdefault("meta", {})
+    # (a copy of a picture shown elsewhere, mostly covered by what is painted after it (pieces'
+    # covered_copy), is hidden only now, after every model call: the calls saw the page's pieces
+    # unchanged, so their cached answers still serve)
+    covered = [im for im in page["images"] if im.get("covered_copy") and not im.get("hidden")]
+    for im in covered:
+        im["hidden"] = True
+    if covered:
+        hide(labelled, page)
+        meta["covered_copies_hidden"] = len(covered)
     tidy = {"page_numbers_out": page_numbers_out(page, labelled),
             "backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled),
             "logos_by_their_rows": logo_rows(page, labelled), "pictures_to_their_panels": panel_pictures(page, labelled),

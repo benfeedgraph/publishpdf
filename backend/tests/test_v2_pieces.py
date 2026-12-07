@@ -264,4 +264,5 @@ def test_a_copy_of_a_picture_under_other_pictures_is_hidden_when_another_copy_sh
     p.insert_image(pymupdf.Rect(40, 200, 120, 260), stream=_logo((30, 200, 30)))                   # one picture,
     p.insert_image(pymupdf.Rect(300, 200, 380, 260), stream=_logo((90, 90, 90)))                   # each shown once
     ims = pc.pieces(doc.tobytes())[0]["images"]
-    assert [im.get("hidden", False) for im in ims] == [True, False, False, False, False]
+    assert [im.get("covered_copy", False) for im in ims] == [True, False, False, False, False]
+    assert not any(im.get("hidden") for im in ims)                           # (hidden only after labelling)
