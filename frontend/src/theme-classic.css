@@ -1,0 +1,173 @@
+/* =====================================================================================
+ * PublishPDF "Classic" theme (the default): the new layouts in today's look.
+ *
+ * Every value comes from brand/brand-tokens.css and theme-lavender.css; this file does not
+ * re-point --lv-* or --pp-*, so buttons, the sidebar, the page wash, radius and shadows stay the
+ * originals. Stage colours are shades of that palette (text on background >= 4.5:1):
+ *   verify  = Verified green  (--pp-verified on --pp-verified-wash)   4.7:1
+ *   design  = Lavender        (--lv-700 on --lv-100)                   6.4:1
+ *   review  = Ledger Indigo   (--pp-indigo-press on --pp-indigo-wash)  9.0:1
+ *   publish = Deeper lavender (--lv-700 on --lv-200)                   5.6:1
+ *   processing = Warn amber   (--warn on --warn-bg)                    5.0:1
+ *   issue   = Danger red      (--danger on the bad-callout fill)       6.9:1
+ * Fills that carry white text use --ink-fill, the violet gradient kept to its darker half
+ * (#6D4DF2 to --lv-700, white text >= 5.3:1).
+ * Like theme-folio.css, nothing here reaches Usage or Billing (main.content.ui-v1).
+ * ===================================================================================== */
+
+:root, html[data-theme="classic"] {
+  --desk: var(--bg);
+  --sheet: var(--surface);
+  --ink: var(--lv-ink);
+  --ink-2: var(--lv-700);
+  --ink-soft: var(--text-2);
+  --line: var(--border);
+  --line-2: var(--border-strong);
+  --muted-ink: var(--muted);
+  --paper-2: var(--lv-50);
+  --paper-3: var(--lv-50);
+  --thumb: var(--lv-50); --thumb-edge: var(--lv-100); --fold: var(--lv-200);
+  --glass: rgba(255, 255, 255, .7);
+  --on-fill: #FFFFFF;
+  --on-fill-wash: rgba(255, 255, 255, .22); --on-fill-edge: rgba(255, 255, 255, .6);
+  --focus-ring: var(--lv-600);
+  --ring-fg: var(--pp-verified-glow);
+  --track-link: var(--lv-300);
+  --nav-label: var(--muted);
+  --hover-wash: var(--lv-50);
+  --search-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236B6887' stroke-width='2' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>");
+
+  --mint: var(--pp-verified-wash); --mint-ink: var(--pp-verified);    --mint-dot: var(--pp-verified);
+  --peach: var(--lv-100);          --peach-ink: var(--lv-700);         --peach-dot: var(--lv-500);
+  --sky: var(--pp-indigo-wash);    --sky-ink: var(--pp-indigo-press);  --sky-dot: var(--pp-indigo);
+  --lilac: var(--lv-200);          --lilac-ink: var(--lv-700);         --lilac-dot: var(--lv-600);
+  --butter: var(--warn-bg);        --butter-ink: var(--warn);          --butter-dot: #C4851A;
+  --coral: #FFF6F6;                --coral-ink: var(--danger);         --coral-dot: var(--danger);
+  --stone: var(--surface-2);       --stone-ink: var(--text-2);         --stone-dot: #9C98B8;
+
+  --hero-wash:
+    radial-gradient(500px 260px at 0% 0%, rgba(167, 123, 248, .28), transparent 70%),
+    radial-gradient(500px 260px at 100% 100%, rgba(109, 77, 242, .12), transparent 70%),
+    var(--lv-50);
+  --help-wash: var(--lv-grad-soft);
+  --welcome-wash:
+    radial-gradient(420px 260px at 20% 10%, var(--lv-200), transparent 70%),
+    radial-gradient(420px 300px at 90% 100%, var(--pp-indigo-wash), transparent 70%),
+    radial-gradient(300px 200px at 100% 0%, var(--lv-100), transparent 70%),
+    var(--lv-50);
+  --foot-fade: linear-gradient(180deg, transparent, rgba(255, 255, 255, .92) 30%);
+  --pale-lane: rgba(246, 244, 255, .65);
+
+  --fs-xs: 11.5px; --fs-sm: 12.5px; --fs-md: 14px; --fs-lg: 1rem; --fs-xl: 18px; --fs-2xl: 1.35rem;
+  --r-xs: 8px; --r-sm: 12px; --r-md: 16px; --r-lg: 20px; --r-xl: 22px;
+  --lift: var(--shadow-sm);
+  --lift-2: var(--shadow);
+  --ease: cubic-bezier(.2, .8, .2, 1);
+  --ink-fill: linear-gradient(135deg, #6D4DF2 0%, var(--lv-600) 55%, var(--lv-700) 100%);
+  --ink-fill-solid: var(--lv-600);
+  --ink-fill-hover: var(--lv-700);
+
+  --swatch-1: var(--pp-midnight);
+  --swatch-2: var(--lv-600);
+  --swatch-3: var(--pp-indigo);
+  --swatch-4: var(--pp-verified);
+  --confetti-1: var(--pp-verified);
+  --confetti-2: var(--lv-500);
+  --confetti-3: var(--pp-indigo);
+  --confetti-4: #A77BF8;
+  --confetti-5: var(--warn);
+  --confetti-6: var(--danger);
+}
+
+/* ---- chrome: no desk, no sheet; the original page and sidebar ---- */
+html[data-theme="classic"] .sheet { background: transparent; border: 0; border-radius: 0; box-shadow: none; min-height: 0; padding: 0; }
+
+/* New report, the nav labels and the help card sit in the original lavender sidebar. */
+html[data-theme="classic"] .sidebar > * { flex-shrink: 0; }
+html[data-theme="classic"] a.new-report {
+  margin: 4px 10px 8px; min-height: 38px; border-radius: 999px !important; background: var(--ink-fill);
+  justify-content: flex-start; padding: 0 16px !important; gap: 8px; font-weight: 650; white-space: nowrap;
+}
+html[data-theme="classic"] a.new-report svg { width: 16px; height: 16px; }
+html[data-theme="classic"] .shell.collapsed a.new-report { justify-content: center; padding: 0 !important; width: 44px; margin-inline: auto; }
+html[data-theme="classic"] .shell.collapsed .help-card,
+html[data-theme="classic"] .shell.collapsed .nav-label { display: none; }
+html[data-theme="classic"] .nav-label {
+  /* the treatment of the original "Platform admin" label, darkened to 4.5:1 */
+  font-family: var(--mono); font-size: 10px; font-weight: 500; color: var(--nav-label);
+  text-transform: uppercase; letter-spacing: .14em; padding: 12px 16px 6px;
+}
+html[data-theme="classic"] .help-card {
+  margin-top: auto; margin-inline: 10px; margin-bottom: 4px; border-radius: 20px; padding: 12px 12px 10px;
+  background: var(--help-wash); border: 1px solid var(--lv-200); box-shadow: var(--shadow-sm);
+}
+html[data-theme="classic"] .sidebar-foot { position: sticky; bottom: 0; background: var(--foot-fade); padding: 8px 8px 10px; border-top: 0; margin: 0; }
+html[data-theme="classic"] .help-t { color: var(--lv-ink); }
+html[data-theme="classic"] .help-s { color: var(--text-2); }
+html[data-theme="classic"] .help-actions .link { color: var(--lv-700); }
+html[data-theme="classic"] .help-actions .link.muted { color: var(--muted); }
+html[data-theme="classic"] .help-mini { border: 1px solid var(--lv-200); background: var(--lv-100); color: var(--lv-700); box-shadow: var(--shadow-sm); }
+
+@media (max-width: 860px) {
+  html[data-theme="classic"] .help-card, html[data-theme="classic"] .help-mini { display: none; }
+  html[data-theme="classic"] a.new-report { order: 2; margin: 0 0 0 auto; min-height: 34px; padding: 0 14px !important; }
+  html[data-theme="classic"] .sidebar-foot { position: static; background: none; padding: 0; margin: 0 0 0 auto; border: 0; }
+  html[data-theme="classic"] .sidebar > .nav-label { display: none; }
+}
+
+/* ---- the new components, on the lavender system ---- */
+html[data-theme="classic"] .folio-head h1 { font-size: 1.5rem; font-weight: 700; letter-spacing: -.03em; }
+html[data-theme="classic"] .folio-crumbs { background: var(--glass); border-color: var(--lv-200); }
+html[data-theme="classic"] .folio-crumbs a { color: var(--lv-700); }
+html[data-theme="classic"] .empty-hero { border-color: var(--lv-200); }
+html[data-theme="classic"] .empty-hero h2 { font-size: 1.5rem; letter-spacing: -.03em; font-weight: 700; }
+html[data-theme="classic"] .empty-hero .dropzone { background: var(--surface); }
+html[data-theme="classic"] .next-card { border-color: var(--lv-200); }
+html[data-theme="classic"] .step-eyebrow:where(:not(.ui-v1 *)) { background: var(--lv-50); }
+html[data-theme="classic"] .report-cover, html[data-theme="classic"] .rcard-thumb { border-color: var(--lv-200); }
+html[data-theme="classic"] .rcard-fold { background: linear-gradient(225deg, var(--bg) 50%, var(--lv-200) 50%); }
+html[data-theme="classic"] .board-col { background: var(--pale-lane); border-color: var(--lv-200); }
+html[data-theme="classic"] .lane-tile:hover { box-shadow: var(--shadow); }
+html[data-theme="classic"] .rcard:hover { border-color: var(--lv-300); box-shadow: var(--shadow); }
+html[data-theme="classic"] .seg-toggle { background: var(--lv-50); border-color: var(--lv-200); }
+html[data-theme="classic"] .seg-toggle button.on { box-shadow: var(--lv-glow); }
+html[data-theme="classic"] .count-pill { background: var(--lv-100); color: var(--lv-700); }
+html[data-theme="classic"] .mchip { background: var(--lv-50); }
+html[data-theme="classic"] .search { background-color: var(--surface); border-color: var(--lv-200); }
+
+/* Stepper: four cards; the current one is today's violet pill. */
+html[data-theme="classic"] .folio-stepper .step { border-color: var(--lv-200); border-radius: 16px; }
+html[data-theme="classic"] .folio-stepper .step:hover { background: var(--lv-50); color: var(--lv-700); }
+html[data-theme="classic"] .folio-stepper .step.active { background: var(--ink-fill); color: var(--on-fill); border-color: transparent; box-shadow: var(--lv-glow); }
+html[data-theme="classic"] .folio-stepper .step.active .step-s { color: var(--on-fill); }
+html[data-theme="classic"] .folio-stepper .step.active .step-n { background: var(--on-fill-wash); border: 1.5px solid var(--on-fill-edge); color: var(--on-fill); }
+html[data-theme="classic"] .folio-stepper .step.active::after { background: transparent; }
+html[data-theme="classic"] .folio-stepper .step-n { border-radius: 50%; }
+
+/* Onboarding: the fills that are ink in Folio are the violet gradient here. */
+html[data-theme="classic"] .kind.on,
+html[data-theme="classic"] .tour-count,
+html[data-theme="classic"] .tour-dots span.on,
+html[data-theme="classic"] .ap-live,
+html[data-theme="classic"] .cl-launch,
+html[data-theme="classic"] .at-crawler { background: var(--ink-fill); color: var(--on-fill); box-shadow: var(--lv-glow); }
+html[data-theme="classic"] .kind:hover { border-color: var(--lv-500); color: var(--lv-700); }
+html[data-theme="classic"] .welcome { border: 1px solid var(--lv-200); }
+html[data-theme="classic"] .tour-card { border: 1px solid var(--lv-200); }
+html[data-theme="classic"] .tour-art { background: var(--t-bg, var(--lv-50)); }
+html[data-theme="classic"] .cl-panel { border-color: var(--lv-200); }
+html[data-theme="classic"] .cl-bar span { background: linear-gradient(90deg, var(--pp-verified), var(--lv-500), var(--lv-600)); }
+html[data-theme="classic"] .cl-cta { color: var(--lv-700); border-color: var(--lv-200); }
+html[data-theme="classic"] .cl-cta:hover { border-color: var(--lv-600); }
+html[data-theme="classic"] .at-hero { background: linear-gradient(120deg, var(--lv-200), var(--pp-indigo-wash)); }
+html[data-theme="classic"] .ap-g { color: var(--lv-700); }
+
+@media (max-width: 860px) {
+  html[data-theme="classic"] .folio-head h1 { font-size: 1.35rem; }
+}
+@media (max-width: 760px) {
+  /* Keep the welcome's buttons on a 390x844 screen: the illustration shrinks first. */
+  html[data-theme="classic"] .welcome-art { padding: 14px 10px 12px; }
+  html[data-theme="classic"] .ob-art-transform { zoom: .62; }
+  html[data-theme="classic"] .welcome-text { padding: 14px 16px 16px; }
+}

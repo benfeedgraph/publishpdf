@@ -1,18 +1,46 @@
 import { forgetMe } from "../session";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { NavLink, useMatch, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { post, ROLE_LABEL, type Me } from "../api";
-import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
+import { KEEP_V1_PAGES, pageOf, workspacePath } from "../links";
+import Onboarding from "../onboarding/Onboarding";
+import { OnboardingProvider, useOnboarding } from "../onboarding/store";
+import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUpload, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
+  return <OnboardingProvider userId={me.user.id}><ShellInner me={me}>{children}</ShellInner></OnboardingProvider>;
+}
+
+/** Sidebar help card: replay the tour or reopen the getting-started checklist. */
+function HelpCard({ collapsed }: { collapsed: boolean }) {
+  const ob = useOnboarding()!;
+  if (collapsed) return (
+    <button type="button" className="help-mini" title="Take the product tour" aria-label="Take the product tour" onClick={() => ob.startTour("dashboard")}>?</button>
+  );
+  return (
+    <div className="help-card">
+      <p className="help-t">New to PublishPDF?</p>
+      <p className="help-s">A one-minute tour of upload → verify → design → publish.</p>
+      <div className="help-actions">
+        <button type="button" className="link" onClick={() => ob.startTour("dashboard")}>Take the tour</button>
+        <button type="button" className="link muted" onClick={() => { ob.update({ checklistHidden: false }); ob.setChecklistOpen(true); }}>Checklist</button>
+      </div>
+    </div>
+  );
+}
+
+function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
   const match = useMatch("/t/:tenantId/*");
   const tenantId = match?.params.tenantId ?? me.tenants[0]?.id;
   const tenant = me.tenants.find((t) => t.id === tenantId);
   const isAdmin = me.user.is_platform_admin || tenant?.role === "client_admin";
   const navigate = useNavigate();
   const qc = useQueryClient();
+  // Usage and Billing keep today's look exactly, in every theme (see theme-folio.css).
+  const page = pageOf(useLocation().pathname);
+  const keepV1 = !!page && KEEP_V1_PAGES.has(page);
 
   const [leaving, setLeaving] = useState(false);
   // The sidebar can fold to its icons; the choice is remembered in this browser only.
@@ -46,11 +74,16 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
           </label>
         )}
         {tenantId && (
+          <Link to={workspacePath(tenantId, "upload")} className="button primary new-report" title={collapsed ? "New report" : undefined}><IconUpload size={16} /> <span className="nav-text">New report</span></Link>
+        )}
+        {tenantId && (
           <nav className="nav" aria-label="Workspace">
+            <div className="nav-label">Publish</div>
             <NavLink end to={`/t/${tenantId}`} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
             <NavLink to={`/t/${tenantId}/theme`} title={collapsed ? "Brand & design" : undefined}><IconDesign /> <span className="nav-text">Brand & design</span></NavLink>
             <NavLink to={`/t/${tenantId}/domain`} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
             <NavLink to={`/t/${tenantId}/analytics`} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
+            <div className="nav-label">Workspace</div>
             <NavLink to={`/t/${tenantId}/team`} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
             <NavLink to={`/t/${tenantId}/usage`} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
             <NavLink to={`/t/${tenantId}/billing`} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
@@ -66,6 +99,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
             <NavLink to="/admin/issues" title={collapsed ? "Validation quality" : undefined}><IconShield /> <span className="nav-text">Validation quality</span></NavLink>
           </nav>
         )}
+        {tenantId && <HelpCard collapsed={collapsed} />}
         <div className="sidebar-foot">
           <span className="avatar" aria-hidden>{initial}</span>
           <div className="who">
@@ -75,7 +109,10 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
           <Button className="link" busy={leaving} busyLabel="Signing out" onClick={signOut} title="Sign out" aria-label="Sign out"><IconLogout /></Button>
         </div>
       </aside>
-      <main className="content">{children}</main>
+      {keepV1
+        ? <main className="content ui-v1">{children}</main>
+        : <main className="content"><div className="sheet">{children}</div></main>}
+      <Onboarding tenantId={tenantId} />
     </div>
   );
 }
