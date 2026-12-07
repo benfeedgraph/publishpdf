@@ -1543,6 +1543,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
     taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
+    split_grounds: set = set()        # (grounds a panel was bounded on: the next tiles on them are bounded too)
     for seed in blocks:
         n = _page_of(seed)
         if seed.get("type") != "kpi_tiles" or seed.get("taken_into") or seed["id"] in units or n not in pp:
@@ -1559,41 +1560,74 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
                   and PANEL_MIN * area <= cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area]
         here = [o for o in blocks if _page_of(o) == n and not o.get("taken_into") and o["id"] not in units]
         pieces = lambda o: [on_page[i] for i in o.get("ids") or [] if i in on_page]  # noqa: E731
-        group = [seed]
         held = [f for f in frames if any(cutouts._centre_in(p, f.bbox) for p in pieces(seed) if p.kind == "text")]
         if not held:
             continue
-        ok = True
-        for _ in range(6):
-            region = cutouts._union([p.bbox for o in group for p in pieces(o)] + [f.bbox for f in held])
-            grown = False
-            for o in here:
-                if o in group:
-                    continue
-                ps = pieces(o)
-                if not ps or not any(cutouts._area(cutouts._inter(p.bbox, region)) > 0 for p in ps):
-                    continue
-                if o.get("type") in UNIT_TYPES or o.get("type") == "table" or not all(_id_page(i) == n for i in o.get("ids") or []):
-                    ok = False
-                    break
-                group.append(o)
-                grown = True
-            if not ok:
-                break
-            for f in frames:
-                if f not in held and any(cutouts._centre_in(p, f.bbox) for o in group for p in pieces(o) if p.kind == "text"):
-                    held.append(f)
+        order = {o["id"]: k for k, o in enumerate(blocks)}
+
+        def grow(here_, bound) -> tuple:
+            """(ok, group, held) of the panel grown from the seed over `here_`, its frames counted by
+            `bound` (a frame's box, or the part of it the unit may take)."""
+            group_, held_ = [seed], list(held)
+            for _ in range(6):
+                region = cutouts._union([p.bbox for o in group_ for p in pieces(o)] + [bound(f) for f in held_])
+                grown = False
+                for o in here_:
+                    if o in group_:
+                        continue
+                    ps = pieces(o)
+                    if not ps or not any(cutouts._area(cutouts._inter(p.bbox, region)) > 0 for p in ps):
+                        continue
+                    if o.get("type") in UNIT_TYPES or o.get("type") == "table" or not all(_id_page(i) == n for i in o.get("ids") or []):
+                        return False, group_, held_
+                    group_.append(o)
                     grown = True
-            if not grown:
-                break
+                for f in frames:
+                    if f not in held_ and any(cutouts._centre_in(p, f.bbox) for o in group_ for p in pieces(o) if p.kind == "text"):
+                        held_.append(f)
+                        grown = True
+                if not grown:
+                    break
+            return True, group_, held_
+        ok, group, held = grow(here, lambda f: f.bbox)
+        bounded = None
+        # (a panel grown across headings of the page set outside its ground — goals each under its own
+        # title, printed over its photo, their tiles on one column's tint — is one panel per heading:
+        # the seed's part of the page is what is read between the headings before and after it, and
+        # the shared ground counts only where that part's words lie on it, as their backdrop)
+        if ok:
+            heads_n = [order[h["id"]] for h in blocks if h.get("type") == "heading" and _page_of(h) == n]
+            lo = max([k for k in heads_n if k < order[seed["id"]]], default=-1)
+            hi = min([k for k in heads_n if k > order[seed["id"]]], default=len(blocks))
+
+            def shared(f) -> bool:
+                """A ground behind words of other headings' parts of the page too."""
+                return any(cutouts._centre_in(p, f.bbox) for o in blocks if _page_of(o) == n and not lo < order[o["id"]] < hi
+                           and o.get("type") != "heading" for p in pieces(o) if p.kind == "text")
+            ks = sorted(order[o["id"]] for o in group)
+            between = [h for h in blocks[ks[0] + 1:ks[-1]] if h.get("type") == "heading" and _page_of(h) == n and h not in group]
+            across = bool(between) and not any(cutouts._centre_in(p, f.bbox) for h in between for p in pieces(h) for f in held)
+            if across or any(f.id in split_grounds for f in held):
+                inside = [o for o in here if lo < order[o["id"]] < hi]
+                part = [p for o in inside for p in pieces(o)]
+
+                def bounds(f) -> tuple | None:
+                    if not shared(f):
+                        return f.bbox
+                    mine = [p.bbox for p in part if cutouts._centre_in(p, f.bbox)]
+                    return cutouts._inter(f.bbox, cutouts._union(mine)) if mine else None
+                ok, group, held = grow(inside, bounds)
+                bounded = shared
+                split_grounds.update(f.id for f in held if shared(f))
         if not ok or sum(_words_of(o) for o in group if o.get("type") in TEXT_TYPES) > PANEL_PROSE:
             continue
-        order = {o["id"]: k for k, o in enumerate(blocks)}
         group.sort(key=lambda o: order[o["id"]])
         # (the unit stands where its first block that isn't a picture stands: a logo or a photo can
         # be left out of the page — a running logo, a picture shown already — and the unit with it)
         lead = next((o for o in group if o.get("type") != "image"), group[0])
-        own = [p for o in group for p in pieces(o)] + held
+        # (a ground behind other parts of the page too is not the unit's own: where it reaches the cut it
+        # is the backdrop of the unit's words, clipped at the cut's edge)
+        own = [p for o in group for p in pieces(o)] + [f for f in held if bounded is None or not bounded(f)]
         for o in group:
             if o is not lead:
                 o["taken_into"] = lead["id"]
