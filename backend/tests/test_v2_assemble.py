@@ -1237,3 +1237,30 @@ def test_a_tables_own_line_printed_above_its_cells_reads_before_it():
     g = table["page_groups"][0]
     assert _text(doc, g["caption"]["runs"]) == "(in Crores)" and not g.get("notes")
     assert verify(doc, pieces_, labels_)["pass"]
+
+
+def test_a_table_carried_over_goes_on_past_its_running_title_read_after_it():
+    # the note's running title is printed again inside the table's area on its next page, and the
+    # labels read it after the table: the next page's table, brought forward, still goes on with it
+    p1 = _note_page(1, "4. Investments", ["Bond A", "Carried over"], title="Notes to the Accounts")
+    p1[0]["pieces"].append({"id": "p1-t90", "text": "4. Investments (Contd.)", "bbox": [50, 75, 200, 87]})
+    p1[1]["blocks"].append({"type": "heading", "level": 2, "ids": ["p1-t90"]})
+    p2 = _note_page(2, None, ["Brought forward", "Bond B"])
+    firsts = {c[0] for c in p2[1]["blocks"][-1]["rows"][0][1:]}
+    for p in p2[0]["pieces"]:
+        if p["id"] in firsts:
+            p["text"] = "11" if p["bbox"][0] < 300 else "10"
+    pieces, labels, doc = _doc([p1, p2])
+    assert [[g["page"] for g in t["page_groups"]] for t in _blocks(doc, "table")] == [[1, 2]]
+    assert not [b for b in _blocks(doc, "heading") if "p1-t90" in (b.get("ids") or [])]
+    assert _check(verify(doc, pieces, labels), "ids")["pass"]
+    assert _check(verify(doc, pieces, labels), "tables")["pass"]
+
+
+def test_a_new_heading_after_a_table_still_starts_its_own_table():
+    p1 = _note_page(1, "4. Investments", ["Bond A", "Carried over"], title="Notes to the Accounts")
+    p1[0]["pieces"].append({"id": "p1-t90", "text": "5. Loans", "bbox": [50, 300, 120, 312]})
+    p1[1]["blocks"].append({"type": "heading", "level": 2, "ids": ["p1-t90"]})
+    p2 = _note_page(2, None, ["Brought forward", "Bond B"])
+    pieces, labels, doc = _doc([p1, p2])
+    assert len(_blocks(doc, "table")) == 2

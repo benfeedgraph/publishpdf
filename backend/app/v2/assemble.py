@@ -1217,6 +1217,17 @@ class Assembler:
         words |= self._heads_above_last_table(out)
         return words
 
+    def _trail_words(self, sec: dict, out: list[dict]) -> set[str]:
+        """What the section's last table has printed to name itself before its last page: the
+        section's title, its captions and the headings set right above it."""
+        words = set(norm_title(sec.get("heading_text") or "").split())
+        k = next((j for j in range(len(out) - 1, -1, -1) if out[j]["type"] == "table"), None)
+        if k is not None:
+            for g in out[k].get("page_groups") or []:
+                if g.get("caption"):
+                    words |= set(norm_title(self._text(g["caption"]["ids"], g["page"])).split())
+        return words | self._heads_above_last_table(out)
+
     def _heads_above_last_table(self, out: list[dict]) -> set[str]:
         """The words of the headings printed directly above the section's last table (its note's
         name set as a heading rather than as the table's caption)."""
@@ -1250,7 +1261,9 @@ class Assembler:
         return bool(a) and a == b
 
     def _adds_nothing(self, b: dict, n: int, known: set[str]) -> bool:
-        if b.get("type") not in ("heading", "paragraph", "label", "caption") or b.get("source") == "picture":
+        # (a picture block holding no picture or shape of its own is only its caption lines)
+        bare = b.get("type") == "image" and not [i for i in b.get("ids") or () if isinstance(i, str)]
+        if (b.get("type") not in ("heading", "paragraph", "label", "caption") and not bare) or b.get("source") == "picture":
             return False
         ids = block_ids(b)
         if not ids or any(i in self.pieces and not self.pieces[i].is_text for i in ids):
@@ -1265,13 +1278,26 @@ class Assembler:
         nxt = queue[0]
         t = nxt.get("type")
         prev = out[-1]
-        # a table going on: the notes printed under its part on the page before go with that part
+        # a table going on: the notes printed under its part on the page before go with that part;
+        # lines read after it there that add nothing new (its note's running title, printed again
+        # inside the table's area) ride on the page's marker, as such lines at the next page's top do
         k = len(out) - 1
-        while k >= 0 and out[k]["type"] == "paragraph" and out[k].get("role") in NOTE_ROLES and out[k]["_last_page"] == n - 1:
-            k -= 1
+        known = self._trail_words(sec, out)
+        trail: list[dict] = []
+        while k >= 0 and out[k].get("_last_page") == n - 1 and out[k]["type"] in ("heading", "paragraph"):
+            if out[k]["type"] == "paragraph" and out[k].get("role") in NOTE_ROLES:
+                k -= 1
+            elif "_tail" in out[k] and self._adds_nothing(out[k]["_tail"], n - 1, known):
+                trail.insert(0, out[k])
+                k -= 1
+            else:
+                break
         tbl = out[k] if k >= 0 and out[k]["type"] == "table" and out[k]["_last_page"] == n - 1 else None
         if t == "table" and tbl is not None and self._table_continues(tbl, nxt, n):
-            notes = out[k + 1:]
+            if trail:
+                marker = {**marker, "repeats": [{"runs": x.get("runs") or [], "ids": x.get("ids") or []} for x in trail]
+                          + list(marker.get("repeats") or [])}
+            notes = [x for x in out[k + 1:] if not any(x is y for y in trail)]
             del out[k + 1:]
             if notes:
                 last = tbl["page_groups"][-1]
