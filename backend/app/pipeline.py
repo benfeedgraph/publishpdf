@@ -39,6 +39,7 @@ from app.reports import (
     logo_src,
     settings_for,
     source_key,
+    unique_site_path,
 )
 from app.tenancy import Context
 from app import ai_check, validation
@@ -161,6 +162,11 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     with db.session(ctx) as s:
         v = s.get(ReportVersion, vid)
         assert v is not None
+        m = schema.get("metadata") or {}
+        own = s.get(Report, v.report_id)
+        if m.get("site_path") and own is not None:
+            # (an address another report of the workspace has would put two reports on one page)
+            m["site_path"] = unique_site_path(s, own, m["site_path"])
         v.extraction_key = extraction_key(vid)
         v.schema_json = schema
         v.schema_sha256 = schema_sha256(schema)

@@ -960,6 +960,37 @@ def _live_reports(s: Session) -> list[tuple[Report, ReportVersion]]:
     return live
 
 
+def unique_site_path(s: Session, report: Report, path: str) -> str:
+    """A web address no other report of the workspace is shown or served at: `path`, or, when
+    another report's live or newest version already has it (two PDFs that print nothing to tell
+    them apart, both "/report/", or two of one title), `path` with this report's short id
+    ("/report-1a2b3c4d/"). The id never changes, so the report keeps that address on every build.
+    One build at a time per workspace decides (the lock lasts until the version is stored)."""
+    s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"site_path:{report.tenant_id}"})
+    rows = s.execute(
+        select(ReportVersion.report_id, ReportVersion.id, ReportVersion.version_no,
+               ReportVersion.schema_json["metadata"], Report.live_version_id)
+        .join(Report, Report.id == ReportVersion.report_id)
+        .where(Report.deleted_at.is_(None), Report.id != report.id, ReportVersion.schema_json.is_not(None))).all()
+    newest: dict[uuid.UUID, int] = {}
+    for rid, _vid, no, _m, _live in rows:
+        newest[rid] = max(newest.get(rid, 0), no)
+    taken = set()
+    for rid, vid, no, m, live in rows:
+        if m and (vid == live or no == newest[rid]):
+            try:
+                taken.add(site.report_base_path(m))
+            except (KeyError, TypeError):           # (a document without the fields an address needs)
+                continue
+    if path not in taken:
+        return path
+    for n in (8, 12, 32):
+        alt = path.rstrip("/") + f"-{report.id.hex[:n]}/"
+        if alt not in taken:
+            return alt
+    return path.rstrip("/") + f"-{report.id.hex}/"
+
+
 def _archive_order(m: dict, published_at: datetime | None) -> tuple:
     return (m["fiscal_year"], _period_order(m["period"]), published_at.isoformat() if published_at else "")
 
