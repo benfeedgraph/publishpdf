@@ -1243,6 +1243,26 @@ def test_a_pages_charts_are_read_row_by_row():
     assert [b["ids"] for b in labelled["blocks"]] == [["p5-i1"], ["p5-i2"], ["p5-i4"], [], ["p5-i3"]]
 
 
+def test_a_rule_under_a_row_of_charts_does_not_move_the_chart_it_was_given_to_the_left():
+    # two charts side by side; the baseline drawn under both was given to the right one, so its
+    # drawn area starts left of the left chart: left to right is still by where each chart lies
+    t = lambda k, text, box: {"id": f"p10-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    d = lambda k, box: {"id": f"p10-d{k}", "bbox": box, "fill": "#002060", "stroke": None, "paths": 1}  # noqa: E731
+    page = {"page": 10, "width": 960, "height": 540, "images": [],
+            "text": [t(1, "Revenue", [170, 118, 360, 140]), t(2, "PBIT Margin", [600, 118, 790, 140]),
+                     t(3, "FY19", [124, 357, 157, 375]), t(4, "FY24", [405, 357, 438, 375]),
+                     t(5, "FY19", [523, 358, 559, 377]), t(6, "FY24", [831, 358, 867, 377])],
+            "drawings": [d(1, [123, 196, 438, 343]), d(2, [112, 342, 880, 343]), d(3, [540, 268, 850, 298])]}
+    right = {"type": "chart", "chart_kind": "line", "title_ids": ["p10-t2"], "ids": ["p10-d2", "p10-d3", "p10-t5", "p10-t6"],
+             "points": []}
+    left = {"type": "chart", "chart_kind": "bar_vertical", "title_ids": ["p10-t1"], "ids": ["p10-d1", "p10-t3", "p10-t4"],
+            "points": []}
+    labelled = {"page": 10, "title_ids": [], "blocks": [right, left]}
+    assert lb.charts_in_rows(page, labelled) == 2
+    assert labelled["blocks"] == [left, right]
+
+
 def test_pictures_go_into_the_panel_of_their_own_heading():
     t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
                               "bold": False, "italic": False, "colour": "#000000", "font": "F"}
@@ -1327,3 +1347,267 @@ def test_a_covered_copy_is_shown_to_the_model_and_hidden_after_labelling():
     lb.finish(labelled, page)
     assert "p1-i3" in next(b for b in labelled["blocks"] if b["type"] == "decoration")["ids"]
     assert not any(b["type"] == "image" for b in labelled["blocks"]) and labelled["meta"]["covered_copies_hidden"] == 1
+
+
+def _logo_png() -> bytes:
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (40, 20), "white")
+    d = ImageDraw.Draw(im)
+    d.rectangle([0, 0, 19, 19], fill="red")
+    d.ellipse([22, 2, 38, 18], fill="blue")
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_a_picture_placed_twice_shows_only_where_the_page_prints_it():
+    # a logo laid down twice, the second placement painted over: the page shows the first only. The
+    # model was given the covered copy: the shown one takes its place in its block
+    from app.v2 import pieces as pc
+    doc = pymupdf.open()
+    pg = doc.new_page(width=400, height=300)
+    xref = pg.insert_image(pymupdf.Rect(50, 50, 130, 90), stream=_logo_png())
+    pg.insert_image(pymupdf.Rect(200, 50, 280, 90), xref=xref)
+    pg.draw_rect(pymupdf.Rect(195, 45, 285, 95), color=None, fill=(1, 1, 1))
+    pdf = doc.tobytes()
+    page = pc.pieces(pdf)[0]
+    first, second = page["images"]
+    shown = pymupdf.open(stream=pdf, filetype="pdf")
+    assert lb.copies_shown(shown, page) == 1
+    assert first.get("shown_copy") and second.get("unseen_copy")
+    labelled = {"page": 1, "title_ids": [], "blocks": [{"type": "image", "image_kind": "logo", "ids": [second["id"]]},
+                                                       {"type": "decoration", "ids": [first["id"]]}]}
+    assert lb.unseen_copies_out(page, labelled) == 1
+    assert labelled["blocks"][0]["ids"] == [first["id"]]
+    assert labelled["blocks"][1]["type"] == "decoration" and labelled["blocks"][1]["ids"] == [second["id"]]
+    assert second.get("hidden") and not first.get("hidden")
+
+
+def test_a_picture_the_page_never_shows_leaves_its_block():
+    from app.v2 import pieces as pc
+    doc = pymupdf.open()
+    pg = doc.new_page(width=400, height=300)
+    xref = pg.insert_image(pymupdf.Rect(50, 50, 130, 90), stream=_logo_png())
+    pg.insert_image(pymupdf.Rect(200, 50, 280, 90), xref=xref)
+    pg.draw_rect(pymupdf.Rect(45, 45, 285, 95), color=None, fill=(0.2, 0.6, 0.2))
+    pdf = doc.tobytes()
+    page = pc.pieces(pdf)[0]
+    for im in page["images"]:
+        im.pop("hidden", None)                   # (as if the pieces had not seen the cover)
+    assert lb.copies_shown(pymupdf.open(stream=pdf, filetype="pdf"), page) == 2
+    ids = [im["id"] for im in page["images"]]
+    labelled = {"page": 1, "title_ids": [], "blocks": [{"type": "image", "image_kind": "logo", "ids": [ids[0]]},
+                                                       {"type": "image", "image_kind": "logo", "ids": [ids[1]]}]}
+    assert lb.unseen_copies_out(page, labelled) == 2
+    assert [b["type"] for b in labelled["blocks"]] == ["decoration"] and sorted(labelled["blocks"][0]["ids"]) == sorted(ids)
+
+
+def _cols_page(lines: list[tuple[int, str, list[float]]]) -> dict:
+    t = lambda k, text, box: {"id": f"p3-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    return {"page": 3, "width": 1190, "height": 842, "images": [], "drawings": [],
+            "text": [t(k, text, box) for k, text, box in lines]}
+
+
+def test_a_columns_opening_lines_put_after_the_blocks_below_them_go_back_to_its_top():
+    # two columns of risk cards: each column opens with the end of the risk before it; the labels
+    # put those openings after the cards
+    page = _cols_page([(1, "Strategic Risk Management", [40, 76, 238, 94]),
+                       (2, "Risk Mitigation Strategy", [46, 141, 159, 152]), (3, "• Continuously build supply", [39, 158, 272, 168]),
+                       (4, "Diversified Business Portfolio", [109, 431, 232, 447]), (5, "• ITC's Strategy of Organisation", [40, 593, 283, 603]),
+                       (6, "• ITC believes that the balance", [298, 140, 525, 150]),
+                       (7, "Product and Plastic Packaging", [367, 352, 474, 368]), (8, "• Pursue initiatives in line", [298, 650, 516, 659])])
+    b = lambda typ, *ids: {"type": typ, "ids": [f"p3-t{i}" for i in ids]}  # noqa: E731
+    blocks = [b("heading", 1), b("heading", 4), b("list", 5), b("heading", 7), b("list", 6), b("list", 8),
+              b("list", 3), b("heading", 2), {"type": "header_footer", "ids": []}]
+    labelled = {"page": 3, "title_ids": ["p3-t1"], "blocks": blocks}
+    assert lb.columns_in_order(page, labelled) > 0
+    assert [x["ids"] for x in labelled["blocks"]] == [["p3-t1"], ["p3-t2"], ["p3-t3"], ["p3-t4"], ["p3-t5"],
+                                                     ["p3-t6"], ["p3-t7"], ["p3-t8"], []]
+
+
+def test_rows_of_labels_and_values_read_row_by_row_stay_as_labelled():
+    page = _cols_page([(1, "Title", [40, 40, 200, 60]), (2, "Revenue", [40, 100, 120, 110]), (3, "grew 19%", [300, 100, 420, 110]),
+                       (4, "Results", [40, 130, 120, 140]), (5, "grew 31%", [300, 130, 420, 140])])
+    b = lambda typ, *ids: {"type": typ, "ids": [f"p3-t{i}" for i in ids]}  # noqa: E731
+    labelled = {"page": 3, "title_ids": ["p3-t1"], "blocks": [b("heading", 1), b("label", 2), b("paragraph", 3),
+                                                             b("label", 4), b("paragraph", 5)]}
+    assert lb.columns_in_order(page, labelled) == 0
+
+
+def test_a_page_with_a_picture_is_not_read_by_columns():
+    page = _cols_page([(1, "Title", [40, 40, 200, 60]), (2, "a", [40, 100, 280, 110]), (3, "b", [40, 300, 280, 310]),
+                       (4, "c", [300, 100, 520, 110]), (5, "d", [300, 300, 520, 310])])
+    page["images"] = [{"id": "p3-i1", "bbox": [600, 100, 700, 200], "xref": 5, "pixels": [9, 9]}]
+    b = lambda typ, *ids: {"type": typ, "ids": list(ids)}  # noqa: E731
+    labelled = {"page": 3, "title_ids": ["p3-t1"], "blocks": [b("heading", "p3-t1"), b("paragraph", "p3-t3"), b("paragraph", "p3-t2"),
+                                                             b("paragraph", "p3-t4"), b("paragraph", "p3-t5"),
+                                                             b("image", "p3-i1")]}
+    assert lb.columns_in_order(page, labelled) == 0
+
+
+def test_side_by_side_panels_own_what_is_printed_under_their_headings():
+    # two panels side by side under a full-width one: the left panel's bullets were read under the
+    # right panel's heading, and one picture block holds a photo of each lower panel
+    t = lambda k, text, box: {"id": f"p17-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p17-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 17, "width": 595, "height": 842, "drawings": [],
+            "text": [t(1, "Agri Business", [42, 88, 498, 125]), t(5, "Nicotine", [53, 168, 226, 187]),
+                     t(42, "Biological Extracts", [311, 167, 415, 186]), t(8, "• 99.5% purity", [60, 195, 241, 208]),
+                     t(35, "• High-quality extracts", [310, 195, 489, 208]), t(10, "Farming as a Service", [57, 425, 175, 444]),
+                     t(13, "ITC is aligning crop production", [256, 479, 535, 492]), t(28, "Maize crop", [53, 521, 81, 530]),
+                     t(23, "Climate Resilient Seeds", [57, 631, 189, 649]), t(24, "ITC is strengthening", [46, 669, 250, 682])],
+            "images": [im(9, [19, 238, 277, 384]), im(1, [20, 431, 224, 546]), im(5, [223, 719, 312, 771]),
+                       im(8, [303, 238, 543, 373])]}
+    b = lambda typ, ids, **kw: {"type": typ, "ids": [f"p17-{i}" for i in ids], **kw}  # noqa: E731
+    blocks = [b("heading", ["t1"], level=1), b("heading", ["t5"], level=2), b("image", ["i9"], caption_ids=[]),
+              b("heading", ["t42"], level=2), b("list", ["t8"]), b("list", ["t35"]),
+              b("image", ["i1", "i5"], caption_ids=["p17-t28"]), b("image", ["i8"], caption_ids=[]),
+              b("heading", ["t10"], level=2), b("paragraph", ["t13"]),
+              b("heading", ["t23"], level=2), b("paragraph", ["t24"])]
+    labelled = {"page": 17, "title_ids": ["p17-t1"], "blocks": blocks}
+    assert lb.blocks_in_their_regions(page, labelled) == 3
+    got = [(x["type"], x["ids"], x.get("caption_ids")) for x in labelled["blocks"]]
+    assert got == [("heading", ["p17-t1"], None), ("heading", ["p17-t5"], None),
+                   ("list", ["p17-t8"], None),                                   # (the left panel's bullets)
+                   ("image", ["p17-i9"], []),
+                   ("heading", ["p17-t42"], None), ("list", ["p17-t35"], None), ("image", ["p17-i8"], []),
+                   ("heading", ["p17-t10"], None),
+                   ("image", ["p17-i1"], ["p17-t28"]),                           # (its photo with its caption)
+                   ("paragraph", ["p17-t13"], None),
+                   ("heading", ["p17-t23"], None), ("paragraph", ["p17-t24"], None),
+                   ("image", ["p17-i5"], [])]
+
+
+def test_panels_stacked_one_under_another_are_left_to_pictures_under_headings():
+    t = lambda k, text, box: {"id": f"p2-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    page = {"page": 2, "width": 595, "height": 842, "drawings": [], "images": [],
+            "text": [t(1, "A", [40, 100, 200, 112]), t(2, "a text", [40, 300, 200, 312]),
+                     t(3, "B", [40, 400, 200, 412]), t(4, "b text", [40, 130, 200, 142])]}
+    blocks = [{"type": "heading", "ids": ["p2-t1"]}, {"type": "paragraph", "ids": ["p2-t2"]},
+              {"type": "heading", "ids": ["p2-t3"]}, {"type": "paragraph", "ids": ["p2-t4"]}]
+    labelled = {"page": 2, "title_ids": [], "blocks": blocks}
+    assert lb.blocks_in_their_regions(page, labelled) == 0
+
+
+def test_two_blocks_given_each_others_pictures_take_them_back():
+    # a chart read under Q20 holds the tiles' picture printed under Q21, and the tiles hold the chart;
+    # the chart also holds the page's top rule
+    t = lambda k, text, box: {"id": f"p15-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p15-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 15, "width": 595, "height": 842,
+            "text": [t(4, "Q20. What is the Dividend policy?", [58, 117, 538, 129]), t(6, "As per the policy", [89, 152, 268, 164]),
+                     t(25, "Q21. Please explain the Triple Bottom Line", [58, 453, 538, 465])],
+            "images": [im(1, [68, 478, 552, 628]), im(2, [277, 153, 562, 286])],
+            "drawings": [{"id": "p15-d1", "bbox": [57, 49, 557, 53], "fill": "#34aba2", "stroke": None, "paths": 1}]}
+    blocks = [{"type": "heading", "ids": ["p15-t4"]}, {"type": "paragraph", "ids": ["p15-t6"]},
+              {"type": "chart", "chart_kind": "combo_bar_line", "title_ids": [], "ids": ["p15-i1", "p15-d1"], "points": []},
+              {"type": "heading", "ids": ["p15-t25"]},
+              {"type": "kpi_tiles", "tiles": [{"value_ids": ["p15-i2"], "label_ids": []}]},
+              {"type": "decoration", "ids": []}]
+    labelled = {"page": 15, "title_ids": [], "blocks": blocks}
+    assert lb.pictures_swapped_back(page, labelled) == 2
+    assert labelled["blocks"][2]["ids"] == ["p15-i2"]
+    assert labelled["blocks"][4]["tiles"][0]["value_ids"] == ["p15-i1"]
+    assert labelled["blocks"][5]["ids"] == ["p15-d1"]
+
+
+def test_a_page_whose_title_is_only_in_a_picture_is_titled_by_its_first_heading():
+    def lp(n, title, blocks, cont=False):
+        return {"page": n, "page_title": title, "title_ids": [f"p{n}-t1"] if title else [], "continues_previous": cont,
+                "page_role": "content", "blocks": blocks, "meta": {}}
+    pieces = [{"page": n, "text": [{"id": f"p{n}-t{k}", "text": f"line {n}.{k}"} for k in (1, 2, 3)]} for n in range(1, 9)]
+    pages = [lp(1, "Infotech", [{"type": "heading", "ids": ["p1-t1"]}, {"type": "paragraph", "ids": ["p1-t2"]}]),
+             lp(2, "", [{"type": "kpi_tiles", "tiles": []}, {"type": "heading", "level": 2, "ids": ["p2-t2"]},
+                        {"type": "paragraph", "ids": ["p2-t3"]}]),
+             lp(3, "", [{"type": "paragraph", "ids": ["p3-t1"]}, {"type": "heading", "ids": ["p3-t2"]}]),
+             lp(4, "Board", [{"type": "heading", "ids": ["p4-t1"]}])]
+    pages += [lp(n, f"Topic {n}", [{"type": "heading", "ids": [f"p{n}-t1"]}]) for n in range(5, 9)]  # (6 of 8 titled)
+    assert lb.heading_titles(pages, pieces) == 1
+    assert pages[1]["title_ids"] == ["p2-t2"] and pages[1]["page_title"] == "line 2.2"
+    assert pages[2]["title_ids"] == []                 # (it opens with running text: it carries on)
+
+
+def test_diagrams_inside_one_drawn_frame_are_one_composition():
+    t = lambda k, text, box: {"id": f"p9-t{k}", "text": text, "bbox": box, "size": 12,  # noqa: E731
+                              "bold": True, "italic": False, "colour": "#ffffff", "font": "F"}
+    page = {"page": 9, "width": 960, "height": 540, "images": [],
+            "text": [t(1, "STRATEGY", [34, 13, 343, 74]), t(2, "PORTFOLIO", [560, 120, 680, 140]),
+                     t(3, "SUPERIORITY", [720, 300, 860, 320]), t(4, "ORGANIZATION", [450, 330, 600, 350])],
+            "drawings": [{"id": "p9-d1", "bbox": [0, 0, 960, 540], "fill": "#003aa2", "stroke": None, "paths": 1},
+                         {"id": "p9-d2", "bbox": [423, 10, 941, 530], "fill": "#289ee1", "stroke": None, "paths": 5}]}
+    dg = lambda title, node: {"type": "diagram", "diagram_kind": "framework_boxes", "title_ids": [title], "nodes": [[node]] if node else [], "ids": []}  # noqa: E731
+    blocks = [{"type": "heading", "ids": ["p9-t1"]}, dg("p9-t4", None), dg("p9-t2", None), dg("p9-t3", None),
+              {"type": "decoration", "ids": ["p9-d1", "p9-d2"]}]
+    labelled = {"page": 9, "title_ids": ["p9-t1"], "blocks": blocks}
+    assert lb.diagrams_in_one_frame(page, labelled) == 2
+    (d,) = [b for b in labelled["blocks"] if b["type"] == "diagram"]
+    assert d["title_ids"] == [] and d["nodes"] == [["p9-t4"], ["p9-t2"], ["p9-t3"]] and "p9-d2" in d["ids"]
+    assert labelled["blocks"][-1]["ids"] == ["p9-d1"]
+
+
+def test_photos_laid_edge_to_edge_in_a_grid_with_their_headings_are_one_figure():
+    t = lambda k, text, box: {"id": f"p24-t{k}", "text": text, "bbox": box, "size": 8,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#ffffff", "font": "F"}
+    im = lambda k, box: {"id": f"p24-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 24, "width": 595, "height": 842,
+            "text": [t(1, "Programme", [44, 130, 270, 150]), t(2, "Natural Resources", [104, 210, 266, 223]),
+                     t(3, "Human Capital", [311, 210, 414, 223]), t(4, "Water", [100, 335, 180, 346]),
+                     t(5, "Skilling", [350, 342, 375, 354])],
+            "images": [im(1, [75, 230, 300, 380]), im(2, [290, 230, 550, 380]), im(3, [75, 370, 300, 520]), im(4, [290, 370, 550, 520])],
+            "drawings": [{"id": "p24-d1", "bbox": [75, 203, 303, 520], "fill": "#b9d5b2", "stroke": None, "paths": 1},
+                         {"id": "p24-d2", "bbox": [303, 203, 551, 520], "fill": "#edd987", "stroke": None, "paths": 1}]}
+    blocks = [{"type": "heading", "ids": ["p24-t1"]}, {"type": "heading", "level": 3, "ids": ["p24-t2"]},
+              {"type": "image", "ids": ["p24-i1"], "caption_ids": ["p24-t4"]}, {"type": "image", "ids": ["p24-i3"]},
+              {"type": "heading", "level": 3, "ids": ["p24-t3"]},
+              {"type": "image", "ids": ["p24-i2"], "caption_ids": ["p24-t5"]}, {"type": "image", "ids": ["p24-i4"]},
+              {"type": "decoration", "ids": ["p24-d1", "p24-d2"]}]
+    labelled = {"page": 24, "title_ids": [], "blocks": blocks}
+    assert lb.mosaic_to_one(page, labelled) == 6
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "diagram"]
+    grid = labelled["blocks"][1]
+    assert grid["nodes"][0] == ["p24-t2"] and grid["nodes"][1] == ["p24-i1", "p24-t4"]
+    assert sorted(grid["ids"]) == ["p24-d1", "p24-d2"]
+
+
+def test_charts_holding_only_their_titles_take_the_picture_under_them_and_its_labels():
+    t = lambda k, text, box: {"id": f"p8-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p8-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 8, "width": 960, "height": 540, "drawings": [{"id": "p8-d1", "bbox": [53, 136, 206, 214], "fill": "#222a35", "stroke": None, "paths": 4}],
+            "text": [t(1, "Snacks", [28, 126, 67, 140]), t(2, "Spices", [268, 128, 304, 142]),
+                     t(3, "2020", [36, 275, 59, 286]), t(4, "2025", [91, 275, 113, 286]), t(5, "32000", [43, 221, 70, 231]),
+                     t(6, "56000", [99, 198, 126, 209]), t(7, "2020", [280, 277, 302, 288]), t(8, "2025", [330, 277, 352, 288]),
+                     t(9, "22000", [288, 233, 311, 242]), t(10, "39000", [338, 212, 361, 221])],
+            "images": [im(2, [18, 129, 267, 290]), im(4, [264, 134, 491, 292])]}
+    blocks = [{"type": "label", "ids": [f"p8-t{k}" for k in range(3, 11)]},
+              {"type": "image", "image_kind": "other_image", "ids": ["p8-i2", "p8-i4"]},
+              {"type": "decoration", "ids": ["p8-d1"]},
+              {"type": "chart", "chart_kind": "bar_vertical", "title_ids": [], "ids": ["p8-t1"], "points": []},
+              {"type": "chart", "chart_kind": "bar_vertical", "title_ids": ["p8-t2"], "ids": [], "points": []}]
+    labelled = {"page": 8, "title_ids": [], "blocks": blocks}
+    assert lb.charts_take_their_pictures(page, labelled) == 2
+    snacks, spices = [b for b in labelled["blocks"] if b["type"] == "chart"]
+    assert snacks["ids"][:2] == ["p8-t1", "p8-i2"] and "p8-d1" in snacks["ids"] and "p8-t5" in snacks["ids"]
+    assert [(p["label"], p["value"], p["value_id"]) for p in snacks["points"]] == [("2020", "32000", "p8-t5"), ("2025", "56000", "p8-t6")]
+    assert [(p["label"], p["value"]) for p in spices["points"]] == [("2020", "22000"), ("2025", "39000")]
+    assert not any(b["type"] in ("label", "image") for b in labelled["blocks"])
+
+
+def test_a_picture_marked_hidden_that_the_page_shows_is_shown_again():
+    from app.v2 import pieces as pc
+    doc = pymupdf.open()
+    pg = doc.new_page(width=400, height=300)
+    pg.insert_image(pymupdf.Rect(50, 50, 130, 90), stream=_logo_png())
+    pdf = doc.tobytes()
+    page = pc.pieces(pdf)[0]
+    (im,) = page["images"]
+    im["hidden"] = True                           # (as if an overlay painted over it were taken for opaque)
+    lb.copies_shown(pymupdf.open(stream=pdf, filetype="pdf"), page)
+    assert im.get("shown_hidden")
+    labelled = {"page": 1, "title_ids": [], "blocks": [{"type": "decoration", "ids": [im["id"]]}], "meta": {}}
+    lb.finish(labelled, page)
+    assert not im.get("hidden") and labelled["meta"]["hidden_pictures_shown"] == 1
