@@ -497,6 +497,12 @@ def title_over(t: tuple, size: float, g: tuple, others: list) -> float | None:
     return max(gap, 0.0)
 
 
+def title_within(t: tuple, g: tuple, slack: float = 1.0) -> bool:
+    """A title printed inside its chart's own graphic (a picture whose top band carries the chart's
+    name): it is on its graphic, as a title set over it is."""
+    return g[0] - slack <= t[0] and t[2] <= g[2] + slack and g[1] - slack <= t[1] and t[3] <= g[3] + slack
+
+
 def _cut_mid_sentence(text: str) -> bool:
     t = text.rstrip()
     if not t:
@@ -849,7 +855,7 @@ class Assembler:
                            and (gap := title_over(box, size, graphic[id(c)], boxes)) is not None)
             text = collapse(" ".join(pp[i].text for i in tids))[:50]
             if not cands:
-                if graphic[id(b)]:
+                if graphic[id(b)] and not title_within(box, graphic[id(b)]):
                     problems.append(f"chart title {tids[0]} “{text}” has no chart graphic directly under it")
                 continue
             if len(cands) > 1 and cands[1][0] == cands[0][0]:
