@@ -59,6 +59,15 @@ def elements(x: Any) -> Iterator[dict]:
             yield from elements(v)
 
 
+def _element_text(el: dict, ids: list[str], pieces: dict) -> str:
+    """The text an element's pieces print: all of them, or (a header cell cut from one line over
+    several columns: assemble's _header_parts) the words of its one piece in its `part` range."""
+    part = el.get("part")
+    if isinstance(part, (list, tuple)) and len(part) == 2 and len(ids) == 1:
+        return "".join(w.text for w in pieces[ids[0]].words[part[0]:part[1]])
+    return "".join(pieces[i].text for i in ids)
+
+
 def runs_text(runs: list[dict], figures: dict) -> str:
     return "".join(r["t"] if "t" in r else figures.get(r.get("f"), {}).get("raw", "�") for r in runs or [])
 
@@ -333,7 +342,7 @@ def check_words(doc: dict, pages: dict[int, dict], per_page: dict, labels: dict[
                     problems.append(f"{pid} (page {n}) comes after page {last_page}'s words: out of order")
                     bad_pages[n] += 1
                 last_page = max(last_page, n)
-            want = squash("".join(pieces[i].text for i in ids))
+            want = squash(_element_text(el, ids, pieces))
             got = squash(runs_text(el.get("marker") or [], figures) + runs_text(el["runs"], figures))
             if want != got:
                 where = pieces[ids[0]].page if ids else sec["pages"][0] if sec.get("pages") else 0
@@ -440,7 +449,7 @@ def check_tables(doc: dict, pages: dict[int, dict]) -> tuple[dict, list[dict]]:
                     ids = c.get("ids") or []
                     texts = [i for i in ids if i in pieces and pieces[i].is_text]
                     ok = bool(ids) and all(i in pieces and pieces[i].page == g["page"] for i in ids) and \
-                        squash("".join(pieces[i].text for i in texts)) == squash(runs_text(c.get("runs") or [], figures))
+                        squash(_element_text(c, texts, pieces)) == squash(runs_text(c.get("runs") or [], figures))
                     if ok:
                         row["traced"] += 1
                     else:

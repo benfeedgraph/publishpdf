@@ -253,6 +253,45 @@ def test_a_header_printed_in_other_rows_is_the_same_header():
     assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [2]
 
 
+def _two_column_header_page(head: str, words: list[tuple[str, float, float]]) -> tuple[dict, dict]:
+    # one header line set over two figure columns (x 117-156 and 221-259), as the label's
+    # header_spans gives it: the line starts a cell spanning both columns
+    pieces, labels = _page(1, "Segment", [])
+    x0, x1 = words[0][1], words[-1][2]
+    pieces["pieces"].append({"id": "p1-t10", "text": head, "bbox": [x0, 100, x1, 112], "size": 10,
+                             "words": [{"text": t, "bbox": [a, 100, b, 112]} for t, a, b in words]})
+    rows = []
+    for k, (name, v1, v2) in enumerate([("Revenue:", "+16%", "+19%"), ("Results:", "+28%", "+31%")]):
+        y = 130 + 20 * k
+        ids = [f"p1-t{20 + 3 * k + j}" for j in range(3)]
+        for pid, txt, (a, b) in zip(ids, (name, v1, v2), ((28, 94), (117, 156), (221, 259))):
+            pieces["pieces"].append({"id": pid, "text": txt, "bbox": [a, y, b, y + 12], "size": 10})
+        rows.append([[i] for i in ids])
+    labels["blocks"].append({"type": "table", "header_rows": [[[], ["p1-t10"], []]], "rows": rows,
+                             "header_spans": [[0, 1, 2]]})
+    return pieces, labels
+
+
+def test_a_header_line_whose_words_stand_over_two_columns_heads_each_column():
+    page = _two_column_header_page("Standalone Consolidated", [("Standalone", 100, 170), ("Consolidated", 178, 280)])
+    pieces, labels, doc = _doc([page])
+    (table,) = _blocks(doc, "table")
+    head = table["page_groups"][0]["header_rows"][0]
+    assert [(c["colspan"], _text(doc, c["runs"])) for c in head] == [(1, ""), (1, "Standalone"), (1, "Consolidated")]
+    assert table["col_labels"] == ["", "Standalone", "Consolidated"]
+    report = verify(doc, pieces, labels)
+    assert _check(report, "ids")["pass"] and _check(report, "words")["pass"] and _check(report, "tables")["pass"]
+
+
+def test_a_header_centred_over_two_columns_with_a_word_over_the_gap_spans_both():
+    page = _two_column_header_page("Year ended 2026", [("Year", 120, 150), ("ended", 160, 200), ("2026", 225, 255)])
+    pieces, labels, doc = _doc([page])
+    (table,) = _blocks(doc, "table")
+    head = table["page_groups"][0]["header_rows"][0]
+    assert [(c["colspan"], _text(doc, c["runs"])) for c in head] == [(1, ""), (2, "Year ended 2026")]
+    assert verify(doc, pieces, labels)["pass"]
+
+
 def test_charts_keep_the_area_they_are_cut_from(demo):
     _, _, doc = demo
     chart = _blocks(doc, "chart")[0]
@@ -1164,3 +1203,15 @@ def test_a_chart_line_unbound_from_its_point_stays_the_charts_and_a_picture_tile
     assert "p1-t8" in _blocks(doc, "chart")[0]["ids"]
     assert "p1-i1" in _blocks(doc, "kpi_tiles")[0]["ids"]
     assert _check(verify(doc, pieces, labels), "ids")["pass"]
+
+
+def test_a_tables_own_line_printed_above_its_cells_reads_before_it():
+    page = _two_column_header_page("Standalone Consolidated", [("Standalone", 100, 170), ("Consolidated", 178, 280)])
+    pieces, labels = page
+    pieces["pieces"].append({"id": "p1-t40", "text": "(in Crores)", "bbox": [220, 86, 270, 96], "size": 8})
+    labels["blocks"][-1]["ids"] = ["p1-t40"]
+    pieces_, labels_, doc = _doc([(pieces, labels)])
+    (table,) = _blocks(doc, "table")
+    g = table["page_groups"][0]
+    assert _text(doc, g["caption"]["runs"]) == "(in Crores)" and not g.get("notes")
+    assert verify(doc, pieces_, labels_)["pass"]
