@@ -301,3 +301,28 @@ def test_a_banner_given_to_a_chart_but_holding_its_neighbours_title_goes_to_the_
     blocks[0]["ids"].append("p1-i5")
     out = site_v2.regroup_units(blocks, {1: chart + [banner, title, logo]}, {}, {}, {})
     assert "p1-i3" not in {p.id for p in (out.get("b") or {"own": []})["own"]}
+
+
+def test_cuts_printed_side_by_side_are_one_row_and_the_next_row_starts_below():
+    def unit(bid, bbox):
+        return {"b": {"id": bid, "type": "chart", "cutout": {"page": 5, "bbox": ",".join(str(v) for v in bbox), "share": 30.0}},
+                "marker": None, "page": 5}
+    para = {"b": {"id": "p", "type": "paragraph"}, "marker": None, "page": 5}
+    s = {"plan": [unit("a", (30, 82, 317, 272)), unit("b", (341, 82, 630, 275)), unit("c", (649, 82, 937, 272)),
+                  unit("d", (31, 301, 318, 495)), unit("e", (343, 302, 630, 495)), para, unit("f", (650, 302, 939, 495))]}
+    site_v2._rows(s)
+    rows = [[b["id"] for b in it["row"]] if it.get("row") else it["b"]["id"] for it in s["plan"]]
+    assert rows == [["a", "b", "c"], ["d", "e"], "p", "f"]          # text between cuts keeps its place
+
+
+def test_a_scanned_pages_read_text_stays_in_report_md():
+    doc = {"schema_version": "2.0", "metadata": _meta(), "figures": {},
+           "pages": [{"page": 1, "width": 960, "height": 540, "read_from_picture": "no text layer"}],
+           "sections": [{"id": "s1", "heading": [{"t": "Key Messages"}], "pages": [1], "blocks": [
+               {"id": "s1b2", "type": "paragraph", "role": "paragraph", "runs": [{"t": "Farm leading the way"}], "ids": [],
+                "read_from_picture": True, "source": {"page": 1, "bbox": [0, 0, 960, 540]}},
+               {"id": "s1b4", "type": "image", "image_kind": "other_image", "ids": ["p1-i1"], "alt": "",
+                "images": [{"id": "p1-i1", "file": "images/x18.jpeg", "bbox": [0, 0, 960, 540]}],
+                "source": {"page": 1, "bbox": [0, 0, 960, 540]}}]}]}
+    files = site_v2.render_report_v2(doc, theme=THEME, images={"images/x18.jpeg": _png((200, 200, 200), noise=True)})
+    assert "Farm leading the way" in files["fy2026/annual-report/report.md"].decode()
