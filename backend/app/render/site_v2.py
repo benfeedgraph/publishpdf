@@ -884,7 +884,7 @@ def render_markdown_v2(doc: dict, base: str) -> str:
     for s in doc["sections"]:
         out += [f"## {_md(s['heading'], f) or 'Section'}", ""]      # (a slug may hold a page number: no number of our own)
         for it in s["plan"]:
-            for b in it.get("gallery") or ([it["b"]] if it["b"] else []):
+            for b in (it.get("gallery") or it.get("row") or ([it["b"]] if it["b"] else [])) + list(it.get("scan") or []):
                 out += _md_block(b, f, base)
     return "\n".join(out) + "\n"
 
@@ -1112,6 +1112,7 @@ details:not([open])>:not(summary){display:none}
 .v2-cut-box{min-width:0}
 .v2-cut{display:block;height:auto;margin:0}
 .v2-cut-box{width:var(--share,100%);min-width:min(100%,300px);max-width:100%}
+.v2-row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:1.2em 0}.v2-row-cell{flex:var(--w,1) 1 0%;min-width:min(100%,220px)}.v2-row-cell .v2-unit{margin:0}.v2-row-cell .v2-cut-box{width:100%;min-width:0}
 .v2-unit .v2c-note{margin:.5em 0 0;font-size:.82em;line-height:1.5;color:var(--c-muted)}
 .v2-unit .v2-far{margin:.35em 0;font-size:.9em;line-height:1.45}
 /* diagrams: steps in order, or boxes, in reading order (nothing placed over anything) */
@@ -1958,6 +1959,41 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
     return files
 
 
+ROW_OVERLAP = 0.5         # two cuts whose heights on the page share this much of the smaller one sit in one row
+ROW_SIDE = 1 / 3          # two cuts side by side may overlap left to right by this share of the narrower one
+
+
+def _rows(s: dict) -> None:
+    """Cuts printed side by side — consecutive in reading order, on one page, their heights on the
+    page overlapping, each to the right of the last (overlapping it by at most ROW_SIDE) — are one
+    row (`row`), as the PDF lays them out; every other item keeps its place."""
+    def box(it):
+        b = it.get("b")
+        if not b or it.get("gallery") or not b.get("cutout") or not b["cutout"].get("bbox"):
+            return None
+        return tuple(float(v) for v in b["cutout"]["bbox"].split(","))
+    out: list[dict] = []
+    for it in s.get("plan") or []:
+        prev = out[-1] if out else None
+        bx = box(it)
+        last = None
+        if prev is not None and bx and not it.get("marker"):
+            members = prev.get("row") or ([prev["b"]] if box(prev) else [])
+            if members and members[-1]["cutout"].get("page") == it["b"]["cutout"].get("page"):
+                last = tuple(float(v) for v in members[-1]["cutout"]["bbox"].split(","))
+        if last is not None:
+            share = min(last[3], bx[3]) - max(last[1], bx[1])
+            side = min(last[2], bx[2]) - max(last[0], bx[0])
+            if (share >= ROW_OVERLAP * min(last[3] - last[1], bx[3] - bx[1]) and bx[0] + bx[2] > last[0] + last[2]
+                    and side <= ROW_SIDE * min(last[2] - last[0], bx[2] - bx[0])):
+                if not prev.get("row"):
+                    prev["row"] = [prev["b"]]
+                prev["row"].append(it["b"])
+                continue
+        out.append(it)
+    s["plan"] = out
+
+
 def release_taken(doc: dict) -> list[str]:
     """Blocks taken into a unit whose cut wasn't made (an empty shell, nothing to cut) go back in
     their places and show as themselves: what a cut would have shown is never lost. Returns their
@@ -2017,6 +2053,8 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
     release_taken(doc)
+    for s_ in doc["sections"]:
+        _rows(s_)
     if pp:
         images = dict(images or {})
         join_pictures(doc, pp, pdf_bytes, images)
