@@ -105,7 +105,7 @@ html[data-theme="classic"] .sidebar-foot { position: sticky; bottom: 0; backgrou
 html[data-theme="classic"] .help-t { color: var(--lv-ink); }
 html[data-theme="classic"] .help-s { color: var(--text-2); }
 html[data-theme="classic"] .help-actions .link { color: var(--lv-700); }
-html[data-theme="classic"] .help-actions .link.muted { color: var(--muted); }
+html[data-theme="classic"] .help-actions .link.muted { color: var(--text-2); }
 html[data-theme="classic"] .help-mini { border: 1px solid var(--lv-200); background: var(--lv-100); color: var(--lv-700); box-shadow: var(--shadow-sm); }
 
 @media (max-width: 860px) {

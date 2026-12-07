@@ -139,9 +139,9 @@ export default function Home() {
             {lane && <button type="button" className="chip chip-neutral chip-x" onClick={() => setLane(null)} aria-label={`Show all reports (now: ${LANES.find((l) => l.key === lane)?.title})`}>{LANES.find((l) => l.key === lane)?.title} ✕</button>}
             <span className="spacer" />
             <input className="search" type="search" placeholder="Search reports" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search reports" />
-            <div className="seg-toggle" role="radiogroup" aria-label="View">
-              <button type="button" role="radio" aria-checked={view === "board"} className={view === "board" ? "on" : ""} onClick={() => choose("board")}>Board</button>
-              <button type="button" role="radio" aria-checked={view === "grid"} className={view === "grid" ? "on" : ""} onClick={() => choose("grid")}>Grid</button>
+            <div className="seg-toggle" role="group" aria-label="View">
+              <button type="button" aria-pressed={view === "board"} className={view === "board" ? "on" : ""} onClick={() => choose("board")}>Board</button>
+              <button type="button" aria-pressed={view === "grid"} className={view === "grid" ? "on" : ""} onClick={() => choose("grid")}>Grid</button>
             </div>
           </div>
           {view === "board" ? (

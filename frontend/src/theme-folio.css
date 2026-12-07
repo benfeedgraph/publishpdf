@@ -238,7 +238,7 @@ html[data-theme="folio"] body {
   --on-fill: #FFFFFF;
   --focus-ring: #16161D;
   --track-link: rgba(74, 74, 87, .35);
-  --nav-label: #6E6C76;
+  --nav-label: #4A4A57;
   --hover-wash: rgba(255, 255, 255, .55);
   --search-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%236E6C76' stroke-width='2' stroke-linecap='round'><circle cx='11' cy='11' r='7'/><path d='m20 20-3.5-3.5'/></svg>");
 
