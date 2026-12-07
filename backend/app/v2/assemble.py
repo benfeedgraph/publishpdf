@@ -381,13 +381,16 @@ class RunningLines:
     on a facing page), or in the margins of this page and of another (a footer turned with a
     landscape page), the line there outside that page's content area too; or it is a page's number:
     a bare number at the page's top or bottom edge, or a lone short token in the margin where other
-    pages print a lone short token of their own at a like place or its mirror ("xiv", "xv"). A
+    pages print a lone short token of their own at a like place or its mirror ("xiv", "xv"); or, in a
+    document of one page (nothing can repeat there), a line of words the labels hid set in its top
+    or foot margin outside its content area. A
     repeated line inside the content area (a chart's note printed again next to a like chart) is
     shown. `hidden`: per page, the pieces labelled to be shown nowhere (they make no content area);
     without it the content area isn't known and isn't asked."""
 
     def __init__(self, pages: dict[int, dict], hidden: dict[int, set[str]] | None = None):
         self.size = {n: (pg.get("width") or 0, pg.get("height") or 0) for n, pg in pages.items()}
+        self.hidden = hidden
         self.where: dict[str, list[tuple[int, float, float, "Piece"]]] = {}
         self.tokens: list[tuple[int, float, float, "Piece"]] = []      # lone short tokens in a page's margin
         self.shown: dict[int, list["Piece"]] | None = None if hidden is None else {}
@@ -439,6 +442,12 @@ class RunningLines:
             return not q.text.strip()
         cx, cy = q.center[0] / w, q.center[1] / h
         if re.fullmatch(r"\d{1,4}", re.sub(r"[\W_]+", "", q.text)) and (cy <= EDGE or cy >= 1 - EDGE):
+            return True
+        # (a document of one page: no other page can repeat a line, so a line of words the labels
+        # call page furniture, set in the page's top or foot margin outside its content area, is
+        # one; a lone short token still needs a like one on another page)
+        if len(self.size) == 1 and self.hidden is not None and q.id in self.hidden.get(q.page, ()) \
+                and (cy <= EDGE or cy >= 1 - EDGE) and not self._token(q, w, h) and self.outside(q):
             return True
 
         def margin(x: float, y: float) -> bool:
