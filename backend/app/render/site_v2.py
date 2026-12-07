@@ -1125,8 +1125,8 @@ def _words_on_own_picture(b: dict, page: list | None) -> bool:
 
 
 def _inner_diagrams(blocks: list, pp: dict) -> set[str]:
-    """Ids of diagram blocks whose pieces all lie within another, larger diagram's area on the same
-    page (both areas trimmed to their crop as plan_units does)."""
+    """{diagram id: the larger diagram on its page whose area holds at least half of its own} (both
+    areas trimmed to their crop as plan_units does)."""
     areas = []
     for b in blocks:
         n = _page_of(b)
@@ -1137,12 +1137,17 @@ def _inner_diagrams(blocks: list, pp: dict) -> set[str]:
         box = cutouts.area_of(own, (0.0, 0.0, 1e9, 1e9)) if own else None
         if box:
             areas.append((b["id"], n, box))
-    out = set()
+    out = {}
     for bid, n, box in areas:
+        best = None
         for oid, m, obox in areas:
-            if oid != bid and m == n and cutouts._area(obox) > cutouts._area(box) and cutouts._inside(box, obox):
-                out.add(bid)
-                break
+            # (mostly within: at least half of it lies inside the larger one's area)
+            if oid != bid and m == n and cutouts._area(obox) > cutouts._area(box) \
+                    and cutouts._area(cutouts._inter(box, obox)) >= 0.5 * cutouts._area(box):
+                if best is None or cutouts._area(obox) < best[1]:
+                    best = (oid, cutouts._area(obox))
+        if best:
+            out[bid] = best[0]
     return out
 
 
@@ -1182,6 +1187,10 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
         # (a shape or picture the label gave the unit from elsewhere on the page doesn't stretch its cut)
         own, _strays = cutouts.trim(own, b.get("crop_bbox"))
+        # (the parts of a composition its labels split off — diagrams lying mostly within it — are its own)
+        merged = [o for o in blocks if inner.get(o["id"]) == b["id"] and not o.get("taken_into") and o["id"] not in units]
+        for o in merged:
+            own += cutouts.trim([on_page[i] for i in o.get("ids") or [] if i in on_page], o.get("crop_bbox"))[0]
         if not own:
             continue
         page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
@@ -1196,7 +1205,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             ids = [i for i in o.get("ids") or [] if i in on_page]
             for i in ids:
                 content[i] = o["id"]
-            if o.get("taken_into") or o["id"] in units or (o.get("type") not in TAKEN_TYPES and o["id"] not in inner):
+            if o.get("taken_into") or o["id"] in units or o.get("type") not in TAKEN_TYPES or any(o is x for x in merged):
                 continue
             # (a photo lying wholly inside the cut is taken in and shown there, once, as printed —
             # the lead's decision; one crossing its edge or outside stays its own picture file)
@@ -1230,6 +1239,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         shown, gone, _ = cutouts.split(pp[n], whole, clip, content, hf.get(n, set()) | heads, used)
         if not cutouts.worth_cutting(whole, clip, gone) or cutouts.unreadable(shown, {p.id for p in whole}):
             continue
+        for o in merged:
+            o["taken_into"] = b["id"]
         for o in blocks:
             if o["id"] in taken:
                 o["taken_into"] = b["id"]
