@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
 import { api, type Job } from "../api";
 import JobTable from "../components/JobTable";
 import { SkeletonRows } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 export default function Jobs() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const q = useQuery({
     queryKey: ["jobs", tenantId],
     queryFn: () => api<{ jobs: Job[] }>(`/api/tenants/${tenantId}/jobs`),

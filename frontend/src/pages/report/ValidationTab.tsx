@@ -215,9 +215,19 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
     if (gone("section", section)) setSection("");
     if (gone("check", check)) setCheck("");
   }, [q.data, q.isPlaceholderData, page, section, check]);
-  const selectedId = params.get("issue");
-  const selected = groups.find((g) => g.all.some((i) => i.id === selectedId)) ?? groups[0] ?? null;
-  const select = (id: string) => { const n = new URLSearchParams(params); n.set("issue", id); setParams(n, { replace: true }); };
+  // The item picked is in the address by its number in the version (?item=12), which it keeps
+  // through re-checks. (An older API sends no numbers: the pick is then kept on this screen only.)
+  const item = params.get("item");
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const selected = groups.find((g) => g.all.some((i) => (item !== null && i.no != null ? String(i.no) === item : i.id === pickedId)))
+    ?? groups[0] ?? null;
+  const select = (id: string) => {
+    setPickedId(id);
+    const no = q.data?.issues.find((i) => i.id === id)?.no;
+    const n = new URLSearchParams(params);
+    if (no != null) n.set("item", String(no)); else n.delete("item");
+    setParams(n, { replace: true });
+  };
 
   // Items a person can decide in bulk: a value tied to a spot in the PDF. Not a page-build
   // fault or a colleague's flag (those need their own answer), and not a completeness note

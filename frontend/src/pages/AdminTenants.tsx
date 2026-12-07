@@ -110,7 +110,7 @@ export default function AdminTenants() {
           <tbody>
             {q.data.tenants.map((t) => (
               <tr key={t.id}>
-                <td><Link to={`/admin/tenants/${t.id}`}>{t.name}</Link></td>
+                <td><Link to={`/admin/tenants/${t.slug}`}>{t.name}</Link></td>
                 <td className="mono">{t.slug}</td>
                 <td>{t.member_count}</td>
                 <td className="small">{t.plan ?? <span className="muted">–</span>}{t.plan_requested && <span className="badge warn" style={{ marginLeft: 6 }}>wants {t.plan_requested}</span>}</td>

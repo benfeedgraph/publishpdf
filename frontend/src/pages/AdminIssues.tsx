@@ -5,7 +5,7 @@ import { SkeletonRows } from "../components/Spinner";
 
 interface Resp {
   by_check: { check: string; blocking: number; warning: number }[];
-  versions: { tenant: string; tenant_id: string; version_id: string; version_no: number; report: string; status: string; blocking: number; warning: number }[];
+  versions: { tenant: string; tenant_id: string; tenant_slug: string; version_id: string; version_no: number; report: string; status: string; blocking: number; warning: number }[];
 }
 
 export default function AdminIssues() {
@@ -30,7 +30,7 @@ export default function AdminIssues() {
           <table>
             <thead><tr><th scope="col">Tenant</th><th scope="col">Report</th><th scope="col">Blocking</th><th scope="col">Warnings</th></tr></thead>
             <tbody>{q.data.versions.map((v) => (
-              <tr key={v.version_id}><td><Link to={`/admin/tenants/${v.tenant_id}`}>{v.tenant}</Link></td><td className="small">{v.report} v{v.version_no}</td><td>{v.blocking}</td><td>{v.warning}</td></tr>
+              <tr key={v.version_id}><td><Link to={`/admin/tenants/${v.tenant_slug}`}>{v.tenant}</Link></td><td className="small">{v.report} v{v.version_no}</td><td>{v.blocking}</td><td>{v.warning}</td></tr>
             ))}</tbody>
           </table>
         </div>

@@ -20,8 +20,8 @@ export function render(url: string, data: Record<string, unknown>): string {
     <QueryClientProvider client={client}>
       <StaticRouter location={url}>
         <Routes>
-          <Route path="/t/:tenantId/usage" element={<UsagePage />} />
-          <Route path="/t/:tenantId/billing" element={<Billing />} />
+          <Route path="/:ws/usage" element={<UsagePage />} />
+          <Route path="/:ws/billing" element={<Billing />} />
         </Routes>
       </StaticRouter>
     </QueryClientProvider>,

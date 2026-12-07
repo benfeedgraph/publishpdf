@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
 import { api, del, post, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import {
@@ -9,6 +8,7 @@ import {
 import { IconCard, IconChevronRight, IconMore } from "../components/Icons";
 import { Button, SkeletonRows } from "../components/Spinner";
 import { inr, type PlanState, utcDay } from "./Credits";
+import { useTenantId } from "../workspace";
 
 interface Txn {
   at: string; kind: "plan" | "credits"; title: string; plan: string | null; amount_paise: number; credits: number;
@@ -34,7 +34,7 @@ const PREVIEW = 5;
 /** Billing: the plan and when it ends, transaction history, billing details, the payment
  * methods Razorpay saved, and cancelling the plan. */
 export default function Billing() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const base = `/api/tenants/${tenantId}`;

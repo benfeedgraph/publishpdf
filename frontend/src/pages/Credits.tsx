@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
-import { Link, useParams } from "react-router-dom";
 import { api, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import AiUsagePanel, { type AiUsageSummary } from "../components/AiUsage";
@@ -8,6 +7,7 @@ import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
 import { type Order, payOrder } from "../checkout";
 import { type PayMethod, PayMethodChooser } from "../components/PayMethodChooser";
+import { ReportLink, useTenantId } from "../workspace";
 
 interface Plan {
   key: string; name: string; price_inr_month: number | null; credits: number | null; blurb: string; features: string[];
@@ -34,7 +34,7 @@ export const utcDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB",
 /** The workspace's credits this month, its plan (paid through Razorpay), payments, this month's
  * AI spend, the credit history and usage. */
 export default function Credits() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const base = `/api/tenants/${tenantId}`;
@@ -358,7 +358,7 @@ function HistoryCard({ tenantId }: { tenantId: string }) {
                 <tbody>
                   {h.reports.map((r, i) => (
                     <tr key={r.report_id ?? i}>
-                      <td>{r.report_id ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : <span className="muted">Not tied to a report</span>}
+                      <td>{r.report_id ? <ReportLink tenantId={tenantId!} reportId={r.report_id}>{r.report}</ReportLink> : <span className="muted">Not tied to a report</span>}
                         {r.versions.length > 0 && <span className="muted small"> · v{r.versions.join(", v")}</span>}</td>
                       <td className="small">{r.features.map((f) => `${f.label} (${f.credits})`).join(" · ")}</td>
                       <td className="num">{r.requests}</td><td className="num">{fmtUsd(r.usd)}</td><td className="num"><strong>{r.credits}</strong></td>
@@ -380,7 +380,7 @@ function HistoryCard({ tenantId }: { tenantId: string }) {
                       <tr key={i}>
                         <td className="small">{requestTime(r.at)}</td>
                         <td>{r.label}{!r.ok && <span className="muted small"> (failed)</span>}</td>
-                        <td className="small">{r.report && r.report_id ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : r.report ?? "–"}{r.version_no ? ` · v${r.version_no}` : ""}</td>
+                        <td className="small">{r.report && r.report_id ? <ReportLink tenantId={tenantId!} reportId={r.report_id}>{r.report}</ReportLink> : r.report ?? "–"}{r.version_no ? ` · v${r.version_no}` : ""}</td>
                         <td className="small muted">{r.model}</td>
                         <td className="num small">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                         <td className="num small">{fmtUsd(r.usd)}</td>

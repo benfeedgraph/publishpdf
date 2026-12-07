@@ -5,6 +5,8 @@ import { api, ApiError, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type Re
 import { IconCheck, IconClose, IconUpload } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 import BuildModePicker, { LandingOption, type BuildMode, type BuildOptions } from "./BuildModePicker";
+import { reportPath } from "../paths";
+import { useWorkspaceSlug } from "../workspace";
 
 interface Inspected {
   source_file_id: string;
@@ -91,6 +93,7 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
 function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Inspected; onClose: () => void }) {
   const d = data.detected;
   const navigate = useNavigate();
+  const ws = useWorkspaceSlug();
   const qc = useQueryClient();
   const [company, setCompany] = useState(d.company_name ?? "");
   // Anything the PDF doesn't give starts blank for the person to fill in. A default (this
@@ -136,14 +139,15 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
     setBusy(true);
     setError(null);
     try {
-      const r = await post<{ report_id: string; version: { id: string } }>(`/api/tenants/${tenantId}/reports/create`, {
+      const r = await post<{ report_id: string; report_slug?: string | null; version: { id: string } }>(`/api/tenants/${tenantId}/reports/create`, {
         source_file_id: data.source_file_id, company_name: company, report_type: type, fiscal_year: fy,
         period: type === "annual_report" ? "fy" : period, currency, reporting_unit: unit,
         build_mode: mode, credits_shown: bo?.options.find((o) => o.mode === mode)?.max_credits ?? 0,
         landing: landing && !!bo?.landing?.available,
       });
       await qc.invalidateQueries({ queryKey: ["reports", tenantId] });
-      navigate(`/t/${tenantId}/reports/${r.report_id}?v=${r.version.id}`);
+      // the new version is the report's newest: its address has no ?version
+      navigate(reportPath(ws, { id: r.report_id, slug: r.report_slug }));
     } catch (err) {
       if (err instanceof ApiError && err.field === "fiscal_year") setFyCheck({ key: fyKey, error: err.message });
       else setError((err as Error).message);

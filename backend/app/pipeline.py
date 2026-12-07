@@ -36,6 +36,7 @@ from app.reports import (
     extraction_key,
     fiscal_year_labels,
     latest_run_no,
+    number_items,
     logo_src,
     settings_for,
     source_key,
@@ -614,6 +615,8 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                 expected=i.expected, actual=i.actual, status=i.status, resolution=i.resolution) for i in issues])
         for fl in flags:
             fl.run_no = run
+        number_items(s, vid, run)
+        for fl in flags:
             summary["blocking"] += 1
             summary.setdefault("by_check", {})["reviewer_flag"] = summary["by_check"].get("reviewer_flag", 0) + 1
         v.validation_summary = summary

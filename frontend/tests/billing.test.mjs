@@ -31,7 +31,7 @@ const credits = { balance: 120, payments_ready: true, packs: [{ credits: 500, pr
 const k = (...parts) => JSON.stringify(parts);
 
 function usage(role, extra = {}) {
-  return render(`/t/${T}/usage`, {
+  return render(`/demo/usage`, {
     [k("me")]: me(role), [k("plan", T)]: plan(), [k("credits", T)]: credits,
     [k("credit-history", T)]: { total: 0, items: [] }, ...extra });
 }
@@ -41,7 +41,7 @@ function billing(role, extra = {}) {
     { at: day(-2), kind: "credits", title: "100 AI credits", plan: null, amount_paise: 29900, credits: 100, status: "refunded", reason: null, order_id: "order_B", payment_id: "pay_B", paid_through: null, refunded_at: day(-1) },
     { at: day(-3), kind: "credits", title: "100 AI credits", plan: null, amount_paise: 29900, credits: 100, status: "void", reason: null, order_id: "order_C", payment_id: null, paid_through: null, refunded_at: null },
     { at: day(-4), kind: "plan", title: "Pro · 1 month", plan: "pro", amount_paise: 299900, credits: 2000, status: "failed", reason: "Declined", order_id: "order_D", payment_id: null, paid_through: null, refunded_at: null }] };
-  return render(`/t/${T}/billing`, {
+  return render(`/demo/billing`, {
     [k("me")]: me(role), [k("plan", T)]: plan(extra.plan), [k("transactions", T, false)]: txns,
     [k("billing-profile", T)]: { email: "accounts@example.com", name: "Demo Co", address_line1: "1 Test Road", address_line2: null, city: "Pune", state: "Maharashtra", postal_code: "411001", country: "India", updated_at: null },
     [k("payment-methods", T)]: { synced: true, payments_ready: true, methods: [

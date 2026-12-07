@@ -1,14 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
 import { api, del, post, put, REPORT_TYPE_LABEL, upload, useTenantRole, type Report } from "../api";
 import { useMe } from "../App";
 import DesignPicker, { type PdfReport, type ThemeT } from "../components/DesignPicker";
 import { Button, Spinner } from "../components/Spinner";
 import { STEP } from "../steps";
+import { useTenantId } from "../workspace";
 
 export default function Theme() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();

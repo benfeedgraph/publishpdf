@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
 import { api, del, formatDateTime, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 interface DomainT {
   id: string; hostname: string; status: string; failure_code: string | null; failure_reason: string | null;
@@ -23,7 +23,7 @@ function Copy({ text }: { text: string }) {
 }
 
 export default function Domain() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();

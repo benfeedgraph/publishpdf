@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, del, DESIGN_SOURCE_LABEL, designSourceOf, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError, del, DESIGN_SOURCE_LABEL, designSourceOf, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import DesignPicker, { type DesignDraft, type ThemeT } from "../../components/DesignPicker";
 import PreviewTab, { PublishPanel } from "./PreviewTab";
@@ -13,6 +13,8 @@ import { IconCheck } from "../../components/Icons";
 import { Button, Loading, Spinner } from "../../components/Spinner";
 import WizardFooter from "./WizardFooter";
 import { STEP, STEPS, type StepKey as Step } from "../../steps";
+import { reportPath, workspacePath } from "../../paths";
+import { NotFound, useTenantId, useWorkspaceSlug } from "../../workspace";
 
 // The steps' names, numbers and order come from one definition (backend/app/steps.py).
 const STEP_ORDER: Step[] = STEPS.map((s) => s.key);
@@ -21,27 +23,45 @@ export const STATUS_CLASS: Record<string, string> = {
 };
 
 export default function ReportPage() {
-  const { tenantId, reportId } = useParams();
-  const [params, setParams] = useSearchParams();
+  // /{workspace}/reports/{report}[/{step}][?version=3][&item=12]
+  const { report: reportRef = "", step: stepInPath } = useParams();
+  const tenantId = useTenantId();
+  const ws = useWorkspaceSlug();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // The report the address names: from the workspace's list when it's loaded, else asked by name.
+  const ref = useQuery({
+    queryKey: ["report-ref", tenantId, reportRef],
+    queryFn: async () => (await api<Report>(`/api/tenants/${tenantId}/reports/by-slug/${encodeURIComponent(reportRef)}`)).id,
+    initialData: () => qc.getQueryData<{ reports: Report[] }>(["reports", tenantId])?.reports.find((r) => (r.slug ?? r.id) === reportRef)?.id,
+    staleTime: Infinity,
+  });
+  const reportId = ref.data;
   const remove = useMutation({
     mutationFn: () => del(`/api/tenants/${tenantId}/reports/${reportId}`),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["reports", tenantId] });
-      navigate(`/t/${tenantId}`);
+      navigate(workspacePath(ws));
     },
     onError: (e: Error) => setDeleteError(e.message),
   });
   const report = useQuery({
     queryKey: ["report", reportId],
     queryFn: () => api<Report>(`/api/tenants/${tenantId}/reports/${reportId}`),
+    enabled: !!reportId,
     refetchInterval: (q) => (q.state.data?.versions?.[0]?.status === "processing" ? 2500 : false),
   });
-  const versionId = params.get("v") ?? report.data?.versions?.[0]?.id;
+  // The newest version has no ?version in the address; an older one is ?version=<its number>.
+  const versions = report.data?.versions ?? [];
+  const asked = params.get("version");
+  const shown = (asked ? versions.find((x) => String(x.version_no) === asked) : undefined) ?? versions[0];
+  const versionId = shown?.id;
+  const older = shown && shown.id !== versions[0]?.id ? shown.version_no : undefined;
   const version = useQuery({
     queryKey: ["version", versionId],
     queryFn: async () => {
@@ -53,7 +73,7 @@ export default function ReportPage() {
         await qc.prefetchQuery(issuesQuery(tenantId!, reportId!, next));
       return next;
     },
-    enabled: !!versionId,
+    enabled: !!versionId && !!reportId,
     refetchInterval: (q) => (q.state.data?.status === "processing" ? 1500 : false),
   });
   const v = version.data;
@@ -61,20 +81,33 @@ export default function ReportPage() {
   // Opened fresh: Step 1 until it's done, then Design (Review only once you've been there).
   const defaultStep: Step = !v || v.status === "processing" || blocked ? "verify" : v.published_at ? "publish"
     : reachedStep(v.id) >= STEP_ORDER.indexOf("review") ? "review" : "design";
-  // An unknown ?step= (an old link, say) opens the step this version is at.
-  const asked = params.get("step") as Step | null;
-  const step: Step = asked && STEP_ORDER.includes(asked) ? asked : defaultStep;
-  const go = (s: Step, tab?: string) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); if (tab) n.set("tab", tab); setParams(n); window.scrollTo(0, 0); };
+  // An unknown step (an old link, say) opens the step this version is at.
+  const askedStep = (stepInPath ?? null) as Step | null;
+  const step: Step = askedStep && STEP_ORDER.includes(askedStep) ? askedStep : defaultStep;
+  // Where a step is: this report's address with the step, the version when it's an older one,
+  // the item picked on the review list, and a tab when one is asked for.
+  const stepAddress = (s: Step, tab?: string) => {
+    const n = new URLSearchParams(params);
+    for (const k of ["version", "tab"]) n.delete(k);
+    if (older !== undefined) n.set("version", String(older));
+    if (tab) n.set("tab", tab);
+    const q = n.toString();
+    return { pathname: reportPath(ws, report.data ?? reportRef, s), search: q ? `?${q}` : "" };
+  };
+  const go = (s: Step, tab?: string) => { navigate(stepAddress(s, tab)); window.scrollTo(0, 0); };
   // Once a step is on screen it stays there: a re-check finishing (a status change) never
   // moves you to another step. The step goes into the address; you move on with the buttons.
-  const pinned = !!v && asked === step;
+  // An address naming the newest version, or none that exists, drops its ?version.
+  const pinned = !!v && askedStep === step && (asked ?? undefined) === (older === undefined ? undefined : String(older));
   useEffect(() => {
     if (!v || pinned) return;
-    const n = new URLSearchParams(params); n.set("step", step); if (versionId) n.set("v", versionId);
-    setParams(n, { replace: true });
-  }, [v, pinned, step, versionId, params, setParams]);
+    const to = stepAddress(step, params.get("tab") ?? undefined);
+    if (to.pathname !== location.pathname || to.search !== location.search) navigate(to, { replace: true });
+  });
   useEffect(() => { if (v) rememberStep(v.id, STEP_ORDER.indexOf(step)); }, [v, step]);
 
+  // a report this workspace doesn't have reads as an address that doesn't exist
+  if (ref.isError) return ref.error instanceof ApiError && ref.error.status === 404 ? <NotFound /> : <p className="error">{ref.error.message}</p>;
   if (report.isPending) return <><div className="sk sk-title" /><div className="sk sk-line" /><div className="sk sk-block" /></>;
   // A failed background refresh keeps the page as it was (the next poll retries); only a
   // report that never loaded shows the error.
@@ -100,7 +133,7 @@ export default function ReportPage() {
 
   return (
     <>
-      <p className="crumbs"><Link to={`/t/${tenantId}`}>Reports</Link> / {r.period_label}</p>
+      <p className="crumbs"><Link to={workspacePath(ws)}>Reports</Link> / {r.period_label}</p>
       <div className="page-head">
         <div>
           <h1>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</h1>
@@ -166,6 +199,7 @@ type Back = { label: string; onClick: () => void } | undefined;
 function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { tenantId: string; report: Report; versionId: string; isAdmin: boolean; back: Back; onDone: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const ws = useWorkspaceSlug();
   const [err, setErr] = useState<string | null>(null);
   // What the picker currently shows; "dirty" means it differs from the design already applied.
   const [draft, setDraft] = useState<DesignDraft | null>(null);
@@ -178,7 +212,12 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
     },
     onSuccess: async (res) => {
       await Promise.all(["report", "version", "settings", "reports"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
-      if (res.version_id) navigate(`/t/${tenantId}/reports/${report.id}?v=${res.version_id}&step=review`);
+      if (res.version_id) {
+        // the version the design went into (a new one is the newest: no ?version)
+        const fresh = qc.getQueryData<Report>(["report", report.id])?.versions ?? [];
+        const built = fresh.find((x) => x.id === res.version_id);
+        navigate(reportPath(ws, report, "review", { version: built && built.id !== fresh[0]?.id ? built.version_no : undefined }));
+      }
       else onDone();
     },
     onError: (e: Error) => setErr(e.message),
@@ -247,6 +286,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
 
 function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back; onGo: (s: Step, tab?: string) => void }) {
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ site_origin: string }>(`/api/tenants/${tenantId}/settings`) });
+  const ws = useWorkspaceSlug();
   const [copied, setCopied] = useState(false);
   const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.path}` : null;
   const overviewUrl = liveUrl && version.has_overview ? `${liveUrl}overview/` : null;
@@ -265,7 +305,7 @@ function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenan
       </div>
       {version.is_live ? (
         <WizardFooter back={back}
-          hint={<>Your page is live. <Link to={`/t/${tenantId}`}>Back to all reports</Link></>}
+          hint={<>Your page is live. <Link to={workspacePath(ws)}>Back to all reports</Link></>}
           extra={<>
             {overviewUrl && <a className="button secondary" href={overviewUrl} target="_blank" rel="noreferrer">View overview ↗</a>}
             {liveUrl && <button type="button" className="secondary" onClick={copy} aria-live="polite">{copied ? <><IconCheck size={14} /> Copied</> : "Copy link"}</button>}

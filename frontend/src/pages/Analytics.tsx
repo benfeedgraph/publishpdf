@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
 import { api, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button, SkeletonRows, Spinner } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 interface Stats {
   days: number;
@@ -12,7 +12,7 @@ interface Stats {
 }
 
 export default function Analytics() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();

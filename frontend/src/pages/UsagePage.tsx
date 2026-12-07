@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { api, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import {
@@ -9,6 +9,7 @@ import {
 import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
 import { inr, type PlanState } from "./Credits";
+import { ReportLink, useTenantId } from "../workspace";
 
 interface CreditUse {
   at: string; credits: number; balance_after: number; feature: string; label: string; model: string;
@@ -18,7 +19,7 @@ interface CreditUse {
 /** Usage: the plan, its limits, bought credits (with automatic reload) and where they went;
  * the Analytics tab is AI use over time by feature, report or model. */
 export default function UsagePage() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const [params, setParams] = useSearchParams();
   const tab = params.get("tab") === "analytics" ? "analytics" : "overview";
   const base = `/api/tenants/${tenantId}`;
@@ -99,7 +100,7 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
                   <div className="bp-row-main">
                     <div className="bp-row-label">{h.label}</div>
                     <div className="bp-row-detail muted">
-                      {shortDate(h.at)}{h.report && <> · {h.report_id ? <Link to={`/t/${tenantId}/reports/${h.report_id}`}>{h.report}</Link> : h.report}</>}
+                      {shortDate(h.at)}{h.report && <> · {h.report_id ? <ReportLink tenantId={tenantId!} reportId={h.report_id}>{h.report}</ReportLink> : h.report}</>}
                     </div>
                   </div>
                   <div className="bp-row-action bp-num">−{h.credits.toFixed(2)} <span className="muted small">credits</span></div>
