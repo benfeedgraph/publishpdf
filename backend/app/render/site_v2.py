@@ -1468,7 +1468,7 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         below = [c[1] for c in bands if c is not b and c[1] >= b[3] - ABUT and min(b[2], c[2]) - max(b[0], c[0]) > 0]
         under.append(((b[0], b[3], b[2], min(below + [foot])), []))
     return [(*r, False) for r in grounds] + [(*r, False) for r in sorted(under, key=lambda r: (r[0][1], r[0][0]))] \
-        + [(r, [], True) for r in _picture_grids(pp[n], running)] + [(r, [], "cards") for r in _interleaved(blocks, on_page)]
+        + [(r, [], True) for r in _picture_grids(pp[n], running, area)] + [(r, [], "cards") for r in _interleaved(blocks, on_page)]
 
 
 def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
@@ -1504,12 +1504,13 @@ def _in_line(a, b) -> bool:
     return False
 
 
-def _picture_grids(page: list, running: frozenset | set = frozenset()) -> list[tuple]:
+def _picture_grids(page: list, running: frozenset | set = frozenset(), area: float = 0.0) -> list[tuple]:
     """The boxes of the page's picture grids: its pictures (real ones, no copy covered by another, no
-    picture running on page after page like a corner logo) joined where they sit in line, edge to
-    edge across a narrow gutter; a grid of COLLAGE_PICTURES or more."""
+    picture running on page after page like a corner logo, no ground behind the whole page) joined
+    where they sit in line, edge to edge across a narrow gutter; a grid of COLLAGE_PICTURES or more."""
     pics = [p for p in page if p.kind == "image" and _real(p) and not p.data.get("covered_copy")
-            and str(p.data.get("file") or "") not in running]
+            and str(p.data.get("file") or "") not in running
+            and not (area and cutouts._area(p.bbox) >= cutouts.GROUND_SHARE * area)]
     groups: list[list] = []
     for p in sorted(pics, key=lambda q: q.id):
         near = [g for g in groups if any(_in_line(p.bbox, q.bbox) for q in g)]
@@ -1567,8 +1568,14 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             def pieces(o):
                 return [on_page[i] for i in o.get("ids") or [] if i in on_page]
             touching: list = []
+
+            def lies_in(o) -> bool:
+                # (a block reaches into the area with its words or pictures; a stray shape of another
+                # block — a ribbon the labels gave a table below — stays that block's and is no reason)
+                ps = pieces(o) if _collage_member(o) else [p for p in pieces(o) if p.kind != "drawing"]
+                return any(cutouts._centre_in(p, box) for p in ps)
             for _ in range(8):
-                touching = [o for o in here if any(cutouts._centre_in(p, box) for p in pieces(o))]
+                touching = [o for o in here if lies_in(o)]
                 if grows is not True:
                     break
                 # (a picture grid grows to hold the blocks it touches whole: the logos strip a label
@@ -1580,6 +1587,10 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             if not touching or any(not _collage_member(o) or not all(_id_page(i) == n for i in o.get("ids") or [])
                                    or not all(cutouts._centre_in(p, box) for p in pieces(o)) for o in touching):
                 log.debug("collage p%s %s: a block in it is no panel's or crosses it", n, box)
+                continue
+            # (a panel lies under the page's title: an area holding the title is the slide itself)
+            if any(i in on_page and cutouts._centre_in(on_page[i], box) for i in heads):
+                log.debug("collage p%s %s: the page's title lies in it", n, box)
                 continue
             # (a grid of pictures found by their gutters holds no heading: pictures under two headings
             # set side by side are two panels; and a panel is read in one go: its blocks follow one
@@ -1606,7 +1617,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             # as shapes, a caption's dark plate — even one the labels set aside as the page's furniture)
             member = {i for o in group for i in o.get("ids") or []} | {g.id for g in ground}
             loose = [p for p in pp[n] if p.id not in member and p.id not in content and p.kind in ("drawing", "image")
-                     and cutouts._inside(p.bbox, box)]
+                     and cutouts._inside(p.bbox, box) and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * cutouts._area(page_rect)]
             own = [p for o in group for p in pieces(o)] + list(ground) + loose
             clip = cutouts.area_of(own, page_rect)
             hidden_n = (hf.get(n, set()) | heads) - {p.id for p in loose}
@@ -2065,8 +2076,12 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             continue
         on_page = {p.id: p for p in pp[n]}
         own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
-        # (a shape or picture the label gave the unit from elsewhere on the page doesn't stretch its cut)
-        own, _strays = cutouts.trim(own, b.get("crop_bbox"))
+        # (a shape or picture the label gave the unit from elsewhere on the page doesn't stretch its cut;
+        # a stepped table's graphic is where its words are)
+        crop = b.get("crop_bbox")
+        if not crop and _stepped_table(b):
+            crop = cutouts._union([p.bbox for p in own if p.kind == "text"])
+        own, _strays = cutouts.trim(own, crop)
         # (the parts of a composition its labels split off — diagrams lying mostly within it — are its own)
         merged = [o for o in blocks if inner.get(o["id"]) == b["id"] and not o.get("taken_into") and o["id"] not in units]
         for o in merged:

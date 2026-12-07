@@ -188,3 +188,39 @@ def test_one_picture_set_twice_side_by_side_shows_twice_but_stacked_on_itself_on
                     {"file": "images/x496.png", "bbox": [399, 661, 449, 750]},
                     {"file": "images/x496.png", "bbox": [400, 661, 449, 750]}]}     # over itself
     assert [im["key"] for im in site_v2._pics(b)] == ["images/x495.png", "images/x495.png", "images/x496.png"]
+
+
+def test_a_grid_holding_the_pages_title_or_ground_is_the_slide_not_a_panel():
+    """A slide's photos laid edge to edge, a full-page background picture behind them and the title
+    on top: the background is no grid cell, and an area holding the title is the slide itself."""
+    ground = _pic("p1-i9", (0, 0, 960, 540))
+    pics = [_pic(f"p1-i{k}", (40 + 300 * k, 100, 330 + 300 * k, 300)) for k in range(3)]
+    title = _txt("p1-t1", (40, 20, 400, 50), "Innovations")
+    blocks = [_blk(f"s1b{k + 1}", "image", [f"p1-i{k}"], image_kind="photo") for k in range(3)]     # (the ground: decoration)
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: [ground, title] + pics}, units, set())
+    assert list(units) == ["s1b1"] and units["s1b1"]["region"] == "grid"
+    assert max(p.bbox[3] for p in units["s1b1"]["own"]) <= 300        # the page's ground is not in it
+    # the photos run up under the title: the area holds the title — no panel
+    pics2 = [_pic(f"p1-i{k}", (40 + 300 * k, 10, 330 + 300 * k, 300)) for k in range(3)]
+    units = {}
+    blocks = [_blk(f"s1b{k + 1}", "image", [f"p1-i{k}"], image_kind="photo") for k in range(3)]
+    site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: [title] + pics2}, units, set())
+    assert units == {}
+
+
+def test_another_blocks_stray_shape_in_a_panel_does_not_stop_it():
+    """Award cards with a table under them whose labels took the cards' ribbon lines: the cards are
+    still one cut; the ribbons stay the table's."""
+    pieces, blocks = [], []
+    for k in range(3):
+        x = 40 + 200 * k
+        pieces += [_pic(f"p1-i{k}", (x, 80, x + 120, 180)), _txt(f"p1-t{2 * k + 2}", (x + 20, 100, x + 100, 112), "2022"),
+                   _txt(f"p1-t{2 * k + 3}", (x + 20, 140, x + 100, 152), f"Best Hotel {'ABC'[k]}")]
+        blocks.append(_blk(f"s1b{k + 1}", "diagram", [f"p1-t{2 * k + 2}", f"p1-t{2 * k + 3}", f"p1-i{(k + 1) % 3}"],
+                           diagram_kind="other_diagram", nodes=[{"ids": [f"p1-t{2 * k + 2}"]}]))
+    pieces += [P("p1-d1", "drawing", (60, 170, 150, 172), {"fill": "#4472c4"}), _txt("p1-t9", (40, 300, 500, 315), "Other awards")]
+    blocks.append(_blk("s1b4", "table", ["p1-t9", "p1-d1"]))
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: pieces}, units, set())
+    assert list(units) == ["s1b1"] and blocks[3].get("taken_into") is None

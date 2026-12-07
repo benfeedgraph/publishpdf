@@ -39,11 +39,14 @@ def _rows(shape: str, n: int = 20) -> list[list[bool]]:
             w = 2 * y + 2 if y < n // 3 else n // 4
         elif shape == "arrow_down":             # ↓ : a shaft over a head
             w = n // 4 if y < n - n // 3 else 2 * (n - y) + 1
+        elif shape == "thin_arrow_down":        # ↓ set in text: a long thin shaft over a small head
+            w = 3 if y < n - 6 else 2 * (n - y) + 1
         rows.append([abs(x - n / 2) < w / 2 for x in range(n)])
     return rows
 
 
 @pytest.mark.parametrize("shape,want", [("down", "down"), ("up", "up"), ("arrow_up", "up"), ("arrow_down", "down"),
+                                        ("thin_arrow_down", "down"),
                                         ("box", None), ("disc", None), ("right", None)])
 def test_which_way_a_mark_points_is_read_from_its_own_ink(shape, want):
     assert marks.pointing(_rows(shape)) == want
