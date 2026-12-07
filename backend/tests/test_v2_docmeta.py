@@ -313,3 +313,33 @@ def test_a_cover_heading_that_is_the_printed_title_is_shown_once():
     # the cover's own heading, the logo name the hero doesn't show, is still on the page (not lost)
     assert re.search(r'<h2 id="[^"]*" class="v2-sec-h">(?:<[^>]+>)*HINDALCO(?:<[^>]+>)*</h2>', html)
     assert _visible(html).count("HINDALCO") == 1
+
+
+def test_a_titles_words_printed_on_a_picture_stay_in_that_pictures_cut():
+    from app.render import cutouts
+    page = {"page": 25, "text": [{"id": "p25-t1", "text": "Carbon Positive for", "bbox": [128, 46, 346, 75]},
+                                 {"id": "p25-t2", "text": "15 years", "bbox": [128, 74, 346, 140]},
+                                 {"id": "p25-t3", "text": "in a row", "bbox": [128, 140, 204, 164]},
+                                 {"id": "p25-t4", "text": "Over", "bbox": [10, 198, 48, 218]}],
+            "images": [{"id": "p25-i1", "bbox": [0, 0, 960, 540]},           # the page's ground
+                       {"id": "p25-i2", "bbox": [87, 31, 420, 186]}],         # the badge the title is printed on
+            "drawings": []}
+    s1 = {"id": "s1", "heading_ids": ["p25-t1", "p25-t2", "p25-t3"], "heading_joined_ids": ["p25-t2", "p25-t3"]}
+    doc = {"pages": [{"page": 25, "width": 960, "height": 540}], "sections": [s1, {"id": "s2", "heading_ids": ["p25-t4"]}]}
+    pp = cutouts.page_pieces([{"page": 25, "pieces": page}])
+    # a title that took the badge's other lines so it isn't cut mid-phrase: the badge keeps its lettering, whole
+    assert site_v2._heads_taken(doc, pp) == {"p25-t4"}
+    # a title set in one type over a picture (the page's own title on a banner) is the page's title, as ever
+    s1.pop("heading_joined_ids")
+    assert site_v2._heads_taken(doc, pp) == {"p25-t1", "p25-t2", "p25-t3", "p25-t4"}
+    s1["heading_joined_ids"] = ["p25-t2", "p25-t3"]
+    page["images"][1]["plain"] = True                                         # a flat colour is a panel, not a picture
+    assert site_v2._heads_taken(doc, cutouts.page_pieces([{"page": 25, "pieces": page}])) == \
+        {"p25-t1", "p25-t2", "p25-t3", "p25-t4"}
+
+
+def test_a_title_says_which_lines_joined_it_so_it_isnt_cut_mid_phrase():
+    doc = _assemble([_cover("Announcing Strategic Acquisition of", "Mother Sparsh Baby Care Pvt. Ltd.")])
+    assert doc["sections"][0]["heading_joined_ids"] == ["p1-t2"]
+    doc = _assemble([_cover("Creating Enduring Value", "Focus on FMCG Business")])
+    assert "heading_joined_ids" not in doc["sections"][0]
