@@ -42,7 +42,9 @@ import hmac
 import json
 import logging
 import re
+import time
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -501,10 +503,53 @@ def _mark_refunded(s, row, refund: dict[str, Any], payment_entity: dict[str, Any
 WEBHOOK_EVENTS = ("payment.captured", "order.paid", "payment.failed", "refund.processed")
 
 
-def _audit_alone(action: str, *, tenant_id=None, target_id: str | None = None, after: dict[str, Any]) -> None:
-    """An audit entry in its own transaction (for a request that is refused, so nothing else commits)."""
+# Refused webhook deliveries are counted per reason in windows of this many seconds; each closed
+# window becomes one audit row with its count (unsigned requests can't flood the audit log).
+REJECT_WINDOW_SECONDS = 600
+
+
+def _clock() -> float:
+    return time.time()
+
+
+def _note_rejection(reason: str) -> None:
+    """Count one refused delivery under its reason in the current window. Nothing from the
+    request is kept. Windows that have closed are written to the audit log right away."""
+    now = _clock()
+    start = datetime.fromtimestamp(int(now // REJECT_WINDOW_SECONDS) * REJECT_WINDOW_SECONDS, timezone.utc)
     with db.session(system_context()) as s:
-        audit.record(s, system_context(), action, tenant_id=tenant_id, target_type="payment", target_id=target_id, after=after)
+        s.execute(text("""INSERT INTO razorpay_webhook_rejections (reason, window_start, count, last_at)
+                          VALUES (:r, :w, 1, :at)
+                          ON CONFLICT (reason, window_start) DO UPDATE
+                              SET count = razorpay_webhook_rejections.count + 1, last_at = EXCLUDED.last_at"""),
+                  {"r": reason, "w": start, "at": datetime.fromtimestamp(now, timezone.utc)})
+    flush_webhook_rejections()
+
+
+def flush_webhook_rejections(now: datetime | None = None) -> int:
+    """Each closed window's count of refused deliveries becomes ONE audit row
+    (payment.webhook_rejected: reason, count, window) and its counter row is removed, in one
+    transaction, so a window is never audited twice. Returns the rows written."""
+    now = now or datetime.fromtimestamp(_clock(), timezone.utc)
+    with db.session(system_context()) as s:
+        done = s.execute(text("""DELETE FROM razorpay_webhook_rejections
+                                 WHERE window_start + make_interval(secs => :w) <= :now
+                                 RETURNING reason, window_start, count, last_at"""),
+                         {"w": REJECT_WINDOW_SECONDS, "now": now}).all()
+        for r in sorted(done, key=lambda r: (r.window_start, r.reason)):
+            audit.record(s, system_context(), "payment.webhook_rejected", target_type="webhook",
+                         after={"reason": r.reason, "count": r.count, "window_start": r.window_start.isoformat(),
+                                "window_end": (r.window_start + timedelta(seconds=REJECT_WINDOW_SECONDS)).isoformat(),
+                                "last_at": r.last_at.isoformat()})
+    if done:
+        log.warning("Razorpay webhook: %s refused deliveries recorded in the audit log", sum(r.count for r in done))
+    return len(done)
+
+
+@jobs.periodic(300)
+def flush_rejections_due() -> int:
+    """The worker closes windows of refused webhooks even when no new request comes."""
+    return flush_webhook_rejections()
 
 
 def handle_webhook(raw_body: bytes, signature: str | None, event_id: str | None = None) -> dict[str, Any]:
@@ -518,14 +563,14 @@ def handle_webhook(raw_body: bytes, signature: str | None, event_id: str | None 
     transaction as the change, so a delivery that fails is handled when Razorpay retries. (An
     event that couldn't be used, e.g. an amount that differs from the order, doesn't take the
     payment's key.) Every delivery about one of this platform's orders is in the audit log with
-    what it did."""
+    what it did; refused (unsigned) deliveries are counted, one audit row per reason per
+    10-minute window (_note_rejection)."""
     secret = get_settings().razorpay_webhook_secret
     if not secret:
         raise PaymentError("Payment webhooks aren't set up on this platform.", 404)
     if not webhook_signature_ok(raw_body, signature, secret):
         log.warning("Razorpay webhook signature did not match")
-        _audit_alone("payment.webhook_rejected", after={"event_id": str(event_id or "")[:100] or None,
-                                                         "reason": "X-Razorpay-Signature did not match"})
+        _note_rejection("X-Razorpay-Signature missing" if not signature else "X-Razorpay-Signature did not match")
         raise PaymentError("Signature mismatch.")
     try:
         event = json.loads(raw_body)
