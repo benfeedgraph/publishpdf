@@ -1372,6 +1372,147 @@ def chart_pass(job: dict, *, sha: str, provider: Provider, cache_dir: str | None
     return out
 
 
+SHOWN_ZOOM = 2.0            # the page is drawn at this zoom to see which copies of a picture it shows
+SHOWN_SIDE = 32             # a placement and its picture are compared on a grid this many samples across
+SHOWN_MATCH = 0.5           # ...and the page shows it when they correlate at least this well (1 = the same)
+
+
+def picture_match(own, seen) -> float | None:
+    """How well a picture (PIL, RGBA) and what the page shows at its place (PIL, RGB) correlate,
+    over the picture's opaque samples, colour by colour: 1 when the page shows that picture there,
+    0 when it shows one flat colour. None when it can't be told (a picture of one colour, or
+    nearly all see-through)."""
+    a = own.resize((SHOWN_SIDE, SHOWN_SIDE))
+    b = seen.resize((SHOWN_SIDE, SHOWN_SIDE))
+    alpha = a.getchannel("A").tobytes()
+    ra, rb = a.convert("RGB").tobytes(), b.convert("RGB").tobytes()
+    xs: list[int] = []
+    ys: list[int] = []
+    for k, op in enumerate(alpha):
+        if op >= 128:
+            xs += ra[3 * k:3 * k + 3]
+            ys += rb[3 * k:3 * k + 3]
+    if len(xs) < 3 * SHOWN_SIDE * SHOWN_SIDE // 8:
+        return None
+    mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+    sx = sum((x - mx) ** 2 for x in xs) ** 0.5
+    sy = sum((y - my) ** 2 for y in ys) ** 0.5
+    if sx < 1e-6:
+        return None
+    if sy < 1e-6:
+        return 0.0                                 # (the page shows one flat colour there: not this picture)
+    return sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / (sx * sy)
+
+
+def copies_shown(doc: pymupdf.Document, page: dict) -> int:
+    """A picture the page places more than once (a logo strip laid down in layers, each clipped or
+    covered in places) is shown only where the page's own pixels are that picture: each placement
+    of such a picture is compared with what the page shows in its box (picture_match). A placement
+    that doesn't show is marked `unseen_copy`, one that does `shown_copy`; unseen_copies_out acts
+    on them after every model call (the calls saw the page's pieces unchanged, so their cached
+    answers still serve). Only placements set upright and whole on the page are judged. Returns
+    how many placements were judged unseen."""
+    import io
+    from PIL import Image
+    ims = [im for im in page["images"] if im.get("xref") and im.get("data") and not im.get("plain")]
+    count = Counter(im["xref"] for im in ims)
+    # (and a picture placed once that the pieces call hidden, covered by what is painted after it:
+    # a see-through overlay may have been taken for an opaque one)
+    ims = [im for im in ims if count[im["xref"]] > 1 or im.get("hidden")]
+    if not ims:
+        return 0
+    pg = doc[page["page"] - 1]
+    if pg.rotation:
+        return 0
+    try:
+        infos = [i for i in pg.get_image_info(xrefs=True) if i.get("xref")]
+    except Exception:  # noqa: BLE001 - can't tell: every placement as it is
+        return 0
+    judged = []
+    for im in ims:
+        b = im["bbox"]
+        info = next((i for i in infos if i["xref"] == im["xref"]
+                     and all(abs(u - v) < 0.5 for u, v in zip(i["bbox"], b))), None)
+        t = (info or {}).get("transform") or (0, 1, 1, 0, 0, 0)
+        if info is not None and abs(t[1]) < 1e-3 and abs(t[2]) < 1e-3 and t[0] > 0 and t[3] > 0:
+            judged.append(im)                      # (upright, unflipped, wholly on the page)
+    if not judged:
+        return 0
+    pix = pg.get_pixmap(matrix=pymupdf.Matrix(SHOWN_ZOOM, SHOWN_ZOOM), alpha=False)
+    shot = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+    files: dict = {}
+    unseen = 0
+    for im in judged:
+        x0, y0, x1, y1 = (int(round(v * SHOWN_ZOOM)) for v in im["bbox"])
+        if x1 - x0 < 4 or y1 - y0 < 4:
+            continue
+        if im["xref"] not in files:
+            try:
+                files[im["xref"]] = Image.open(io.BytesIO(im["data"])).convert("RGBA")
+            except Exception:  # noqa: BLE001 - can't tell: left as it is
+                files[im["xref"]] = None
+        if files[im["xref"]] is None:
+            continue
+        got = picture_match(files[im["xref"]], shot.crop((x0, y0, x1, y1)))
+        if got is None:
+            continue
+        if count[im["xref"]] > 1:
+            im["shown_copy" if got >= SHOWN_MATCH else "unseen_copy"] = True
+            unseen += got < SHOWN_MATCH
+        elif got >= SHOWN_MATCH:
+            im["shown_hidden"] = True
+    # (of hidden pictures shown one over another, only the one painted last is what shows)
+    back = [im for im in page["images"] if im.get("shown_hidden")]
+    for a in back:
+        for b in back:
+            if page["images"].index(b) > page["images"].index(a):
+                ra, rb = pymupdf.Rect(a["bbox"]), pymupdf.Rect(b["bbox"])
+                inter = ra & rb
+                if not inter.is_empty and inter.width * inter.height >= 0.5 * min(ra.width * ra.height, rb.width * rb.height):
+                    a.pop("shown_hidden", None)
+    return unseen
+
+
+def unseen_copies_out(page: dict, labelled: dict) -> int:
+    """A placement of a picture that the page doesn't show (copies_shown) is no content. When a
+    block holds it and a placement of the same picture that the page does show is in no content
+    block, that one takes its place in the block (a logo strip's shown logo for its covered layer);
+    otherwise it just leaves the block (a logo the strip never shows; a second copy of one shown
+    once). It goes to decoration, marked hidden. Returns how many placements left their blocks."""
+    unseen = {im["id"]: im for im in page["images"] if im.get("unseen_copy")}
+    if not unseen:
+        return 0
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+
+    def content(i: str) -> bool:
+        return owner.get(i) is not None and blocks[owner[i]]["type"] not in STAY_PUT
+    free = [im for im in page["images"] if im.get("shown_copy") and not content(im["id"])]
+    moved = 0
+    for i, im in unseen.items():
+        if not content(i):
+            continue
+        b = blocks[owner[i]]
+        twin = next((s for s in free if s["xref"] == im["xref"]), None)
+        if twin is not None and i in (b.get("ids") or ()):
+            free.remove(twin)
+            for o in blocks:
+                if o["type"] in STAY_PUT:
+                    _drop(o, {twin["id"]})
+            b["ids"][b["ids"].index(i)] = twin["id"]
+            twin.pop("hidden", None)
+            twin.pop("covered_copy", None)
+        else:
+            _drop(b, {i})
+        moved += 1
+    for im in unseen.values():
+        im["hidden"] = True
+        im.pop("covered_copy", None)
+    hide(labelled, page)
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
+    return moved
+
+
 def finish(labelled: dict, page: dict) -> dict:
     """After the charts are read: settle again (a chart only moves lines, so this changes nothing
     unless something went wrong), set every table's columns from where its lines are printed
@@ -1387,14 +1528,27 @@ def finish(labelled: dict, page: dict) -> dict:
     if covered:
         hide(labelled, page)
         meta["covered_copies_hidden"] = len(covered)
-    tidy = {"page_numbers_out": page_numbers_out(page, labelled),
+    shown_back = [im for im in page["images"] if im.pop("shown_hidden", None) and im.get("hidden")]
+    for im in shown_back:                         # (shown after all: a panel's photo again, panel_photos)
+        im.pop("hidden", None)
+    if shown_back:
+        meta["hidden_pictures_shown"] = len(shown_back)
+    tidy = {"unseen_copies_out": unseen_copies_out(page, labelled),
+            "page_numbers_out": page_numbers_out(page, labelled),
             "backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled),
             "logos_by_their_rows": logo_rows(page, labelled), "pictures_to_their_panels": panel_pictures(page, labelled),
             "pictures_under_their_headings": band_pictures(page, labelled),
             "diagrams_merged": merge_overlapping_diagrams(page, labelled),
+            "diagrams_in_one_frame": diagrams_in_one_frame(page, labelled),
+            "charts_took_their_pictures": charts_take_their_pictures(page, labelled),
+            "photo_mosaic_one_figure": mosaic_to_one(page, labelled),
             "boxes_made_a_diagram": cards_to_diagram(page, labelled),
             "panel_pictures_out_of_decoration": panel_photos(page, labelled),
+            "pictures_swapped_back": pictures_swapped_back(page, labelled),
             "pictures_in_their_headings_panels": pictures_under_headings(page, labelled),
+            "text_by_its_columns": (by_columns := columns_in_order(page, labelled)),
+            # (a page of running text put in its columns' order is read by them, not by panels)
+            "blocks_in_their_headings_panels": 0 if by_columns else blocks_in_their_regions(page, labelled),
             "charts_row_by_row": charts_in_rows(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
@@ -2411,6 +2565,231 @@ def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
     return merged
 
 
+def _area_of(b: dict, box: dict) -> pymupdf.Rect | None:
+    return _union([box[i] for i in block_ids(b) if i in box])
+
+
+def diagrams_in_one_frame(page: dict, labelled: dict) -> int:
+    """Two or more diagram blocks printed inside one drawn shape (a frame or a group of shapes
+    behind them, not the page itself) that holds nothing else of the page's content are one
+    composition (the overlapping circles of one strategy, labelled as a box each): one diagram
+    block at the first one's place, untitled, their nodes in order (each one's title lines the
+    first node of its part), the frame with it. Returns how many blocks were merged into another."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    page_area = max(page["width"] * page["height"], 1.0)
+    title = set(labelled.get("title_ids") or ())
+    diags = [b for b in blocks if b["type"] == "diagram" and b.get("source") != "picture" and _area_of(b, box)]
+    if len(diags) < 2:
+        return 0
+    owner = _owner(blocks)
+    frames = sorted((pymupdf.Rect(d["bbox"]) for d in page["drawings"]
+                     if (d["bbox"][2] - d["bbox"][0]) * (d["bbox"][3] - d["bbox"][1]) < PAGE_SIZED * page_area
+                     and owner.get(d["id"]) is not None and blocks[owner[d["id"]]]["type"] in STAY_PUT),
+                    key=lambda r: r.width * r.height)
+    frame_ids = {tuple(pymupdf.Rect(d["bbox"])): d["id"] for d in page["drawings"]}
+    fits = []
+    for f in frames:
+        inside = [b for b in diags if _inside(list(_area_of(b, box)), f)]
+        if len(inside) < 2:
+            continue
+        others = [b for b in blocks if b["type"] not in STAY_PUT and not any(b is x for x in inside)
+                  and not set(block_ids(b)) & title and any(i in box and _inside(box[i], f) for i in block_ids(b))]
+        if not others:
+            fits.append((-len(inside), f.width * f.height, f, inside))
+    # (the frame holding the most of them, the smallest such)
+    for _n, _a, f, inside in sorted(fits, key=lambda x: (x[0], x[1]))[:1]:
+        a = inside[0]
+        nodes: list[list[str]] = []
+        for b in inside:
+            if b.get("title_ids"):
+                nodes.append(list(b["title_ids"]))      # (each part's own title opens its nodes)
+            nodes += [list(n) for n in b.get("nodes") or [] if n]
+        a["title_ids"] = []
+        merged_ids = list(a.get("ids") or [])
+        for b in inside[1:]:
+            merged_ids += [i for i in b.get("ids") or () if i not in merged_ids]
+            merged_ids += [i for i in b.get("note_ids") or () if i not in merged_ids]
+        fid = frame_ids.get(tuple(f))
+        if fid is not None:
+            for o in blocks:
+                if o["type"] in STAY_PUT:
+                    _drop(o, {fid})
+            merged_ids.append(fid)
+        a["nodes"] = [n for n in nodes if n]
+        a["ids"] = merged_ids
+        a["edges"] = []
+        a["composition"] = len(inside)
+        labelled["blocks"] = [o for o in blocks if o is a or not any(o is x for x in inside)]
+        labelled["blocks"] = [o for o in labelled["blocks"] if _kept(o)]
+        return len(inside) - 1
+    return 0
+
+
+MOSAIC_BLOCKS = 4           # picture blocks whose pictures overlap one another, at least this many, in
+                            # two rows or more and two columns or more: one mosaic
+MOSAIC_BEHIND = 0.8         # a shape lying this share of its area or more on the mosaic is behind it (its
+                            # coloured columns and bands); a page's background or header bar is not
+
+
+def mosaic_to_one(page: dict, labelled: dict) -> int:
+    """Picture blocks whose pictures overlap one another (photos laid edge to edge in a grid, each
+    cut to its tile), MOSAIC_BLOCKS or more, in two rows and two columns at least, are one figure:
+    the grid with its column headings, row labels and tile captions. Its area is the pictures'
+    box with the drawn shapes behind it (the grid's coloured columns and row bands: shapes lying
+    MOSAIC_BEHIND of their area on the pictures' box); every block printed wholly inside that area
+    joins it. They
+    become one diagram block at the first one's place: each block's lines and pictures a node, in
+    reading order, the shapes behind it its own (never the page's background: a shape covering half
+    the page or more). Returns how many blocks joined it."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    pics = {}
+    for k, b in enumerate(blocks):
+        if b["type"] == "image" and b.get("source") != "picture":
+            for i in b.get("ids") or ():
+                if _is_picture(i) and i in box:
+                    pics[i] = k
+    ids = list(pics)
+    groups: list[set[str]] = []
+    for i in ids:
+        r = pymupdf.Rect(box[i])
+        hit = [g for g in groups if any(r.intersects(pymupdf.Rect(box[j])) and not (r & pymupdf.Rect(box[j])).is_empty
+                                         for j in g)]
+        merged = {i}.union(*hit) if hit else {i}
+        groups = [g for g in groups if not any(g is h for h in hit)] + [merged]
+    for g in sorted(groups, key=len, reverse=True):
+        ks = sorted({pics[i] for i in g})
+        if len(ks) < MOSAIC_BLOCKS:
+            continue
+        cents = [((box[i][0] + box[i][2]) / 2, (box[i][1] + box[i][3]) / 2) for i in g]
+        h = min(box[i][3] - box[i][1] for i in g)
+        w = min(box[i][2] - box[i][0] for i in g)
+        if max(c[1] for c in cents) - min(c[1] for c in cents) < h / 2 or max(c[0] for c in cents) - min(c[0] for c in cents) < w / 2:
+            continue                                   # (one row or one column: no grid)
+        area = _union([box[i] for i in g])
+        owner = _owner(blocks)
+        page_area = max(page["width"] * page["height"], 1.0)
+        behind = [d for d in page["drawings"] if owner.get(d["id"]) is not None and blocks[owner[d["id"]]]["type"] in STAY_PUT
+                  and (lambda r: r.width * r.height < BACKGROUND * page_area
+                       and _overlap(r.x0, r.x1, area.x0, area.x1) * _overlap(r.y0, r.y1, area.y0, area.y1)
+                       >= MOSAIC_BEHIND * max(r.width * r.height, 1e-6))(pymupdf.Rect(d["bbox"]))]
+        whole = _union([list(area)] + [d["bbox"] for d in behind])
+        title = set(labelled.get("title_ids") or ())
+        members = [k for k, b in enumerate(blocks) if b["type"] not in STAY_PUT and not set(block_ids(b)) & title
+                   and block_ids(b) and all(i in box and _inside(box[i], whole) for i in block_ids(b))]
+        if not set(ks) <= set(members):
+            continue
+        first = min(members)
+        grid = {"type": "diagram", "diagram_kind": "framework_boxes", "title_ids": [], "note_ids": [],
+                "nodes": [list(block_ids(blocks[k])) for k in members],
+                "ids": [d["id"] for d in behind], "mosaic": len(members)}
+        for o in blocks:
+            if o["type"] in STAY_PUT:
+                _drop(o, set(grid["ids"]))
+        out = [grid if k == first else b for k, b in enumerate(blocks) if k == first or k not in members]
+        labelled["blocks"] = [b for b in out if _kept(b)]
+        return len(members)
+    return 0
+
+
+def _bars_by_their_labels(page: dict, ids: list[str]) -> list[dict]:
+    """The points a bar chart prints as text: its categories are the lines of its lowest row (two
+    or more lines side by side, the row under every other line), its values the other lines that
+    are a number; each value goes to the category whose middle it stands over (nearer it than half
+    the space between two categories). Only when every category gets exactly one value. []
+    otherwise."""
+    from app.extraction.numbers import try_parse_number
+    box = _boxes(page)
+    text = {t["id"]: t["text"] for t in page["text"]}
+    lines = [i for i in ids if i in text and i in box]
+    if len(lines) < 4:
+        return []
+    low = max(lines, key=lambda i: box[i][1])
+    h = box[low][3] - box[low][1]
+    cats = sorted((i for i in lines if abs(box[i][1] - box[low][1]) <= h / 2), key=lambda i: box[i][0])
+    vals = [i for i in lines if i not in cats and try_parse_number(text[i].strip()) is not None]
+    if len(cats) < 2 or len(vals) != len(cats) or any(box[v][3] > box[low][1] for v in vals):
+        return []
+    mid = lambda i: (box[i][0] + box[i][2]) / 2  # noqa: E731
+    step = min(mid(b) - mid(a) for a, b in zip(cats, cats[1:]))
+    out = []
+    for c in cats:
+        near = [v for v in vals if abs(mid(v) - mid(c)) < step / 2]
+        if len(near) != 1:
+            return []
+        out.append({"label": text[c].strip(), "series": "", "value": text[near[0]].strip(), "value_id": near[0]})
+    return out
+
+
+def charts_take_their_pictures(page: dict, labelled: dict) -> int:
+    """Chart blocks that hold only their titles, on a page where their pictures sit in one
+    picture block (or decoration) and their numbers and years in one text block: each chart takes
+    the picture its title is printed on or right above (in its column, the nearest), and the
+    lines, pictures and shapes printed inside that picture's area (and the strip under it, the
+    chart crop's margin deep, where its categories are printed). Done only when every such
+    chart finds a picture of its own. A chart that has no points then gets the ones its printed
+    labels give (_bars_by_their_labels). Returns how many charts took a picture."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    title = set(labelled.get("title_ids") or ())
+    bare = [b for b in blocks if b["type"] == "chart" and b.get("source") != "picture"
+            and not any(not _is_text(i) for i in block_ids(b)) and any(i in box for i in block_ids(b))]
+    if len(bare) < 2:
+        return 0
+    owner = _owner(blocks)
+    free = [im for im in page["images"] if not im.get("hidden") and not im.get("plain") and im["id"] in owner
+            and blocks[owner[im["id"]]]["type"] in ("image", "decoration")]
+    got: dict[int, str] = {}
+    for b in bare:
+        t = _union([box[i] for i in block_ids(b) if i in box])
+        cx, cy = (t.x0 + t.x1) / 2, (t.y0 + t.y1) / 2
+        cand = []
+        for im in free:
+            r = pymupdf.Rect(im["bbox"])
+            if r.x0 <= cx <= r.x1 and (r.y0 <= cy <= r.y1 or 0 <= r.y0 - t.y1 <= 2 * t.height):
+                cand.append((abs(r.y0 - t.y0) + abs(r.x0 - t.x0), im["id"]))
+        if not cand:
+            return 0
+        got[id(b)] = min(cand)[1]
+    if len(set(got.values())) != len(got):
+        return 0
+    taken: set[str] = set(got.values())
+    m = CHART_MARGIN * min(page["width"], page["height"])
+    pictures = [pymupdf.Rect(box[i]) for i in got.values()]
+    for b in bare:
+        own = pymupdf.Rect(box[got[id(b)]])
+        # (its area: its picture, and the strip under it where its categories are printed, up to the next picture)
+        below = min([p_.y0 for p_ in pictures if p_.y0 >= own.y1 - 1 and _overlap(p_.x0, p_.x1, own.x0, own.x1) > 0]
+                    + [own.y1 + m])
+        r = pymupdf.Rect(own.x0, own.y0, own.x1, max(own.y1, min(own.y1 + m, below)))
+        mine = [got[id(b)]]
+        for o in blocks:
+            if any(o is x for x in bare) or set(block_ids(o)) & title:
+                continue
+            if o["type"] not in ("label", "paragraph", "image", "decoration"):
+                continue
+            for i in block_ids(o):
+                if i in taken or i not in box:
+                    continue
+                c = ((box[i][0] + box[i][2]) / 2, (box[i][1] + box[i][3]) / 2)
+                if r.x0 <= c[0] <= r.x1 and r.y0 <= c[1] <= r.y1 and (_is_text(i) or o["type"] != "label"):
+                    mine.append(i)
+        taken.update(mine)
+        for o in blocks:
+            if not any(o is x for x in bare):
+                _drop(o, set(mine))
+        b["ids"] = list(b.get("ids") or []) + mine
+        if not b.get("points"):
+            pts = _bars_by_their_labels(page, [i for i in mine if _is_text(i)])
+            if pts:
+                b["points"] = pts
+                b["series"] = []
+                b["points_from_layout"] = True
+    labelled["blocks"] = [o for o in blocks if _kept(o) or o["type"] in FIGURES]
+    return len(bare)
+
+
 PLAIN_TEXT = ("heading", "paragraph", "list", "label", "note", "caption")
 STAY_PUT = ("decoration", "header_footer", "unassigned")
 CARD_LINES = 12             # a box holding more lines than this is a text panel, not a diagram's box
@@ -2509,7 +2888,12 @@ def charts_in_rows(page: dict, labelled: dict) -> int:
             rows.append([k])
         else:
             row.append(k)
-    order = [k for rw in rows for k in sorted(rw, key=lambda k: rect[k].x0)]
+    # (left to right by where most of a chart lies: the middle of its pieces' centres, so a rule or
+    # baseline drawn under a whole row of charts, given to one of them, doesn't move it to the left)
+    def across(k: int) -> float:
+        xs = sorted((box[i][0] + box[i][2]) / 2 for i in block_ids(blocks[k]) if i in box)
+        return xs[len(xs) // 2] if xs else rect[k].x0
+    order = [k for rw in rows for k in sorted(rw, key=lambda k: (across(k), rect[k].x0))]
     if order == slots:
         return 0
     new = list(blocks)
@@ -2517,6 +2901,265 @@ def charts_in_rows(page: dict, labelled: dict) -> int:
         new[slot] = blocks[k]
     labelled["blocks"] = new
     return sum(1 for a, b in zip(slots, order) if a != b)
+
+
+TEXT_TYPES = ("heading", "paragraph", "list", "note", "footnote", "quote", "label", "caption", "disclaimer")
+
+
+def xy_order(boxes: dict[str, list[float]], gutter: float, columns: list | None = None) -> list[str]:
+    """The reading order of text lines laid out in columns (a recursive X-Y cut): a set of lines
+    that a clear vertical strip (wider than `gutter`, crossed by no line) parts is read column by
+    column, left to right; otherwise it is cut where no line lies across it, top to bottom; one
+    line at a time in the end. Each vertical cut's columns are added to `columns`."""
+    def cut(ids: list[str]) -> list[str]:
+        if len(ids) < 2:
+            return ids
+        for axis, gap in ((0, gutter), (1, 0.0)):
+            spans = sorted((boxes[i][axis], boxes[i][axis + 2], i) for i in ids)
+            groups: list[list[str]] = [[spans[0][2]]]
+            reach = spans[0][1]
+            for a, z, i in spans[1:]:
+                if a - reach > gap:
+                    groups.append([])
+                groups[-1].append(i)
+                reach = max(reach, z)
+            if len(groups) > 1:
+                if axis == 0 and columns is not None:
+                    columns.append(groups)
+                return [i for g in groups for i in cut(g)]
+        return sorted(ids, key=lambda i: (boxes[i][1], boxes[i][0]))
+    return cut(list(boxes))
+
+
+def columns_in_order(page: dict, labelled: dict) -> int:
+    """A page of running text set in columns (a report's spread of risk cards, two pages of two
+    columns each) is read column by column, each from the top. When the labels read a column
+    out of its top-to-bottom order (a column's opening lines, carried on from the column or page
+    before, put after the blocks below them), the page's text blocks are put in the columns'
+    order (xy_order of their lines; each block where its own first line stands). Only on a page
+    whose content is all text, and never the page's title block; decoration and running lines
+    stay where they are. Returns how many blocks moved."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    title = set(labelled.get("title_ids") or ())
+    if any(b["type"] not in TEXT_TYPES and b["type"] not in STAY_PUT and block_ids(b) for b in blocks):
+        return 0
+    slots = [k for k, b in enumerate(blocks) if b["type"] in TEXT_TYPES and not set(block_ids(b)) & title
+             and any(_is_text(i) and i in box for i in block_ids(b))]
+    if len(slots) < 3:
+        return 0
+    lines = {i: box[i] for k in slots for i in block_ids(blocks[k]) if _is_text(i) and i in box}
+    first = {k: next(i for i in block_ids(blocks[k]) if i in lines) for k in slots}
+    cols: list = []
+    order = xy_order(lines, spacing(page), cols)
+    # (columns of running text: a cut into columns that each hold two blocks' first lines or more)
+    starts = set(first.values())
+    if not any(sum(1 for g in groups if len(starts & set(g)) >= 2) >= 2 for groups in cols):
+        return 0
+    at = {i: n for n, i in enumerate(order)}
+    # (out of order: a block put after another whose first line stands below its own, in the same
+    # column: the two first lines overlap across)
+    def above(a: int, b: int) -> bool:
+        la, lb_ = lines[first[a]], lines[first[b]]
+        return _overlap(la[0], la[2], lb_[0], lb_[2]) > 0 and lb_[3] <= la[1] and at[first[b]] < at[first[a]]
+    if not any(above(a, b) for n, a in enumerate(slots) for b in slots[n + 1:]):
+        return 0
+    new_order = sorted(slots, key=lambda k: at[first[k]])
+    if new_order == slots:
+        return 0
+    moved = [blocks[k] for k in new_order]
+    out = list(blocks)
+    for slot, b in zip(slots, moved):
+        out[slot] = b
+    labelled["blocks"] = out
+    return sum(1 for a, b in zip(slots, new_order) if a != b)
+
+
+def _heading_homes(page: dict, labelled: dict):
+    """(the page's section headings (the title's aside), their boxes by id(block), home(box)):
+    home gives the heading whose panel a box stands in. A heading set at the left of the box's
+    row labels that row (unless rows=False: text set beside a heading in the next column is
+    that column's); else it is the heading printed nearest above the box's middle in the
+    same column (a heading's column runs from its left edge to the next heading on its row, or
+    the page's edge); None when no heading stands above it."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    gap = spacing(page)
+    title = set(labelled.get("title_ids") or ())
+    heads = [b for b in blocks if b["type"] == "heading" and not set(block_ids(b)) & title]
+    hbox = {id(h): _union([box[i] for i in block_ids(h) if i in box]) for h in heads}
+    heads = [h for h in heads if hbox[id(h)] is not None]
+
+    def column(h: dict) -> tuple[float, float]:
+        r = hbox[id(h)]
+        right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
+                     and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
+        return r.x0 - 2 * gap, right
+
+    def home(b, rows: bool = True):
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        # (a heading set at the left of the picture's row labels that row; else the nearest above)
+        row = [(b[0] - hbox[id(h)].x1, n) for n, h in enumerate(heads)
+               if _overlap(b[1], b[3], hbox[id(h)].y0, hbox[id(h)].y1) > 0 and hbox[id(h)].x1 <= b[0] + gap]
+        if row and rows:
+            return heads[min(row)[1]]
+        above = [(hbox[id(h)].y0, n) for n, h in enumerate(heads) if hbox[id(h)].y0 <= cy
+                 and column(h)[0] <= cx <= column(h)[1]]
+        return heads[max(above)[1]] if above else None
+    return heads, hbox, home
+
+
+REGION_TYPES = ("paragraph", "list", "label", "caption", "quote", "image")   # (a page's notes and footnotes stay)
+
+
+def blocks_in_their_regions(page: dict, labelled: dict) -> int:
+    """On a page whose section headings stand side by side (two or more on one row: panels in
+    columns), each heading owns what is printed in its panel (_heading_homes): below it, before
+    the next heading of its column, from its left edge to the next heading on its row. A text
+    block stands where its first line does; a picture block where its pictures and shapes do,
+    cut into one block per panel when they stand in several (each caption with the part it sits
+    by; a caption standing in no part's panel becomes a caption block of its own there). A block
+    read under another heading than the one whose panel it stands in goes to that heading's
+    blocks, before the first of them printed below it. The page's title, its headings, figures
+    and running lines never move. Returns how many blocks (or parts) moved."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    heads, hbox, home = _heading_homes(page, labelled)
+    if len(heads) < 2 or not any(_overlap(hbox[id(a)].y0, hbox[id(a)].y1, hbox[id(b)].y0, hbox[id(b)].y1) > 0
+                                 for n, a in enumerate(heads) for b in heads[n + 1:]):
+        return 0
+    title = set(labelled.get("title_ids") or ())
+    is_head = {id(h) for h in heads}
+
+    def section(k: int):
+        return next((blocks[j] for j in range(k, -1, -1) if id(blocks[j]) in is_head), None)
+
+    def anchor(b: dict) -> list[float] | None:
+        own = [i for i in block_ids(b) if i in box]
+        return box[own[0]] if own else None
+    plan: dict[int, list[tuple[dict, dict]]] = {}    # block index: [(block or part, the heading it stands under)]
+    for k, b in enumerate(blocks):
+        if b["type"] not in REGION_TYPES or id(b) in is_head or b.get("source") == "picture" or set(block_ids(b)) & title:
+            continue
+        cur = section(k)
+        if b["type"] != "image":
+            a = anchor(b)
+            h = home(a, rows=False) if a else None
+            if h is not None and h is not cur:
+                plan[k] = [(b, h)]
+            continue
+        pics = [i for i in b.get("ids") or () if i in box and not _is_text(i)]
+        where = {i: home(box[i]) for i in pics}
+        if not pics or any(h is None for h in where.values()):
+            continue
+        groups: dict[int, list[str]] = {}
+        for i in pics:
+            groups.setdefault(id(where[i]), []).append(i)
+        owners = [where[g[0]] for g in groups.values()]
+        if len(groups) == 1 and owners[0] is cur and all(
+                (lambda h: h is None or h is cur)(home(_union([box[i] for i in u]), rows=False))
+                for u in caption_units(page, list(b.get("caption_ids") or []))):
+            continue
+        parts = [{**{x: v for x, v in b.items() if x not in ("ids", "caption_ids")},
+                  "ids": g + ([i for i in b.get("ids") or () if i not in pics] if n == 0 else []), "caption_ids": []}
+                 for n, g in enumerate(groups.values())]
+        loose: list[tuple[dict, dict]] = []
+        rects = {n: (n, _union([box[i] for i in g])) for n, g in enumerate(groups.values())}
+        for u in caption_units(page, list(b.get("caption_ids") or [])):
+            uh = home(_union([box[i] for i in u]), rows=False)
+            got = [(gap, n) for gap, n in caption_candidates(page, u, rects) if owners[n] is uh]
+            if got:
+                parts[got[0][1]]["caption_ids"] += u
+            elif uh is not None and all(o is not uh for o in owners):
+                loose.append(({"type": "caption", "ids": list(u)}, uh))
+            else:
+                parts[0]["caption_ids"] += u
+        plan[k] = list(zip(parts, owners)) + loose
+    if not plan:
+        return 0
+    # (what stands under the heading it is read under keeps its place; the rest goes to its own)
+    kept: list[dict] = []
+    moving: list[tuple[dict, dict]] = []
+    for k, b in enumerate(blocks):
+        if k not in plan:
+            kept.append(b)
+            continue
+        cur = section(k)
+        for part, h in plan[k]:
+            (kept.append(part) if h is cur else moving.append((part, h)))
+    for part, h in moving:
+        hk = next(j for j, o in enumerate(kept) if o is h)
+        end = next((j for j in range(hk + 1, len(kept)) if id(kept[j]) in is_head), len(kept))
+        while end > hk + 1 and kept[end - 1]["type"] in STAY_PUT:
+            end -= 1
+        a = anchor(part)
+        at = next((j for j in range(hk + 1, end) if a and anchor(kept[j]) and anchor(kept[j])[1] > a[1]), end)
+        kept.insert(at, part)
+    labelled["blocks"] = [b for b in kept if _kept(b)]
+    return len(moving)
+
+
+PICTURE_HOLDERS = ("image", "chart", "diagram", "kpi_tiles")
+
+
+def _is_picture(i: str) -> bool:
+    return re.match(r"^p\d+-i\d+$", i) is not None
+
+
+def pictures_swapped_back(page: dict, labelled: dict) -> int:
+    """Two blocks that each hold one picture and no data read from it (an image, a chart with no
+    points yet, KPI tiles shown as a picture), read under different headings of the page, where
+    each one's picture is printed under the OTHER one's heading: they take back each other's (a
+    chart given the tiles' picture under the next question, and the tiles given the chart). A
+    drawn shape of such a block printed under no heading, or another heading than its picture
+    (the page's rule across its top), goes to decoration. Returns how many pictures moved."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    heads, _hbox, home = _heading_homes(page, labelled)
+    if len(heads) < 2:
+        return 0
+    is_head = {id(h) for h in heads}
+
+    def section(k: int):
+        return next((blocks[j] for j in range(k, -1, -1) if id(blocks[j]) in is_head), None)
+    one: dict[int, str] = {}
+    for k, b in enumerate(blocks):
+        if b["type"] not in PICTURE_HOLDERS or b.get("source") == "picture" or b.get("points"):
+            continue
+        pics = [i for i in block_ids(b) if _is_picture(i) and i in box]
+        if len(pics) == 1:
+            one[k] = pics[0]
+    pairs = []
+    for a in sorted(one):
+        for c in sorted(one):
+            if c <= a or any(a in p_ or c in p_ for p_ in pairs):
+                continue
+            sa, sc = section(a), section(c)
+            if sa is None or sc is None or sa is sc:
+                continue
+            if home(box[one[a]], rows=False) is sc and home(box[one[c]], rows=False) is sa:
+                pairs.append((a, c))
+    if not pairs:
+        return 0
+    deco = next((b for b in blocks if b["type"] == "decoration"), None)
+    for a, c in pairs:
+        swap = {one[a]: one[c], one[c]: one[a]}
+        for k in (a, c):
+            for holder, key in _slots(blocks[k]):
+                holder[key] = [swap.get(i, i) for i in holder[key]]
+        for k in (a, c):
+            b = blocks[k]
+            pic = one[c] if k == a else one[a]
+            hp = home(box[pic], rows=False)
+            stray = [i for i in b.get("ids") or () if not _is_text(i) and not _is_picture(i) and i in box
+                     and home(box[i], rows=False) is not hp]
+            if stray:
+                _drop(b, set(stray))
+                if deco is None:
+                    blocks.append({"type": "decoration", "ids": []})
+                    deco = blocks[-1]
+                deco["ids"] += stray
+    return 2 * len(pairs)
 
 
 def pictures_under_headings(page: dict, labelled: dict) -> int:
@@ -2530,31 +3173,12 @@ def pictures_under_headings(page: dict, labelled: dict) -> int:
     many picture blocks moved."""
     blocks = labelled["blocks"]
     box = _boxes(page)
-    gap = spacing(page)
-    title = set(labelled.get("title_ids") or ())
-    heads = [b for b in blocks if b["type"] == "heading" and not set(block_ids(b)) & title]
+    heads, _hbox, where_is = _heading_homes(page, labelled)
     if len(heads) < 2:
         return 0
-    hbox = {id(h): _union([box[i] for i in block_ids(h) if i in box]) for h in heads}
-    heads = [h for h in heads if hbox[id(h)] is not None]
-
-    def column(h: dict) -> tuple[float, float]:
-        r = hbox[id(h)]
-        right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
-                     and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
-        return r.x0 - 2 * gap, right
 
     def home(i: str):
-        b = box[i]
-        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-        # (a heading set at the left of the picture's row labels that row; else the nearest above)
-        row = [(b[0] - hbox[id(h)].x1, n) for n, h in enumerate(heads)
-               if _overlap(b[1], b[3], hbox[id(h)].y0, hbox[id(h)].y1) > 0 and hbox[id(h)].x1 <= b[0] + gap]
-        if row:
-            return heads[min(row)[1]]
-        above = [(hbox[id(h)].y0, n) for n, h in enumerate(heads) if hbox[id(h)].y0 <= cy
-                 and column(h)[0] <= cx <= column(h)[1]]
-        return heads[max(above)[1]] if above else None
+        return where_is(box[i])
     moved = 0
     for b in [b for b in blocks if b["type"] == "image" and b.get("source") != "picture"]:
         pics = [i for i in b.get("ids") or () if i in box and not _is_text(i)]
@@ -2619,6 +3243,8 @@ def panel_photos(page: dict, labelled: dict) -> int:
         head = blocks[max(heads)]
         _drop(blocks[owner[i]], {i})
         at = next(k for k, o in enumerate(blocks) if o is head) + 1
+        while at < len(blocks) and blocks[at].get("panel_picture"):
+            at += 1                               # (after the panel's pictures placed before it, in page order)
         blocks.insert(at, {"type": "image", "image_kind": "photo", "ids": [i], "caption_ids": [], "panel_picture": True})
         owner = _owner(blocks)
         made += 1
@@ -2920,6 +3546,36 @@ def topic_style_titles(pages: list[dict], pieces: list[dict], running: set[str])
             seen.append(t)
 
 
+TITLED_SHARE = 0.75          # a document whose pages carry their own titles: at least this share of them do
+
+
+def heading_titles(pages: list[dict], pieces: list[dict]) -> int:
+    """In a document whose pages carry their own titles, a page given none (its title printed only
+    inside a picture) that doesn't carry on the page before and opens with a heading, before any
+    running text, chart or table: that heading is its title, so the page starts its own section.
+    Returns how many pages got one."""
+    ok = [k for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")]
+    if not ok or sum(1 for k in ok if pages[k].get("title_ids")) < TITLED_SHARE * len(ok):
+        return 0
+    made = 0
+    for k in ok:
+        lp = pages[k]
+        if lp.get("title_ids") or lp.get("continues_previous") is not False or lp.get("page_role") != "content":
+            continue
+        text = {t["id"]: t["text"] for t in pieces[k]["text"]}
+        for b in lp["blocks"]:
+            if b["type"] in STAY_PUT or b["type"] in ("image", "kpi_tiles"):
+                continue
+            ids = [i for i in block_ids(b) if i in text]
+            if b["type"] == "heading" and ids:
+                lp["title_ids"] = ids
+                lp["page_title"] = " ".join(text[i] for i in ids)
+                lp["meta"]["title_from_first_heading"] = True
+                made += 1
+            break
+    return made
+
+
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
           cache_dir: str | None = None, call=call_model, progress=None, all_pieces: list[dict] | None = None,
           on_page=None) -> list[dict]:
@@ -3125,6 +3781,7 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 lp["meta"]["own_title"].update(continues_previous=True, same_topic_as_page_before=True)
             elif t:
                 seen.append(t)
+        heading_titles(pages, pieces)
     finally:
         doc.close()
 
@@ -3237,6 +3894,19 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         sr["errors"] += "error" in ans
         for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
             meta[key] += ans["usage"][u]
+    # (after every call: which placements of a picture placed more than once the page really shows)
+    doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        for k, lp in enumerate(pages):
+            if not lp["meta"].get("error") and not lp.get("read_from_picture"):
+                try:
+                    got = copies_shown(doc, pieces[k])
+                except Exception:  # noqa: BLE001 - can't tell: every placement as the pieces have it
+                    got = 0
+                if got:
+                    lp["meta"]["copies_unseen"] = got
+    finally:
+        doc.close()
     for k, lp in enumerate(pages):
         if not lp["meta"].get("error"):
             unread = sum(flag_unread(b) for b in lp["blocks"] if b["type"] == "chart")

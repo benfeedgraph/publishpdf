@@ -1853,10 +1853,17 @@ class Assembler:
         for r in spans:
             for ids, start, span in r:
                 txt = self._text(ids, n)
+                texts = self._texts_of(ids, n)
+                parts = self._header_parts(texts, [i for i in ids if not (i in self.pieces and self.pieces[i].is_text)],
+                                           start, span, xr)
                 for c in range(start, min(start + span, ncols)):
+                    if parts:
+                        a, z = parts[c - start]
+                        txt = " ".join(w.text for w in texts[0].words[a:z])
                     own_labels[c] = collapse(f"{own_labels[c]} {txt}")
         labels = own_labels if hdr or not inherit else list(inherit["col_labels"]) + [""] * (ncols - len(inherit["col_labels"]))
         cap_ids = _ids_of(b.get("caption_ids")) + _ids_of(b.get("title_ids"))
+        cap_ids += self._lines_above_cells(b, hdr, body, cap_ids, n)
         cap_text = self._text(cap_ids, n)
         unit, currency = detect_unit(cap_text)
         unit_source = "caption" if unit else None
@@ -1891,6 +1898,20 @@ class Assembler:
             row = []
             for ids, start, span in r:
                 texts, others = self.take_all(ids, n, bid)
+                parts = self._header_parts(texts, others, start, span, xr)
+                if parts:
+                    # (one header line printed over several columns, a word group over each:
+                    # each column's own header, the line's words cut where its columns are)
+                    p = texts[0]
+                    for a, z in parts:
+                        cell = {"colspan": 1, **self.runs_of_words(p, p.words[a:z], n, sec_id, role="header",
+                                                                   emphasis=False, colour=True, tok={"header": True},
+                                                                   table_id=bid),
+                                "part": [a, z]}
+                        row.append(cell)
+                    ids_all.append(p.id)
+                    pieces += texts
+                    continue
                 cell = {"colspan": span, **(self.runs_of(texts, n, sec_id, role="header", emphasis=False, colour=True,
                                                          tok={"header": True}, table_id=bid)
                                             if texts else {"runs": [], "ids": []})}
@@ -1956,6 +1977,59 @@ class Assembler:
                       "_head": _head_words(self._text(ids, n) for r in spans for ids, _, _ in r),
                       "_head0": _head_words(self._text(ids, n) for r in spans for ids, start, _ in r if start == 0)})
         return group
+
+    def _lines_above_cells(self, b: dict, hdr: list, body: list, taken: list[str], n: int) -> list[str]:
+        """A table block's own text lines in no cell, printed above all its cells (its unit, "(₹ in
+        Crores)", set over the header's corner): they read before the table, with its caption,
+        not as a note under it."""
+        in_cells = {i for r in hdr + body for ids, _ in r for i in ids}
+        cells = [p.bbox for i in in_cells if (p := self.pieces.get(i)) is not None and p.page == n]
+        if not cells:
+            return []
+        top = min(bb[1] for bb in cells)
+        out = []
+        for i in block_ids(b):
+            p = self.pieces.get(i)
+            if i in in_cells or i in taken or p is None or p.page != n or not p.is_text or i in self.used:
+                continue
+            if p.bbox[3] <= top + 0.5:
+                out.append(i)
+        return out
+
+    @staticmethod
+    def _header_parts(texts: list[Piece], others: list, start: int, span: int, xr: list) -> list[tuple[int, int]] | None:
+        """A header cell over several columns that is ONE text line whose words stand each over
+        one of those columns ("Standalone Consolidated" set as one line, "Standalone" over the
+        first column's figures, "Consolidated" over the second's): the word ranges, one per column.
+        Every word's middle must lie within its own column's figures' extent (a heading centred
+        over its columns, with a word over the gap between them, stays one spanning cell), and
+        every column gets a word. None otherwise."""
+        if span < 2 or len(texts) != 1 or others or start + span > len(xr):
+            return None
+        cols = xr[start:start + span]
+        words = texts[0].words
+        if any(c is None for c in cols) or len(words) < span:
+            return None
+        where = []
+        for w in words:
+            cx = (w.bbox[0] + w.bbox[2]) / 2
+            hit = [k for k, c in enumerate(cols) if c[0] <= cx <= c[2]]
+            if len(hit) != 1:
+                return None
+            where.append(hit[0])
+        if where != sorted(where) or set(where) != set(range(span)):
+            return None
+        return [(where.index(k), len(where) - where[::-1].index(k)) for k in range(span)]
+
+    def runs_of_words(self, piece: Piece, words: list, page: int, sec_id: str, *, role: str = "text",
+                      emphasis: bool = True, tok: dict | None = None, **kw) -> dict:
+        """runs_of for some of one piece's words (a part of a line: _header_parts)."""
+        before = set(self.b.figures)
+        runs = self.b.emphasised_runs(words, page, tok=tok, emphasis=emphasis, section_id=sec_id, role=role, **kw) \
+            if words else []
+        for fid in self.b.figures.keys() - before:
+            self.piece_figs.setdefault(piece.id, []).append(fid)
+        return {"runs": runs, "ids": [piece.id]}
 
     def _given_spans(self, row: list, k: int, given: dict, ncols: int) -> list[tuple[list[str], int, int]]:
         """A header row as the label's header_spans set it ([row, column, bands]: a line printed
