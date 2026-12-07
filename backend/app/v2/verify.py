@@ -592,7 +592,7 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
     problems: list[str] = []
     review: list[str] = []
     total = 0
-    from app.v2.assemble import chart_graphic, title_over
+    from app.v2.assemble import chart_graphic, title_over, title_within
     # each chart's title directly over its own graphic (assemble re-pairs what the page's geometry
     # settles; what it can't settle fails here)
     for p in doc["pages"]:
@@ -624,7 +624,8 @@ def check_figure_text(doc: dict, pages: dict[int, dict], per_page: dict) -> dict
             total += 1
             ps = [pp[i] for i in tids]
             box = (min(q.bbox[0] for q in ps), min(q.bbox[1] for q in ps), max(q.bbox[2] for q in ps), max(q.bbox[3] for q in ps))
-            if title_over(box, max(q.size or (q.bbox[3] - q.bbox[1]) for q in ps), g, boxes) is None:
+            if title_over(box, max(q.size or (q.bbox[3] - q.bbox[1]) for q in ps), g, boxes) is None \
+                    and not title_within(box, g):
                 text = collapse(" ".join(q.text for q in ps))[:50]
                 problems.append(f"chart {b['id']} (page {n}): its title “{text}” ({tids[0]}) is not directly over its graphic")
     for b, part in figs:

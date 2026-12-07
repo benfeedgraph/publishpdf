@@ -1,0 +1,190 @@
+"""Fix round 3, panels: a collage panel (a ground, the area under a banded heading, a grid of pictures
+set edge to edge, award cards dealt each other's pictures) is cut whole as printed; a stepped "table"
+is cut as printed; a slice of a neighbouring dark panel leaves a cut's edge; a diagram left with only
+its title is a title; one picture set twice side by side shows twice."""
+
+from __future__ import annotations
+
+import io
+
+import pymupdf
+
+from app.render import cutouts, site_v2
+
+P = cutouts.Piece
+
+
+def _photo(size=(240, 210)) -> bytes:
+    from PIL import Image
+    import random
+    im = Image.new("RGB", size, (220, 230, 200))
+    px = im.load()
+    rnd = random.Random(5)
+    for x in range(size[0]):
+        for y in range(size[1]):
+            v = rnd.randint(190, 240)
+            px[x, y] = (v, v + 10 if v < 245 else v, v - 20)
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+# ------------------------------------------------------------------ collage panels: one cut each
+
+def _doc(blocks: list[dict], page=(595.0, 842.0), hf=()) -> dict:
+    return {"pages": [{"page": 1, "width": page[0], "height": page[1], "header_footer_ids": list(hf)}],
+            "sections": [{"id": "s1", "heading_ids": ["p1-t1"], "blocks": blocks}], "figures": {}}
+
+
+def _blk(bid, typ, ids, **kw):
+    return {"id": bid, "type": typ, "ids": ids, "source": {"page": 1, "bbox": [0, 0, 1, 1]}, **kw}
+
+
+def _pic(pid, box):
+    return P(pid, "image", box, {"xref": 1})
+
+
+def _txt(pid, box, text):
+    return P(pid, "text", box, {"text": text})
+
+
+def test_a_banded_headings_panel_of_brand_pictures_and_captions_is_one_cut():
+    """Under "Personal Care" (its words on a band): three brands, each its logo, packs and caption,
+    labelled as three picture blocks and a loose caption: one unit, every block in it once. The next
+    banded heading ends the panel; its running text is no part of it."""
+    pieces = [_txt("p1-t1", (40, 60, 300, 80), "Brands"), P("p1-d1", "drawing", (40, 100, 550, 122), {"fill": "#3790cc"}),
+              _txt("p1-t2", (50, 102, 160, 120), "Personal Care"),
+              _pic("p1-i1", (50, 140, 90, 170)), _pic("p1-i2", (100, 130, 300, 230)), _txt("p1-t3", (100, 235, 300, 247), "A wash brand"),
+              _pic("p1-i3", (330, 130, 540, 230)), _txt("p1-t4", (330, 235, 540, 247), "A soap range"),
+              _pic("p1-i4", (100, 270, 300, 370)), _txt("p1-t5", (100, 375, 300, 387), "A cleaner"),
+              P("p1-d2", "drawing", (40, 560, 550, 582), {"fill": "#c83a37"}), _txt("p1-t7", (50, 562, 160, 580), "Matches"),
+              _txt("p1-t6", (40, 600, 500, 615), "The year in review was good.")]
+    blocks = [_blk("s1b1", "heading", ["p1-t2"], level=2),
+              _blk("s1b2", "image", ["p1-i1", "p1-i2", "p1-t3"], image_kind="other_image"),
+              _blk("s1b3", "image", ["p1-i3", "p1-t4"], image_kind="other_image"),
+              _blk("s1b4", "image", ["p1-i4"], image_kind="other_image"),
+              _blk("s1b5", "paragraph", ["p1-t5"], role="caption"),
+              _blk("s1b6", "heading", ["p1-t7"], level=2), _blk("s1b7", "paragraph", ["p1-t6"], role="paragraph")]
+    doc = _doc(blocks)
+    units: dict = {}
+    site_v2.plan_collages(doc, {1: pieces}, units, set())
+    assert list(units) == ["s1b2"] and units["s1b2"]["region"] == "band"
+    assert [b.get("taken_into") for b in blocks] == [None, None, "s1b2", "s1b2", "s1b2", None, None]
+    assert {p.id for p in units["s1b2"]["own"]} >= {"p1-i1", "p1-i2", "p1-i3", "p1-i4", "p1-t3", "p1-t4", "p1-t5"}
+
+
+def test_a_panel_holding_running_text_is_no_collage():
+    pieces = [P("p1-d1", "drawing", (40, 100, 550, 122), {"fill": "#3790cc"}), _txt("p1-t2", (50, 102, 160, 120), "Personal Care"),
+              _pic("p1-i1", (50, 130, 200, 230)), _pic("p1-i2", (220, 130, 380, 230)), _pic("p1-i3", (400, 130, 540, 230)),
+              _txt("p1-t3", (50, 240, 540, 252), "We grew the brands in every market we serve this year.")]
+    blocks = [_blk("s1b1", "heading", ["p1-t2"], level=2), _blk("s1b2", "image", ["p1-i1"], image_kind="photo"),
+              _blk("s1b3", "image", ["p1-i2", "p1-i3"], image_kind="photo"), _blk("s1b4", "paragraph", ["p1-t3"], role="paragraph")]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks), {1: pieces}, units, set())
+    assert units == {} and not any(b.get("taken_into") for b in blocks)
+
+
+def test_a_picture_grid_grows_to_the_block_holding_its_second_row_and_is_one_cut():
+    """A 4 x 2 grid of ads, the first row's photos labelled one by one, the second row with the logo
+    strip under it labelled as one diagram: one unit, led by the first photo (the grid in row order)."""
+    row1 = [_pic(f"p1-i{k}", (300 + 165 * k, 0, 460 + 165 * k, 177)) for k in range(4)]
+    row2 = [_pic(f"p1-i{k + 4}", (300 + 165 * k, 180, 460 + 165 * k, 357)) for k in range(4)]
+    logos = [_pic(f"p1-i{k + 8}", (310 + 70 * k, 370, 360 + 70 * k, 400)) for k in range(5)]
+    pieces = row1 + row2 + logos + [_txt("p1-t1", (40, 260, 200, 290), "Others"), _txt("p1-t2", (40, 400, 200, 415), "Revenue: +16%")]
+    blocks = [_blk("s1b1", "table", ["p1-t2"]), _blk("s1b2", "image", ["p1-i0"], image_kind="product_photo"),
+              _blk("s1b3", "diagram", [p.id for p in row2 + logos], diagram_kind="framework_boxes", nodes=[]),
+              *[_blk(f"s1b{4 + k}", "image", [f"p1-i{k}"], image_kind="product_photo") for k in (1, 2, 3)]]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: pieces}, units, set())
+    assert list(units) == ["s1b2"] and units["s1b2"]["region"] == "grid"
+    assert [b.get("taken_into") for b in blocks] == [None, None, "s1b2", "s1b2", "s1b2", "s1b2"]
+
+
+def test_a_diagram_left_with_only_its_title_is_a_title():
+    assert site_v2._title_only({"type": "diagram", "ids": ["p1-t9", "p1-d3"], "nodes": [{"ids": []}, {"runs": []}]})
+    assert not site_v2._title_only({"type": "diagram", "ids": ["p1-t9", "p1-i3"], "nodes": []})
+    assert not site_v2._title_only({"type": "diagram", "ids": ["p1-t9"], "nodes": [{"ids": ["p1-t10"]}]})
+
+
+# ------------------------------------------------------------------ a neighbouring panel's slice off a cut's edge
+
+def test_a_slice_of_the_dark_side_panel_painted_over_the_cuts_edge_is_left_out():
+    d = pymupdf.open()
+    pg = d.new_page(width=960, height=540)
+    pg.insert_image(pymupdf.Rect(243, 370, 322, 408), stream=_photo((79, 38)))      # under the panel, mostly
+    pg.insert_image(pymupdf.Rect(330, 360, 900, 420), stream=_photo((570, 60)))
+    pg.draw_rect(pymupdf.Rect(0, 0, 300, 540), color=None, fill=(0, 0.08, 0.24))   # the navy side panel, on top
+    pg.insert_text((40, 300), "Others", fontsize=20, color=(1, 1, 1))
+    data = d.tobytes()
+    src = pymupdf.open(stream=data, filetype="pdf")
+    own = [P("p1-i1", "image", (243, 370, 322, 408), {"xref": 1}), P("p1-i2", "image", (330, 360, 900, 420), {"xref": 2})]
+    page = own + [P("p1-d1", "drawing", (0, 0, 300, 540), {"fill": "#00143d"}), P("p1-t1", "text", (40, 280, 120, 305), {"text": "Others"})]
+    clip = (241.0, 358.0, 902.0, 422.0)
+    got = cutouts.trim_slices(src, 1, clip, own, [page[3]], {p.id for p in own}, page)
+    assert got[0] == 300 and got[1:] == clip[1:]
+    # a strip where the unit's own words lie on the panel shows them: it stays
+    page2 = page + [P("p1-t2", "text", (250, 380, 295, 395), {"text": "AIM"})]
+    pg.insert_text((252, 392), "AIM", fontsize=12, color=(1, 1, 1))
+    src2 = pymupdf.open(stream=d.tobytes(), filetype="pdf")
+    own2 = own + [page2[-1]]
+    assert cutouts.trim_slices(src2, 1, clip, own2, [page[3]], {p.id for p in own2}, page2) == clip
+
+
+def test_headings_stacked_in_a_ground_head_panels_of_their_own_but_a_header_row_is_the_grids():
+    ground = [P("p1-d1", "drawing", (50, 100, 300, 700), {"fill": "#f2e6c9"}), P("p1-d2", "drawing", (300, 100, 550, 700), {"fill": "#f2d9c9"})]
+    pics = [_pic(f"p1-i{k}", (60 + 160 * (k % 3), 150 + 250 * (k // 3), 200 + 160 * (k % 3), 300 + 250 * (k // 3))) for k in range(6)]
+    # two panels, one heading over each, one under the other: no collage
+    stacked = [_txt("p1-t2", (60, 110, 300, 130), "Convenience"), _txt("p1-t3", (60, 360, 300, 380), "Customisation")]
+    blocks = [_blk("s1b1", "heading", ["p1-t2"], level=2), _blk("s1b2", "image", ["p1-i0", "p1-i1", "p1-i2"], image_kind="photo"),
+              _blk("s1b3", "heading", ["p1-t3"], level=2), _blk("s1b4", "image", ["p1-i3", "p1-i4", "p1-i5"], image_kind="photo")]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks), {1: ground + pics + stacked}, units, set())
+    assert units == {}
+    # the grid's column names, in one row over it: one collage
+    row = [_txt("p1-t2", (60, 110, 200, 130), "Nature"), _txt("p1-t3", (220, 110, 360, 130), "People")]
+    blocks = [_blk("s1b1", "heading", ["p1-t2"], level=3), _blk("s1b2", "heading", ["p1-t3"], level=3),
+              _blk("s1b3", "image", ["p1-i0", "p1-i1", "p1-i2"], image_kind="photo"), _blk("s1b4", "image", ["p1-i3", "p1-i4", "p1-i5"], image_kind="photo")]
+    units = {}
+    site_v2.plan_collages(_doc(blocks), {1: ground + pics + row}, units, set())
+    assert list(units) == ["s1b3"] and units["s1b3"]["region"] == "ground"
+
+
+def test_award_cards_dealt_each_others_laurels_are_one_cut():
+    """Three award cards (laurel picture + year + name), the labels giving each card the next one's
+    laurel: one composition, cut whole."""
+    pieces, blocks = [], []
+    for k in range(3):
+        x = 40 + 200 * k
+        pieces += [_pic(f"p1-i{k}", (x, 80, x + 120, 180)), _txt(f"p1-t{2 * k + 2}", (x + 20, 100, x + 100, 112), "2022"),
+                   _txt(f"p1-t{2 * k + 3}", (x + 20, 140, x + 100, 152), f"Best Hotel {'ABC'[k]}")]
+    for k in range(3):
+        laurel = f"p1-i{(k + 1) % 3}"
+        blocks.append(_blk(f"s1b{k + 1}", "diagram", [f"p1-t{2 * k + 2}", f"p1-t{2 * k + 3}", laurel], diagram_kind="other_diagram",
+                           nodes=[{"ids": [f"p1-t{2 * k + 2}"]}]))
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: pieces}, units, set())
+    assert list(units) == ["s1b1"] and units["s1b1"]["region"] == "cards"
+    assert [b.get("taken_into") for b in blocks] == [None, "s1b1", "s1b1"]
+
+
+def test_a_table_whose_rows_each_fill_one_cell_stepping_across_is_cut_as_printed():
+    cell = lambda t: {"runs": [{"t": t}], "ids": ["x"]}  # noqa: E731
+    empty = {"runs": [], "ids": []}
+    stepped = {"type": "table", "page_groups": [{"rows": [{"cells": [cell("28% 2000"), empty, empty]},
+                                                          {"cells": [empty, cell("31% 2010"), empty]},
+                                                          {"cells": [empty, empty, cell("35% 2020")]}]}]}
+    assert site_v2._stepped_table(stepped)
+    data = {"type": "table", "page_groups": [{"rows": [{"cells": [cell("Revenue"), cell("120")]},
+                                                       {"cells": [cell("Profit"), cell("40")]},
+                                                       {"cells": [cell("Tax"), cell("9")]}]}]}
+    assert not site_v2._stepped_table(data)
+    one_column = {"type": "table", "page_groups": [{"rows": [{"cells": [cell("a"), empty]}, {"cells": [cell("b"), empty]},
+                                                             {"cells": [cell("c"), empty]}]}]}
+    assert not site_v2._stepped_table(one_column)
+
+
+def test_one_picture_set_twice_side_by_side_shows_twice_but_stacked_on_itself_once():
+    b = {"images": [{"file": "images/x495.png", "bbox": [341, 665, 385, 748]},
+                    {"file": "images/x495.png", "bbox": [367, 665, 411, 748]},      # beside it, overlapping a little
+                    {"file": "images/x496.png", "bbox": [399, 661, 449, 750]},
+                    {"file": "images/x496.png", "bbox": [400, 661, 449, 750]}]}     # over itself
+    assert [im["key"] for im in site_v2._pics(b)] == ["images/x495.png", "images/x495.png", "images/x496.png"]

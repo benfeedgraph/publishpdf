@@ -6,6 +6,9 @@
 {%- if f.sub -%}<sub data-fig="{{ f.id }}" class="k-{{ f.kind }}">{{ f.raw }}</sub>{%- else -%}
 {#- a note's reference number the PDF sets raised ("ARR" + "2") is a superscript, its digit as printed -#}
 {%- if f.sup %}<sup class="fn-ref">{% endif -%}
+{#- an arrow or triangle the PDF draws by the number (marks.py: no text of its own) is printed as its
+    glyph, in its colour: a fall never reads as growth -#}
+{%- if f.mark_drawn and f.direction in ('up', 'down') -%}<span class="dir" data-pc="{{ f.mark_drawn if f.mark_drawn is string else '' }}">{{ '▼' if f.direction == 'down' else '▲' }}</span>&nbsp;{%- endif -%}
 {#- a dash or blank set for "nil" has no value: it is text, never an empty <data> -#}
 {%- if f.kind in ('number', 'percent', 'bps', 'multiple') and f.value is not none and f.value != '' -%}
 <data value="{{ f.value or '' }}" data-fig="{{ f.id }}"{% if f.status != 'active' %} class="nf"{% elif f.negative %} class="neg"{% endif %}>{{ f.raw }}</data>
