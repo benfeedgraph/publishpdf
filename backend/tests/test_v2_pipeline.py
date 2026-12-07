@@ -120,7 +120,9 @@ def v2_on(monkeypatch, tmp_path):
     monkeypatch.setattr(cfg, "v2_cache_dir", str(tmp_path / "cache"))
     fake = FakeModel()
     monkeypatch.setattr(lb, "_http", fake)
-    return fake
+    v2build._dead.clear()                    # (a provider marked as refusing in another test)
+    yield fake
+    v2build._dead.clear()
 
 
 def _create(client, t, data: bytes) -> tuple[str, str]:
@@ -608,3 +610,37 @@ def test_nothing_lost_nothing_doubled_on_the_built_page():
     twice = page.replace("</article>", "<p>Revenue grew strongly across every single segment this quarter</p></article>")
     found = v2build.page_text_check(doc, {base: twice.encode()})
     assert [(i.severity, i.page) for i in found] == [("blocking", 1)] and "2 times" in found[0].message
+
+
+class NoCredit(FakeModel):
+    """GMI answers every request with 402 Insufficient balance; Google's API is never reached."""
+
+    def __call__(self, url: str, body: dict, headers: dict, timeout: float = 300) -> dict:
+        import urllib.error
+        self.requests.append(body)
+        raise urllib.error.HTTPError(url, 402, "Payment Required", {}, io.BytesIO(
+            b'{"error":{"message":"Insufficient balance","type":"insufficient_quota"}}'))
+
+
+def test_no_credit_fails_fast_and_says_so_in_step_1(admin_client, v2_on, monkeypatch):  # noqa: F811
+    import time as _time
+    client, t, _ = admin_client
+    nc = NoCredit()
+    monkeypatch.setattr(lb, "_http", nc)
+    monkeypatch.setattr(get_settings(), "gemini_api_key", None)
+    t0 = _time.monotonic()
+    rid, vid = _create(client, t, _pdf())
+    drain()
+    assert _time.monotonic() - t0 < 120                  # no minutes of retries per page
+    assert len(nc.requests) <= lb.IN_FLIGHT["gmi"]       # once refused, the provider isn't asked again
+    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
+    said = [i for i in issues if "The new reader failed on this PDF" in i["message"]]
+    assert said and "402" in said[0]["message"] and said[0]["severity"] == "blocking"
+    assert client.get(_base(t, rid, vid) + "/schema").json()["schema_version"].startswith("1.")
+
+
+def test_a_refusal_for_good_is_told_from_a_busy_moment():
+    assert v2build._refused_for_good(402, '{"type":"insufficient_quota"}')
+    assert v2build._refused_for_good(429, "You exceeded your current quota, please check your plan and billing")
+    assert not v2build._refused_for_good(429, "Too many requests, retry in 17s")
+    assert not v2build._refused_for_good(503, "overloaded")

@@ -137,17 +137,69 @@ def _fits(x: Any, schema: dict) -> bool:
     return True
 
 
+DEAD_SECONDS = 600           # a provider that refused for good (no credit, no quota, no key) is not asked again for this long
+_dead: dict[str, tuple[float, str]] = {}
+_dead_lock = threading.Lock()
+
+
+def _refused_for_good(code: int, body: str) -> bool:
+    """An answer no retry can change: no credit or key (402, 401, 403), or a quota that is used up
+    (429 saying so), as against a busy moment (429, 5xx) that clears in seconds."""
+    if code in (401, 402, 403):
+        return True
+    low = body.lower()
+    return code == 429 and ("insufficient" in low or "exceeded your current quota" in low or "billing" in low)
+
+
+def provider_refused(provider: lb.Provider) -> str | None:
+    """Why `provider` isn't asked now (it refused for good within DEAD_SECONDS), or None."""
+    with _dead_lock:
+        got = _dead.get(provider.name)
+        if got and time.monotonic() - got[0] < DEAD_SECONDS:
+            return got[1]
+        _dead.pop(provider.name, None)
+        return None
+
+
+def _post_once(provider: lb.Provider, parts: list, schema: dict, thinking: bool) -> dict:
+    """label._post, but an answer that refuses for good fails at once, with no retries, and marks
+    the provider so every other call this build makes fails at once too (the page then goes to the
+    fallback provider, or to a Step 1 item), instead of minutes of retries per page."""
+    import io
+    import urllib.error
+    try:
+        return lb._post(provider, parts, schema, thinking)
+    except urllib.error.HTTPError as e:
+        body = e.read()[:2000]
+        text = body.decode(errors="replace")
+        if provider.key:
+            text = text.replace(provider.key, "[key]")
+        if _refused_for_good(e.code, text):
+            reason = f"{provider.name}: HTTP {e.code}: {text[:160]}"
+            with _dead_lock:
+                _dead[provider.name] = (time.monotonic(), reason)
+            log.warning("v2: %s refused for good; not asked again for %ss", provider.name, DEAD_SECONDS)
+            raise lb.LabelError(reason) from None
+        raise urllib.error.HTTPError(e.url, e.code, e.msg, e.hdrs, io.BytesIO(body)) from None
+
+
 def app_call(parts: list, schema: dict, *, provider: lb.Provider) -> dict:
     """One model call as the app makes it: label.call_model (each request within its time limit)
     with its retries within CALL_SECONDS, and an answer that isn't JSON of the asked shape is a
-    failed call (never cached), so the page goes to the fallback provider or to review."""
+    failed call (never cached), so the page goes to the fallback provider or to review. A provider
+    that refused for good (no credit, quota used up) isn't asked: the call fails at once."""
+    why = provider_refused(provider)
+    if why:
+        raise lb.LabelError(why)
     t0 = time.monotonic()
 
     def sleep(s: float) -> None:
         if time.monotonic() - t0 + s > CALL_SECONDS:
             raise lb.LabelError(f"no answer within {CALL_SECONDS}s")
+        if provider_refused(provider):
+            raise lb.LabelError(provider_refused(provider) or "refused")
         time.sleep(s)
-    resp = lb.call_model(parts, schema, provider=provider, sleep=sleep)
+    resp = lb.call_model(parts, schema, provider=provider, sleep=sleep, post=_post_once)
     if not _fits(lb._answer(resp), schema):
         raise lb.LabelError("the answer doesn't have the asked shape")
     return resp
