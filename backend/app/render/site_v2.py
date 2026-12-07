@@ -1486,6 +1486,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
 COLLAGE_PICTURES = 3      # a panel holding at least this many pictures (photos, logos, packs) ...
 COLLAGE_SPLIT = 2         # ... that the labels split into at least this many blocks is a collage, cut whole
 COLLAGE_TEXT = ("caption", "label")
+INTRO_SLACK = 2.0         # points: a banded panel's opening words end above its pictures, or this far into them
 BAND_LINES = 2.0          # a heading's band is at most this many of its line heights tall
 GRID_GUTTER = 0.1         # pictures set this share of the smaller one's side apart or closer, in line, are one grid
 
@@ -1648,8 +1649,11 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             here = [o for o in page_blocks if not o.get("taken_into") and o["id"] not in units
                     and o.get("type") not in SHOWN_NOWHERE and not furniture(o, on_page)]
 
+            released: set = set()
+            opening: list = []
+
             def pieces(o):
-                return [on_page[i] for i in o.get("ids") or [] if i in on_page]
+                return [on_page[i] for i in o.get("ids") or [] if i in on_page and i not in released]
             touching: list = []
 
             def lies_in(o) -> bool:
@@ -1659,6 +1663,21 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 return any(cutouts._centre_in(p, box) for p in ps)
             for _ in range(8):
                 touching = [o for o in here if lies_in(o)]
+                if grows == "band":
+                    # (a banded panel opens with running text read under its band, above all its
+                    # pictures — "ITC is growing its brands portfolio…": the panel starts under those
+                    # words, and a picture the labels gave them, set among the panel's, is the panel's)
+                    tops = [p.bbox[1] for o in touching if _collage_member(o) for p in pieces(o) if p.kind == "image" and _real(p)]
+                    intro = [o for o in touching if not _collage_member(o) and o.get("type") in TEXT_TYPES and tops
+                             and [p for p in pieces(o) if p.kind == "text"]
+                             and all(p.bbox[3] <= min(tops) + INTRO_SLACK for p in pieces(o) if p.kind == "text")]
+                    if intro:
+                        opening += [o for o in intro if o not in opening]
+                        foot = max(p.bbox[3] for o in intro for p in pieces(o) if p.kind == "text")
+                        box = (box[0], max(box[1], foot), box[2], box[3])
+                        released.update(i for o in intro for i in o.get("ids") or []
+                                        if i in on_page and on_page[i].kind == "image" and cutouts._centre_in(on_page[i], box))
+                        touching = [o for o in here if lies_in(o)]
                 if grows is not True:
                     break
                 # (a picture grid grows to hold the blocks it touches whole: the logos strip a label
@@ -1685,7 +1704,8 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             reading = [o for o in page_blocks if o.get("type") not in SHOWN_NOWHERE and not furniture(o, on_page)]
             # (a banded panel is read with its heading: a photo the reading put just before the heading
             # is still the panel's)
-            run = touching + [o for o in reading if head and o["id"] == head and o not in touching]
+            run = touching + [o for o in reading if head and o["id"] == head and o not in touching] \
+                + [o for o in opening if o not in touching]
             at = sorted(next(k for k, x in enumerate(reading) if x is o) for o in run)
             if at[-1] - at[0] + 1 != len(at):
                 log.debug("collage p%s %s: its blocks are not read in one go", n, box)
@@ -1701,7 +1721,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             if head and head in order:
                 # (the panel's cut stands under its heading)
                 lead = next((o for o in group if o.get("type") != "heading" and order[o["id"]] > order[head]), lead)
-            content = {i: o["id"] for o in blocks if o not in group for i in o.get("ids") or [] if i in on_page}
+            content = {i: o["id"] for o in blocks if o not in group for i in o.get("ids") or [] if i in on_page and i not in released}
             # (the panel's loose shapes and pictures lying wholly in it are its own: a brand's logo drawn
             # as shapes, a caption's dark plate — even one the labels set aside as the page's furniture)
             member = {i for o in group for i in o.get("ids") or []} | {g.id for g in ground}
@@ -1716,6 +1736,9 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 continue
             # (the panel's cut stands as a block of its own, never shrunk into a row of logos)
             lead["_collage_lead"] = True
+            for o in page_blocks:
+                if released & set(o.get("ids") or []):
+                    o["ids"] = [i for i in o["ids"] if i not in released]
             for o in group:
                 if o is not lead:
                     o["taken_into"] = lead["id"]

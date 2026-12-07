@@ -419,3 +419,21 @@ def test_two_panel_titles_on_one_band_strip_head_a_panel_each():
     site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: pieces}, units, set())
     assert sorted(units) == ["s1b2", "s1b6"]
     assert blocks[3].get("taken_into") == "s1b6" and blocks[2].get("taken_into") == "s1b2"
+
+
+def test_a_banded_panel_opening_with_running_text_is_cut_under_those_words():
+    """Under a banded heading, a line of running text and then brand rows of logos and packs split over
+    several blocks; the labels gave the running text one brand's logo. The panel is cut whole under
+    the text, the logo in it; the text stays words of its own."""
+    pieces = [P("p1-d8", "drawing", (45, 117, 545, 136), {"fill": "#23569d"}), _txt("p1-t4", (55, 118, 166, 135), "Recent"),
+              _txt("p1-t5", (46, 149, 540, 162), "ITC is growing its brands portfolio"),
+              _pic("p1-i1", (80, 190, 260, 260)), _pic("p1-i2", (270, 190, 500, 260)),
+              _pic("p1-i3", (80, 300, 260, 380)), _pic("p1-i4", (66, 400, 134, 420)), _pic("p1-i5", (150, 400, 500, 470))]
+    blocks = [_blk("s1b1", "heading", ["p1-t4"], level=2), _blk("s1b2", "paragraph", ["p1-t5", "p1-i4"], role="paragraph"),
+              _blk("s1b3", "image", ["p1-i1", "p1-i2"], image_kind="other_image"),
+              _blk("s1b4", "image", ["p1-i3"], image_kind="other_image"), _blk("s1b5", "image", ["p1-i5"], image_kind="other_image")]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(595, 842)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b3"]
+    assert "p1-i4" in {p.id for p in units["s1b3"]["own"]} and blocks[1]["ids"] == ["p1-t5"]
+    assert not blocks[1].get("taken_into") and blocks[3].get("taken_into") == "s1b3"
