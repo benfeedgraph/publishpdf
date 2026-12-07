@@ -640,15 +640,40 @@ def _path_box(tag: str) -> tuple | None:
     return (min(xs), min(ys), max(xs), max(ys))
 
 
+_CLIP_DEF = re.compile(r"<(clipPath|mask|defs|pattern)\b.*?</\1>", re.S)
+
+
 def drop_ground(svg: str, w: float, h: float) -> str:
-    """Leave out the page's light ground (a light rectangle filling the whole cut)."""
-    def keep(m) -> str:
-        tag = m.group(0)
+    """Leave out the page's light ground (a light rectangle filling the whole cut), and with it what
+    the PDF paints under it there (a dark band the ground covers: hidden on the page, it would show
+    once the ground is gone)."""
+    cut = (0, 0, w, h)
+
+    def ground(tag: str) -> tuple | None:
         fill = (_ATTR("fill").search(tag) or [None, ""])[1]
         if not fill.startswith("#") or _lum(fill) < LIGHT or _tinted(fill):
+            return None
+        box = _path_box(tag)
+        return box if box and _area(_inter(box, cut)) >= BACKGROUND_SHARE * w * h else None
+
+    defs = [(m.start(), m.end()) for m in _CLIP_DEF.finditer(svg)]
+    grounds = []
+    for m in _PATH.finditer(svg):
+        box = ground(m.group(0))
+        if box:
+            op = _ATTR("fill-opacity").search(m.group(0)) or _ATTR("opacity").search(m.group(0))
+            grounds.append((m.start(), _inter(box, cut), not op or float((_NUMS.findall(op.group(1)) or ["1"])[0]) >= 1))
+
+    def keep(m) -> str:
+        tag = m.group(0)
+        if ground(tag):
+            return ""
+        # (a shape painted before an opaque ground and lying within it, in the cut: unseen in the PDF)
+        if any(a <= m.start() < b for a, b in defs) or not re.search(r'\b(fill|stroke)="#', tag):
             return tag
         box = _path_box(tag)
-        if box and _area(_inter(box, (0, 0, w, h))) >= BACKGROUND_SHARE * w * h:
+        if box and _area(_inter(box, cut)) > 0 and any(
+                opaque and m.start() < at and _inside(_inter(box, cut), g, 0.5) for at, g, opaque in grounds):
             return ""
         return tag
     return _PATH.sub(keep, svg)
