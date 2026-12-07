@@ -3147,14 +3147,90 @@ def _panel_columns(page: dict, heads: list[dict], hbox: dict) -> dict[int, tuple
     return out
 
 
+def _heading_bands(page: dict, heads: list[dict], hbox: dict, title=None) -> dict[int, tuple[float, float]]:
+    """Each section heading's column band, {id(heading): (left, right)}, worked out in print order
+    (top to bottom) so that a band can follow the bands of the headings above it:
+    - headings side by side on one row (panels) reach from gutter to gutter (_panel_columns);
+    - a heading alone on its row whose nearest heading above (across its width) is a panel's: set
+      inside one panel's column while the panels beside it carry on level with it (a card's
+      sub-heading), that column's band; set across two or more panels' columns of that row (a
+      heading over a panel as wide as theirs), their bands together;
+    - else from its left edge (less two line gaps) to the next heading on its row, or the page's edge;
+    and any of them ends where the content of a column headed on a row above begins, right of it
+    (or begins where it ends, left of it), when that content carries on down beside this heading,
+    on its row, and no heading is set in that column (or across most of it) below its own down to
+    this one (the names under a heading set higher up in the next column are that heading's); a
+    tagline set on the page title's row (title: the title's box) heads no such column. (Content:
+    text lines and shown pictures, not a backdrop, printed on the heading's own row.)"""
+    gap = spacing(page)
+    panels = _panel_columns(page, heads, hbox)
+    own = {i for h in heads for i in block_ids(h)}
+    marks = [t["bbox"] for t in page["text"] if t["id"] not in own] + [
+        im["bbox"] for im in page["images"] if not im.get("hidden") and not im.get("plain")
+        and (im["bbox"][2] - im["bbox"][0]) * (im["bbox"][3] - im["bbox"][1]) < BACKGROUND * page["width"] * page["height"]]
+
+    def level(lo: float, hi: float, r) -> bool:       # (something printed in that band on r's row)
+        return any(lo <= (m[0] + m[2]) / 2 <= hi and _overlap(m[1], m[3], r.y0, r.y1) > 0 for m in marks)
+    band: dict[int, tuple[float, float]] = {}
+    paneled: set[int] = set()           # (headings whose band comes from a row of panels)
+    for h in sorted(heads, key=lambda h: (hbox[id(h)].y0, hbox[id(h)].x0)):
+        r = hbox[id(h)]
+        right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
+                     and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
+        left = r.x0 - 2 * gap
+        got = panels.get(id(h))
+        if got:                         # (side by side: the panel's own edges, from the gutters under the row)
+            left = left if got[0] is None else min(left, got[0])
+            right = right if got[1] is None else got[1]
+            paneled.add(id(h))
+        else:
+            need = min(gap, 0.5 * r.width)
+            over = [o for o in heads if id(o) in band and hbox[id(o)].y1 <= r.y0 + 0.5 * r.height
+                    and _overlap(r.x0, r.x1, *band[id(o)]) > need]
+            low = max(over, key=lambda o: hbox[id(o)].y0) if over else None
+            if low is not None and id(low) in paneled:
+                lr = hbox[id(low)]
+                row = [o for o in over if id(o) in paneled and _overlap(hbox[id(o)].y0, hbox[id(o)].y1, lr.y0, lr.y1) > 0]
+                beside = [o for o in heads if id(o) in paneled and o is not low and id(o) in band
+                          and _overlap(hbox[id(o)].y0, hbox[id(o)].y1, lr.y0, lr.y1) > 0]
+                if len(row) > 1:        # (across several: a heading over a panel as wide as theirs)
+                    left, right = min(band[id(o)][0] for o in row), max(band[id(o)][1] for o in row)
+                    paneled.add(id(h))
+                elif any(level(*band[id(o)], r) for o in beside):   # (inside one panel's column: a card's sub-heading)
+                    left = min(max(left, band[id(low)][0]), r.x0)   # (never short of the heading itself)
+                    right = max(min(right, band[id(low)][1]), r.x1)
+                    paneled.add(id(h))
+        # (a column headed on a row above whose content carries on down beside this heading, on
+        # its row, and is headed again nowhere down to it: this heading's column ends where that
+        # content begins, right of it, or begins where it ends, left of it)
+        for o in heads:
+            if id(o) not in band or hbox[id(o)].y1 > r.y0:
+                continue
+            ro, (lo, hi) = hbox[id(o)], band[id(o)]
+            if title is not None and _overlap(ro.y0, ro.y1, title.y0, title.y1) >= 0.5 * min(ro.height, title.height):
+                continue                # (a tagline set on the page title's row heads no column)
+            def heads_it(k: dict) -> bool:  # (a heading set in that column, or one whose column spans most of it)
+                kb = band.get(id(k))
+                return lo <= (hbox[id(k)].x0 + hbox[id(k)].x1) / 2 <= hi or (
+                    kb is not None and _overlap(kb[0], kb[1], lo, hi) >= 0.5 * (hi - lo))
+            if any(k is not o and ro.y1 <= hbox[id(k)].y0 <= r.y1 and heads_it(k) for k in heads):
+                continue                # (that column is headed again below its own heading, or holds this one)
+            beside = [m for m in marks if lo <= (m[0] + m[2]) / 2 <= hi and _overlap(m[1], m[3], r.y0, r.y1) > 0]
+            if beside and all(m[0] >= r.x1 for m in beside):
+                right = min(right, min(m[0] for m in beside))
+            if beside and all(m[2] <= r.x0 for m in beside):
+                left = max(left, max(m[2] for m in beside))
+        band[id(h)] = (left, right)
+    return band
+
+
 def _heading_homes(page: dict, labelled: dict):
     """(the page's section headings (the title's aside), their boxes by id(block), home(box)):
     home gives the heading whose panel a box stands in. A heading set at the left of the box's
     row labels that row (unless rows=False: text set beside a heading in the next column is
     that column's); else it is the heading printed nearest above the box's middle in the
-    same column (a heading's column runs from its left edge to the next heading on its row, or
-    the page's edge; for headings side by side, from gutter to gutter: _panel_columns); None
-    when no heading stands above it."""
+    same column (each heading's column band: _heading_bands); None when no heading stands above
+    it."""
     blocks = labelled["blocks"]
     box = _boxes(page)
     gap = spacing(page)
@@ -3162,19 +3238,10 @@ def _heading_homes(page: dict, labelled: dict):
     heads = [b for b in blocks if b["type"] == "heading" and not set(block_ids(b)) & title]
     hbox = {id(h): _union([box[i] for i in block_ids(h) if i in box]) for h in heads}
     heads = [h for h in heads if hbox[id(h)] is not None]
-
-    panels = _panel_columns(page, heads, hbox)
+    band = _heading_bands(page, heads, hbox, _union([box[i] for i in title if i in box]))
 
     def column(h: dict) -> tuple[float, float]:
-        r = hbox[id(h)]
-        right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
-                     and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
-        left = r.x0 - 2 * gap
-        got = panels.get(id(h))
-        if got:                     # (side by side: the panel's own edges, from the gutters under the row)
-            left = left if got[0] is None else min(left, got[0])
-            right = right if got[1] is None else got[1]
-        return left, right
+        return band[id(h)]
 
     def home(b, rows: bool = True):
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
@@ -3196,6 +3263,48 @@ def _heading_homes(page: dict, labelled: dict):
 
 
 REGION_TYPES = ("paragraph", "list", "label", "caption", "quote", "image")   # (a page's notes and footnotes stay)
+
+
+def _with_notes(page: dict, labelled: dict, b: dict) -> bool:
+    """Is a block set right on the page's notes (a footnote's lead-in, such as a "Note:" line set
+    on its first line): its lines and a footnote block's stacked within half a line's height,
+    overlapping across?"""
+    box = _boxes(page)
+    u = _union([box[i] for i in block_ids(b) if i in box and _is_text(i)])
+    if u is None:
+        return False
+    for f in labelled["blocks"]:
+        if f is b or f["type"] != "footnote":
+            continue
+        r = _union([box[i] for i in block_ids(f) if i in box and _is_text(i)])
+        if r is None or _overlap(u.x0, u.x1, r.x0, r.x1) <= 0:
+            continue
+        line = min(u.height, min(box[i][3] - box[i][1] for i in block_ids(f) if i in box and _is_text(i)))
+        if max(r.y0 - u.y1, u.y0 - r.y1) <= 0.5 * line:
+            return True
+    return False
+
+
+def _stays_read(page: dict, labelled: dict, b: dict, home, hbox: dict) -> bool:
+    """Does a text block stay where it is read, whatever heading's panel its first line stands in
+    (home: _heading_homes)? So it does when it is printed across the gutter between two panels side
+    by side, one end in each (a band set between rows of panels is neither panel's); when its
+    first line and its middle stand in different headings' panels (it straddles them: where it
+    belongs is the reading's call); and when it is set right on the page's notes (_with_notes)."""
+    box = _boxes(page)
+    own = [i for i in block_ids(b) if i in box]
+    u = _union([box[i] for i in own if _is_text(i)])
+    if not own or u is None:
+        return False
+    a = box[own[0]]
+    ends = [home([x, a[1], x + 1.0, a[3]], rows=False) for x in (u.x0, u.x1 - 1.0)]
+    if all(e is not None for e in ends) and ends[0] is not ends[1]:
+        e0, e1 = hbox[id(ends[0])], hbox[id(ends[1])]
+        if _overlap(e0.y0, e0.y1, e1.y0, e1.y1) > 0:        # (two panels side by side on one row)
+            return True
+    if home(list(u), rows=False) is not home(a, rows=False):
+        return True
+    return _with_notes(page, labelled, b)
 
 
 def blocks_in_their_regions(page: dict, labelled: dict) -> int:
@@ -3231,7 +3340,7 @@ def blocks_in_their_regions(page: dict, labelled: dict) -> int:
         if b["type"] != "image":
             a = anchor(b)
             h = home(a, rows=False) if a else None
-            if h is not None and h is not cur:
+            if h is not None and h is not cur and not _stays_read(page, labelled, b, home, hbox):
                 plan[k] = [(b, h)]
             continue
         pics = [i for i in b.get("ids") or () if i in box and not _is_text(i)]
@@ -3274,15 +3383,27 @@ def blocks_in_their_regions(page: dict, labelled: dict) -> int:
         for part, h in plan[k]:
             (kept.append(part) if h is cur else moving.append((part, h)))
     for part, h in moving:
-        hk = next(j for j, o in enumerate(kept) if o is h)
-        end = next((j for j in range(hk + 1, len(kept)) if id(kept[j]) in is_head), len(kept))
-        while end > hk + 1 and kept[end - 1]["type"] in STAY_PUT:
-            end -= 1
-        a = anchor(part)
-        at = next((j for j in range(hk + 1, end) if a and anchor(kept[j]) and anchor(kept[j])[1] > a[1]), end)
-        kept.insert(at, part)
+        _put_under(page, kept, part, h, is_head)
     labelled["blocks"] = [b for b in kept if _kept(b)]
     return len(moving)
+
+
+def _put_under(page: dict, blocks: list[dict], part: dict, h: dict, is_head: set[int]) -> None:
+    """Put a block into heading h's blocks (the blocks after h, up to the next of the headings
+    is_head names, the running lines that close them aside), before the first of them printed
+    below its first piece."""
+    box = _boxes(page)
+
+    def anchor(b: dict) -> list[float] | None:
+        own = [i for i in block_ids(b) if i in box]
+        return box[own[0]] if own else None
+    hk = next(j for j, o in enumerate(blocks) if o is h)
+    end = next((j for j in range(hk + 1, len(blocks)) if id(blocks[j]) in is_head), len(blocks))
+    while end > hk + 1 and blocks[end - 1]["type"] in STAY_PUT:
+        end -= 1
+    a = anchor(part)
+    at = next((j for j in range(hk + 1, end) if a and anchor(blocks[j]) and anchor(blocks[j])[1] > a[1]), end)
+    blocks.insert(at, part)
 
 
 PICTURE_HOLDERS = ("image", "chart", "diagram", "kpi_tiles")
@@ -4283,6 +4404,104 @@ def apply_panels(page: dict, labelled: dict, answer: dict | None, spread: list[i
 
 ROWS_SCHEMA = _obj({"rows": _arr(_obj({"n": _INT, "continues": _BOOL}))})
 ROWS_PROMPT = """You labelled a table on ONE page of a PDF into rows. Some rows (listed below, each with the row printed right above it) hold a row label and no values, and are set right under the row above. Look at the page picture and, for EACH listed row, say whether its label carries on the label of the row above (the same item, its label wrapped onto another line: continues = true) or starts an item, a sub-item or a heading of its own (continues = false). A row label wrapped over several lines is ONE row, with its values on that one row; each printed item (such as a), b), (i), (ii)) is its own row. Answer for every listed row, once each, with its n."""
+# ---------------------------------------------------------------------------------------------
+# a targeted repair call: an item read under the heading of another column
+
+HOMES_SCHEMA = _obj({"items": _arr(_obj({"n": _INT, "heading": _INT}))})
+HOMES_PROMPT = """You labelled the pieces of ONE page of a PDF into blocks, in reading order. The page is set in columns or panels, each under its own heading (listed under HEADINGS with their boxes). Each block listed under ITEMS is read under a heading printed in ANOTHER column than the item itself. Look at the page picture and, for EACH listed item, give the heading it is printed under, BY POSITION: heading = the index of the heading of the column, panel or card the item stands in (in the item's own column: the nearest heading above it, or the heading set at the left of its row); -1 when it stands under none of the listed headings (a band printed across several panels, a note on the whole page). Answer for every listed item, once each, with its n."""
+COLUMN_SHARE = 0.5          # an item with less than this share of its width in its heading's column is read in another column
+
+
+def off_column(page: dict, labelled: dict) -> list[int]:
+    """The blocks read under a heading printed in another column: on a page whose section headings
+    stand side by side (blocks_in_their_regions' pages), a text or picture block (REGION_TYPES)
+    with less than COLUMN_SHARE of its width in the column band (_heading_bands) of the heading it
+    is read under, unless its own geometry keeps it where it is read: printed across the gutter
+    between two panels side by side, or (text) _stays_read. Their indexes; [] when none is."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    heads, hbox, home = _heading_homes(page, labelled)
+    if len(heads) < 2 or not any(_overlap(hbox[id(a)].y0, hbox[id(a)].y1, hbox[id(b)].y0, hbox[id(b)].y1) > 0
+                                 for n, a in enumerate(heads) for b in heads[n + 1:]):
+        return []
+    title = set(labelled.get("title_ids") or ())
+    band = _heading_bands(page, heads, hbox, _union([box[i] for i in title if i in box]))
+    is_head = {id(h) for h in heads}
+    cur, out = None, []
+    for k, b in enumerate(blocks):
+        if id(b) in is_head:
+            cur = b
+            continue
+        if cur is None or b["type"] not in REGION_TYPES or b.get("source") == "picture" or set(block_ids(b)) & title:
+            continue
+        u = _union([box[i] for i in block_ids(b) if i in box])
+        if u is None or u.width <= 0 or _overlap(u.x0, u.x1, *band[id(cur)]) >= COLUMN_SHARE * u.width:
+            continue
+        cy = (u.y0 + u.y1) / 2
+        ends = [home([x, cy - 0.5, x + 1.0, cy + 0.5], rows=False) for x in (u.x0, u.x1 - 1.0)]
+        if all(e is not None for e in ends) and ends[0] is not ends[1] and _overlap(
+                hbox[id(ends[0])].y0, hbox[id(ends[0])].y1, hbox[id(ends[1])].y0, hbox[id(ends[1])].y1) > 0:
+            continue                    # (across the gutter between two panels side by side)
+        if b["type"] != "image" and _stays_read(page, labelled, b, home, hbox):
+            continue
+        out.append(k)
+    return out
+
+
+def homes_job(page: dict, labelled: dict, items: list[int]) -> str:
+    """The repair request for a page's off_column items: the page's section headings and the items,
+    each with its box, its text (or its pictures) and the heading it is read under."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    text = {t["id"]: t["text"] for t in page["text"]}
+    w, h = page["width"], page["height"]
+    heads, hbox, _home = _heading_homes(page, labelled)
+    is_head = {id(x): n for n, x in enumerate(heads)}
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+            "HEADINGS (index | box | text):"]
+    rows += [f"{n} | {_scale(list(hbox[id(x)]), w, h)} | " + " ".join(text.get(i, "") for i in block_ids(x)) for n, x in enumerate(heads)]
+    rows += ["", "ITEMS (n | type | box | text | read under heading):"]
+    for n, k in enumerate(items):
+        b = blocks[k]
+        ids = [i for i in block_ids(b) if i in box]
+        words = " ".join(text[i] for i in ids if i in text)
+        pics = sum(1 for i in ids if not _is_text(i))
+        said = (words[:160] + ("..." if len(words) > 160 else "")) if words else ""
+        if pics:
+            said = f"{pics} picture(s)" + (f"; {said}" if said else "")
+        cur = next((is_head[id(blocks[j])] for j in range(k, -1, -1) if id(blocks[j]) in is_head), -1)
+        rows.append(f"{n} | {b['type']} | {_scale(list(_union([box[i] for i in ids])), w, h)} | {said} | {cur}")
+    return "\n".join(rows)
+
+
+def apply_homes(page: dict, labelled: dict, answer: dict | None, items: list[int]) -> int:
+    """Each listed item the call puts under another heading of the page than the one it is read
+    under goes to that heading's blocks (_put_under); -1, or its own heading, leaves it. Returns
+    how many moved."""
+    if not answer:
+        return 0
+    blocks = labelled["blocks"]
+    heads, _hbox, _home = _heading_homes(page, labelled)
+    is_head = {id(x) for x in heads}
+    got = {}
+    for x in answer.get("items") or ():
+        n, hd = x.get("n"), x.get("heading")
+        if isinstance(n, int) and isinstance(hd, int) and 0 <= n < len(items) and 0 <= hd < len(heads) and n not in got:
+            got[n] = heads[hd]
+    moving = []
+    for n, k in enumerate(items):
+        b = blocks[k]
+        cur = next((blocks[j] for j in range(k, -1, -1) if id(blocks[j]) in is_head), None)
+        if n in got and got[n] is not cur:
+            moving.append((b, got[n]))
+    gone = {id(b) for b, _h in moving}
+    kept = [b for b in blocks if id(b) not in gone]
+    for b, hd in moving:
+        _put_under(page, kept, b, hd, is_head)
+    labelled["blocks"] = kept
+    return len(moving)
+
+
 _FIGURE_LINE = re.compile(r"^\s*[(\[]?[-–−+]?\s*\W{0,2}\s*\d[\d.,\s]*[%)\]]?\s*$")
 
 
@@ -4979,6 +5198,34 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 lp["meta"].setdefault("second_read", {"charts": 0, "points": 0, "confirmed": 0, "review": 0,
                                                       "errors": 0})["unread"] = unread
             finish(lp, pieces[k])
-        if progress:
+    # items read, after every post-step, under the heading of another column than their own
+    # (off_column): one targeted repair call per page that has them, each item put under the
+    # heading the call says it is printed under; other pages make no call
+    off = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+           for got in [off_column(pieces[k], lp)] if got}
+
+    def ask_homes(k: int):
+        text = homes_job(pieces[k], pages[k], off[k])
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "homes", HOMES_PROMPT + text),
+                                             [{"text": HOMES_PROMPT}, {"text": text}, img], HOMES_SCHEMA,
+                                             provider=provider, call=call)
+            return k, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return k, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, answer, usage, cached, by in ex.map(ask_homes, sorted(off)):
+            meta = pages[k]["meta"]
+            moved = apply_homes(pieces[k], pages[k], answer, off[k])
+            meta["columns"] = {"off_column": len(off[k]), "moved": moved, "cached": cached, "by": by,
+                               "tokens_in": usage["in"], "tokens_out": usage["out"]}
+            if answer is None:
+                meta.setdefault("review", []).append("an item read under another column's heading could not be checked")
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
+    if progress:
+        for lp in pages:
             progress(lp)
     return pages

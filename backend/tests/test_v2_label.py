@@ -2030,3 +2030,205 @@ def test_pictures_cut_at_their_captions_keep_each_captions_lines_in_order():
         {"type": "image", "image_kind": "other_image", "ids": ["p12-i1", "p12-i2"], "caption_ids": caps}]}
     assert lb.pictures_cut_at_captions(page, labelled) == 1
     assert labelled["blocks"][0]["caption_ids"] == caps and labelled["blocks"][1]["ids"] == ["p12-i2"]
+
+
+def test_a_column_headed_on_the_row_above_carries_on_down_beside_the_next_rows_last_panel():
+    # a group page: Foods | Education | Paperboards headed on one row, Personal Care | Safety
+    # Matches on the next; Paperboards' four photos (two rows of two) run down beside Safety
+    # Matches, whose own pack stands under it. The lower two photos are Paperboards'.
+    page = {"page": 3, "width": 960, "height": 540, "drawings": [],
+            "text": [_T(3, 1, "Foods", [100, 103, 265, 119]), _T(3, 2, "Education", [431, 105, 584, 121]),
+                     _T(3, 3, "Paperboards", [672, 83, 887, 118]), _T(3, 4, "Personal Care", [137, 239, 228, 255]),
+                     _T(3, 5, "Safety Matches", [402, 236, 613, 252])],
+            "images": [_I(3, 1, [17, 125, 380, 181]), _I(3, 2, [401, 133, 516, 219]), _I(3, 3, [518, 133, 621, 218]),
+                       _I(3, 4, [648, 132, 782, 233]), _I(3, 5, [786, 133, 909, 233]), _I(3, 6, [785, 237, 908, 337]),
+                       _I(3, 7, [649, 237, 781, 338]), _I(3, 8, [434, 251, 586, 338]), _I(3, 9, [25, 270, 365, 333])]}
+    h = lambda k: {"type": "heading", "level": 3, "ids": [f"p3-t{k}"]}             # noqa: E731
+    im = lambda *ks: {"type": "image", "image_kind": "photo", "ids": [f"p3-i{k}" for k in ks], "caption_ids": []}  # noqa: E731
+    labelled = {"page": 3, "title_ids": [], "blocks": [h(1), im(1), h(4), im(9), h(2), im(2, 3), h(5), im(6, 7), im(8),
+                                                        h(3), im(4, 5)]}
+    assert lb.blocks_in_their_regions(page, labelled) == 1
+    got = [(b["type"], block_ids_of(b)) for b in labelled["blocks"]]
+    assert got[got.index(("heading", ["p3-t5"])) + 1] == ("image", ["p3-i8"])
+    assert got[got.index(("heading", ["p3-t3"])) + 1:] == [("image", ["p3-i4", "p3-i5"]), ("image", ["p3-i6", "p3-i7"])]
+
+
+def block_ids_of(b: dict) -> list[str]:
+    return list(b.get("ids") or [])
+
+
+def test_a_sub_heading_alone_on_its_row_keeps_to_its_own_panel():
+    # three cards side by side (Environmental | Social | Governance), each with sub-headings; the
+    # Social card's CSR list stands level with the Environmental card's "Water" sub-heading
+    page = {"page": 12, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(12, 1, "Environmental", [70, 228, 195, 246], 16, True), _T(12, 2, "Social", [340, 228, 400, 246], 16, True),
+                     _T(12, 3, "Governance", [555, 228, 660, 246], 16, True),
+                     _T(12, 4, "Energy", [28, 262, 70, 274], 11, True), _T(12, 5, "Employee wellbeing", [265, 262, 380, 274], 11, True),
+                     _T(12, 6, "Corporate Governance", [503, 262, 633, 274], 11, True),
+                     _T(12, 7, "41% Energy sourced from renewable", [40, 277, 200, 289]),
+                     _T(12, 8, "6,978 new hires", [280, 277, 360, 289]), _T(12, 9, "92.9% attendance", [517, 277, 680, 289]),
+                     _T(12, 10, "Corporate Social Responsibility", [265, 336, 445, 348], 11, True),
+                     _T(12, 11, "Water", [28, 357, 63, 369], 11, True),
+                     _T(12, 12, "INR 1,424 million spent on CSR", [280, 351, 448, 363]),
+                     _T(12, 13, "Over 1 million lives touched", [280, 380, 473, 392]),
+                     _T(12, 14, "25% reduction in water use", [40, 372, 233, 384])]}
+    h = lambda k, lv: {"type": "heading", "level": lv, "ids": [f"p12-t{k}"]}          # noqa: E731
+    li = lambda *ks: {"type": "list", "ordered": False, "ids": [f"p12-t{k}" for k in ks]}  # noqa: E731
+    labelled = {"page": 12, "title_ids": [], "blocks": [
+        h(1, 2), h(4, 3), li(7), h(11, 3), li(12, 13), li(14), h(2, 2), h(5, 3), li(8), h(10, 3),
+        h(3, 2), h(6, 3), li(9)]}
+    assert lb.blocks_in_their_regions(page, labelled) == 1
+    ids = [b["ids"] for b in labelled["blocks"]]
+    assert ids.index(["p12-t12", "p12-t13"]) == ids.index(["p12-t10"]) + 1
+    assert ids.index(["p12-t14"]) == ids.index(["p12-t11"]) + 1
+
+
+def test_a_box_printed_across_two_panels_is_neither_panels():
+    # US | India side by side; under both, a box of totals printed across the gutter: it stays read
+    # after India's text, under no panel's heading of its own
+    page = {"page": 10, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(10, 1, "US Formulations", [45, 140, 350, 155], 14, True),
+                     _T(10, 2, "India Formulations", [390, 140, 690, 155], 14, True),
+                     _T(10, 3, "Innovative Medicines & Generics, over 600 approved", [55, 163, 345, 175]),
+                     _T(10, 4, "Largest pharma company in India with 8.3% share", [398, 163, 680, 175]),
+                     _T(10, 5, "Gross sales: Rs 520,412 mn", [248, 270, 395, 282]),
+                     _T(10, 6, "Innovative Medicines share 20% of sales", [248, 326, 466, 338])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p10-t{k}"]}               # noqa: E731
+    li = lambda *ks: {"type": "list", "ordered": False, "ids": [f"p10-t{k}" for k in ks]}  # noqa: E731
+    labelled = {"page": 10, "title_ids": [], "blocks": [h(1), li(3), h(2), li(4), li(5, 6)]}
+    assert lb.blocks_in_their_regions(page, labelled) == 0
+    assert [b["ids"] for b in labelled["blocks"]][-1] == ["p10-t5", "p10-t6"]
+
+
+def test_a_heading_set_across_two_panels_heads_the_width_of_both():
+    # Innovation | Portfolio side by side; under them a heading centred over both columns, with its
+    # items in three columns from the left edge to the right: they are that heading's, not Innovation's
+    page = {"page": 14, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(14, 1, "Innovation", [221, 80, 303, 98], 18, True), _T(14, 2, "Portfolio Fortification", [638, 81, 799, 100], 18, True),
+                     _T(14, 3, "• Gold Flake Indie", [65, 108, 280, 127], 17), _T(14, 4, "• Gold Flake", [534, 108, 631, 128], 17),
+                     _T(14, 5, "Recent Introductions/ New Variants", [338, 230, 606, 248], 18, True),
+                     _T(14, 6, "• Rothmans GT & XT", [63, 263, 218, 283], 17), _T(14, 7, "• Classic Longs", [351, 267, 539, 286], 17),
+                     _T(14, 8, "• Gold Flake Deluxe", [631, 261, 854, 281], 17)]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p14-t{k}"]}                # noqa: E731
+    li = lambda *ks: {"type": "list", "ordered": False, "items": [{"ids": [f"p14-t{k}"], "level": 1} for k in ks]}  # noqa: E731
+    labelled = {"page": 14, "title_ids": [], "blocks": [h(1), li(3), li(6, 7, 8), h(2), li(4), h(5)]}
+    assert lb.blocks_in_their_regions(page, labelled) == 1
+    assert [b.get("ids") or [i for it in b["items"] for i in it["ids"]] for b in labelled["blocks"]][-1] == ["p14-t6", "p14-t7", "p14-t8"]
+
+
+def test_a_lower_rows_first_panel_starts_where_a_column_carried_down_beside_it_ends():
+    # a photo panel headed at the top left runs down beside the next row of panels: a picture in it,
+    # read under the lower row's first heading, is its own panel's
+    page = {"page": 15, "width": 1190, "height": 842, "drawings": [],
+            "text": [_T(15, 1, "Annual Summit", [55, 151, 302, 187], 16, True), _T(15, 2, "Partners", [690, 150, 881, 180], 16, True),
+                     _T(15, 3, "Farmers", [945, 153, 1000, 168], 16, True), _T(15, 4, "The summit brought together", [347, 207, 520, 219]),
+                     _T(15, 5, "Consultation", [656, 227, 785, 240], 11, True), _T(15, 6, "Consultation", [914, 227, 1043, 240], 11, True),
+                     _T(15, 7, "• Vendor meets", [656, 243, 801, 255]), _T(15, 8, "• Farmer training", [914, 243, 1113, 255])],
+            "images": [_I(15, 1, [37, 196, 330, 463])]}
+    h = lambda k, lv: {"type": "heading", "level": lv, "ids": [f"p15-t{k}"]}            # noqa: E731
+    labelled = {"page": 15, "title_ids": [], "blocks": [
+        h(1, 2), {"type": "paragraph", "ids": ["p15-t4"]}, h(2, 2), h(5, 3), {"type": "list", "ordered": False, "ids": ["p15-t7"]},
+        {"type": "image", "image_kind": "photo", "ids": ["p15-i1"], "caption_ids": []},
+        h(3, 2), h(6, 3), {"type": "list", "ordered": False, "ids": ["p15-t8"]}]}
+    lb.blocks_in_their_regions(page, labelled)
+    got = [b["ids"] for b in labelled["blocks"]]
+    assert got.index(["p15-i1"]) < got.index(["p15-t2"])
+
+
+def _off_column_page() -> tuple[dict, dict]:
+    # two panels side by side; a tag printed in the right panel above its heading, read under the
+    # left panel's heading: no heading stands above it in its own column, so the code can't place it
+    page = {"page": 4, "width": 600, "height": 400, "drawings": [], "images": [],
+            "text": [_T(4, 1, "Water", [40, 100, 140, 114], 14, True), _T(4, 2, "Energy", [340, 100, 440, 114], 14, True),
+                     _T(4, 3, "Less water used in every plant", [40, 120, 280, 132]),
+                     _T(4, 4, "41% from renewable sources", [340, 120, 560, 132]),
+                     _T(4, 5, "NEW: two solar parks", [340, 80, 520, 92])]}
+    blocks = [{"type": "heading", "level": 2, "ids": ["p4-t1"]}, {"type": "paragraph", "ids": ["p4-t3"]},
+              {"type": "label", "ids": ["p4-t5"]},
+              {"type": "heading", "level": 2, "ids": ["p4-t2"]}, {"type": "paragraph", "ids": ["p4-t4"]}]
+    return page, {"page": 4, "title_ids": [], "blocks": blocks}
+
+
+def test_an_item_read_under_another_columns_heading_is_sent_to_a_targeted_call():
+    page, labelled = _off_column_page()
+    assert lb.blocks_in_their_regions(page, labelled) == 0          # (no heading above it in its own column)
+    assert lb.off_column(page, labelled) == [2]
+    text = lb.homes_job(page, labelled, [2])
+    assert "0 | " in text and "Water" in text and "1 | " in text and "Energy" in text and "NEW: two solar parks" in text
+    assert lb.apply_homes(page, labelled, {"items": [{"n": 0, "heading": 1}]}, [2]) == 1
+    assert [b["ids"] for b in labelled["blocks"]] == [["p4-t1"], ["p4-t3"], ["p4-t2"], ["p4-t5"], ["p4-t4"]]
+    assert lb.off_column(page, labelled) == []
+
+
+def test_an_item_the_call_puts_under_no_heading_stays_where_it_is_read():
+    page, labelled = _off_column_page()
+    before = json.dumps(labelled["blocks"])
+    assert lb.apply_homes(page, labelled, {"items": [{"n": 0, "heading": -1}]}, [2]) == 0
+    assert lb.apply_homes(page, labelled, None, [2]) == 0
+    assert json.dumps(labelled["blocks"]) == before
+
+
+def test_a_band_across_two_panels_and_a_line_on_the_notes_are_not_off_column():
+    page, labelled = _off_column_page()
+    page["text"] += [_T(4, 6, "Group totals: sales 520,412 and margin 29%", [200, 200, 420, 212]),
+                     _T(4, 7, "Note:", [40, 360, 60, 368], 8), _T(4, 8, "(1) As of March 2025", [40, 368, 200, 376], 8)]
+    labelled["blocks"] = labelled["blocks"][:2] + labelled["blocks"][3:] + [
+        {"type": "paragraph", "ids": ["p4-t6"]}, {"type": "paragraph", "ids": ["p4-t7"]}, {"type": "footnote", "ids": ["p4-t8"]}]
+    assert lb.off_column(page, labelled) == []
+
+
+def test_label_asks_where_an_item_read_under_another_columns_heading_belongs():
+    page, labelled = _off_column_page()
+    doc = pymupdf.open()
+    for _ in range(4):
+        doc.new_page(width=600, height=400)
+    answer = {"page_title": "", "title_ids": [], "page_role": "content", "continues_previous": False,
+              "blocks": labelled["blocks"]}
+    asked = []
+
+    def call(parts, schema, *, provider):
+        if schema is lb.PAGE_SCHEMA:
+            return _resp(answer)
+        if schema is lb.HOMES_SCHEMA:
+            asked.append(parts[1]["text"])
+            return _resp({"items": [{"n": 0, "heading": 1}]})
+        return _resp({"assign": []} if schema is lb.REPAIR_SCHEMA else {})
+    got = lb.label(doc.tobytes(), [page], provider=PROVIDER, cache_dir="", call=call)[0]
+    assert len(asked) == 1 and got["meta"]["columns"]["moved"] == 1
+    ids = [b.get("ids") for b in got["blocks"]]
+    assert ids.index(["p4-t5"]) == ids.index(["p4-t2"]) + 1
+
+
+def test_a_heading_under_the_panels_with_its_picture_beside_it_heads_the_full_width():
+    # two panels side by side, then a heading at the left under them whose picture is set at the
+    # right, starting just under the heading's own row: the picture is that heading's
+    page = {"page": 22, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(22, 1, "Risk Modelling", [53, 558, 192, 575], 12, True), _T(22, 2, "Smart Manufacturing", [327, 561, 438, 579], 12, True),
+                     _T(22, 3, "AI-enabled climate risk tools", [54, 580, 196, 633]), _T(22, 4, "Industry 4.0 technologies", [326, 582, 470, 626]),
+                     _T(22, 5, "Smart Distribution", [53, 660, 227, 677], 12, True),
+                     _T(22, 6, "A data-driven omnichannel ecosystem", [53, 680, 299, 784])],
+            "images": [_I(22, 1, [315, 678, 546, 780])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p22-t{k}"]}               # noqa: E731
+    labelled = {"page": 22, "title_ids": [], "blocks": [
+        h(1), {"type": "paragraph", "ids": ["p22-t3"]}, h(2), {"type": "paragraph", "ids": ["p22-t4"]},
+        h(5), {"type": "paragraph", "ids": ["p22-t6"]}, {"type": "image", "image_kind": "photo", "ids": ["p22-i1"], "caption_ids": []}]}
+    assert lb.blocks_in_their_regions(page, labelled) == 0
+    assert [b["ids"] for b in labelled["blocks"]][-1] == ["p22-i1"]
+
+
+def test_a_heading_across_the_page_ends_the_columns_above_it():
+    # Nicotine | Extracts side by side; a section heading across the page under them; then a heading
+    # at the left with its photo at the right, level with it: the photo is that heading's
+    page = {"page": 17, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(17, 1, "Nicotine", [53, 168, 226, 187], 12, True), _T(17, 2, "Biological Extracts", [311, 167, 415, 186], 12, True),
+                     _T(17, 3, "High-quality extracts", [310, 194, 523, 227]), _T(17, 4, "Farming as a Service", [57, 425, 175, 444], 12, True),
+                     _T(17, 5, "ITC is aligning crop production", [255, 479, 546, 536]),
+                     _T(17, 6, "Climate Resilient Seeds", [57, 631, 189, 649], 12, True), _T(17, 7, "ITC is strengthening seeds", [46, 669, 250, 738])],
+            "images": [_I(17, 1, [18, 238, 277, 383]), _I(17, 2, [274, 635, 545, 788])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p17-t{k}"]}               # noqa: E731
+    im = lambda k: {"type": "image", "image_kind": "photo", "ids": [f"p17-i{k}"], "caption_ids": []}  # noqa: E731
+    labelled = {"page": 17, "title_ids": [], "blocks": [
+        h(1), im(1), h(2), {"type": "list", "ordered": False, "ids": ["p17-t3"]}, h(4), {"type": "paragraph", "ids": ["p17-t5"]},
+        h(6), {"type": "paragraph", "ids": ["p17-t7"]}, im(2)]}
+    assert lb.blocks_in_their_regions(page, labelled) == 0
+    assert [b["ids"] for b in labelled["blocks"]][-1] == ["p17-i2"]
