@@ -199,3 +199,41 @@ def test_a_label_wrapped_in_another_style_stays_one_row_with_its_figures():
     assert block["rows"][1] == [["p1", "p4"], ["p2"], ["p3"], [], []]
     assert tables.wrapped_on("Changes in inventories of goods, Stock-in-", "Trade, work-in-progress")
     assert not tables.wrapped_on("Quoted", "Government Stock")
+
+
+def test_figures_go_to_the_row_whose_label_is_printed_on_their_line():
+    # a note's heading row given the figures printed on the next item's line; a total at the foot of
+    # the page given to the "brought forward" row at the top, and that row's own figures left in no cell
+    text = [_t("n1", 40, 200, 20, "3A. Property"), _t("l1", 40, 120, 32, "Land"), _t("l2", 300, 360, 32, "–"),
+            _t("v1", 380, 420, 32, "1270.25"), _t("v2", 560, 600, 32, "1129.25"),
+            _t("f1", 40, 160, 50, "Brought forward"), _t("f2", 380, 420, 50, "10455.01"), _t("f3", 560, 600, 50, "10819.06"),
+            _t("i1", 40, 160, 62, "An item"), _t("i2", 300, 360, 62, "100"), _t("i3", 380, 420, 62, "30.75"),
+            _t("i4", 480, 540, 62, "3,232"), _t("i5", 560, 600, 62, "29.33"),
+            _t("c1", 40, 160, 180, "Carried over"), _t("c2", 380, 420, 180, "10657.72"), _t("c3", 560, 600, 180, "11150.82")]
+    page = {"page": 1, "width": 640, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": ["p1-d1", "f2", "f3"], "header_rows": [],
+             "rows": [[["n1"], [], ["v1"], [], ["v2"]],
+                      [["l1"], ["l2"], [], [], []],
+                      [["f1"], [], ["c2"], [], ["c3"]],
+                      [["i1"], ["i2"], ["i3"], ["i4"], ["i5"]],
+                      [["c1"], [], [], [], []]]}
+    got = tables.columns(block, page)
+    assert got["figures_to_their_rows"] == 6
+    assert block["rows"] == [[["n1"], [], [], [], []],
+                             [["l1"], ["l2"], ["v1"], [], ["v2"]],
+                             [["f1"], [], ["f2"], [], ["f3"]],
+                             [["i1"], ["i2"], ["i3"], ["i4"], ["i5"]],
+                             [["c1"], [], ["c2"], [], ["c3"]]]
+    assert block["ids"] == ["p1-d1"]
+
+
+def test_a_figure_on_its_own_rows_line_or_into_a_filled_cell_stays():
+    text = [_t("a1", 40, 160, 20, "First"), _t("a2", 380, 420, 20, "1.0"), _t("a3", 560, 600, 20, "2.0"),
+            _t("b1", 40, 160, 32, "Second"), _t("b2", 380, 420, 32, "3.0"), _t("b3", 560, 600, 32, "4.0"),
+            _t("x1", 380, 420, 32, "9.9")]       # (printed on the second row's line, whose cell is taken)
+    page = {"page": 1, "width": 640, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [],
+             "rows": [[["a1"], ["a2", "x1"], ["a3"]], [["b1"], ["b2"], ["b3"]]]}
+    got = tables.columns(block, page)
+    assert "figures_to_their_rows" not in got
+    assert block["rows"] == [[["a1"], ["a2", "x1"], ["a3"]], [["b1"], ["b2"], ["b3"]]]

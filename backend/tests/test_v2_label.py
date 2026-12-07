@@ -1969,3 +1969,19 @@ def test_a_maps_legend_lying_on_the_map_stays_with_the_map():
     labelled = {"page": 5, "title_ids": [], "blocks": [brent, rain, glob, palm]}
     assert lb.pictures_to_their_figures(page, labelled) == 0
     assert rain["ids"] == ["p5-i2", "p5-i7"]
+
+
+def test_no_module_constant_or_step_is_defined_twice():
+    # (a second "X = ..." further down silently changes every step that read the first one)
+    import ast
+    import inspect
+    from app.v2 import assemble, tables, verify
+    for mod in (lb, tables, assemble, verify):
+        names = []
+        for node in ast.parse(inspect.getsource(mod)).body:
+            if isinstance(node, ast.Assign):
+                names += [t.id for t in node.targets if isinstance(t, ast.Name) and t.id.isupper()]
+            elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+                names.append(node.name)
+        assert not {n for n in names if names.count(n) > 1}, mod.__name__
+    assert lb.PANEL_SHARE == 0.6 and lb.SCATTER_SHARE == 0.8

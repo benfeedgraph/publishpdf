@@ -4021,7 +4021,7 @@ Block types: heading (a panel's title: level 2; a card's title inside a panel: l
 Use EVERY listed id exactly once, never an id that is not listed."""
 SCATTER_PLACES = 3          # a text block whose lines stand in this many separate places or more is scattered
 SCATTER_TYPES = ("paragraph", "label", "caption", "note", "quote", "heading")
-PANEL_SHARE = 0.8           # ...when they hold at least this share of the text lines in their area
+SCATTER_SHARE = 0.8         # ...when they hold at least this share of the text lines in their area
 
 
 def text_places(page: dict, ids: list[str]) -> list[list[str]]:
@@ -4066,7 +4066,7 @@ def scattered(page: dict, labelled: dict) -> list[int]:
     """The page's text blocks scattered over its panels: a block (not the title) whose worded lines
     stand in SCATTER_PLACES places or more, in that many different panels (filled shapes or
     pictures) or more, with text running over two lines or more in that many places; and the
-    scattered blocks hold PANEL_SHARE of the text lines in their area. When one is, every text block of the page whose lines stand in
+    scattered blocks hold SCATTER_SHARE of the text lines in their area. When one is, every text block of the page whose lines stand in
     SCATTER_PLACES places or more goes with it to the repair call. [] when none is."""
     box = _boxes(page)
     title = set(labelled.get("title_ids") or ())
@@ -4092,7 +4092,7 @@ def scattered(page: dict, labelled: dict) -> list[int]:
     area = _union([box[i] for i in lines])
     furniture = {i for b in labelled["blocks"] if b["type"] in STAY_PUT for i in block_ids(b)}
     inside = {t["id"] for t in page["text"] if t["id"] not in furniture and t["id"] not in title and _inside(t["bbox"], area)}
-    return spread if len(lines) >= PANEL_SHARE * len(inside | lines) else []
+    return spread if len(lines) >= SCATTER_SHARE * len(inside | lines) else []
 
 
 def _shown_picture(page: dict, im: dict) -> bool:

@@ -107,6 +107,7 @@ def columns(block: dict, page: dict) -> dict:
         split += len(parts) - 1
         rows += parts
     block["rows"] = [rebuild(row, r, False) for r, row in enumerate(rows)]
+    moved = _figures_to_their_lines(block, box, words, bands)
     if spans:
         block["header_spans"] = spans
     else:
@@ -114,6 +115,7 @@ def columns(block: dict, page: dict) -> dict:
     after = over(block["header_rows"]) + over(block["rows"])
     return {"bands": len(bands), "cells_over_bands_before": before, "cells_over_bands_after": after,
             "rows_split": split, **({"rows_by_tiles": tiled} if tiled else {}),
+            **({"figures_to_their_rows": moved} if moved else {}),
             **({"header_tiers_split": tiers} if tiers else {}), **({"bands_joined_under_headers": True} if merged else {})}
 
 
@@ -186,6 +188,53 @@ def _merge_under_headers(head: list[list[list[str]]], body: list[list[list[str]]
             out.append(bands[k])
             k += 1
     return out
+
+
+def _on_line(a: list[float], b: list[float]) -> bool:
+    """Are two boxes printed on one line (overlapping up and down by half the lower one)?"""
+    return min(a[3], b[3]) - max(a[1], b[1]) > 0.5 * min(a[3] - a[1], b[3] - b[1])
+
+
+def _figures_to_their_lines(block: dict, box: dict, text: dict, bands: list) -> int:
+    """A figure is the figure of the row whose label is printed on its line. A figure line in a
+    value column (or among the table's pieces but in no cell) that is not on a label line of its
+    own row and is on the label line of exactly one other body row moves to that row's cell of its
+    column, when that cell holds nothing else (a total printed at the foot of the page that the
+    labels gave to a row at its top; a row's figures the labels set as a row of their own under a
+    heading). Rows left with nothing go. Returns how many moved."""
+    rows = block.get("rows") or []
+    labels = [[box[i] for i in r[0] if i in box] if r else [] for r in rows]
+
+    def home(i: str, r: int | None) -> int | None:
+        if r is not None and any(_on_line(box[i], b) for b in labels[r]):
+            return None
+        hits = [s for s in range(len(rows)) if s != r and any(_on_line(box[i], b) for b in labels[s])]
+        return hits[0] if len(hits) == 1 else None
+    moves: dict[str, tuple[int, int, int | None]] = {}      # (id: to row, to column, from row)
+    for r, row in enumerate(rows):
+        for k in range(1, len(row)):
+            for i in row[k]:
+                if i in box and _FIGURE.match(text.get(i, "")) and (s := home(i, r)) is not None:
+                    moves[i] = (s, k, r)
+    held = {i for rs in (block.get("header_rows") or [], rows) for row in rs for c in row for i in c}
+    for i in block.get("ids") or ():
+        if i in box and i not in held and _FIGURE.match(text.get(i, "")) and (s := home(i, None)) is not None:
+            k = _band_of(box[i], bands)[0]
+            if k > 0:
+                moves[i] = (s, k, None)
+    # (only into a cell that holds nothing but other figures moving in)
+    moves = {i: m for i, m in moves.items() if m[1] < len(rows[m[0]]) and all(j in moves for j in rows[m[0]][m[1]])}
+    if not moves:
+        return 0
+    for i, (s, k, r) in moves.items():
+        if r is None:
+            block["ids"] = [j for j in block["ids"] if j != i]
+        else:
+            rows[r][k] = [j for j in rows[r][k] if j != i]
+    for i, (s, k, r) in sorted(moves.items(), key=lambda m: (box[m[0]][0], box[m[0]][1])):
+        rows[s][k].append(i)
+    block["rows"] = [row for row in rows if any(row)]
+    return len(moves)
 
 
 def _mid_in(b: list[float], r: list[float]) -> bool:
