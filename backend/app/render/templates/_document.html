@@ -287,7 +287,9 @@
 {%- endmacro -%}
 
 {%- macro v2_kpis(b, figures) -%}
-<ul class="v2-kpis" id="{{ b.id }}">{% for t in b.tiles %}<li class="v2-kpi">{{ v2_pics(t.pics) }}{% if t.value %}<span class="v2-kpi-v">{{ runs(t.value, figures) }}</span>{% endif %}{% if t.label %}<span class="v2-kpi-l">{{ runs(t.label, figures) }}</span>{% endif %}{% if t.change %}<span class="v2-kpi-c">{{ runs(t.change, figures) }}</span>{% endif %}</li>{% endfor %}</ul>
+{#- (a space between a tile's value, label and change: in the page's text they are words apart, "~45 External",
+    never one word; the tile's flex layout ignores it) -#}
+<ul class="v2-kpis" id="{{ b.id }}">{% for t in b.tiles %}<li class="v2-kpi">{{ v2_pics(t.pics) }}{% if t.value %}<span class="v2-kpi-v">{{ runs(t.value, figures) }}</span> {% endif %}{% if t.label %}<span class="v2-kpi-l">{{ runs(t.label, figures) }}</span> {% endif %}{% if t.change %}<span class="v2-kpi-c">{{ runs(t.change, figures) }}</span>{% endif %}</li>{% endfor %}</ul>
 {%- endmacro -%}
 
 {#- `hbase`: the level of the section's own heading (1 on a section's own web page, 2 on a page of
