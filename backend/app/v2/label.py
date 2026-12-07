@@ -1378,7 +1378,8 @@ def finish(labelled: dict, page: dict) -> dict:
     (tables.columns: a cell holding two columns' lines is split), check every chart, and record the
     final coverage."""
     meta = labelled.setdefault("meta", {})
-    tidy = {"backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled),
+    tidy = {"page_numbers_out": page_numbers_out(page, labelled),
+            "backdrops_out": backdrops_out(page, labelled), "value_marks": value_marks(page, labelled),
             "logos_by_their_rows": logo_rows(page, labelled), "pictures_to_their_panels": panel_pictures(page, labelled),
             "pictures_under_their_headings": band_pictures(page, labelled),
             "diagrams_merged": merge_overlapping_diagrams(page, labelled),
@@ -2514,8 +2515,8 @@ def pictures_under_headings(page: dict, labelled: dict) -> int:
     heading: the heading set at the left of the picture's row (a row's label), else the heading
     printed nearest above it in the same column (a heading's column runs from its left edge to the
     next heading on its row, or the page's edge). A picture block whose
-    pictures sit under different headings is one block per heading (its captions go with the
-    pictures they sit by). Each block goes to the end of its heading's section (the blocks read
+    pictures sit under different headings stays as labelled. Each block goes to the end of its
+    heading's section (the blocks read
     after that heading, up to the next heading). Text never moves, only picture blocks. Returns how
     many picture blocks moved."""
     blocks = labelled["blocks"]
@@ -2556,6 +2557,8 @@ def pictures_under_headings(page: dict, labelled: dict) -> int:
         groups: dict[int, list[str]] = {}
         for i in pics:
             groups.setdefault(id(where[i]), []).append(i)
+        if len(groups) > 1:
+            continue                                  # (pictures under several headings: left as labelled)
         parts = [{**{k: v for k, v in b.items() if k not in ("ids", "caption_ids")}, "ids": g, "caption_ids": []}
                  for g in groups.values()]
         owners = [where[g[0]] for g in groups.values()]
@@ -2613,6 +2616,37 @@ def panel_photos(page: dict, labelled: dict) -> int:
     if made:
         labelled["blocks"] = [b for b in blocks if _kept(b)]
     return made
+
+
+def page_numbers_out(page: dict, labelled: dict) -> int:
+    """A bare page number (digits, roman numerals and marks only) held by a figure is the page's
+    number: it goes to a header_footer block, never into a chart, table or diagram (its cut would
+    reach the page's corner). Returns how many moved."""
+    blocks = labelled["blocks"]
+    text = {t["id"]: t["text"] for t in page["text"]}
+    gone = [i for b in blocks if b["type"] in FIGURES for i in block_ids(b)
+            if i in text and _BARE.fullmatch(text[i].strip()) and any(c.isdigit() for c in text[i])
+            and i not in {p.get("value_id") for p in b.get("points") or ()}
+            and not any(i in row_cell for row in (b.get("rows") or []) + (b.get("header_rows") or []) for row_cell in row)]
+    box = _boxes(page)
+    # (only a number printed in the page's top or bottom margin: above or below all the figure's other pieces)
+    keep = []
+    for i in gone:
+        b = next(o for o in blocks if i in block_ids(o))
+        rest = [box[j] for j in block_ids(b) if j != i and j in box]
+        if rest and (box[i][1] >= max(r[3] for r in rest) or box[i][3] <= min(r[1] for r in rest)):
+            keep.append(i)
+    if not keep:
+        return 0
+    for b in blocks:
+        _drop(b, set(keep))
+    foot = next((b for b in blocks if b["type"] == "header_footer"), None)
+    if foot is None:
+        blocks.append({"type": "header_footer", "ids": []})
+        foot = blocks[-1]
+    foot["ids"] += keep
+    labelled["blocks"] = [b for b in blocks if _kept(b) or b["type"] in FIGURES]
+    return len(keep)
 
 
 def figure_sig(labelled: dict, page: dict) -> dict:
