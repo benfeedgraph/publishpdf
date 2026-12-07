@@ -1316,7 +1316,8 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                                 content=u.get("content"), hidden=u.get("hidden"), used=claimed,
                                 alts=u.get("alts") or {})
                 if c is None:
-                    b["cut_empty"] = True
+                    # (the cut module found nothing worth cutting: the block shows as itself — its
+                    # words, its pictures — never nothing)
                     continue
                 if c.missed:
                     log.warning("v2 render: %s numbers in the cut of %s found no figure", c.missed, b["id"])

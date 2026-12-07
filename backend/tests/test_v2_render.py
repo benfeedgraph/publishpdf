@@ -575,3 +575,21 @@ def test_a_photo_block_with_words_on_its_caption_box_is_cut_whole():
     assert site_v2._words_on_own_picture({"ids": ["p8-i1", "p8-i2", "p8-t2"]}, page)
     assert not site_v2._words_on_own_picture({"ids": ["p8-i1", "p8-t9"]}, page)
     assert not site_v2._words_on_own_picture({"ids": ["p8-i1", "p8-i2", "p8-t9"]}, page)
+
+
+def test_a_block_whose_cut_is_refused_shows_as_itself(monkeypatch):
+    # the cut module can refuse a unit (a shell, nothing worth cutting): the block then shows as
+    # itself — here a picture and its caption — and is never marked empty (which shows nothing)
+    import pymupdf
+    from app.render import cutouts
+    doc = site_v2.normalise(load("deck.json"))
+    b = next(x for s in doc["sections"] for x in s["blocks"] if x["type"] == "image")
+    n = site_v2._page_of(b) or 1
+    word = cutouts.Piece("pX-t1", "text", (10, 10, 80, 20), {"text": "The No. 1 brand"})
+    units = {b["id"]: {"page": n, "own": [word], "others": []}}
+    monkeypatch.setattr(cutouts, "cut", lambda *a, **k: None)
+    pdf = pymupdf.open()
+    for _ in range(n):
+        pdf.new_page()
+    site_v2.make_cuts(doc, units, pdf.tobytes(), text_as_path=True)
+    assert not b.get("cut_empty") and not b.get("cutout")
