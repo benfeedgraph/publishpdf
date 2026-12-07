@@ -381,7 +381,7 @@ function HistoryCard({ tenantId }: { tenantId: string }) {
                       <tr key={i}>
                         <td className="small">{requestTime(r.at)}</td>
                         <td>{r.label}{!r.ok && <span className="muted small"> (failed)</span>}</td>
-                        <td className="small">{r.report && r.report_id ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : r.report ?? "—"}{r.version_no ? ` · v${r.version_no}` : ""}</td>
+                        <td className="small">{r.report && r.report_id ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : r.report ?? "–"}{r.version_no ? ` · v${r.version_no}` : ""}</td>
                         <td className="small muted">{r.model}</td>
                         <td className="num small">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                         <td className="num small">{fmtUsd(r.usd)}</td>

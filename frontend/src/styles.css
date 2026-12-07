@@ -144,6 +144,7 @@ button.link.danger, .danger { color: var(--danger); }
 .callout.warn { border-left-color: var(--warn); background: #FDF9F2; } .callout.info { border-left-color: var(--accent); }
 .page-head { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .page-head p { margin: 0; }
+.page-head p.home-lead { font-size: 1.2rem; line-height: 1.45; margin-top: 2px; }
 .crumbs { margin: 0 0 8px; font-size: 12px; color: var(--muted); font-family: var(--mono); }
 .crumbs a { color: var(--text-2); }
 .eyebrow { color: var(--muted); margin: 0 0 4px; text-transform: uppercase; letter-spacing: .14em; font-family: var(--mono); font-size: 10.5px; font-weight: 500; }
@@ -321,6 +322,9 @@ body:has(.modal-backdrop) { overflow: hidden; }
 .filters { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .filters .seg { margin-left: auto; }
 .filters select { padding: 7px 34px 7px 10px; }
+/* The review list spaces its rows with the stack's gap alone: a notice under the filters sits
+   as close to them as the filters sit to the line above. */
+.review-stack > .callout { margin: 0; }
 .issue-list { list-style: none; padding: 0; margin: 0; max-height: 72vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .issue { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--border); padding: 12px 14px; color: inherit; font: inherit; }
 .issue:hover { background: var(--surface-2); }

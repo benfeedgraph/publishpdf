@@ -17,7 +17,7 @@ interface Entry {
 
 function Payload({ value }: { value: Record<string, unknown> | null }) {
   const [open, setOpen] = useState(false);
-  if (!value) return <span className="muted">—</span>;
+  if (!value) return <span className="muted">–</span>;
   const text = JSON.stringify(value, null, 2);
   const long = text.length > 180;
   return (

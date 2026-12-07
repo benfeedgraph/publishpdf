@@ -593,7 +593,7 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         v = s.get(ReportVersion, vid)
         assert v is not None
         if v.schema_sha256 != sch_sha or v.bundle_sha256 != bsha:
-            return {"skipped": "stale — a newer edit is being processed"}
+            return {"skipped": "stale: a newer edit is being processed"}
         run = latest_run_no(s, vid) + 1
         # Reviewer flags stay open across runs until an admin resolves them.
         flags = s.scalars(select(ValidationIssue).where(ValidationIssue.version_id == vid,

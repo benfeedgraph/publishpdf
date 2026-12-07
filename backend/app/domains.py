@@ -102,7 +102,7 @@ def normalize_hostname(raw: str) -> str:
                           + _EXAMPLE)
     if not ext.subdomain:
         raise DomainError(
-            f"{h} is a root (apex) domain. Use a subdomain such as investors.{h} — a root domain can't point to "
+            f"{h} is a root (apex) domain. Use a subdomain such as investors.{h}. A root domain can't point to "
             "our platform with a CNAME record, and would take over your main website.")
     return h
 

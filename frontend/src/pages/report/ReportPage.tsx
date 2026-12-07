@@ -127,7 +127,7 @@ export default function ReportPage() {
           return (
             <button key={s.key} className={`step ${current ? "active" : ""} ${s.state}`} onClick={() => go(s.key)} aria-current={current ? "step" : undefined}>
               <span className={`step-n ${!current && !s.state && i > at ? "upcoming" : ""}`} aria-hidden>
-                {s.state === "done" ? <IconCheck size={14} /> : s.state === "blocked" ? "!" : current && v?.status === "processing" && s.key === "verify" ? <Spinner decorative size={12} /> : i + 1}
+                {s.state === "done" ? <IconCheck size={14} /> : s.state === "blocked" ? "!" : i + 1}
               </span>
               <span><span className="step-t">{STEP[s.key].title}</span><span className="sr-only"> ({said})</span><br /><span className="step-s">{s.sub}</span></span>
             </button>
@@ -135,11 +135,11 @@ export default function ReportPage() {
         })}
       </nav>
       <div className="step-eyebrow">
-        <p className="small"><span className="eyebrow">Step {STEP[step].number} of {STEPS.length}</span> <strong>{STEP[step].title}</strong> — <span className="muted">{STEP[step].help}</span></p>
+        <p className="small muted">{STEP[step].help}</p>
       </div>
 
       {(report.isError || version.isError) && (
-        <p className="callout warn small" role="status">Lost touch with the server for a moment — retrying automatically. Nothing you've done is lost.</p>
+        <p className="callout warn small" role="status">Lost touch with the server for a moment. Retrying automatically; nothing you've done is lost.</p>
       )}
       {!v && version.isError && <p className="error">{version.error.message}</p>}
       {!v && !version.isError && <Loading label="Loading this version" />}
@@ -204,7 +204,7 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
         keepOwnDesign={!!report.theme_override && report.design_source !== "pdf"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
         applyLabel="Use this design and rebuild the page" onApply={(theme, opts) => apply.mutate({ theme, ...opts })} />
       <WizardFooter back={back}
-        hint={changed ? "Your changes are applied when you continue — the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
+        hint={changed ? "Your changes are applied when you continue, and the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
         next={changed
           ? { label: "Apply design & review →", busy: apply.isPending, busyLabel: "Applying the design", onClick: () => draft && apply.mutate({ theme: draft.theme, makeDefault: draft.makeDefault, mode: draft.mode }) }
           : next} />
@@ -230,7 +230,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
           <button className={tab === "data" ? "active" : ""} onClick={() => setTab("data")}>Extracted data</button>
         </div>
       </div>
-      {rebuilding && <div className="callout info row" style={{ gap: 10 }}><Spinner label="Rebuilding" /> Rebuilding the page — this view updates when it's ready.</div>}
+      {rebuilding && <div className="callout info row" style={{ gap: 10 }}><Spinner label="Rebuilding" /> Rebuilding the page. This view updates when it's ready.</div>}
       {tab === "page" && <PreviewTab tenantId={tenantId} report={report} version={version} hidePublish />}
       {tab === "issues" && <ValidationTab tenantId={tenantId} report={report} version={version} />}
       {tab === "data" && <SchemaTab tenantId={tenantId} report={report} version={version} />}
@@ -239,7 +239,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
         next={{
           label: `Next: ${STEP.publish.title} →`, onClick: onContinue,
           disabled: rebuilding || open > 0, waiting: rebuilding,
-          reason: rebuilding ? "Rebuilding the page — this unlocks automatically when it's ready." : `Resolve ${open} blocking figure${open === 1 ? "" : "s"} first (Checks & issues).`,
+          reason: rebuilding ? undefined : `Resolve ${open} blocking figure${open === 1 ? "" : "s"} first (Checks & issues).`,
         }} />
     </div>
   );

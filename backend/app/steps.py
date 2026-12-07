@@ -21,14 +21,14 @@ from pathlib import Path
 class Step:
     key: str      # the dashboard's ?step= value
     title: str
-    help: str     # shown after the title at the top of the step ("Step 3 of 4 Review page — …")
+    help: str     # the one sentence shown at the top of the step, under the steps bar
 
 
 STEPS: tuple[Step, ...] = (
-    Step("verify", "Extract & verify", "we read every figure in the PDF and check it; anything flagged needs your decision."),
-    Step("design", "Design", "keep your workspace design or choose a new look for this page."),
-    Step("review", "Review page", "compare the web page with the PDF before you approve it."),
-    Step("publish", "Approve & publish", "approve the page and put it live."),
+    Step("verify", "Extract & verify", "We read every figure in the PDF and check it. Anything flagged needs your decision."),
+    Step("design", "Design", "Keep your workspace design or choose a new look for this page."),
+    Step("review", "Review page", "Compare the web page with the PDF before you approve it."),
+    Step("publish", "Approve & publish", "Approve the page and put it live."),
 )
 
 # Names of places that no longer exist (the screen before the four steps had "Preview & publish"

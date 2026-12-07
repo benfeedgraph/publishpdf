@@ -46,7 +46,7 @@ export function LandingOption({ data, value, onChange }: {
         <span className="lo-body">
           <span className="lo-title">Add an overview page</span>
           <span className="bo-summary">A short landing page that pulls this report's own highlights, key figures and
-            contents onto one page, linking into the full report. Free — no AI, and every word and number is copied
+            contents onto one page, linking into the full report. It is free: no AI, and every word and number is copied
             unchanged from the report.</span>
           <span className="bo-best">Best for: long reports ({data.landing.min_pages}+ pages). The full report keeps its own address.</span>
         </span>
@@ -66,8 +66,8 @@ const SUMMARY: Record<BuildMode, string> = {
 };
 
 function points(o: BuildOption, checks: BuildOptions["checks"]): string[] {
-  if (o.mode === "layout") return ["Every page rebuilt as a web page: headings, cards, stat tiles, galleries", "AI never writes words or numbers — only arranges them",
-    `${checksText(checks)} — anything they flag waits for you to review`];
+  if (o.mode === "layout") return ["Every page rebuilt as a web page: headings, cards, stat tiles, galleries", "AI never writes words or numbers; it only arranges them",
+    `${checksText(checks)}. Anything they flag waits for you to review`];
   return [`Everything in “${BUILD_MODE_LABEL.layout}”, and:`, "AI double-checks flagged figures first, so fewer are left for you",
     ...(o.labels_available ? ["AI names sections our rules can't"] : [])];
 }
@@ -79,7 +79,7 @@ const BEST: Record<BuildMode, string> = {
 
 const rows = (checks: BuildOptions["checks"]): { label: string; cells: Record<BuildMode, string> }[] => [
   { label: "Words and numbers", cells: { layout: "Always from the PDF", full: "Always from the PDF" } },
-  { label: `Up to ${checks?.max_per_figure ?? 9} checks per figure`, cells: { layout: "Yes — flagged figures come to you", full: "Yes — AI re-reads flagged figures first" } },
+  { label: `Up to ${checks?.max_per_figure ?? 9} checks per figure`, cells: { layout: "Yes, flagged figures come to you", full: "Yes, AI re-reads flagged figures first" } },
   { label: "Every page", cells: { layout: "Rebuilt as a web page by AI", full: "Rebuilt as a web page by AI" } },
   { label: "Figures flagged by checks", cells: { layout: "You review every one", full: "AI double-checks first; you review what's left" } },
   { label: "Section labels", cells: { layout: "Rules", full: "Rules, then AI for the rest" } },
