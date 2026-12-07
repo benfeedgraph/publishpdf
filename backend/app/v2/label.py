@@ -1378,6 +1378,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "pictures_under_their_headings": band_pictures(page, labelled),
             "diagrams_merged": merge_overlapping_diagrams(page, labelled),
             "boxes_made_a_diagram": cards_to_diagram(page, labelled),
+            "pictures_in_their_headings_panels": pictures_under_headings(page, labelled),
             "charts_row_by_row": charts_in_rows(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
@@ -2339,12 +2340,14 @@ OVERLAP_SHARE = 0.5         # two diagrams overlapping on this share of the smal
 
 def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
     """Two diagram blocks whose areas (their pictures' and shapes', else all their pieces') overlap
-    on half the smaller one's area or more are one composition (a photo grid and the collage set
+    on half the smaller one's area or more, together covering less than half the page, are one composition (a photo grid and the collage set
     into it): one block, at the first one's place, its nodes and pieces in reading order (the
     first's, the blocks read between them as nodes, then the second's), when the blocks read
     between them lie inside the two; else they stay apart. Returns how many merged."""
     blocks = labelled["blocks"]
     box = _boxes(page)
+
+    page_area = max(page["width"] * page["height"], 1.0)
 
     def area(b: dict):
         g = [box[i] for i in block_ids(b) if i in box and not _is_text(i)]
@@ -2370,6 +2373,8 @@ def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
             # (the blocks read between them must lie inside the composition too: they join it as nodes,
             # in their place, so nothing is read out of order; otherwise the two stay apart)
             whole = _union([list(ra), list(rb)])
+            if whole.width * whole.height > BACKGROUND * page_area:
+                continue                          # (a figure over most of the page: its parts stay apart)
             between = [o for o in blocks[k + 1:j] if o["type"] not in ("decoration", "header_footer")]
             if not all(all(_inside(box[i], whole) for i in block_ids(o) if i in box) for o in between):
                 continue
@@ -2391,6 +2396,7 @@ def merge_overlapping_diagrams(page: dict, labelled: dict) -> int:
 
 
 PLAIN_TEXT = ("heading", "paragraph", "list", "label", "note", "caption")
+STAY_PUT = ("decoration", "header_footer", "unassigned")
 CARD_LINES = 12             # a box holding more lines than this is a text panel, not a diagram's box
 CARDS = 3                   # boxes in a row or column, alike in size, that make a diagram of boxes
 
@@ -2494,6 +2500,81 @@ def charts_in_rows(page: dict, labelled: dict) -> int:
         new[slot] = blocks[k]
     labelled["blocks"] = new
     return sum(1 for a, b in zip(slots, order) if a != b)
+
+
+def pictures_under_headings(page: dict, labelled: dict) -> int:
+    """On a page of panels under their own headings, each picture block sits in the panel of its
+    heading: the heading set at the left of the picture's row (a row's label), else the heading
+    printed nearest above it in the same column (a heading's column runs from its left edge to the
+    next heading on its row, or the page's edge). A picture block whose
+    pictures sit under different headings is one block per heading (its captions go with the
+    pictures they sit by). Each block goes to the end of its heading's section (the blocks read
+    after that heading, up to the next heading). Text never moves, only picture blocks. Returns how
+    many picture blocks moved."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    gap = spacing(page)
+    title = set(labelled.get("title_ids") or ())
+    heads = [b for b in blocks if b["type"] == "heading" and not set(block_ids(b)) & title]
+    if len(heads) < 2:
+        return 0
+    hbox = {id(h): _union([box[i] for i in block_ids(h) if i in box]) for h in heads}
+    heads = [h for h in heads if hbox[id(h)] is not None]
+
+    def column(h: dict) -> tuple[float, float]:
+        r = hbox[id(h)]
+        right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
+                     and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
+        return r.x0 - 2 * gap, right
+
+    def home(i: str):
+        b = box[i]
+        cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        # (a heading set at the left of the picture's row labels that row; else the nearest above)
+        row = [(b[0] - hbox[id(h)].x1, n) for n, h in enumerate(heads)
+               if _overlap(b[1], b[3], hbox[id(h)].y0, hbox[id(h)].y1) > 0 and hbox[id(h)].x1 <= b[0] + gap]
+        if row:
+            return heads[min(row)[1]]
+        above = [(hbox[id(h)].y0, n) for n, h in enumerate(heads) if hbox[id(h)].y0 <= cy
+                 and column(h)[0] <= cx <= column(h)[1]]
+        return heads[max(above)[1]] if above else None
+    moved = 0
+    for b in [b for b in blocks if b["type"] == "image" and b.get("source") != "picture"]:
+        pics = [i for i in b.get("ids") or () if i in box and not _is_text(i)]
+        if not pics:
+            continue
+        where = {i: home(i) for i in pics}
+        if any(h is None for h in where.values()):
+            continue
+        groups: dict[int, list[str]] = {}
+        for i in pics:
+            groups.setdefault(id(where[i]), []).append(i)
+        parts = [{**{k: v for k, v in b.items() if k not in ("ids", "caption_ids")}, "ids": g, "caption_ids": []}
+                 for g in groups.values()]
+        owners = [where[g[0]] for g in groups.values()]
+        if len(parts) == 1:
+            parts[0]["caption_ids"] = list(b.get("caption_ids") or [])
+        else:
+            rects = {n: (n, _union([box[i] for i in g])) for n, g in enumerate(groups.values())}
+            for u in caption_units(page, list(b.get("caption_ids") or [])):
+                got = caption_candidates(page, u, rects)
+                parts[got[0][1] if got else 0]["caption_ids"] += u
+        # (out of its place: each part goes to the end of its heading's section)
+        blocks = labelled["blocks"]
+        at = next(k for k, o in enumerate(blocks) if o is b)
+        cur = max((k for k, o in enumerate(blocks[:at]) if any(o is h for h in heads)), default=None)
+        if len(parts) == 1 and cur is not None and blocks[cur] is owners[0]:
+            continue                                  # (already in its own heading's section)
+        del blocks[at]
+        for part, h in zip(parts, owners):
+            hk = next(k for k, o in enumerate(blocks) if o is h)
+            end = next((k for k in range(hk + 1, len(blocks)) if any(blocks[k] is o for o in heads)), len(blocks))
+            while end > hk + 1 and blocks[end - 1]["type"] in STAY_PUT:
+                end -= 1
+            blocks.insert(end, part)
+        moved += 1
+    labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
+    return moved
 
 
 def figure_sig(labelled: dict, page: dict) -> dict:
