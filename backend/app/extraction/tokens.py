@@ -9,6 +9,7 @@ can only ever show digits that exist in the figure registry.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -89,7 +90,32 @@ def _split_punct(text: str) -> tuple[str, str, str]:
     while core and core[0] in _LEAD and ")" not in core:
         lead += core[0]
         core = core[1:]
+    # a note's reference mark set against the value it refers from ("12,334#", "7.6*", "45^"):
+    # the value is the figure, the mark its text, when the value reads as one and the whole doesn't
+    k = len(core)
+    whole = None
+    while k > 1 and _after_value_mark(core[k - 1]):
+        k -= 1
+        if whole is None:
+            whole = bool(try_parse_number(core) or parse_period(core) or parse_date(core))
+            if whole:
+                break
+        if not core[k - 1].isspace() and (try_parse_number(core[:k]) or parse_period(core[:k])):
+            trail = core[k:] + trail
+            core = core[:k]
+            break
     return lead, core, trail
+
+
+def _after_value_mark(ch: str) -> bool:
+    """A reference mark set against a value (by its Unicode category: other punctuation, or a
+    symbol that is neither maths nor a currency: '#', '*', '^', '†', '§'), never a bracket, a dash,
+    or a mark that quotes or joins words (a quote, an apostrophe, an ampersand, a slash: by its
+    Unicode name, as layout._note_mark tells them). The caller splits marks off only where the
+    whole doesn't read as a value and what is left of it, set against its last character, does
+    ("12%#" keeps "12%", the percent, and "#" is its mark)."""
+    return not ch.isalnum() and unicodedata.category(ch) in ("Po", "So", "Sk") \
+        and not any(n in unicodedata.name(ch, "") for n in ("QUOTATION", "APOSTROPHE", "AMPERSAND", "SOLIDUS"))
 
 
 def classify(raw: str, *, in_table_cell: bool = False, header: bool = False):
