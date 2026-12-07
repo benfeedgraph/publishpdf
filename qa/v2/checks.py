@@ -442,6 +442,7 @@ def check_figures(kind: str, items: list[dict], R: dict, n: int, loc: dict, line
             row["d"] = {"pass": chosen is not None, "na": not bb, "dups": []}
         else:
             out_hay = " " + " ".join(" ".join(toks(c)) for c, o in zip(chunks, owner) if o != chosen["i"]) + " "
+            in_hay = " " + " ".join(" ".join(toks(c)) for c, o in zip(chunks, owner) if o == chosen["i"]) + " "
             outside_pdf = " " + " ".join(" ".join(toks(l["text"])) for l in lines if l not in inside) + " "
             dups = []
             page_pdf = " " + " ".join(" ".join(toks(l["text"])) for l in lines) + " "
@@ -451,6 +452,10 @@ def check_figures(kind: str, items: list[dict], R: dict, n: int, loc: dict, line
                     continue
                 # a single short word ("Q2", "FY27") is compared with how often the whole PDF page prints it
                 w, p_ = count_seq(out_hay, t), count_seq(page_pdf if len(t) == 1 else outside_pdf, t)
+                # an SVG cut shows a line only if its visible text holds it (its <title>/<desc> and a
+                # transparent text layer are not shown): otherwise the copy outside is the only one seen
+                if chosen["kind"] == "svg" and not count_seq(in_hay, t):
+                    continue
                 if w > p_:
                     dups.append(l["text"][:40])
             row["d"] = {"pass": not dups, "dups": dups[:8]}
