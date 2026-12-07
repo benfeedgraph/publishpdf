@@ -109,6 +109,9 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
                        verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     issues = []
     page_words: dict[int, list[tuple[str, list[float]]]] = {}
+    # Values printed up or down the page are read as text only on the pages that have one: every
+    # other page is read exactly as the completeness check reads it, so the words are read once.
+    turned = {f["source"]["page"] for f in _active(schema) if f["source"].get("turn")}
     for p in artifact["pages"]:
         if p["method"] == "ocr":
             page_words[p["page"]] = [(w["t"], w["b"]) for w in p["words"]]
@@ -116,7 +119,7 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
             # Re-read the text layer from the PDF itself (not our extraction copy).
             page_words[p["page"]] = []
             from app.extraction.pdf import text_layer_words
-            for w in text_layer_words(doc[p["page"] - 1], turned_numbers=True)[0]:
+            for w in text_layer_words(doc[p["page"] - 1], turned_numbers=p["page"] in turned)[0]:
                 page_words[p["page"]].append((w.text, list(w.bbox)))
     for f in _active(schema):
         if f.get("edited"):
