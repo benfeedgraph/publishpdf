@@ -129,8 +129,6 @@ def test_3_webhook_checks_its_signature_and_handles_the_four_events_once(client,
         assert _hook(client, _captured(g, "pay_StandInHook3g"), secret=secret, event_id="evt_StandIn3g").status_code == 400
     assert _status(g) == "created"
     with db.session(system_context()) as s:
-        assert s.scalar(text("SELECT count(*) FROM audit_log WHERE action = 'payment.webhook_rejected' "
-                             "AND after->>'event_id' = 'evt_StandIn3g'")) == 2
         keys = s.execute(text("SELECT event, object_id FROM razorpay_events WHERE event_id LIKE 'evt_StandIn3%' ORDER BY event_id")).all()
     assert [tuple(k) for k in keys][:2] == [("order.paid", "pay_StandInHook3a"), ("payment.captured", "pay_StandInHook3a")]
     assert _audits(t, "tenant.payment_webhook") == 7
@@ -355,6 +353,46 @@ def test_10_no_keys_in_logs_or_messages_config_from_env_and_calls_say_who_calls(
     found = [str(p) for p in app_dir.rglob("*.py") if re.search(r"rzp_(?:test|live)_[A-Za-z0-9]{4,}", p.read_text())]
     assert found == []
     assert o["order_id"]
+
+
+# ------------------------------------------------------------------ refused webhooks can't flood the audit log
+
+
+def _rejected_rows():
+    with db.session(system_context()) as s:
+        return s.execute(text("SELECT after FROM audit_log WHERE action = 'payment.webhook_rejected' ORDER BY id")).all()
+
+
+def test_10b_refused_webhooks_are_one_audit_row_per_reason_and_window_with_a_count(client, rzp, monkeypatch):
+    from datetime import datetime, timezone
+    payments.flush_webhook_rejections(datetime(2999, 1, 1, tzinfo=timezone.utc))      # earlier tests' windows
+    already = len(_rejected_rows())
+    t0 = 2_000_000_100.0                                                                # inside one 10-minute window
+    monkeypatch.setattr(payments, "_clock", lambda: t0)
+    raw = json.dumps({"event": "payment.captured", "payload": {"payment": {"entity": {"id": "pay_StandInSpam01"}}},
+                      "secret_note": "never kept"}).encode()
+    for _ in range(100):
+        r = client.post("/api/payments/razorpay/webhook", content=raw,
+                        headers={"content-type": "application/json", "x-razorpay-signature": "0" * 64,
+                                 "x-razorpay-event-id": "evt_StandInSpam"})
+        assert r.status_code == 400
+    r = client.post("/api/payments/razorpay/webhook", content=raw, headers={"content-type": "application/json"})
+    assert r.status_code == 400                                                         # no signature at all
+    assert len(_rejected_rows()) == already                                             # the window is still open
+    # The window closes (a later request or the worker): one row per reason, with its count.
+    monkeypatch.setattr(payments, "_clock", lambda: t0 + 600)
+    assert payments.flush_webhook_rejections() == 2
+    rows = [r.after for r in _rejected_rows()[already:]]
+    assert sorted((x["reason"], x["count"]) for x in rows) == [
+        ("X-Razorpay-Signature did not match", 100), ("X-Razorpay-Signature missing", 1)]
+    for x in rows:
+        assert set(x) == {"reason", "count", "window_start", "window_end", "last_at"}        # nothing from the request
+    assert "never kept" not in json.dumps(rows) and "evt_StandInSpam" not in json.dumps(rows)
+    assert payments.flush_webhook_rejections() == 0 and len(_rejected_rows()) == already + 2   # never twice
+    # A valid delivery is audited as before.
+    o = _buy(client, t := _admin(client), 100)
+    assert _hook(client, _captured(o, "pay_StandInSpam02"), event_id="evt_StandInSpam02").json()["outcome"] == "counted"
+    assert _audits(t, "tenant.payment_webhook") == 1
 
 
 # ------------------------------------------------------------------ 11. the audit log has all of it
