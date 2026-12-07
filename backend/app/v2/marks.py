@@ -23,9 +23,8 @@ from typing import Any
 MARK_PX = 48.0          # a mark is drawn about this many pixels tall to be measured
 ZOOM_MIN, ZOOM_MAX = 2.0, 24.0
 INK_NEAR = 120          # a pixel within this summed RGB distance (of 765) of the mark's own colour is its ink
-END_BAND = 0.12         # a mark's ends are measured over this share of its height
-FLAT = 0.8              # a flat end is at least this share as wide at its edge as just inside
-CONVERGE = 0.6          # a tip is at most this share as wide at its edge as just inside
+END_BAND = 0.12         # a mark's ends are compared with its row this share of its height in
+FLAT = 0.8              # a flat end is at least this share as wide at its edge as that far in
 TIP = 0.3               # and at most this share of the mark's widest row
 MIN_ROWS = 8            # a mark drawn this few pixel rows tall or fewer is too small to read
 MARK_PATHS = 4          # a drawn mark is a shape of at most this many paths
@@ -48,7 +47,11 @@ def _hex_rgb(colour: Any) -> tuple[int, int, int] | None:
 
 
 def pointing(rows: list[list[bool]]) -> str | None:
-    """"up", "down" or None for a mark's ink (rows of pixels, True where its ink is)."""
+    """"up", "down" or None for a mark's ink (rows of pixels, True where its ink is). An end is a tip
+    when its edge row is a point (at most TIP of the widest row) that widens steadily inward (the row
+    END_BAND of the height in at least twice as wide: a triangle's apex, an arrow's head); it is flat
+    when its edge row is as wide as the row that far in (FLAT of it: a triangle's base, an arrow's
+    shaft). One tip and one flat end: the tip says which way it points."""
     rows = [r for r in rows if any(r)]
     if len(rows) < MIN_ROWS:
         return None
@@ -60,18 +63,13 @@ def pointing(rows: list[list[bool]]) -> str | None:
     if 2 * k > len(rows):
         return None
 
-    def mean(xs: list[float]) -> float:
-        return sum(xs) / len(xs)
-    top, top_in = mean(widths[:k]), mean(widths[k:2 * k])
-    bot, bot_in = mean(widths[-k:]), mean(widths[-2 * k:-k])
+    def tip(edge: float, inner: float) -> bool:
+        return edge <= TIP * widest and inner >= 2 * edge
 
     def flat(edge: float, inner: float) -> bool:
         return edge > 0 and edge >= FLAT * inner
-
-    def tip(edge: float, inner: float, extreme: float) -> bool:
-        # (narrowing over its end band, and a point at its very edge: a triangle's apex, an arrow's head)
-        return edge <= CONVERGE * inner and extreme <= TIP * widest
-    up_tip, down_tip = tip(top, top_in, widths[0]), tip(bot, bot_in, widths[-1])
+    top, top_in, bot, bot_in = widths[0], widths[k], widths[-1], widths[-1 - k]
+    up_tip, down_tip = tip(top, top_in), tip(bot, bot_in)
     if flat(top, top_in) and down_tip and not up_tip:
         return "down"
     if flat(bot, bot_in) and up_tip and not down_tip:
