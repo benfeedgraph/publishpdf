@@ -1257,12 +1257,13 @@ def test_pictures_go_into_the_panel_of_their_own_heading():
               {"type": "heading", "level": 2, "ids": ["p1-t4"]},
               {"type": "image", "image_kind": "photo", "ids": ["p1-i2"], "caption_ids": []}]
     labelled = {"page": 1, "title_ids": ["p1-t1"], "blocks": blocks}
-    assert lb.pictures_under_headings(page, labelled) == 2
+    assert lb.pictures_under_headings(page, labelled) == 1
     got = [(b["type"], b.get("ids"), b.get("caption_ids")) for b in labelled["blocks"]]
     assert got == [("heading", ["p1-t1"], None), ("heading", ["p1-t2"], None),
-                   ("image", ["p1-i1"], ["p1-t5"]),                          # (the left panel's photo, its caption)
-                   ("heading", ["p1-t3"], None), ("image", ["p1-i2"], []),   # (the right panel's photo)
-                   ("heading", ["p1-t4"], None), ("image", ["p1-i3"], ["p1-t6"])]
+                   ("heading", ["p1-t3"], None),
+                   ("image", ["p1-i3", "p1-i1"], ["p1-t5", "p1-t6"]),         # (pictures under two headings: left as labelled)
+                   ("image", ["p1-i2"], []),                                  # (the right panel's photo, moved into its section)
+                   ("heading", ["p1-t4"], None)]
 
 
 def test_a_panels_photo_with_only_its_heading_on_it_is_shown_after_that_heading():
@@ -1301,3 +1302,15 @@ def test_own_titles_keep_the_documents_topic_title_style():
     assert [(p["page_title"], p["continues_previous"]) for p in pages] == [
         ("1. Policies", False), ("", True),                                   # (a sub-heading's style: it carries on)
         ("2. Estimates", False), ("3. Property", False), ("4. Investments", False)]   # (p4: its heading in the topic style)
+
+
+def test_a_page_number_held_by_a_chart_goes_to_the_footer():
+    page = _two_chart_page()
+    page["text"].append({"id": "p1-t8", "text": "| 27 |", "bbox": [540, 380, 590, 392], "size": 10,
+                         "bold": False, "italic": False, "colour": "#000000", "font": "F"})
+    labelled = lb.normalise({**TWO_CHARTS, "blocks": [TWO_CHARTS["blocks"][0],
+                                                      _chart_block(["p1-t2"], ["p1-i1"], ["p1-t4", "p1-t5", "p1-t8"]),
+                                                      TWO_CHARTS["blocks"][2], TWO_CHARTS["blocks"][3]]}, page)
+    assert lb.page_numbers_out(page, labelled) == 1
+    assert "p1-t8" not in lb.block_ids(labelled["blocks"][1])
+    assert next(b for b in labelled["blocks"] if b["type"] == "header_footer")["ids"] == ["p1-t8"]
