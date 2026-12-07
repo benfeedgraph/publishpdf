@@ -178,7 +178,7 @@ class Settings(BaseSettings):
     llm_model: str = Field(default="claude-sonnet-5", alias="LLM_MODEL")
     # AI double-check of flagged figures (opt-in per report, estimate shown first).
     gemini_api_key: str | None = Field(default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GEMINI_KEY"))
-    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
     # "gemini" (AI Studio key, AIza...) or "vertex" (Vertex AI express key, AQ....). Unset: by the key.
     gemini_api: str = Field(default="", alias="GEMINI_API")
     # Your plan's prices, USD per million tokens — confirm against Google's current price list.
