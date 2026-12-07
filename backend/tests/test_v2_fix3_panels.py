@@ -492,3 +492,13 @@ def test_an_infographic_whose_headings_sit_on_its_panels_stays_one_panel():
     units: dict = {}
     site_v2.plan_panels(_doc(blocks, page=(1191, 842)), {1: pieces}, units, set())
     assert sorted(units) == ["s1b1"] and blocks[3].get("taken_into") == "s1b1"
+
+
+def test_a_photo_in_its_frame_takes_one_place_in_a_row_of_photos():
+    # four dishes in rings, the third labelled with its ring: it stands in the row with the others
+    framed = site_v2.picture_group([{"file": "ring.png", "bbox": [487, 310, 701, 524]},
+                                    {"file": "dish.jpeg", "bbox": [511, 334, 673, 497]}])
+    assert site_v2.group_share(framed, 960) is None
+    # a strip of logos side by side still takes its row, at its printed share
+    strip = site_v2.picture_group([{"file": "a.png", "bbox": [63, 554, 300, 600]}, {"file": "b.png", "bbox": [300, 554, 529, 600]}])
+    assert site_v2.group_share(strip, 595.28) is not None
