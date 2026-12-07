@@ -2428,8 +2428,9 @@ def cards_to_diagram(page: dict, labelled: dict) -> int:
         if len(lines) < 2 or len(lines) > CARD_LINES:
             continue
         kinds = [blocks[owner[i]]["type"] if owner.get(i) is not None else None for i in lines]
-        # (a card: a heading and its words, all in plain text blocks)
-        if not all(k in PLAIN_TEXT for k in kinds) or "heading" not in kinds or all(k == "heading" for k in kinds):
+        # (a card: a heading and its words, in headings and paragraphs; a box of bullet lists is a
+        # text panel, read as text)
+        if not all(k in PLAIN_TEXT and k != "list" for k in kinds) or "heading" not in kinds or all(k == "heading" for k in kinds):
             continue
         if tuple(lines) in by_lines:              # (a box drawn twice, fill and frame: one card, both shapes)
             by_lines[tuple(lines)][1].extend(ids)
