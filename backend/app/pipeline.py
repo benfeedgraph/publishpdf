@@ -546,6 +546,7 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     files = {n: got[bundle_key + n] for n in names}
     page_map = stored_page_map(ctx, bundle_key)
     from app.v2 import build as v2build
+    layout_notes: list = []
     if v2build.is_v2(schema):
         # v2: today's checks on the document's text-layer figures, the web page check on every figure
         # it shows, and the v2 checks' findings as review items (every check runs: they are quick)
@@ -557,6 +558,7 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
             log.exception("v2 checks failed for version %s", vid)
             raise UserFacingError(f"The checks couldn't run on this PDF's web page ({type(e).__name__}). "
                                   "Use Try again, or contact support with this report.") from e
+        layout_notes = summary.pop("layout_notes", [])
         validation.apply_reviews(issues, schema)
         ai_check.apply_confirmations(issues, schema)
         kept = None
@@ -612,6 +614,10 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         v.validated_schema_sha256, v.validated_bundle_sha256 = sch_sha, bsha
         v.status = "validation_issues" if summary["blocking"] else "needs_review"
         v.stage = "done"
+        if v2build.is_v2(schema) and layout_notes:
+            # where figures' text lies against their areas: details for whoever looks into a page
+            audit.record(s, ctx, "pipeline.v2_layout_notes", target_type="report_version", target_id=vid,
+                         after={"notes": layout_notes[:200]})
         audit.record(s, ctx, "pipeline.validated", target_type="report_version", target_id=vid,
                      after={"run": run, **({"page_checks_only": True} if kept else {}),
                             **{k: summary[k] for k in ("figures_checked", "passed", "warnings", "blocking")}})

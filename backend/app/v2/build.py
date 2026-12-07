@@ -24,6 +24,7 @@ publishing until a person decides them.
 from __future__ import annotations
 
 import contextlib
+from collections import Counter
 import copy
 import hashlib
 import json
@@ -576,6 +577,66 @@ def second_reads(schema: dict, artifact: dict | None) -> dict[str, Any]:
     return out
 
 
+_INTERNAL_ID = re.compile(r"\b(?:s\d+b\d+\w*|p\d+-(?:t|i|d|img)\d+|p\d+f\d+)\b")
+
+
+def _no_ids(text: str) -> str:
+    """A message without the document's internal ids (blocks s6b27, pieces p6-t13, figures p6f3)."""
+    out = _INTERNAL_ID.sub("", text)
+    out = re.sub(r"\(\s*[,;]?\s*\)", "", out)
+    return re.sub(r"\s{2,}", " ", re.sub(r"\s+([,.;:)])", r"\1", out)).strip()
+
+
+def layout_notes(artifact: dict | None) -> list[str]:
+    """Where a figure's text lies against its area, titles re-paired, crops larger than their pieces:
+    details for the audit log, not for Step 1."""
+    rep = ((artifact or {}).get("v2") or {}).get("verify") or {}
+    return [w for c in rep.get("checks") or [] if c.get("key") == "figure_text"
+            for w in c.get("warnings") or [] if "shown as its pieces, not cut" not in w]
+
+
+def table_basis(schema: dict) -> dict[str, str]:
+    """Each table's basis, by the document's own words: its caption, else the heading of its
+    section (two tables under different titles, standalone and consolidated, or another period,
+    state different things)."""
+    from app.v2.verify import runs_text
+    figures = schema.get("figures") or {}
+
+    def text(x) -> str:
+        if isinstance(x, dict):
+            return runs_text(x.get("runs") or [], figures)
+        if isinstance(x, list):
+            return runs_text(x, figures)
+        return str(x or "")
+    out = {}
+    for s in schema.get("sections") or []:
+        for b in s.get("blocks") or []:
+            if b.get("type") != "table":
+                continue
+            cap = text(b.get("caption")) or next((text(g.get("caption")) for g in b.get("page_groups") or []
+                                                  if g.get("caption")), "")
+            out[b["id"]] = " ".join((cap or s.get("heading_text") or "").casefold().split())
+    return out
+
+
+def same_basis_cross_tables(schema: dict, view: dict) -> list:
+    """Today's cross-table check, comparing only tables of one basis (table_basis)."""
+    from app import validation
+    basis = table_basis(schema)
+    groups: dict[str, set[str]] = {}
+    for tid, b in basis.items():
+        groups.setdefault(b, set()).add(tid)
+    out = []
+    for tids in groups.values():
+        if len(tids) < 2:
+            continue
+        sub = {**view, "figures": {k: f for k, f in view["figures"].items() if f.get("table_id") in tids},
+               "sections": [{**sec, "blocks": [b for b in sec["blocks"] if b.get("type") != "table" or b["id"] in tids]}
+                            for sec in view["sections"]]}
+        out += validation.check_cross_tables(sub)
+    return out
+
+
 def review_items(schema: dict, artifact: dict | None) -> list:
     """The v2 checks' findings as Step 1 items (validation.Issue)."""
     from app.validation import Issue
@@ -687,20 +748,34 @@ def review_items(schema: dict, artifact: dict | None) -> list:
         if moved:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {n}: {len(moved)} line(s) of its text are shown with a chart, table or diagram of "
-                                f"another page (e.g. {moved[0]}). Compare it with the PDF.", None, n, sid))
+                                "another page. Compare it with the PDF.", None, n, sid))
         if row.get("title_ok") is False:
             issues.append(Issue("completeness", "warning",
                                 f"Page {n}'s title as the AI read it isn't the PDF's text; the web page shows the "
                                 "PDF's own words. Check the page's heading.", None, n, sid))
-    # notes for a look: a chart's, table's or diagram's text set away from it or inside another's
-    # area; a title the document prints on many pages (a running title) taken as a page's title
+    # notes for a look, in plain words, one per page: a chart, table or diagram shown in parts
+    # instead of as one picture; a title printed at the same place on several pages in a row. (Where
+    # a figure's text lies against its area is kept for the audit log: layout_notes.)
+    parts: dict[int, Counter] = {}
     for c in rep.get("checks") or []:
-        if c.get("key") not in ("figure_text", "pages"):
-            continue
         for w in c.get("warnings") or []:
-            m = re.search(r"\(page (\d+)\)|\bpages? (\d+)", w)
-            pg = int(m.group(1) or m.group(2)) if m else None
-            issues.append(Issue("completeness", "warning", f"Check against the PDF: {w}", None, pg, None))
+            if c.get("key") == "figure_text" and "shown as its pieces, not cut" in w:
+                m = re.match(r"^(\w+) \S+ \(page (\d+)\)", w)
+                if m:
+                    parts.setdefault(int(m.group(2)), Counter())[m.group(1)] += 1
+            elif c.get("key") == "pages":
+                m = re.match(r"^pages (\d+)-(\d+): the same title “(.*?)” at the same place on (\d+) pages", w)
+                if m:
+                    issues.append(Issue("completeness", "warning",
+                                        f"Pages {m.group(1)}–{m.group(2)}: the same title “{m.group(3)}” is printed at "
+                                        f"the same place on {m.group(4)} pages in a row. Check that each page's heading "
+                                        "is right.", None, int(m.group(1)), None))
+    for n, kinds in sorted(parts.items()):
+        k = sum(kinds.values())
+        what = f"a {next(iter(kinds))}" if k == 1 else f"{k} {next(iter(kinds))}s" if len(kinds) == 1 else f"{k} figures"
+        issues.append(Issue("completeness", "warning",
+                            f"Page {n}: {what} {'is' if k == 1 else 'are'} shown in parts instead of as one picture. "
+                            "Check it against the PDF.", None, n, None))
     for t in rep.get("per_table") or []:
         if t.get("untraced"):
             pg = (t.get("pages") or [None])[0]
@@ -711,9 +786,10 @@ def review_items(schema: dict, artifact: dict | None) -> list:
     for c in rep.get("per_chart") or []:
         wrong = [m for m in c.get("mismatches") or [] if "; traced to" not in m and "; shown as read" not in m]
         if wrong:
+            example = _no_ids(wrong[0].split(": ", 1)[-1])
             issues.append(Issue("traceability", "blocking",
                                 f"Chart on page {c['page']}: {len(wrong)} value(s) differ from the PDF's text "
-                                f"(e.g. {wrong[0][:160]}).", None, c["page"], None))
+                                f"(e.g. {example[:140]}).", None, c["page"], None))
     for n in ((artifact or {}).get("v2") or {}).get("no_text_pages") or []:
         issues.append(Issue("completeness", "warning",
                             f"Page {n} has no text in the PDF (a scanned page or a picture): its words can't be read "
@@ -722,6 +798,8 @@ def review_items(schema: dict, artifact: dict | None) -> list:
         issues.append(Issue("completeness", "blocking",
                             f"The AI couldn't read page {n}; its text is on the web page without its structure. "
                             "Compare it with the PDF.", None, n, None))
+    for i in issues:
+        i.message = _no_ids(i.message)
     return issues
 
 
@@ -1059,7 +1137,10 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
             shown, rendered, {}, {}, validation._page_counts(artifact, files), ran={"rendered_page": True})}
         summary["agents"] = [now["rendered_page"] if a["key"] == "rendered_page" else a
                              for a in summary.get("agents") or []]
+    # cross-table: only tables of one basis are compared (the document's own titles say which)
+    issues = [i for i in issues if i.check != "cross_table"] + same_basis_cross_tables(schema, view)
     issues = validation.merge_figure_duplicates(issues + page + review_items(schema, artifact))
+    summary["layout_notes"] = layout_notes(artifact)
     pics = picture_fids(schema)
     reads = second_reads(schema, artifact)
     twice = {fid for fid in pics if reads.get(fid) == "confirmed"}

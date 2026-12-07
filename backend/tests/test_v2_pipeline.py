@@ -644,3 +644,45 @@ def test_a_refusal_for_good_is_told_from_a_busy_moment():
     assert v2build._refused_for_good(429, "You exceeded your current quota, please check your plan and billing")
     assert not v2build._refused_for_good(429, "Too many requests, retry in 17s")
     assert not v2build._refused_for_good(503, "overloaded")
+
+
+def test_step_1_notes_are_plain_words_one_per_page_details_go_to_the_audit_log():
+    rep = {"checks": [{"key": "figure_text", "warnings": [
+        "diagram s6b27 (page 6): its text p6-t13 “Key” lies away from its area",
+        "diagram s6b27 (page 6): shown as its pieces, not cut (its area holds other blocks)",
+        "diagram s6b28 (page 6): shown as its pieces, not cut (its area holds other blocks)",
+        "chart s11b80 (page 16): shown as its pieces, not cut (its area holds other blocks)"]}],
+        "per_page": [{"page": 5, "section_ids": ["s1"], "ids": {}, "title_ok": True,
+                      "problems": ["p5-t8 attached to a figure of page 4"]}]}
+    art = {"v2": {"verify": rep}}
+    found = v2build.review_items(_doc([{"id": "s1", "pages": [5, 6], "heading_ids": [], "heading_text": "", "blocks": []}],
+                                      [{"page": 5}, {"page": 6}]), art)
+    msgs = sorted(i.message for i in found)
+    assert msgs == sorted([
+        "Page 5: 1 line(s) of its text are shown with a chart, table or diagram of another page. Compare it with the PDF.",
+        "Page 6: 2 diagrams are shown in parts instead of as one picture. Check it against the PDF.",
+        "Page 16: a chart is shown in parts instead of as one picture. Check it against the PDF."])
+    assert not any(re.search(r"\b(s\d+b\d+|p\d+-t\d+)\b", m) for m in msgs)
+    assert v2build.layout_notes(art) == ["diagram s6b27 (page 6): its text p6-t13 “Key” lies away from its area"]
+
+
+def test_cross_table_compares_only_tables_of_one_basis():
+    def fig(fid, raw, table, row="EBITDA"):
+        return {"id": fid, "kind": "number", "raw": raw, "value": raw, "role": "cell", "status": "active",
+                "row_label": row, "col_label": "Q1 FY27", "table_id": table, "unit": "crore", "currency": "INR",
+                "period": {"key": "quarter1:FY2027", "raw": "Q1 FY27"}, "section_id": "s1",
+                "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+    def table(tid, page, *more):
+        rows = [{"label_text": n, "label": [{"t": n}], "cells": [{"runs": []}]} for n in ("EBITDA", *more)]
+        return {"id": tid, "type": "table", "columns": [{"label": "Q1 FY27"}], "rows": rows,
+                "source": {"page": page, "bbox": [0, 0, 1, 1]}}
+    view = {"figures": {"a": fig("a", "4514", "t1"), "b": fig("b", "5181", "t2"), "c": fig("c", "4600", "t3")},
+            "sections": [{"id": "s1", "blocks": [table("t1", 1)]}, {"id": "s2", "blocks": [table("t2", 2)]},
+                         {"id": "s3", "blocks": [table("t3", 3, "Revenue", "PAT")]}]}
+    doc = {"figures": {}, "sections": [
+        {"id": "s1", "heading_text": "Key Financials – Standalone", "blocks": [{"id": "t1", "type": "table"}]},
+        {"id": "s2", "heading_text": "Key Financials – Consolidated", "blocks": [{"id": "t2", "type": "table"}]},
+        {"id": "s3", "heading_text": "Key Financials – Standalone", "blocks": [{"id": "t3", "type": "table"}]}]}
+    found = v2build.same_basis_cross_tables(doc, view)
+    # standalone vs consolidated: not compared; two standalone tables that disagree: one note
+    assert [(i.fid, i.check) for i in found] == [("c", "cross_table")]
