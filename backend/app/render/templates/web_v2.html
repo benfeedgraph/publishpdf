@@ -15,7 +15,7 @@
         {#- the report named by the PDF's own printed title, and the period it prints when the
             title doesn't say it (docmeta); its kind is never claimed from its words -#}
         {%- if cover_title or hero_title %}
-        <h1 class="web-hero-title">{% if cover_title %}{{ runs(cover_title, figures) }}{% else %}{{ hero_title }}{% endif %}</h1>
+        <h1 class="web-hero-title">{% if cover_title %}{{ runs(cover_title, figures) }}{% else %}{{ meta("title", hero_title) }}{% endif %}</h1>
         {%- if hero_period or hero_kind %}
         <p class="web-hero-kind">{% if hero_period %}{{ meta("period_label", hero_period) }}{% endif %}{% if hero_period and hero_kind %} {% endif %}{{ hero_kind }}</p>
         {%- endif %}
@@ -53,14 +53,14 @@
   </div>
   {%- elif mode == 'home' %}
   <div class="web-body doc">
-    {%- if front %}{{ v2_section(front, figures, 'h2', false, 2) }}{% endif %}
+    {%- if front %}{{ v2_section(front, figures, 'h2', front.id != hero_heading_of, 2) }}{% endif %}
     {{ contents_nav(nav) }}
     <p class="doc-note fine">This is the web edition of the PDF: the same content, in the same order, split into the sections above. Every figure is copied unchanged from the PDF, which remains the official document.</p>
   </div>
   {%- else %}
   <div class="web-body doc">
     {%- for s in sections %}
-    {{ v2_section(s, figures, 'h2', not (front and s.id == front.id), 2) }}
+    {{ v2_section(s, figures, 'h2', s.id != hero_heading_of, 2) }}
     {%- endfor %}
     <p class="doc-note fine">This page is the web edition of the PDF: the same content, in the same order. Every figure is copied unchanged from the PDF, which remains the official document.</p>
   </div>

@@ -240,6 +240,16 @@ def is_title(m: dict, text: str | None) -> bool:
     return bool(text) and " ".join(str(text).split()) == m.get("title")
 
 
+def _title_key(text: str | None) -> list[str]:
+    return re.findall(r"\w+", unicodedata.normalize("NFKC", str(text or "")).casefold())
+
+
+def says_title(m: dict, text: str | None) -> bool:
+    """`text` says the document's printed title, word for word (its case and marks aside): a
+    heading the page would otherwise show right under the title it repeats."""
+    return bool(m.get("title")) and _title_key(text) == _title_key(m["title"])
+
+
 def legacy(m: dict) -> bool:
     """A document built before docmeta: named by its period and kind as entered, as it always was."""
     return m.get("printed") is None
