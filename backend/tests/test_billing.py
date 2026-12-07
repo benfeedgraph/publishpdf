@@ -38,9 +38,10 @@ def _id(prefix: str) -> str:
 
 
 class FakeRazorpay:
-    """Orders (POST /orders), Customers (POST /customers) and saved tokens
-    (GET /customers/:id/tokens, DELETE /customers/:id/tokens/:token) as documented: basic auth
-    key_id:key_secret, amounts in paise, currency INR."""
+    """Orders (POST /orders, GET /orders/:id/payments), Payments (GET /payments/:id), Customers
+    (POST /customers) and saved tokens (GET /customers/:id/tokens, DELETE
+    /customers/:id/tokens/:token) as documented: basic auth key_id:key_secret, amounts in paise,
+    currency INR. Every call must say who is calling (User-Agent PublishPDF-backend/1.0)."""
 
     def __init__(self) -> None:
         self.calls: list[dict] = []
@@ -48,12 +49,25 @@ class FakeRazorpay:
         self.foreign_customer = False
         self.down = False
         self.customers = 0
+        self.payments: dict[str, dict] = {}            # pay_id -> payment entity Razorpay holds
+        self.agents: list[str | None] = []             # each call's User-Agent
+
+    def pay(self, order: dict, pid: str, *, status: str = "captured", method: str = "upi", amount: int | None = None,
+            error: str | None = None) -> dict:
+        """A payment Razorpay holds for an order (as its Payments API would return it)."""
+        p = {"id": pid, "entity": "payment", "order_id": order["order_id"], "amount": order["amount"] if amount is None else amount,
+             "currency": "INR", "status": status, "method": method, "captured": status == "captured",
+             "error_description": error, "created_at": len(self.payments) + 1}
+        self.payments[pid] = p
+        return p
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         auth = base64.b64decode(request.headers["authorization"].split(" ", 1)[1]).decode()
         path = str(request.url).removeprefix(API)
         body = json.loads(request.content) if request.content else None
         self.calls.append({"method": request.method, "path": path, "body": body})
+        self.agents.append(request.headers.get("user-agent"))
+        assert request.headers.get("user-agent") == "PublishPDF-backend/1.0"
         if self.down:
             raise httpx.ConnectError("stand-in is down")
         if auth != f"{KEY_ID}:{KEY_SECRET}":
@@ -70,6 +84,15 @@ class FakeRazorpay:
             notes = {"workspace": "someone-else"} if self.foreign_customer else body["notes"]
             return httpx.Response(200, json={"id": _id("cust_"), "entity": "customer", "notes": notes,
                                              "email": body.get("email")})
+        m = re.fullmatch(r"/payments/(pay_\w+)", path)
+        if m and request.method == "GET":
+            p = self.payments.get(m.group(1))
+            return httpx.Response(200, json=p) if p else httpx.Response(
+                404, json={"error": {"code": "BAD_REQUEST_ERROR", "description": "The id provided does not exist"}})
+        m = re.fullmatch(r"/orders/(order_\w+)/payments", path)
+        if m and request.method == "GET":
+            items = sorted((p for p in self.payments.values() if p["order_id"] == m.group(1)), key=lambda p: -p["created_at"])
+            return httpx.Response(200, json={"entity": "collection", "count": len(items), "items": items})
         m = re.fullmatch(r"/customers/(cust_\w+)/tokens(?:/(token_\w+))?", path)
         if m and request.method == "GET" and not m.group(2):
             items = self.tokens.get(m.group(1), [])
@@ -254,8 +277,9 @@ def test_the_webhook_counts_a_pack_once_however_often_it_arrives(client, rzp):
     # The same delivery again (Razorpay retries with the same event id): nothing happens.
     r = _hook(client, ev, event_id="evt_StandIn0001")
     assert r.status_code == 200 and r.json().get("duplicate") is True and _balance(t) == 100
-    # A second event for the same payment, and the browser's handler arriving late: still once.
-    assert _hook(client, ev, event_id="evt_StandIn0002").json()["handled"] is True
+    # The same event about the same payment under a new event id, and the browser's handler
+    # arriving late: still once.
+    assert _hook(client, ev, event_id="evt_StandIn0002").json().get("duplicate") is True
     assert _verify(client, t, o, "pay_StandInHookP001").json()["counted"] is False
     assert _balance(t) == 100 and _audits(t, "tenant.credits_bought") == 1
     # A captured event whose amount differs from the order is not counted.
@@ -332,6 +356,9 @@ def test_transactions_list_plans_and_packs_with_their_status_newest_first(client
     assert r["items"][0]["payment_id"] is None
     page2 = client.get(f"/api/tenants/{t.id}/billing/transactions?limit=2&offset=2").json()
     assert [x["title"] for x in page2["items"]] == ["500 AI credits"]
+    # Asked for, the order still open in Checkout is listed as pending.
+    r = client.get(f"/api/tenants/{t.id}/billing/transactions?pending=true").json()
+    assert r["total"] == 4 and r["items"][0]["status"] == "pending" and r["items"][0]["payment_id"] is None
     # Private to the workspace.
     t2 = _admin(client)
     assert client.get(f"/api/tenants/{t2.id}/billing/transactions").json() == {"total": 0, "items": []}

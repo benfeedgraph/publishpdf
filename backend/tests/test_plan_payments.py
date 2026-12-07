@@ -41,6 +41,10 @@ class FakeOrders:
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         auth = base64.b64decode(request.headers["authorization"].split(" ", 1)[1]).decode()
+        assert request.headers.get("user-agent") == "PublishPDF-backend/1.0"
+        if request.method == "GET":
+            # After a verified payment the server asks how it was paid (tests/test_billing.py covers it).
+            return httpx.Response(404, json={"error": {"code": "BAD_REQUEST_ERROR", "description": "The id provided does not exist"}})
         body = json.loads(request.content)
         if str(request.url).endswith("/customers"):
             # Each order first makes the workspace's Razorpay customer (tests/test_billing.py covers it).
@@ -66,6 +70,7 @@ def razorpay(monkeypatch):
     fake = FakeOrders()
     real_client = httpx.Client(transport=httpx.MockTransport(fake.handler))
     monkeypatch.setattr(httpx, "post", lambda url, **kw: real_client.post(url, **kw))
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: real_client.get(url, **kw))
     cfg = get_settings()
     monkeypatch.setattr(cfg, "razorpay_key_id", KEY_ID)
     monkeypatch.setattr(cfg, "razorpay_key_secret", KEY_SECRET)

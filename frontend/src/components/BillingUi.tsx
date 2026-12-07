@@ -7,6 +7,7 @@ import { post } from "../api";
 import { type Order, payOrder } from "../checkout";
 import { ChangePlanCard, inr, type PlanState } from "../pages/Credits";
 import { IconClose } from "./Icons";
+import { type PayMethod, PayMethodChooser } from "./PayMethodChooser";
 import { Button } from "./Spinner";
 
 export interface Pack { credits: number; price_inr: number; per_credit_inr: number }
@@ -95,12 +96,15 @@ export function PlansDialog({ tenantId, plan, isAdmin, onClose }: { tenantId: st
 type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 interface PackPaid { counted: boolean; credits: CreditsState; plan_state: PlanState }
 
-/** Pick a credit pack and pay for it with Razorpay. The server prices the pack; the credits
- * are added only after it has checked Razorpay's signature. */
+/** Pick a credit pack, choose how to pay, and pay for it with Razorpay. The server prices the
+ * pack; the credits are added only after it has checked Razorpay's signature. A failed or
+ * closed checkout says so, adds nothing, and Pay tries again with a new order. */
 export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: string; credits: CreditsState; onClose: () => void }) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}`;
   const [pick, setPick] = useState<number | null>(credits.packs[0]?.credits ?? null);
+  const [step, setStep] = useState<"pack" | "method">("pack");
+  const [method, setMethod] = useState<PayMethod | null>("razorpay");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const chosen = credits.packs.find((p) => p.credits === pick) ?? null;
@@ -109,7 +113,7 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
   };
 
   async function pay() {
-    if (!chosen) return;
+    if (!chosen || method !== "razorpay") return;
     setNotice(null);
     setBusy(true);
     let order: Order;
@@ -133,9 +137,31 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
         setNotice({ kind: "bad", body: <><strong>The payment didn't go through.</strong> {why} No credits were added. If money left
           your account, Razorpay refunds it automatically.</> });
       },
-      closed: () => { setBusy(false); refresh(); },
+      closed: (afterFailure) => {
+        setBusy(false);
+        // Closed without paying: said in the same words as a plan's closed checkout.
+        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged and no credits were added; you can pay again." });
+        refresh();
+      },
       error: (m) => { setBusy(false); setNotice({ kind: "bad", body: m }); refresh(); },
     });
+  }
+
+  if (step === "method" && chosen) {
+    return (
+      <Modal title="Buy credits" onClose={onClose}>
+        <p className="bp-paysum"><strong>{chosen.credits.toLocaleString()} credits</strong><span>{inr(chosen.price_inr)}</span></p>
+        <PayMethodChooser value={method} onChange={setMethod} disabled={busy} />
+        {notice && <div className={`callout ${notice.kind} small`} role="status" style={{ margin: "14px 0 0" }}>{notice.body}</div>}
+        <div className="bp-dialog-foot">
+          <button type="button" className="secondary pill" disabled={busy} onClick={() => { setStep("pack"); setNotice(null); }}>Back</button>
+          <Button className="primary pill" busy={busy} busyLabel="Opening Razorpay checkout" disabled={method !== "razorpay" || !credits.payments_ready}
+            onClick={() => { void pay(); }}>
+            {`Pay ${inr(chosen.price_inr)}`}
+          </Button>
+        </div>
+      </Modal>
+    );
   }
 
   return (
@@ -144,14 +170,13 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
         Bought credits are used after your plan's monthly credits run out, and they don't expire. Pay by card, UPI or netbanking
         through Razorpay; you can save your card or UPI ID there for next time.
       </p>
-      {notice && <div className={`callout ${notice.kind} small`} role="status">{notice.body}</div>}
       {credits.packs.length === 0 ? (
         <p className="callout info small">Credit packs aren't on sale yet.</p>
       ) : (
         <div className="bp-packs" role="radiogroup" aria-label="Credit packs">
           {credits.packs.map((p) => (
             <label key={p.credits} className={`bp-pack${pick === p.credits ? " on" : ""}`}>
-              <input type="radio" name="pack" checked={pick === p.credits} disabled={busy} onChange={() => setPick(p.credits)} />
+              <input type="radio" name="pack" checked={pick === p.credits} onChange={() => setPick(p.credits)} />
               <span className="bp-pack-n">{p.credits.toLocaleString()} credits</span>
               <span className="bp-pack-p">{inr(p.price_inr)}</span>
               <span className="muted small">{inr(p.per_credit_inr, 2)} per credit</span>
@@ -160,11 +185,10 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
         </div>
       )}
       <div className="bp-dialog-foot">
-        <button type="button" className="secondary pill" onClick={onClose} disabled={busy}>Close</button>
-        <Button className="primary pill" busy={busy} busyLabel="Opening Razorpay checkout" disabled={!chosen || !credits.payments_ready}
-          onClick={() => { void pay(); }}>
-          {chosen ? `Pay ${inr(chosen.price_inr)}` : "Pay"}
-        </Button>
+        <button type="button" className="secondary pill" onClick={onClose}>Close</button>
+        <button type="button" className="primary pill" disabled={!chosen || !credits.payments_ready} onClick={() => setStep("method")}>
+          Continue
+        </button>
       </div>
       {!credits.payments_ready && <p className="muted small" style={{ margin: "8px 0 0" }}>Payments aren't set up on this platform yet.</p>}
     </Modal>

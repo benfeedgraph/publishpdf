@@ -176,3 +176,23 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
 :root[data-theme="dark"] .bo-radio { background: var(--surface-2); }
 /* The Analytics tab sits under the page's own "Usage" title: its panel heading stays for screen readers only. */
 .bp-analytics #usage-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* "Choose how to pay" (components/PayMethodChooser.tsx): one row per method, the working one
+ * selectable, the others greyed with a "Coming soon" pill. */
+.bp-paymethods { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 8px; }
+.bp-paymethods legend { padding: 0; margin: 0 0 8px; font-weight: 650; font-size: 14.5px; color: var(--text); }
+.bp-paymethod { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: 14px; cursor: pointer; background: var(--surface); }
+.bp-paymethod input { flex: none; margin: 0; }
+.bp-paymethod-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.bp-paymethod-name { font-weight: 650; color: var(--text); }
+.bp-paymethod.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.bp-paymethod.on .bp-method-icon { color: var(--accent); border-color: var(--accent); }
+.bp-paymethod.soon { cursor: not-allowed; background: var(--surface-2, var(--surface)); }
+.bp-paymethod.soon .bp-paymethod-text, .bp-paymethod.soon .bp-method-icon { opacity: .55; }
+.bp-paymethod .bp-pill { flex: none; white-space: nowrap; }
+.bp-paysum { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; padding: 10px 14px;
+  border-radius: 12px; background: var(--info-bg); color: var(--text); }
+.pay-choose { display: grid; gap: 14px; padding: 14px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--surface); }
+.pay-choose .pay-actions { justify-content: flex-end; }
+.pay-choose .bp-paysum { margin: 0; }

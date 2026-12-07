@@ -15,15 +15,24 @@
    Razorpay's reason; Checkout closed without paying is 'void'. Neither undoes a paid order,
    and a payment Razorpay captures later still counts.
 4. handle_webhook (optional, RAZORPAY_WEBHOOK_SECRET): Razorpay's payment.captured,
-   payment.failed and refund.processed events, signed as X-Razorpay-Signature =
-   HMAC-SHA256(raw body) keyed with the webhook secret. Captured and failed do the same as 2
-   and 3, so a payment still counts when the browser closed before the handler ran; a full
-   refund marks the payment 'refunded' and takes a pack's credits back (as many as are left).
-   Each event id is handled once, and every handler only moves a row forward, so a repeated
-   delivery changes nothing.
+   order.paid, payment.failed and refund.processed events, signed as X-Razorpay-Signature =
+   HMAC-SHA256(raw body) keyed with the webhook secret. Captured / order paid and failed do the
+   same as 2 and 3, so a payment still counts when the browser closed before the handler ran; a
+   full refund marks the payment 'refunded' and takes a pack's credits back (as many as are
+   left). Each event id is handled once, and each kind of event once per payment (or refund),
+   and every handler only moves a row forward under the order's row lock, so a repeated
+   delivery, or the browser and the webhook arriving together, counts a payment once.
+5. reconcile: an order still waiting RAZORPAY_RECONCILE_AFTER_MINUTES after it was opened (or
+   closed / failed, checked once) is looked up with Razorpay's Orders API (GET
+   /orders/:id/payments) and settled: a captured payment is counted as in 2, failed attempts
+   make it 'failed', no attempt at all makes it 'void'. The worker runs it every few minutes;
+   an admin can ask for it (POST .../billing/reconcile) and so can the CLI.
 
-Keys come from the environment only and are never logged. Rows are written in the system
-context (a workspace can only read its own payments); every write names the workspace.
+Keys come from the environment only and are never logged (log lines from here pass through
+redact()). Live keys (rzp_live_) are refused unless RAZORPAY_ALLOW_LIVE is on. Every call to
+Razorpay says who is calling (User-Agent PublishPDF-backend/1.0). Each step is in the audit
+log. Rows are written in the system context (a workspace can only read its own payments); every
+write names the workspace.
 """
 
 from __future__ import annotations
@@ -32,16 +41,18 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import uuid
 from typing import Any
 
 from sqlalchemy import text
 
-from app import audit, db, plans
+from app import audit, db, jobs, plans
 from app.config import get_settings
 from app.tenancy import Context, system_context
 
 log = logging.getLogger(__name__)
+USER_AGENT = "PublishPDF-backend/1.0"
 
 MERCHANT_NAME = "PublishPDF"
 NOT_SET_UP = "Payments aren't set up on this platform yet."
@@ -51,19 +62,62 @@ UNREACHABLE = "We couldn't reach Razorpay. Nothing was charged; please try again
 
 
 class PaymentError(Exception):
-    def __init__(self, message: str, status: int = 400) -> None:
+    def __init__(self, message: str, status: int = 400, upstream: int | None = None) -> None:
         super().__init__(message)
-        self.message, self.status = message, status
+        # upstream: Razorpay's HTTP status when it answered with an error (None: it wasn't reached).
+        self.message, self.status, self.upstream = message, status, upstream
+
+
+# ------------------------------------------------------------------ keys, test mode, redaction
+
+
+_KEY_ID = re.compile(r"rzp_(?:live|test)_[A-Za-z0-9]+")
+
+
+def redact(text_: str) -> str:
+    """The Razorpay key id, key secret and webhook secret never appear in a log line or a
+    message: each configured value, and anything shaped like a key id, becomes [redacted]."""
+    cfg = get_settings()
+    for secret in (cfg.razorpay_key_secret, cfg.razorpay_webhook_secret, cfg.razorpay_key_id):
+        if secret and len(secret) >= 6:
+            text_ = text_.replace(secret, "[redacted]")
+    return _KEY_ID.sub("rzp_[redacted]", text_)
+
+
+class RedactFilter(logging.Filter):
+    """Runs every log record of the payment code through redact()."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            msg = record.getMessage()
+        except Exception:  # noqa: BLE001 - a broken format string is logged as it is
+            return True
+        clean = redact(msg)
+        if clean != msg:
+            record.msg, record.args = clean, None
+        return True
+
+
+log.addFilter(RedactFilter())
+
+
+def live_refused() -> bool:
+    """Live keys move real money: with RAZORPAY_ALLOW_LIVE off (the default) they are refused."""
+    cfg = get_settings()
+    return (cfg.razorpay_key_id or "").strip().startswith("rzp_live_") and not cfg.razorpay_allow_live
 
 
 def ready() -> bool:
     cfg = get_settings()
-    return bool(cfg.razorpay_key_id and cfg.razorpay_key_secret)
+    return bool(cfg.razorpay_key_id and cfg.razorpay_key_secret) and not live_refused()
 
 
 def _keys() -> tuple[str, str]:
     cfg = get_settings()
     if not (cfg.razorpay_key_id and cfg.razorpay_key_secret):
+        raise PaymentError(NOT_SET_UP)
+    if live_refused():
+        log.error("RAZORPAY_KEY_ID is a live key and RAZORPAY_ALLOW_LIVE is off: payments stay off")
         raise PaymentError(NOT_SET_UP)
     return cfg.razorpay_key_id, cfg.razorpay_key_secret
 
@@ -95,16 +149,18 @@ def webhook_signature_ok(raw_body: bytes, signature: str | None, secret: str) ->
 # ------------------------------------------------------------------ talking to Razorpay
 
 
-def _razorpay(method: str, path: str, *, body: dict[str, Any] | None = None) -> dict[str, Any]:
-    """One call to Razorpay's API with the key pair (basic auth). An unreachable API or an error
-    answer is a PaymentError carrying Razorpay's own description, never the keys."""
+def _razorpay(method: str, path: str, *, body: dict[str, Any] | None = None, timeout: float = 20) -> dict[str, Any]:
+    """One call to Razorpay's API with the key pair (basic auth) and PublishPDF's User-Agent. An
+    unreachable API or an error answer is a PaymentError carrying Razorpay's own description
+    (redacted), never the keys."""
     import httpx
 
     key_id, secret = _keys()
     url = f"{_api_url()}{path}"
     call = {"get": httpx.get, "post": httpx.post, "delete": httpx.delete}[method]
     try:
-        r = call(url, auth=(key_id, secret), timeout=20, **({"json": body} if body is not None else {}))
+        r = call(url, auth=(key_id, secret), headers={"User-Agent": USER_AGENT}, timeout=timeout,
+                 **({"json": body} if body is not None else {}))
     except httpx.HTTPError as e:
         log.warning("Razorpay %s %s failed: %s", method.upper(), path.split("/")[1], type(e).__name__)
         raise PaymentError(UNREACHABLE, 502) from None
@@ -113,9 +169,9 @@ def _razorpay(method: str, path: str, *, body: dict[str, Any] | None = None) -> 
     except ValueError:
         out = {}
     if r.status_code >= 400:
-        desc = str(((out or {}).get("error") or {}).get("description") or "")[:200] if isinstance(out, dict) else ""
+        desc = redact(str(((out or {}).get("error") or {}).get("description") or "")[:200]) if isinstance(out, dict) else ""
         log.warning("Razorpay answered %s %s with HTTP %s %s", method.upper(), path.split("/")[1], r.status_code, desc)
-        raise PaymentError(desc or f"HTTP {r.status_code}", 404 if r.status_code == 404 else 502)
+        raise PaymentError(desc or f"HTTP {r.status_code}", 404 if r.status_code == 404 else 502, upstream=r.status_code)
     return out if isinstance(out, dict) else {}
 
 
@@ -198,6 +254,10 @@ def _open_order(ctx: Context, *, kind: str, plan_key: str | None, amount: int, c
                           VALUES (:t, :kind, :plan, :amount, 'INR', :credits, :receipt, :order, :by)"""),
                   {"t": tid, "kind": kind, "plan": plan_key, "amount": amount, "credits": credits, "receipt": receipt,
                    "order": order_id, "by": ctx.user_id})
+        audit.record(s, system_context(), "tenant.payment_order_created", tenant_id=tid, actor_user_id=ctx.user_id,
+                     target_type="payment", target_id=order_id,
+                     after={"kind": kind, "plan": plan_key, "credits": credits, "amount_paise": amount, "currency": "INR",
+                            "receipt": receipt, "key_mode": "live" if key_id.startswith("rzp_live_") else "test"})
     out = {"key_id": key_id, "order_id": order_id, "amount": amount, "currency": "INR", "kind": kind,
            "name": MERCHANT_NAME, "description": description, "prefill": _prefill(tid, email)}
     if plan_key:
@@ -250,7 +310,7 @@ _ROW_BY_PAYMENT = _ROW.replace("WHERE razorpay_order_id = :o", "WHERE razorpay_p
 _COUNTED = ("paid", "refunded")
 
 
-def _add_credits(s, row, actor: uuid.UUID | None) -> None:
+def _add_credits(s, row, actor: uuid.UUID | None, payment_id: str, via: str) -> None:
     """A pack's credits go on the bought-credit balance, with one ledger row tied to the
     payment (a second one for the same payment is refused by the database)."""
     bal = s.execute(text("UPDATE tenants SET credit_balance = credit_balance + :c WHERE id = :t RETURNING credit_balance"),
@@ -259,19 +319,39 @@ def _add_credits(s, row, actor: uuid.UUID | None) -> None:
                       VALUES (:t, 'purchase', :c, :b, :p)"""), {"t": row.tenant_id, "c": row.credits, "b": bal, "p": row.id})
     audit.record(s, system_context(), "tenant.credits_bought", tenant_id=row.tenant_id, actor_user_id=actor,
                  target_type="payment", target_id=row.razorpay_order_id,
-                 after={"credits": row.credits, "amount_paise": row.amount_paise, "balance": float(bal)})
+                 after={"credits": row.credits, "amount_paise": row.amount_paise, "balance": float(bal),
+                        "payment_id": payment_id, "via": via})
 
 
-def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None) -> dict[str, Any]:
+def _method(value: object) -> str | None:
+    """Razorpay's payment method (card, upi, netbanking, wallet, emi, ...), or None."""
+    m = str(value or "").strip().lower()
+    return m[:30] if m and re.fullmatch(r"[a-z_]+", m) else None
+
+
+def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None, *, via: str,
+               method: str | None = None) -> dict[str, Any]:
     """Turn a locked order row 'paid' and give the workspace what it bought. An order already
-    counted is left exactly as it is (no second month, no second credits)."""
+    counted is left exactly as it is (no second month, no second credits). `via` says which
+    path counted it (checkout, webhook or reconcile) for the audit log."""
     if row.status in _COUNTED:
+        if payment_id and row.razorpay_payment_id and payment_id != row.razorpay_payment_id:
+            # A second payment on an order already counted (e.g. paid twice): never counted again;
+            # flagged so it can be refunded from Razorpay's dashboard.
+            log.warning("order %s has another payment %s besides the counted one; not counted", row.razorpay_order_id, payment_id)
+            audit.record(s, system_context(), "tenant.payment_extra_not_counted", tenant_id=row.tenant_id, actor_user_id=actor,
+                         target_type="payment", target_id=row.razorpay_order_id,
+                         after={"payment_id": payment_id, "counted_payment_id": row.razorpay_payment_id,
+                                "amount_paise": row.amount_paise, "via": via, "action": "refund it in Razorpay"})
+        elif method:
+            s.execute(text("UPDATE payments SET method = coalesce(method, :m) WHERE id = :id"), {"m": method, "id": row.id})
         return {"counted": False}
     if row.kind == "credits":
         s.execute(text("""UPDATE payments SET status = 'paid', razorpay_payment_id = :pid, error_description = NULL,
-                                              paid_at = now(), updated_at = now() WHERE id = :id"""),
-                  {"pid": payment_id, "id": row.id})
-        _add_credits(s, row, actor)
+                                              method = coalesce(:m, method), paid_at = now(), updated_at = now()
+                          WHERE id = :id"""),
+                  {"pid": payment_id, "m": method, "id": row.id})
+        _add_credits(s, row, actor, payment_id, via)
         return {"counted": True}
     # Another month of the plan it is already on follows the paid month; any other plan starts now.
     paid = s.execute(text("""
@@ -279,10 +359,11 @@ def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None) -> dict[str, An
              p AS (SELECT CASE WHEN t.plan = :plan AND t.plan_paid_through > now() THEN t.plan_paid_through
                                ELSE now() END AS start FROM t)
         UPDATE payments SET status = 'paid', razorpay_payment_id = :pid, error_description = NULL,
-                            paid_at = now(), updated_at = now(),
+                            method = coalesce(:m, payments.method), paid_at = now(), updated_at = now(),
                             period_start = p.start, period_end = p.start + interval '1 month'
         FROM p WHERE payments.id = :id
-        RETURNING payments.period_end"""), {"t": row.tenant_id, "plan": row.plan, "pid": payment_id, "id": row.id}).one()
+        RETURNING payments.period_end"""), {"t": row.tenant_id, "plan": row.plan, "pid": payment_id, "m": method,
+                                            "id": row.id}).one()
     before = s.execute(text("SELECT plan, ai_monthly_credit_limit AS lim, plan_cancelled_at FROM tenants WHERE id = :t"),
                        {"t": row.tenant_id}).one()
     # Paying again keeps the plan going: a cancellation made before this payment no longer applies.
@@ -291,7 +372,7 @@ def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None) -> dict[str, An
                       WHERE id = :t"""),
               {"plan": row.plan, "lim": row.credits, "end": paid.period_end, "t": row.tenant_id})
     after = {"plan": row.plan, "monthly_credits": row.credits, "amount_paise": row.amount_paise,
-             "payment_id": payment_id, "paid_through": paid.period_end.isoformat()}
+             "payment_id": payment_id, "paid_through": paid.period_end.isoformat(), "via": via}
     if before.plan_cancelled_at is not None:
         after["cancellation_withdrawn"] = True
     audit.record(s, system_context(), "tenant.plan_paid", tenant_id=row.tenant_id, actor_user_id=actor,
@@ -301,34 +382,58 @@ def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None) -> dict[str, An
 
 
 def verify(ctx: Context, order_id: str, payment_id: str, signature: str) -> dict[str, Any]:
-    """Checkout's success handler result: check the signature, then count the payment once."""
+    """Checkout's success handler result: check the signature, then count the payment once.
+    A signature that doesn't match changes nothing and is kept in the audit log."""
     _, secret = _keys()
     tid = ctx.require_tenant()
     with db.session(system_context()) as s:
         row = s.execute(text(_ROW + " AND tenant_id = :t FOR UPDATE"), {"o": order_id, "t": tid}).first()
         if row is None:
             raise PaymentError("We couldn't find that payment.", 404)
-        if not signature_ok(order_id, payment_id, signature, secret):
-            log.warning("Razorpay signature did not match for order %s", order_id)
-            raise PaymentError(NOT_VERIFIED)
-        out = _mark_paid(s, row, payment_id, ctx.user_id)
+        ok = signature_ok(order_id, payment_id, signature, secret)
+        out = _mark_paid(s, row, payment_id, ctx.user_id, via="checkout") if ok else {}
+    if not ok:
+        log.warning("Razorpay signature did not match for order %s", order_id)
+        with db.session(system_context()) as s:
+            audit.record(s, system_context(), "tenant.payment_verify_rejected", tenant_id=tid, actor_user_id=ctx.user_id,
+                         target_type="payment", target_id=order_id,
+                         after={"payment_id": payment_id, "reason": "Checkout's signature did not match"})
+        raise PaymentError(NOT_VERIFIED)
+    if out.get("counted"):
+        _note_method(order_id, payment_id)
     return {**out, **payment(ctx, order_id)}
+
+
+def _note_method(order_id: str, payment_id: str) -> None:
+    """After Checkout's verified result: ask Razorpay how the payer paid (card, UPI, ...) so the
+    transaction history can say. Best effort: the payment already counts without it."""
+    try:
+        p = _razorpay("get", f"/payments/{payment_id}", timeout=10)
+    except PaymentError:
+        return
+    if p.get("order_id") != order_id or not _method(p.get("method")):
+        return
+    with db.session(system_context()) as s:
+        s.execute(text("UPDATE payments SET method = coalesce(method, :m) WHERE razorpay_order_id = :o AND razorpay_payment_id = :p"),
+                  {"m": _method(p.get("method")), "o": order_id, "p": payment_id})
 
 
 # ------------------------------------------------------------------ 3. a failed or closed payment
 
 
-def _mark_failed(s, row, payment_id: str | None, description: str | None, actor: uuid.UUID | None) -> bool:
+def _mark_failed(s, row, payment_id: str | None, description: str | None, actor: uuid.UUID | None, *, via: str,
+                 method: str | None = None) -> bool:
     if row.status in _COUNTED:
         return False
     desc = (description or "").strip()[:500] or "The payment didn't go through."
     s.execute(text("""UPDATE payments SET status = 'failed', error_description = :d, updated_at = now(),
-                                          razorpay_payment_id = coalesce(:pid, razorpay_payment_id)
-                      WHERE id = :id"""), {"d": desc, "pid": payment_id, "id": row.id})
+                                          razorpay_payment_id = coalesce(:pid, razorpay_payment_id),
+                                          method = coalesce(:m, method)
+                      WHERE id = :id"""), {"d": desc, "pid": payment_id, "m": method, "id": row.id})
     audit.record(s, system_context(), "tenant.payment_failed", tenant_id=row.tenant_id, actor_user_id=actor,
                  target_type="payment", target_id=row.razorpay_order_id,
                  after={"kind": row.kind, "plan": row.plan, "credits": row.credits, "amount_paise": row.amount_paise,
-                        "reason": desc})
+                        "reason": desc, "payment_id": payment_id, "via": via})
     return True
 
 
@@ -339,7 +444,7 @@ def record_failure(ctx: Context, order_id: str, payment_id: str | None, descript
         row = s.execute(text(_ROW + " AND tenant_id = :t FOR UPDATE"), {"o": order_id, "t": tid}).first()
         if row is None:
             raise PaymentError("We couldn't find that payment.", 404)
-        _mark_failed(s, row, payment_id, description, ctx.user_id)
+        _mark_failed(s, row, payment_id, description, ctx.user_id, via="checkout")
     return payment(ctx, order_id)
 
 
@@ -353,6 +458,10 @@ def record_closed(ctx: Context, order_id: str) -> dict[str, Any]:
             raise PaymentError("We couldn't find that payment.", 404)
         if row.status == "created":
             s.execute(text("UPDATE payments SET status = 'void', updated_at = now() WHERE id = :id"), {"id": row.id})
+            audit.record(s, system_context(), "tenant.payment_closed", tenant_id=tid, actor_user_id=ctx.user_id,
+                         target_type="payment", target_id=order_id,
+                         after={"kind": row.kind, "plan": row.plan, "credits": row.credits, "amount_paise": row.amount_paise,
+                                "reason": "Checkout was closed before paying"})
     return payment(ctx, order_id)
 
 
@@ -374,7 +483,8 @@ def _mark_refunded(s, row, refund: dict[str, Any], payment_entity: dict[str, Any
         return True
     s.execute(text("""UPDATE payments SET status = 'refunded', refund_id = :r, refunded_at = now(), updated_at = now()
                       WHERE id = :id"""), {"r": refund_id, "id": row.id})
-    after: dict[str, Any] = {"kind": row.kind, "refund_id": refund_id, "amount_paise": row.amount_paise}
+    after: dict[str, Any] = {"kind": row.kind, "refund_id": refund_id, "amount_paise": row.amount_paise,
+                             "payment_id": row.razorpay_payment_id}
     if row.kind == "credits":
         took = s.execute(text("""WITH t AS (SELECT credit_balance AS bal FROM tenants WHERE id = :t FOR UPDATE)
                                  UPDATE tenants SET credit_balance = greatest(0, t.bal - :c) FROM t WHERE tenants.id = :t
@@ -388,16 +498,34 @@ def _mark_refunded(s, row, refund: dict[str, Any], payment_entity: dict[str, Any
     return True
 
 
+WEBHOOK_EVENTS = ("payment.captured", "order.paid", "payment.failed", "refund.processed")
+
+
+def _audit_alone(action: str, *, tenant_id=None, target_id: str | None = None, after: dict[str, Any]) -> None:
+    """An audit entry in its own transaction (for a request that is refused, so nothing else commits)."""
+    with db.session(system_context()) as s:
+        audit.record(s, system_context(), action, tenant_id=tenant_id, target_type="payment", target_id=target_id, after=after)
+
+
 def handle_webhook(raw_body: bytes, signature: str | None, event_id: str | None = None) -> dict[str, Any]:
-    """payment.captured counts the payment (once); payment.failed records the reason unless
-    the order is already paid; refund.processed marks a fully refunded payment. Other events,
-    and payments this platform didn't open, are acknowledged and ignored. A delivery whose
-    X-Razorpay-Event-Id was already handled does nothing."""
+    """payment.captured and order.paid count the payment (once); payment.failed records the
+    reason unless the order is already paid; refund.processed marks a fully refunded payment.
+    Other events, and payments this platform didn't open, are acknowledged and ignored.
+
+    Idempotent twice over: a delivery whose X-Razorpay-Event-Id was already handled, or a second
+    event of the same kind about the same payment (refund, for refund.processed) under a new
+    event id, does nothing. Both keys are unique in razorpay_events, written in the same
+    transaction as the change, so a delivery that fails is handled when Razorpay retries. (An
+    event that couldn't be used, e.g. an amount that differs from the order, doesn't take the
+    payment's key.) Every delivery about one of this platform's orders is in the audit log with
+    what it did."""
     secret = get_settings().razorpay_webhook_secret
     if not secret:
         raise PaymentError("Payment webhooks aren't set up on this platform.", 404)
     if not webhook_signature_ok(raw_body, signature, secret):
         log.warning("Razorpay webhook signature did not match")
+        _audit_alone("payment.webhook_rejected", after={"event_id": str(event_id or "")[:100] or None,
+                                                         "reason": "X-Razorpay-Signature did not match"})
         raise PaymentError("Signature mismatch.")
     try:
         event = json.loads(raw_body)
@@ -405,38 +533,152 @@ def handle_webhook(raw_body: bytes, signature: str | None, event_id: str | None 
         payload = event["payload"]
         entity = (payload.get("payment") or {}).get("entity") or {}
         refund = (payload.get("refund") or {}).get("entity") or {}
+        order = (payload.get("order") or {}).get("entity") or {}
     except (ValueError, KeyError, TypeError, AttributeError):
         return {"ok": True, "handled": False}
-    if kind not in ("payment.captured", "payment.failed", "refund.processed"):
+    if kind not in WEBHOOK_EVENTS:
         return {"ok": True, "handled": False}
+    eid = str(event_id)[:100] if event_id else "body:" + hashlib.sha256(raw_body).hexdigest()[:40]
+    if kind == "refund.processed":
+        object_id = str(refund.get("id") or "") or None
+        pid = refund.get("payment_id") or entity.get("id")
+        order_id = entity.get("order_id")
+    else:
+        pid = entity.get("id")
+        object_id = str(pid or "") or None
+        order_id = entity.get("order_id") or order.get("id")
+    object_id = object_id[:100] if object_id else None
     with db.session(system_context()) as s:
-        if event_id:
-            # Kept in the same transaction as the change, so a delivery that fails is handled when Razorpay retries.
-            first = s.execute(text("""INSERT INTO razorpay_events (event_id, event) VALUES (:e, :k)
-                                      ON CONFLICT (event_id) DO NOTHING RETURNING event_id"""),
-                              {"e": str(event_id)[:100], "k": kind}).first()
-            if first is None:
-                return {"ok": True, "handled": False, "duplicate": True}
+        first = s.execute(text("""INSERT INTO razorpay_events (event_id, event) VALUES (:e, :k)
+                                  ON CONFLICT (event_id) DO NOTHING RETURNING event_id"""), {"e": eid, "k": kind}).first()
+        # Every event about one order waits for the order's row lock, so deliveries about the same
+        # payment are handled one after another and each sees what the one before it did.
         if kind == "refund.processed":
-            pid = refund.get("payment_id") or entity.get("id")
             row = s.execute(text(_ROW_BY_PAYMENT + " FOR UPDATE"), {"p": pid}).first() if pid else None
-            if row is None:
-                return {"ok": True, "handled": False}
-            return {"ok": True, "handled": _mark_refunded(s, row, refund, entity)}
-        order_id, payment_id = entity.get("order_id"), entity.get("id")
-        if not order_id:
-            return {"ok": True, "handled": False}
-        row = s.execute(text(_ROW + " FOR UPDATE"), {"o": order_id}).first()
-        if row is None:
-            return {"ok": True, "handled": False}
-        if kind == "payment.captured":
-            if entity.get("amount") != row.amount_paise or entity.get("currency") != row.currency:
-                log.warning("Razorpay webhook amount differs from order %s; not counted", order_id)
-                return {"ok": True, "handled": False}
-            _mark_paid(s, row, payment_id, None)
         else:
-            _mark_failed(s, row, payment_id, entity.get("error_description"), None)
-    return {"ok": True, "handled": True}
+            row = s.execute(text(_ROW + " FOR UPDATE"), {"o": order_id}).first() if order_id else None
+        if row is None:
+            return {"ok": True, "handled": False, **({"duplicate": True} if first is None else {})}
+        method = _method(entity.get("method"))
+        seen = object_id and s.scalar(text("SELECT 1 FROM razorpay_events WHERE event = :k AND object_id = :o"),
+                                      {"k": kind, "o": object_id})
+        if first is None or seen:
+            outcome = "duplicate"
+        elif kind == "refund.processed":
+            outcome = "refund recorded" if _mark_refunded(s, row, refund, entity) else "nothing to change"
+        elif kind in ("payment.captured", "order.paid"):
+            if not pid or entity.get("amount") != row.amount_paise or entity.get("currency") != row.currency:
+                log.warning("Razorpay webhook amount differs from order %s; not counted", row.razorpay_order_id)
+                outcome = "amount differs from the order; not counted"
+            else:
+                outcome = "counted" if _mark_paid(s, row, pid, None, via="webhook", method=method)["counted"] else "already counted"
+        else:
+            outcome = ("failure recorded" if _mark_failed(s, row, pid, entity.get("error_description"), None,
+                                                          via="webhook", method=method) else "already counted")
+        handled = outcome in ("counted", "already counted", "failure recorded", "refund recorded")
+        if handled and object_id:
+            # This kind of event about this payment (or refund) is done: one under another event id is a duplicate.
+            s.execute(text("UPDATE razorpay_events SET object_id = :o WHERE event_id = :e"), {"o": object_id, "e": eid})
+        audit.record(s, system_context(), "tenant.payment_webhook", tenant_id=row.tenant_id, target_type="payment",
+                     target_id=row.razorpay_order_id,
+                     after={"event": kind, "event_id": eid, "payment_id": pid, "outcome": outcome,
+                            **({"refund_id": object_id} if kind == "refund.processed" else {})})
+    return {"ok": True, "handled": handled, "outcome": outcome, **({"duplicate": True} if outcome == "duplicate" else {})}
+
+
+# ------------------------------------------------------------------ 5. reconciliation
+
+
+RECONCILE_WINDOW_HOURS = 72          # older orders are left as they are
+RECONCILE_BATCH = 25
+
+
+def _settle(order_id: str, items: list[dict[str, Any]]) -> str | None:
+    """Settle one order from Razorpay's list of its payments. A captured payment of the order's
+    amount counts it (once, as everywhere); with none, an order still waiting becomes 'failed'
+    when every attempt failed, or 'void' when nobody tried to pay. A payment still in progress
+    (created / authorized) leaves it waiting. Returns what changed, or None."""
+    captured = [p for p in items if p.get("status") == "captured"]
+    in_flight = any(p.get("status") in ("created", "authorized") for p in items)
+    failed = sorted((p for p in items if p.get("status") == "failed"), key=lambda p: p.get("created_at") or 0)
+    with db.session(system_context()) as s:
+        row = s.execute(text(_ROW + " FOR UPDATE"), {"o": order_id}).first()
+        if row is None or row.status in _COUNTED:
+            return None
+        before = row.status
+        pid = None
+        if captured:
+            p = captured[0]
+            pid = p.get("id")
+            if p.get("amount") != row.amount_paise or p.get("currency") != row.currency:
+                log.warning("Razorpay's captured payment differs from order %s; not counted", order_id)
+                outcome = "amount differs from the order; not counted"
+            else:
+                _mark_paid(s, row, pid, None, via="reconcile", method=_method(p.get("method")))
+                outcome = "paid"
+        elif before != "created" or in_flight:
+            return None
+        elif failed:
+            last = failed[-1]
+            pid = last.get("id")
+            _mark_failed(s, row, pid, last.get("error_description"), None, via="reconcile", method=_method(last.get("method")))
+            outcome = "failed"
+        else:
+            s.execute(text("UPDATE payments SET status = 'void', updated_at = now() WHERE id = :id"), {"id": row.id})
+            outcome = "void"
+        audit.record(s, system_context(), "tenant.payment_reconciled", tenant_id=row.tenant_id, target_type="payment",
+                     target_id=order_id,
+                     after={"outcome": outcome, "was": before, "payment_id": pid, "payments_at_razorpay": len(items)})
+    return outcome
+
+
+def reconcile(*, tenant_id: uuid.UUID | None = None, after_minutes: int | None = None,
+              limit: int = RECONCILE_BATCH) -> dict[str, Any]:
+    """Ask Razorpay about orders nobody settled: still waiting after `after_minutes`
+    (RAZORPAY_RECONCILE_AFTER_MINUTES by default) and not asked in that long, or closed /
+    failed and never asked. Each is claimed (checked_at) before Razorpay is called, so worker
+    slots running this at once never ask about the same order twice. Razorpay unreachable: the
+    run stops and the rest wait for the next one."""
+    if not ready():
+        return {"checked": 0, "settled": 0, "outcomes": {}, "skipped": "payments aren't set up"}
+    n = get_settings().razorpay_reconcile_after_minutes if after_minutes is None else max(0, after_minutes)
+    with db.session(system_context()) as s:
+        due = s.execute(text("""
+            WITH due AS (
+                SELECT id FROM payments
+                WHERE created_at <= now() - make_interval(mins => :n)
+                  AND created_at > now() - make_interval(hours => :w)
+                  AND (CAST(:t AS uuid) IS NULL OR tenant_id = CAST(:t AS uuid))
+                  AND ((status = 'created' AND (checked_at IS NULL OR checked_at <= now() - make_interval(mins => :n)))
+                       OR (status IN ('void', 'failed') AND checked_at IS NULL))
+                ORDER BY created_at LIMIT :lim FOR UPDATE SKIP LOCKED)
+            UPDATE payments SET checked_at = clock_timestamp() FROM due WHERE payments.id = due.id
+            RETURNING payments.razorpay_order_id AS order_id"""),
+            {"n": n, "w": RECONCILE_WINDOW_HOURS, "t": str(tenant_id) if tenant_id else None, "lim": limit}).all()
+    outcomes: dict[str, str] = {}
+    checked = 0
+    for r in due:
+        try:
+            listed = _razorpay("get", f"/orders/{r.order_id}/payments")
+        except PaymentError as e:
+            if e.upstream is not None and e.upstream < 500 and e.upstream not in (401, 403, 429):
+                continue                  # Razorpay doesn't know this order: nothing to settle from it
+            log.warning("reconciliation stopped: Razorpay didn't answer usably (%s)", e.message)
+            break
+        checked += 1
+        items = [p for p in (listed.get("items") or []) if isinstance(p, dict) and p.get("order_id") in (None, r.order_id)]
+        outcome = _settle(r.order_id, items)
+        if outcome:
+            outcomes[r.order_id] = outcome
+    if due:
+        log.info("reconciliation: %s order(s) checked with Razorpay, %s settled", checked, len(outcomes))
+    return {"checked": checked, "settled": len(outcomes), "outcomes": outcomes}
+
+
+@jobs.periodic(300)
+def reconcile_due() -> dict[str, Any]:
+    """The worker's every-5-minutes run of reconcile()."""
+    return reconcile()
 
 
 # ------------------------------------------------------------------ the workspace's payments
@@ -444,11 +686,11 @@ def handle_webhook(raw_body: bytes, signature: str | None, event_id: str | None 
 
 _LIST = """
     SELECT kind, plan, amount_paise, currency, credits, status, error_description, razorpay_order_id,
-           razorpay_payment_id, coalesce(paid_at, updated_at) AS at, period_end, refunded_at
+           razorpay_payment_id, receipt, method, coalesce(paid_at, updated_at) AS at, period_end, refunded_at
     FROM payments WHERE tenant_id = :t
 """
-# What the transaction history shows: every order that was paid, failed, refunded or closed unpaid
-# (an order still open in Checkout isn't a transaction yet).
+# What the transaction history shows: every order that was paid, failed, refunded or closed unpaid;
+# with pending=True also one still waiting for its payment ('created', listed as "pending").
 _SHOWN = ("paid", "failed", "refunded", "void")
 
 
@@ -457,9 +699,10 @@ def _out(r) -> dict[str, Any]:
     title = (f"{plan['name'] if plan else r.plan} · 1 month" if r.kind == "plan" else f"{r.credits:,} AI credits")
     return {"at": r.at.isoformat(), "kind": r.kind, "title": title, "plan": r.plan,
             "plan_name": (plan["name"] if plan else r.plan) if r.kind == "plan" else None,
-            "amount_paise": r.amount_paise, "currency": r.currency, "credits": r.credits, "status": r.status,
+            "amount_paise": r.amount_paise, "currency": r.currency, "credits": r.credits,
+            "status": "pending" if r.status == "created" else r.status,
             "reason": r.error_description if r.status == "failed" else None,
-            "order_id": r.razorpay_order_id,
+            "order_id": r.razorpay_order_id, "receipt": r.receipt, "method": r.method,
             "payment_id": r.razorpay_payment_id if r.status in _COUNTED else None,
             "paid_through": r.period_end.isoformat() if r.status == "paid" and r.period_end else None,
             "refunded_at": r.refunded_at.isoformat() if r.refunded_at else None}
@@ -474,13 +717,15 @@ def listing(ctx: Context, limit: int = 50, offset: int = 0, statuses: tuple[str,
     return [_out(r) for r in rows]
 
 
-def transactions(ctx: Context, limit: int = 5, offset: int = 0) -> dict[str, Any]:
+def transactions(ctx: Context, limit: int = 5, offset: int = 0, *, pending: bool = False) -> dict[str, Any]:
     """Billing's transaction history: plan months and credit packs, paid, failed, refunded or
-    void, newest first, with how many there are in all."""
+    void (and, with pending, still waiting), newest first, each with its amount, date, how it
+    was paid and its receipt id, and how many there are in all."""
+    shown = _SHOWN + (("created",) if pending else ())
     with db.session(ctx) as s:
         total = s.scalar(text("SELECT count(*) FROM payments WHERE tenant_id = :t AND status = ANY(:st)"),
-                         {"t": ctx.require_tenant(), "st": list(_SHOWN)}) or 0
-    return {"total": total, "items": listing(ctx, limit, offset, _SHOWN)}
+                         {"t": ctx.require_tenant(), "st": list(shown)}) or 0
+    return {"total": total, "items": listing(ctx, limit, offset, shown)}
 
 
 def payment(ctx: Context, order_id: str) -> dict[str, Any]:

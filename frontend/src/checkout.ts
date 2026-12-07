@@ -44,9 +44,10 @@ export function checkoutOptions(order: Order): Record<string, unknown> {
 }
 
 /** Open Checkout for a server order. The server is told what happened: the signed result
- * (verified there, counted once), a failure with Razorpay's reason, or a close without paying. */
+ * (verified there, counted once), a failure with Razorpay's reason, or a close without paying.
+ * `closed` says whether a failure came first (its message is already shown). */
 export async function payOrder<T>(base: string, order: Order, on: {
-  paid: (out: T) => void; failed: (why: string) => void; closed: () => void; error: (message: string) => void;
+  paid: (out: T) => void; failed: (why: string) => void; closed: (afterFailure: boolean) => void; error: (message: string) => void;
 }): Promise<void> {
   try {
     await loadCheckout();
@@ -62,8 +63,9 @@ export async function payOrder<T>(base: string, order: Order, on: {
     },
     modal: {
       ondismiss: () => {
-        if (failed) { on.closed(); return; }
-        post(`${base}/billing/checkout/closed`, { razorpay_order_id: order.order_id }).catch(() => undefined).finally(on.closed);
+        if (failed) { on.closed(true); return; }
+        post(`${base}/billing/checkout/closed`, { razorpay_order_id: order.order_id }).catch(() => undefined)
+          .finally(() => on.closed(false));
       },
     },
   });

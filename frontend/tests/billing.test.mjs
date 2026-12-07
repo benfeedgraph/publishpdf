@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-let vite, render, timeUntil;
+let vite, render, renderChooser, timeUntil;
 before(async () => {
   vite = await createServer({ root, logLevel: "error", server: { middlewareMode: true, hmr: false }, appType: "custom" });
-  ({ render } = await vite.ssrLoadModule("/tests/renderBilling.tsx"));
+  ({ render, renderChooser } = await vite.ssrLoadModule("/tests/renderBilling.tsx"));
   ({ timeUntil } = await vite.ssrLoadModule("/src/components/BillingUi.tsx"));
 });
 after(() => vite?.close());
@@ -92,6 +92,25 @@ test("a reviewer can't edit details, add or change methods, or cancel", () => {
   const t = text(html);
   assert.ok(!t.includes("Add new") && !t.includes(" Edit ") && !html.includes("Options for Visa"));
   assert.ok(!html.includes('class="danger-solid pill"'));
+});
+
+test("choosing how to pay: Razorpay works, credit and debit card are coming soon and can't be picked", () => {
+  const html = renderChooser();
+  const t = text(html);
+  assert.ok(t.includes("Choose how to pay"));
+  const rows = html.split('<label class="bp-paymethod').slice(1);
+  assert.equal(rows.length, 3);
+  const [rzp, credit, debit] = rows.map((r) => ({ html: r, t: text(r) }));
+  assert.ok(rzp.t.includes("Razorpay") && rzp.t.includes("Cards, UPI, net banking, wallets") && !rzp.t.includes("Coming soon"));
+  assert.match(rzp.html, /type="radio"[^>]*checked=""/);
+  assert.doesNotMatch(rzp.html, /disabled=""/);
+  for (const [row, name] of [[credit, "Credit card"], [debit, "Debit card"]]) {
+    assert.ok(row.t.includes(name) && row.t.includes("Coming soon"), `${name} row`);
+    assert.match(row.html, /type="radio"[^>]*disabled=""/);
+    assert.doesNotMatch(row.html, /checked=""/);
+    assert.match(row.html, /^ soon/);
+  }
+  assert.ok(!/UPI collect|PayPal|Net banking direct/.test(t));       // no other methods
 });
 
 test("time until a reset reads as days and hours", () => {

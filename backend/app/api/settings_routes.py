@@ -44,8 +44,9 @@ WEBHOOK_PATH = "/api/payments/razorpay/webhook"
 
 @webhook_router.post("/razorpay/webhook", include_in_schema=False)
 async def razorpay_webhook(request: Request) -> dict:
-    """Razorpay's payment.captured / payment.failed / refund.processed, signed with
-    RAZORPAY_WEBHOOK_SECRET; X-Razorpay-Event-Id makes a repeated delivery do nothing."""
+    """Razorpay's payment.captured / order.paid / payment.failed / refund.processed, signed with
+    RAZORPAY_WEBHOOK_SECRET; X-Razorpay-Event-Id (and the payment or refund it is about) makes a
+    repeated delivery do nothing."""
     from app import payments
     raw = await request.body()
     try:

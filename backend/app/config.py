@@ -221,11 +221,19 @@ class Settings(BaseSettings):
     # payments aren't set up. Prices are the PLAN_PRICE_INR_* settings below, never the browser's.
     razorpay_key_id: str | None = Field(default=None, alias="RAZORPAY_KEY_ID")
     razorpay_key_secret: str | None = Field(default=None, alias="RAZORPAY_KEY_SECRET")
-    # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed) pointed at
+    # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed, order.paid,
+    # refund.processed) pointed at
     # /api/payments/razorpay/webhook, so a payment still counts if the browser closes first.
     razorpay_webhook_secret: str | None = Field(default=None, alias="RAZORPAY_WEBHOOK_SECRET")
     # Razorpay's API. Only a local test stand-in changes this; production always uses Razorpay's.
     razorpay_api_url: str = Field(default="https://api.razorpay.com/v1", alias="RAZORPAY_API_URL")
+    # Live keys (rzp_live_...) take real money. They are refused (payments stay off) unless this is
+    # set to true on purpose; test keys (rzp_test_...) always work.
+    razorpay_allow_live: bool = Field(default=False, alias="RAZORPAY_ALLOW_LIVE")
+    # An order still waiting this many minutes after it was opened is checked with Razorpay's
+    # Orders API (the worker does it every few minutes), in case the browser and the webhook both
+    # missed the payment. A closed or failed order is checked once, after the same time.
+    razorpay_reconcile_after_minutes: int = Field(default=15, ge=0, alias="RAZORPAY_RECONCILE_AFTER_MINUTES")
     # What one month of Starter and of Pro costs, in whole rupees. No default: they are set with
     # the Razorpay keys. A plan whose price isn't set shows no price and can't be paid for yet.
     plan_price_inr_starter: int | None = Field(default=None, alias="PLAN_PRICE_INR_STARTER")
