@@ -1085,10 +1085,82 @@ def test_a_chart_note_at_the_foot_of_its_panel_is_inside_the_content():
     # only twin is inside page 1's content, so page 2's line is shown
     p1, p2 = _page(1, "Revenue", ["Sales grew."]), _page(2, "Margins", ["Margins held."])
     p1[0]["pieces"] += [{"id": "p1-d1", "bbox": [40, 500, 400, 770]},
+                        {"id": "p1-t7", "text": "FY27", "bbox": [60, 720, 90, 730], "size": 8},
                         {"id": "p1-t8", "text": "Standalone figures", "bbox": [50, 750, 140, 760], "size": 8}]
-    p1[1]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1", "p1-t8"], "points": []})
+    p1[1]["blocks"].append({"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1", "p1-t7", "p1-t8"], "points": []})
     p2[0]["pieces"].append({"id": "p2-t8", "text": "Standalone figures", "bbox": [50, 775, 140, 785], "size": 8})
     p2[1]["blocks"].append({"type": "header_footer", "ids": ["p2-t8"]})
     pieces, labels, doc = _doc([p1, p2])
     assert "p2-t8" not in doc["pages"][1]["header_footer_ids"]
     assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
+
+
+def test_a_shape_the_labels_gave_a_chart_from_another_block_doesnt_stretch_its_area():
+    # a KPI tile's arrow (next to the tile's "+12.0%") labelled into the chart below it: its nearest
+    # words are the tile's, so it is no part of the chart's graphic and the chart's area stays its own
+    pieces, labels, _ = _doc([_page(1, "Agri Business", [])])
+    pieces[0]["pieces"] += [{"id": "p1-t8", "text": "+12.0%", "bbox": [175, 120, 215, 134], "size": 12},
+                            {"id": "p1-d1", "bbox": [160, 121, 172, 133]},                       # the tile's arrow
+                            {"id": "p1-d2", "bbox": [60, 400, 100, 480]}, {"id": "p1-d3", "bbox": [140, 380, 180, 480]},
+                            {"id": "p1-t9", "text": "FY22", "bbox": [65, 485, 95, 495], "size": 9},
+                            {"id": "p1-t10", "text": "FY27", "bbox": [145, 485, 175, 495], "size": 9}]
+    labels[0]["blocks"] += [{"type": "paragraph", "ids": ["p1-t8"]},
+                            {"type": "chart", "chart_kind": "bar_vertical", "ids": ["p1-d1", "p1-d2", "p1-d3", "p1-t9", "p1-t10"],
+                             "points": []}]
+    doc = assemble(pieces, labels, META)
+    chart = _blocks(doc, "chart")[0]
+    assert chart["crop_bbox"] == [60.0, 380.0, 180.0, 480.0] and chart["cut"] is True        # (the arrow is left out)
+
+
+def test_a_running_label_on_its_own_pill_is_still_a_running_line():
+    # a section label printed white on a small pill at the top of each page: the pill is the
+    # label's backdrop, not the page's content, so the label is a running line and stays hidden
+    pages = []
+    for n in (1, 2):
+        pc, lb = _page(n, f"Topic {n}", ["Body text."])
+        pc["pieces"] = [{**p, "bbox": [p["bbox"][0], p["bbox"][1] + 30, p["bbox"][2], p["bbox"][3] + 30]} for p in pc["pieces"]]
+        pc["pieces"] += [{"id": f"p{n}-d1", "bbox": [440, 14, 560, 34]},
+                         {"id": f"p{n}-t9", "text": "Introduction", "bbox": [460, 18, 540, 30], "size": 9, "colour": "#ffffff"}]
+        lb["blocks"] += [{"type": "decoration", "ids": [f"p{n}-d1"]} if n == 1 else {"type": "paragraph", "ids": [f"p{n}-d1"]},
+                         {"type": "header_footer", "ids": [f"p{n}-t9"]}]
+        pages.append((pc, lb))
+    pieces, labels, doc = _doc(pages)
+    assert [p["header_footer_ids"] for p in doc["pages"]] == [["p1-t9"], ["p2-t9"]]
+
+
+def test_a_label_on_every_page_is_running_even_over_a_full_page_panel():
+    # a section label at the same place on three pages; on page 2 a diagram's panel runs to the top
+    # of the page behind it: printed alike on two other pages, it is still a running line
+    pages = []
+    for n in (1, 2, 3):
+        pc, lb = _page(n, f"Topic {n}", ["Body text."])
+        pc["pieces"].append({"id": f"p{n}-t9", "text": "Introduction", "bbox": [460, 8, 540, 18], "size": 9})
+        lb["blocks"].append({"type": "header_footer", "ids": [f"p{n}-t9"]})
+        if n == 2:
+            pc["pieces"] += [{"id": "p2-d1", "bbox": [300, 2, 590, 400]}, {"id": "p2-t8", "text": "Inputs", "bbox": [320, 200, 360, 210], "size": 9}]
+            lb["blocks"].append({"type": "diagram", "diagram_kind": "value_chain", "ids": ["p2-d1"], "nodes": [{"ids": ["p2-t8"]}]})
+        pages.append((pc, lb))
+    pieces, labels, doc = _doc(pages)
+    assert [p["header_footer_ids"] for p in doc["pages"]] == [["p1-t9"], ["p2-t9"], ["p3-t9"]]
+    assert _check(verify(doc, pieces, labels), "hidden_text")["pass"]
+
+
+def test_a_chart_line_unbound_from_its_point_stays_the_charts_and_a_picture_tile_stays_shown():
+    # a pie's point whose printed line ("Capital, 22%") didn't equal its value was unbound
+    # (value_id_mismatch): the line is still the chart's; and a KPI tile of a picture alone (an
+    # icon tile) is kept with the tiles. Every piece is used exactly once (check 2)
+    pieces, labels, _ = _doc([_page(1, "Share of Value Added", [])])
+    pieces[0]["pieces"] += [{"id": "p1-d1", "bbox": [100, 100, 300, 300]},
+                            {"id": "p1-t8", "text": "Capital, 22%", "bbox": [310, 150, 380, 162], "size": 9},
+                            {"id": "p1-t9", "text": "Employees, 5%", "bbox": [310, 170, 380, 182], "size": 9},
+                            {"id": "p1-t10", "text": "1,200", "bbox": [100, 400, 140, 420], "size": 18},
+                            {"id": "p1-i1", "bbox": [200, 400, 230, 430]}]
+    labels[0]["blocks"] += [{"type": "chart", "chart_kind": "pie", "ids": ["p1-d1", "p1-t9"],
+                             "points": [{"label": "Capital", "value": "22%", "value_id": None, "value_id_mismatch": "p1-t8"},
+                                        {"label": "Employees", "value": "5%", "value_id": "p1-t9"}]},
+                            {"type": "kpi_tiles", "tiles": [{"value_ids": ["p1-t10"], "label_ids": []},
+                                                            {"value_ids": ["p1-i1"], "label_ids": []}]}]
+    doc = assemble(pieces, labels, META)
+    assert "p1-t8" in _blocks(doc, "chart")[0]["ids"]
+    assert "p1-i1" in _blocks(doc, "kpi_tiles")[0]["ids"]
+    assert _check(verify(doc, pieces, labels), "ids")["pass"]
