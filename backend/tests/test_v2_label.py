@@ -2203,3 +2203,57 @@ def test_a_heading_across_the_page_ends_the_columns_above_it():
         h(6), {"type": "paragraph", "ids": ["p17-t7"]}, im(2)]}
     assert lb.blocks_in_their_regions(page, labelled) == 0
     assert [b["ids"] for b in labelled["blocks"]][-1] == ["p17-i2"]
+
+
+def test_marked_lines_set_deeper_in_a_list_item_are_its_sub_items():
+    # one item holding its dash sub-points and their bullets (each line marked, set further right)
+    page = {"page": 10, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(10, 1, "➢ Deepen engagement in core catchments", [78, 247, 600, 268], 18),
+                     _T(10, 2, "for higher impact", [105, 274, 300, 290], 18),
+                     _T(10, 3, "– Drive behavioural change", [114, 310, 500, 330], 16),
+                     _T(10, 4, "• Enabling participation", [150, 340, 520, 360], 16),
+                     _T(10, 5, "– Strengthen capability", [114, 371, 500, 390], 16),
+                     _T(10, 6, "catchments", [141, 392, 230, 410], 16),
+                     _T(10, 7, "➢ Build capability through partnerships", [78, 475, 600, 495], 18)]}
+    labelled = {"page": 10, "title_ids": [], "blocks": [
+        {"type": "list", "ordered": False, "items": [{"ids": [f"p10-t{k}" for k in range(1, 7)], "level": 1},
+                                                     {"ids": ["p10-t7"], "level": 1}]}]}
+    assert lb.lists_nested_by_indent(page, labelled) == 4
+    assert [(it["ids"], it["level"]) for it in labelled["blocks"][0]["items"]] == [
+        (["p10-t1", "p10-t2"], 1), (["p10-t3"], 2), (["p10-t4"], 3), (["p10-t5", "p10-t6"], 2), (["p10-t7"], 1)]
+
+
+def test_items_set_deeper_under_an_item_go_a_level_down_but_side_by_side_columns_do_not():
+    page = {"page": 3, "width": 595, "height": 842, "drawings": [], "images": [],
+            "text": [_T(3, 1, "• Aashirvaad Atta led growth", [64, 100, 500, 112]),
+                     _T(3, 2, "- Value-added atta grew", [81, 116, 500, 128]),
+                     _T(3, 3, "• Sunrise Spices grew", [64, 132, 500, 144]),
+                     _T(3, 4, "• Left column item", [40, 300, 250, 312]), _T(3, 5, "• Right column item", [320, 290, 550, 302])]}
+    labelled = {"page": 3, "title_ids": [], "blocks": [
+        {"type": "list", "ordered": False, "items": [{"ids": [f"p3-t{k}"], "level": 1} for k in (1, 2, 3)]},
+        {"type": "list", "ordered": False, "items": [{"ids": [f"p3-t{k}"], "level": 1} for k in (4, 5)]}]}
+    assert lb.lists_nested_by_indent(page, labelled) == 1
+    assert [it["level"] for it in labelled["blocks"][0]["items"]] == [1, 2, 1]
+    assert [it["level"] for it in labelled["blocks"][1]["items"]] == [1, 1]
+
+
+def test_list_marks_a_little_out_of_line_keep_their_items_level():
+    # two top-level items whose marks stand a few points apart (less than a type size): siblings
+    page = {"page": 12, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(12, 1, "▪ Paperboards: strong recovery", [22, 100, 600, 118], 18),
+                     _T(12, 2, "▪ LTL revenue up 10%", [94, 124, 600, 142], 18),
+                     _T(12, 3, "▪ Fresh Food: robust growth", [31, 160, 600, 178], 18)]}
+    labelled = {"page": 12, "title_ids": [], "blocks": [
+        {"type": "list", "ordered": False, "items": [{"ids": [f"p12-t{k}"], "level": 1} for k in (1, 2, 3)]}]}
+    lb.lists_nested_by_indent(page, labelled)
+    assert [it["level"] for it in labelled["blocks"][0]["items"]] == [1, 2, 1]
+
+
+def test_a_wrapped_line_starting_with_an_ampersand_carries_on_its_item():
+    page = {"page": 24, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(24, 1, "• Loans to self employed", [170, 200, 400, 214], 14),
+                     _T(24, 2, "& Professionals", [188, 216, 330, 230], 14),
+                     _T(24, 3, "• Business Loans", [170, 236, 400, 250], 14)]}
+    labelled = {"page": 24, "title_ids": [], "blocks": [
+        {"type": "list", "ordered": False, "items": [{"ids": ["p24-t1", "p24-t2"], "level": 1}, {"ids": ["p24-t3"], "level": 1}]}]}
+    assert lb.lists_nested_by_indent(page, labelled) == 0
