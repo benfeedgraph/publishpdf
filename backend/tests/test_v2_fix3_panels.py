@@ -310,22 +310,24 @@ def test_a_row_of_logos_printed_under_a_panel_of_boxes_is_its_own_unit_not_the_b
     assert site_v2._row_outside_boxes(cwords + cicons, cards + cwords + cicons) == []
 
 
-def _card_png(size=(150, 190), colour=(218, 227, 243), stripe=(46, 84, 150)) -> bytes:
-    from PIL import Image, ImageDraw
-    im = Image.new("RGBA", size, colour + (255,))
-    ImageDraw.Draw(im).rectangle((0, 0, size[0], 4), fill=stripe + (255,))
+def _wash_png(size=(145, 185), colour=(0, 51, 255), alpha=36) -> bytes:
+    from PIL import Image
+    im = Image.new("RGBA", size, colour + (alpha,))
     buf = io.BytesIO()
     im.save(buf, "PNG")
     return buf.getvalue()
 
 
-def test_a_light_card_under_another_blocks_list_is_its_ground_not_a_picture():
+def test_a_see_through_wash_under_another_blocks_list_is_its_ground_not_a_picture():
     b = {"id": "s1b9", "type": "image", "ids": ["p1-i7"], "source": {"page": 1, "bbox": [5, 299, 161, 498]}}
     im = {"bbox": [5, 299, 161, 498]}
     lines = [_txt(f"p1-t{k}", (12, 330 + 14 * k, 120, 342 + 14 * k), f"Variant {k}") for k in range(4)]
     pp = {1: [_pic("p1-i7", (5, 299, 161, 498))] + lines}
-    assert site_v2.band_under_words(b, im, pp, _card_png())
-    # a photo on white with a caption over its foot stays a photo
+    assert site_v2.wash_picture(_wash_png())
+    assert site_v2.band_under_words(b, im, pp, _wash_png())
+    # with no words on it, a wash is left alone here
+    assert not site_v2.band_under_words(b, im, {1: [_pic("p1-i7", (5, 299, 161, 498))]}, _wash_png())
+    # a photo on white with words over it stays a photo: it is opaque, and full of detail
     from PIL import Image
     photo = Image.new("RGB", (150, 190), (250, 250, 250))
     for x in range(40, 110):
@@ -333,5 +335,34 @@ def test_a_light_card_under_another_blocks_list_is_its_ground_not_a_picture():
             photo.putpixel((x, y), ((x * 7) % 255, (y * 3) % 255, (x * y) % 255))
     buf = io.BytesIO()
     photo.save(buf, "PNG")
-    pp2 = {1: [_pic("p1-i7", (5, 299, 161, 498)), _txt("p1-t1", (20, 480, 140, 492), "Caption")]}
-    assert not site_v2.band_under_words(b, im, pp2, buf.getvalue())
+    assert not site_v2.wash_picture(buf.getvalue())
+    assert not site_v2.band_under_words(b, im, pp, buf.getvalue())
+    # and so does a cut-out picture whose drawn part is solid
+    assert not site_v2.wash_picture(_wash_png(alpha=255))
+
+
+def _bar_png(size=(400, 40), colour=(232, 236, 242)) -> bytes:
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", size, (0, 0, 0, 0))
+    ImageDraw.Draw(im).rounded_rectangle((2, 2, size[0] - 3, size[1] - 3), radius=8, fill=colour + (255,))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_a_pale_bar_under_a_subtitle_is_its_ground_and_a_product_photo_on_white_is_not():
+    b = {"id": "s1b9", "type": "image", "ids": ["p1-i5"], "source": {"page": 1, "bbox": [65, 65, 778, 132]}}
+    im = {"bbox": [65, 65, 778, 132]}
+    pp = {1: [_pic("p1-i5", (65, 65, 778, 132)), _txt("p1-t3", (140, 72, 700, 95), "Soaps, Shower Gels"),
+              _txt("p1-t4", (200, 100, 640, 123), "Skin Care, Shampoos")]}
+    assert site_v2.light_card(_bar_png())
+    assert site_v2.band_under_words(b, im, pp, _bar_png())
+    # a product on white, words of a panel beside it reaching over its box: a photo still
+    from PIL import Image, ImageDraw
+    photo = Image.new("RGB", (160, 160), (250, 250, 250))
+    d = ImageDraw.Draw(photo)
+    for k in range(0, 60, 4):
+        d.rectangle((30 + k, 40 + k // 2, 130 - k // 3, 120), outline=((k * 9) % 255, 120, (k * 5) % 255))
+    buf = io.BytesIO()
+    photo.save(buf, "PNG")
+    assert not site_v2.light_card(buf.getvalue())

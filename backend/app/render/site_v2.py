@@ -278,14 +278,16 @@ def plain_picture(data: bytes) -> bool:
 
 SMOOTH_PICTURE = 1.0      # most neighbouring pixels of a picture with no detail differ by less than this (0-255)
 SMOOTH_MOST = 5.0         # and three in four by less than this: a band, not a photo on a plain ground
-CARD_WORDS = 0.1          # another block's words covering this share of a light, smooth picture: it is their card
+WASH_OPAQUE = 128         # a picture with no pixel more opaque than this (alpha, 0-255) is a wash: a see-through tint
+CARD_WORDS = 0.1          # another block's words covering this share of a pale card with no detail: it is their card
+CARD_OPAQUE = 250         # (a card's pixels this opaque or more are measured; its soft edge and shadow are not)
 
 
-def smooth_picture(data: bytes, paper: bool = False) -> bool:
+def smooth_picture(data: bytes) -> bool:
     """A coloured band with no detail in it — a flat or graded bar, a chevron, a banner's ground: at
     a 64 x 64 sample its neighbouring pixels mostly differ by less than SMOOTH_PICTURE (and three in
     four by less than SMOOTH_MOST), and its commonest colour is no light paper (a product photo on
-    white is no band) — unless `paper`: a light card is asked about."""
+    white is no band)."""
     try:
         from PIL import Image
         with Image.open(io.BytesIO(data)) as im:
@@ -310,13 +312,58 @@ def smooth_picture(data: bytes, paper: bool = False) -> bool:
         return False
     diffs.sort()
     top = max(counts, key=counts.get)
-    light = lum(tuple(v * 32 + 16 for v in top)) / 255 >= LIGHT_PICTURE
-    return diffs[len(diffs) // 2] < SMOOTH_PICTURE and diffs[3 * len(diffs) // 4] < SMOOTH_MOST and (paper or not light)
+    paper = lum(tuple(v * 32 + 16 for v in top)) / 255 >= LIGHT_PICTURE
+    return diffs[len(diffs) // 2] < SMOOTH_PICTURE and diffs[3 * len(diffs) // 4] < SMOOTH_MOST and not paper
+
+
+def wash_picture(data: bytes) -> bool:
+    """A see-through tint laid on the page — a pale panel's colour printed at a fraction of its
+    strength: some of it is drawn, and none of it more opaque than WASH_OPAQUE. It has no picture
+    of its own to show."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            lo, hi = im.convert("RGBA").getchannel("A").getextrema()
+    except Exception:  # noqa: BLE001 - an unreadable picture is shown as it is
+        return False
+    return 0 < hi <= WASH_OPAQUE
+
+
+def light_card(data: bytes) -> bool:
+    """A pale card or bar with no detail in it: at a 64 x 64 sample, its commonest opaque colour light
+    paper and nine in ten of its neighbouring opaque pixels differing by less than SMOOTH_MOST (a
+    product photo on white has its product's detail: a tenth of it or more)."""
+    try:
+        from PIL import Image
+        with Image.open(io.BytesIO(data)) as im:
+            im = im.convert("RGBA").resize((64, 64))
+            px = im.load()
+    except Exception:  # noqa: BLE001 - an unreadable picture is shown as it is
+        return False
+    lum = lambda c: 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]  # noqa: E731
+    diffs = []
+    counts: dict[tuple, int] = {}
+    for y in range(64):
+        for x in range(64):
+            a = px[x, y]
+            if a[3] < CARD_OPAQUE:
+                continue
+            q = (a[0] // 32, a[1] // 32, a[2] // 32)
+            counts[q] = counts.get(q, 0) + 1
+            for nx, ny in ((x + 1, y), (x, y + 1)):
+                if nx < 64 and ny < 64 and px[nx, ny][3] >= CARD_OPAQUE:
+                    diffs.append(abs(lum(a) - lum(px[nx, ny])))
+    if len(diffs) < 64:
+        return False
+    diffs.sort()
+    top = max(counts, key=counts.get)
+    return lum(tuple(v * 32 + 16 for v in top)) / 255 >= LIGHT_PICTURE and diffs[9 * len(diffs) // 10] < SMOOTH_MOST
 
 
 def band_under_words(b: dict, im: dict, pp: dict, data: bytes) -> bool:
-    """A picture of no detail (a band, a banner's ground) that another block's words are printed on:
-    those words' backdrop, shown with them as text — never an empty bar on its own."""
+    """A picture of no detail (a band, a banner's ground, a card's see-through tint) that another
+    block's words are printed on: those words' backdrop, shown with them as text — never an empty
+    bar or a pale square on its own."""
     n = _page_of(b)
     box = im.get("bbox")
     if not box or n not in pp or not data:
@@ -325,12 +372,12 @@ def band_under_words(b: dict, im: dict, pp: dict, data: bytes) -> bool:
     words = [p for p in pp[n] if p.kind == "text" and p.id not in mine and _real(p) and cutouts._centre_in(p, box)]
     if not words:
         return False
-    if smooth_picture(data):
+    # (a see-through wash under them — a pale card's tint — is their ground as much as a band is; so is
+    # a pale card or bar of no detail they cover CARD_WORDS of)
+    if smooth_picture(data) or wash_picture(data):
         return True
-    # (a light card holding a block of another's words — a list on a pale panel — is that list's
-    # ground too: light, no detail, its words covering CARD_WORDS of it or more)
     cover = cutouts._union_area([p.bbox for p in words], tuple(box)) / max(cutouts._area(box), 1e-9)
-    return cover >= CARD_WORDS and smooth_picture(data, paper=True)
+    return cover >= CARD_WORDS and light_card(data)
 
 
 ABUT = 2.0                # points: two pictures this close, edge to edge along the same side, are one picture
