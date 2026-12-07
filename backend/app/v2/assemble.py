@@ -85,6 +85,7 @@ TOP_TITLE_MIN = 0.8           # a top line taken for the title is at least this 
 REPEAT_AT = 0.03              # share of the page's width and height: "a like place" for a running line
 EDGE = 0.12                   # the page's margins: its outer 12% on any side (a page number at the top or foot)
 PAGE_NO_LEN = 6               # a page's number, in any numbering, is a lone token at most this long
+HEADER_GAP = 2.0              # two columns' headers on one line: their gap is at least this times the line's other word gaps
 GROUND_SHARE = 0.5            # a picture or shape covering this share of the page is its ground, not its content
 HEADING_SIZE = 1.2            # a shown line this many times the page's usual type size is a heading
 OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
@@ -2009,7 +2010,8 @@ class Assembler:
         first column's figures, "Consolidated" over the second's): the word ranges, one per column.
         Every word's middle must lie within its own column's figures' extent (a heading centred
         over its columns, with a word over the gap between them, stays one spanning cell), and
-        every column gets a word. None otherwise."""
+        every column gets a word; a line with a word over that gap may still be the columns' own
+        headers joined into one line (_headers_on_one_line). None otherwise."""
         if span < 2 or len(texts) != 1 or others or start + span > len(xr):
             return None
         cols = xr[start:start + span]
@@ -2021,11 +2023,37 @@ class Assembler:
             cx = (w.bbox[0] + w.bbox[2]) / 2
             hit = [k for k, c in enumerate(cols) if c[0] <= cx <= c[2]]
             if len(hit) != 1:
-                return None
+                return Assembler._headers_on_one_line(words, cols)
             where.append(hit[0])
         if where != sorted(where) or set(where) != set(range(span)):
             return None
         return [(where.index(k), len(where) - where[::-1].index(k)) for k in range(span)]
+
+    @staticmethod
+    def _headers_on_one_line(words: list, cols: list) -> list[tuple[int, int]] | None:
+        """Columns' own headers the text layer joined into one line ("6 Months Twelve Months", each
+        column's words wider than its figures, a word over the gap between them): the line is cut at
+        the word gap over each gap between the columns' figures (the widest there), when each such
+        gap is at least HEADER_GAP times every other word gap of the line (two headers stand
+        farther apart than the words of one) and each part is centred over its own column's
+        figures. The word ranges, one per column; None otherwise."""
+        gaps = [words[i + 1].bbox[0] - words[i].bbox[2] for i in range(len(words) - 1)]
+        cuts = []
+        for k in range(len(cols) - 1):
+            a, z = cols[k][2], cols[k + 1][0]
+            over = [i for i, g in enumerate(gaps) if min(words[i + 1].bbox[0], z) - max(words[i].bbox[2], a) > 0]
+            if not over:
+                return None
+            cuts.append(max(over, key=lambda i: gaps[i]))
+        rest = [g for i, g in enumerate(gaps) if i not in cuts]
+        if cuts != sorted(set(cuts)) or not rest or any(gaps[i] < HEADER_GAP * max(rest) for i in cuts):
+            return None
+        parts = list(zip([0] + [i + 1 for i in cuts], [i + 1 for i in cuts] + [len(words)]))
+        for (a, z), c in zip(parts, cols):
+            mid = (words[a].bbox[0] + words[z - 1].bbox[2]) / 2
+            if not c[0] <= mid <= c[2]:
+                return None
+        return parts
 
     def runs_of_words(self, piece: Piece, words: list, page: int, sec_id: str, *, role: str = "text",
                       emphasis: bool = True, tok: dict | None = None, **kw) -> dict:

@@ -292,6 +292,28 @@ def test_a_header_centred_over_two_columns_with_a_word_over_the_gap_spans_both()
     assert verify(doc, pieces, labels)["pass"]
 
 
+def test_two_columns_headers_the_text_layer_joined_into_one_line_head_each_column():
+    # "6 Months" over the first column, "Twelve Months" over the second, set wider than the figures
+    # ("Twelve" over the gap between them) and joined into one line: cut at their wide gap
+    page = _two_column_header_page("6 Months Twelve Months", [("6", 117, 121), ("Months", 124, 150),
+                                                              ("Twelve", 200, 228), ("Months", 231, 262)])
+    pieces, labels, doc = _doc([page])
+    (table,) = _blocks(doc, "table")
+    head = table["page_groups"][0]["header_rows"][0]
+    assert [(c["colspan"], _text(doc, c["runs"])) for c in head] == [(1, ""), (1, "6 Months"), (1, "Twelve Months")]
+    assert table["col_labels"] == ["", "6 Months", "Twelve Months"]
+    assert verify(doc, pieces, labels)["pass"]
+
+
+def test_a_header_over_two_columns_with_its_words_evenly_spaced_spans_both():
+    # (a word gap over the gap between the columns, no wider than the line's other gaps: one header)
+    page = _two_column_header_page("As at 31st March 2026", [("As", 112, 125), ("at", 130, 140), ("31st", 145, 170),
+                                                             ("March", 175, 215), ("2026", 220, 262)])
+    pieces, labels, doc = _doc([page])
+    head = _blocks(doc, "table")[0]["page_groups"][0]["header_rows"][0]
+    assert [(c["colspan"], _text(doc, c["runs"])) for c in head] == [(1, ""), (2, "As at 31st March 2026")]
+
+
 def test_charts_keep_the_area_they_are_cut_from(demo):
     _, _, doc = demo
     chart = _blocks(doc, "chart")[0]
