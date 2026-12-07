@@ -690,7 +690,7 @@ def test_cross_table_compares_only_tables_of_one_basis():
 
 def test_two_reports_the_pdfs_name_alike_never_share_a_web_address(admin_client, v2_on):  # noqa: F811
     # two PDFs that print the same title and nothing to tell them apart (no year, period or date),
-    # entered as two reports: the second is addressed with its own short id, never on the first's page
+    # entered as two reports: the second is numbered "-2", never on the first's page; a third "-3"
     client, t, _ = admin_client
     rid1, vid1 = _create(client, t, _pdf())
     drain()
@@ -698,12 +698,19 @@ def test_two_reports_the_pdfs_name_alike_never_share_a_web_address(admin_client,
     drain()
     p1 = client.get(_base(t, rid1, vid1) + "/schema").json()["metadata"]["site_path"]
     p2 = client.get(_base(t, rid2, vid2) + "/schema").json()["metadata"]["site_path"]
-    assert p2 == p1.rstrip("/") + f"-{uuid.UUID(rid2).hex[:8]}/"
+    assert p2 == p1.rstrip("/") + "-2/"
     listed = {r["id"]: r["path"] for r in client.get(f"/api/tenants/{t.id}/reports").json()["reports"]}
     assert listed[rid1] == p1 and listed[rid2] == p2
-    # a new build of either keeps its own address
     from app.reports import unique_site_path
     from app.models import Report
     with db.session(worker_context(t.id)) as s:
+        # a new build of either keeps its own address; a third report takes the next number
         assert unique_site_path(s, s.get(Report, uuid.UUID(rid1)), p1) == p1
+        assert unique_site_path(s, s.get(Report, uuid.UUID(rid2)), p1) == p2
+    rid3, vid3 = _create(client, t, _pdf() + b"\n% a third copy\n", period="q4")
+    drain()
+    assert client.get(_base(t, rid3, vid3) + "/schema").json()["metadata"]["site_path"] == p1.rstrip("/") + "-3/"
+    # the first report goes: the second keeps "-2" (an address once given doesn't move)
+    assert client.delete(f"/api/tenants/{t.id}/reports/{rid1}").status_code in (200, 204)
+    with db.session(worker_context(t.id)) as s:
         assert unique_site_path(s, s.get(Report, uuid.UUID(rid2)), p1) == p2
