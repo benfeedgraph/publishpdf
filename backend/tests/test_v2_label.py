@@ -1314,3 +1314,16 @@ def test_a_page_number_held_by_a_chart_goes_to_the_footer():
     assert lb.page_numbers_out(page, labelled) == 1
     assert "p1-t8" not in lb.block_ids(labelled["blocks"][1])
     assert next(b for b in labelled["blocks"] if b["type"] == "header_footer")["ids"] == ["p1-t8"]
+
+
+def test_a_covered_copy_is_shown_to_the_model_and_hidden_after_labelling():
+    page = _two_chart_page()
+    page["images"].append({"id": "p1-i3", "bbox": [330, 110, 400, 160], "xref": 6, "pixels": [9, 9], "format": "png",
+                           "name": "b.png", "covered_copy": True})
+    assert "p1-i3 |" in lb.describe(page, 3)                                 # (the model's request is unchanged)
+    labelled = lb.normalise({**TWO_CHARTS, "blocks": TWO_CHARTS["blocks"][:3] + [
+        {"type": "image", "image_kind": "logo", "description": "", "ids": ["p1-i3"], "caption_ids": []},
+        TWO_CHARTS["blocks"][3]]}, page)
+    lb.finish(labelled, page)
+    assert "p1-i3" in next(b for b in labelled["blocks"] if b["type"] == "decoration")["ids"]
+    assert not any(b["type"] == "image" for b in labelled["blocks"]) and labelled["meta"]["covered_copies_hidden"] == 1
