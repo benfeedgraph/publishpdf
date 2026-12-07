@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, Navigate, useParams } from "react-router-dom";
 import AiUsagePanel, { type AiUsageSummary } from "../components/AiUsage";
 import { api, post, put, REPORT_TYPE_LABEL, ROLE_LABEL, type Job, type Report, type Role } from "../api";
 import JobTable from "../components/JobTable";
 import { Button } from "../components/Spinner";
+import { reportPath, workspacePath } from "../paths";
+import { NotFound } from "../workspace";
 
 interface Detail {
   tenant: { id: string; slug: string; name: string; status: string; created_at: string; ai_monthly_credit_limit: number | null;
@@ -17,7 +19,18 @@ interface Detail {
 }
 
 export default function AdminTenantDetail() {
-  const { id } = useParams();
+  // /admin/tenants/{slug}; an old address with the workspace's id goes to its slug.
+  const { ref = "" } = useParams();
+  const all = useQuery({ queryKey: ["admin-tenants"], queryFn: () => api<{ tenants: { id: string; slug: string }[] }>("/api/admin/tenants"), staleTime: 60_000 });
+  const found = all.data?.tenants.find((t) => t.slug === ref) ?? all.data?.tenants.find((t) => t.id === ref);
+  if (all.isPending) return <><div className="sk sk-title" /><div className="sk sk-block" /></>;
+  if (all.isError) return <p className="error">{all.error.message}</p>;
+  if (!found) return <NotFound />;
+  if (found.slug !== ref) return <Navigate to={`/admin/tenants/${found.slug}`} replace />;
+  return <TenantDetail id={found.id} />;
+}
+
+function TenantDetail({ id }: { id: string }) {
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["admin-tenant", id], queryFn: () => api<Detail>(`/api/admin/tenants/${id}`), refetchInterval: 5000 });
   const rerun = useMutation({ mutationFn: (jid: string) => post(`/api/admin/jobs/${jid}/rerun`), onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-tenant", id] }) });
@@ -29,7 +42,7 @@ export default function AdminTenantDetail() {
       <p className="crumbs small"><Link to="/admin/tenants">Tenants</Link> ›</p>
       <div className="page-head">
         <div><h1>{d.tenant.name}</h1><p className="muted small"><code>{d.tenant.slug}</code> · {d.tenant.status}</p></div>
-        <Link className="button secondary" to={`/t/${d.tenant.id}`}>Open workspace</Link>
+        <Link className="button secondary" to={workspacePath(d.tenant.slug)}>Open workspace</Link>
       </div>
       <div className="grid2">
         <div className="card">
@@ -53,7 +66,7 @@ export default function AdminTenantDetail() {
           <thead><tr><th scope="col">Report</th><th scope="col">Status</th><th scope="col">Checks</th></tr></thead>
           <tbody>{d.reports.map((r) => (
             <tr key={r.id}>
-              <td><Link to={`/t/${d.tenant.id}/reports/${r.id}`}>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</Link></td>
+              <td><Link to={reportPath(d.tenant.slug, r)}>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</Link></td>
               <td>{r.status}</td>
               <td className="small">{r.latest_version?.validation ? `${r.latest_version.validation.blocking} blocking · ${r.latest_version.validation.warnings} warnings` : "–"}</td>
             </tr>))}</tbody>

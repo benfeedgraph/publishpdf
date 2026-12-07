@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useParams } from "react-router-dom";
 import { api, formatDateTime } from "../api";
 import { SkeletonRows } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 interface Entry {
   id: number;
@@ -33,7 +33,7 @@ function Payload({ value }: { value: Record<string, unknown> | null }) {
 }
 
 export default function AuditLog() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const q = useQuery({
     queryKey: ["audit", tenantId],
     queryFn: () => api<{ entries: Entry[] }>(`/api/tenants/${tenantId}/audit?limit=200`),

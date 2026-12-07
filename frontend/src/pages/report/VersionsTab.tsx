@@ -1,34 +1,41 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, formatDateTime, post, useTenantRole, VERSION_STATUS_LABEL, type Report, type Version, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import { Button } from "../../components/Spinner";
 import { STATUS_CLASS } from "./ReportPage";
+import { reportPath } from "../../paths";
+import { STEPS } from "../../steps";
+import { useWorkspaceSlug } from "../../workspace";
 
 export default function VersionsTab({ tenantId, report, current }: { tenantId: string; report: Report; current?: VersionDetail }) {
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [params] = useSearchParams();
+  const ws = useWorkspaceSlug();
+  const { step: here } = useParams();
   // Open a version where you are (Version history is on Publish); one whose checks aren't
   // finished opens at Step 1. Without a step the page picked one itself (often Step 3).
+  // The newest version's address has no ?version; an older one's names its number.
   const open = (v: Version) => {
-    const step = ["processing", "failed", "validation_issues"].includes(v.status) ? "verify" : params.get("step") ?? "publish";
-    navigate(`/t/${tenantId}/reports/${report.id}?v=${v.id}&step=${step}`);
+    const step = ["processing", "failed", "validation_issues"].includes(v.status) ? "verify"
+      : STEPS.find((s) => s.key === here)?.key ?? "publish";
+    navigate(reportPath(ws, report, step, { version: v.id === versions[0]?.id ? undefined : v.version_no }));
     window.scrollTo(0, 0);
   };
   const [err, setErr] = useState<string | null>(null);
   const r = useQuery({ queryKey: ["report", report.id], queryFn: () => api<Report>(`/api/tenants/${tenantId}/reports/${report.id}`) });
-  const done = () => { qc.invalidateQueries({ queryKey: ["report", report.id] }); qc.invalidateQueries({ queryKey: ["reports", tenantId] }); };
+  const done = () => Promise.all([qc.invalidateQueries({ queryKey: ["report", report.id] }), qc.invalidateQueries({ queryKey: ["reports", tenantId] })]);
   const rollback = useMutation({
     mutationFn: (vid: string) => post(`/api/tenants/${tenantId}/reports/${report.id}/rollback`, { version_id: vid }),
-    onSuccess: done, onError: (e: Error) => setErr(e.message),
+    onSuccess: () => { done(); }, onError: (e: Error) => setErr(e.message),
   });
   const draft = useMutation({
     mutationFn: (vid: string) => post<{ id: string }>(`/api/tenants/${tenantId}/reports/${report.id}/versions/${vid}/draft`),
-    onSuccess: (nv) => { done(); navigate(`/t/${tenantId}/reports/${report.id}?v=${nv.id}&tab=status`); },
+    // the copy is the newest version: the report's address without ?version
+    onSuccess: async () => { await done(); navigate(reportPath(ws, report, undefined, { tab: "status" })); },
     onError: (e: Error) => setErr(e.message),
   });
   const versions = r.data?.versions ?? report.versions ?? [];

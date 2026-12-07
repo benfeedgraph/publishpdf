@@ -169,6 +169,9 @@ class Report(Base):
     deleted_at: Mapped[datetime | None] = mapped_column(TZ)
     created_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _now()
+    # reports.slug (0016), its name in dashboard addresses, is read and written with SQL only
+    # (app.reports.report_slugs / assign_report_slug), like fiscal_year_label (0010): a mapped
+    # column would go into every INSERT and break uploads while 0016 hasn't been applied.
 
 
 class ReportVersion(Base):
@@ -223,6 +226,8 @@ class ValidationIssue(Base):
     resolved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     resolved_at: Mapped[datetime | None] = mapped_column(TZ)
     created_at: Mapped[datetime] = _now()
+    # validation_issues.item_no (0016), the item's number in its version (?item=12), is read and
+    # written with SQL only (app.reports.number_items / item_numbers), for the same reason.
 
 
 class FigureReview(Base):

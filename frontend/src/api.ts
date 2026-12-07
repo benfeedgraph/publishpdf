@@ -149,6 +149,8 @@ export const designSourceOf = (v: Pick<VersionDetail, "design_source"> | undefin
 
 export interface Report {
   id: string;
+  /** Its name in dashboard addresses (/{workspace}/reports/{slug}); null before it has one. */
+  slug?: string | null;
   company_name: string;
   report_type: ReportType;
   fiscal_year: number;
@@ -226,6 +228,8 @@ export interface SchemaDoc {
 
 export interface Issue {
   id: string;
+  /** Its number in the version (?item=12 in the address); absent on an older API. */
+  no?: number | null;
   check: string;
   severity: "blocking" | "warning";
   fid: string | null;

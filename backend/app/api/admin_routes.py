@@ -52,6 +52,10 @@ def list_tenants(ctx: Context = Depends(admin_context)) -> dict:
 
 @router.post("/tenants", status_code=201)
 def create_tenant(body: TenantIn, ctx: Context = Depends(admin_context)) -> dict:
+    from app import slugs
+    if not slugs.workspace_slug_ok(body.slug):
+        # the slug is the workspace's dashboard address: not one of the dashboard's own pages
+        raise HTTPException(422, "That slug is reserved. Choose another.")
     try:
         with db.session(ctx) as s:
             t = Tenant(name=body.name.strip(), slug=body.slug)
@@ -155,15 +159,16 @@ def tenant_detail(tenant_id: uuid.UUID, ctx: Context = Depends(admin_context)) -
         t = s.get(Tenant, tenant_id)
         if t is None:
             raise HTTPException(404, "Tenant not found.")
-        from app.reports import fiscal_year_labels, latest_versions
+        from app.reports import fiscal_year_labels, latest_versions, report_slugs
         latest = latest_versions(s)
         rows = s.scalars(select(Report).where(Report.tenant_id == tenant_id, Report.deleted_at.is_(None))
                          .order_by(Report.created_at.desc())).all()
         labels = fiscal_year_labels(s, [r.id for r in rows])
+        names = report_slugs(s, [r.id for r in rows])
         reports = []
         for r in rows:
             v = latest.get(r.id)
-            reports.append(report_json(r, [v] if v else [], labels.get(r.id)))
+            reports.append(report_json(r, [v] if v else [], labels.get(r.id), names.get(r.id)))
         members = s.execute(select(Membership, User).join(User, User.id == Membership.user_id)
                             .where(Membership.tenant_id == tenant_id)).all()
         jobs_ = s.scalars(select(Job).where(Job.tenant_id == tenant_id).order_by(Job.created_at.desc()).limit(50)).all()
@@ -197,7 +202,7 @@ def issues_overview(ctx: Context = Depends(admin_context)) -> dict:
         latest = (select(ValidationIssue.version_id, func.max(ValidationIssue.run_no).label("run"))
                   .group_by(ValidationIssue.version_id).subquery())
         rows = s.execute(
-            select(Tenant.name, Tenant.id, ReportVersion.id, ReportVersion.version_no, Report.fiscal_year, Report.period,
+            select(Tenant.name, Tenant.id, Tenant.slug, ReportVersion.id, ReportVersion.version_no, Report.fiscal_year, Report.period,
                    Report.report_type, ReportVersion.status, ValidationIssue.check_name, ValidationIssue.severity,
                    func.count())
             .join(latest, latest.c.version_id == ValidationIssue.version_id)
@@ -205,15 +210,16 @@ def issues_overview(ctx: Context = Depends(admin_context)) -> dict:
             .join(Report, Report.id == ReportVersion.report_id)
             .join(Tenant, Tenant.id == ValidationIssue.tenant_id)
             .where(and_(ValidationIssue.run_no == latest.c.run, ValidationIssue.status == "open"))
-            .group_by(Tenant.name, Tenant.id, ReportVersion.id, ReportVersion.version_no, Report.fiscal_year,
+            .group_by(Tenant.name, Tenant.id, Tenant.slug, ReportVersion.id, ReportVersion.version_no, Report.fiscal_year,
                       Report.period, Report.report_type, ReportVersion.status, ValidationIssue.check_name,
                       ValidationIssue.severity)).all()
         by_check: dict[str, dict] = {}
         versions: dict[str, dict] = {}
-        for tname, tid, vid, vno, fy, period, rtype, vstatus, check, sev, n in rows:
+        for tname, tid, tslug, vid, vno, fy, period, rtype, vstatus, check, sev, n in rows:
             c = by_check.setdefault(check, {"check": check, "blocking": 0, "warning": 0})
             c[sev] += n
-            v = versions.setdefault(str(vid), {"tenant": tname, "tenant_id": str(tid), "version_id": str(vid),
+            v = versions.setdefault(str(vid), {"tenant": tname, "tenant_id": str(tid), "tenant_slug": tslug,
+                                               "version_id": str(vid),
                                                "version_no": vno, "report": f"FY{fy} {period.upper()} {rtype}",
                                                "status": vstatus, "blocking": 0, "warning": 0})
             v[sev] += n
