@@ -646,6 +646,7 @@ def test_a_value_bound_to_a_line_that_prints_another_value_is_rebound_or_flagged
     a, b = block["points"]
     assert a["value_id"] == "p1-t5" and a["value_id_rebound"] is True                  # the line that prints 45
     assert b["value_id"] is None and b["value_id_mismatch"] == "p1-t5" and b["review"] is True
+    assert "p1-t3" in lb.block_ids(block)                                    # (the line let go stays the chart's)
 
 
 def test_a_legend_nearer_another_charts_picture_is_a_pairing_fault():
@@ -1262,3 +1263,41 @@ def test_pictures_go_into_the_panel_of_their_own_heading():
                    ("image", ["p1-i1"], ["p1-t5"]),                          # (the left panel's photo, its caption)
                    ("heading", ["p1-t3"], None), ("image", ["p1-i2"], []),   # (the right panel's photo)
                    ("heading", ["p1-t4"], None), ("image", ["p1-i3"], ["p1-t6"])]
+
+
+def test_a_panels_photo_with_only_its_heading_on_it_is_shown_after_that_heading():
+    t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p1-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 1, "width": 960, "height": 540,
+            "text": [t(1, "Title", [40, 10, 400, 30]), t(2, "Leading marketer", [150, 97, 400, 110]),
+                     t(3, "Hotels", [520, 97, 700, 110]), t(4, "Rooms across the country", [520, 200, 900, 212])],
+            "images": [im(1, [24, 93, 466, 315]), im(2, [500, 93, 940, 315])], "drawings": []}
+    labelled = {"page": 1, "title_ids": ["p1-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p1-t1"]}, {"type": "heading", "level": 2, "ids": ["p1-t2"]},
+        {"type": "heading", "level": 2, "ids": ["p1-t3"]}, {"type": "paragraph", "ids": ["p1-t4"]},
+        {"type": "decoration", "ids": ["p1-i1", "p1-i2"]}]}
+    assert lb.panel_photos(page, labelled) == 1                              # (the second backs a paragraph: a backdrop)
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "heading", "image", "heading", "paragraph", "decoration"]
+    assert labelled["blocks"][2]["ids"] == ["p1-i1"] and labelled["blocks"][-1]["ids"] == ["p1-i2"]
+
+
+def test_own_titles_keep_the_documents_topic_title_style():
+    def page(n, lines):
+        return {"page": n, "width": 600, "height": 800, "images": [], "drawings": [],
+                "text": [{"id": f"p{n}-t{k}", "text": text, "bbox": [40, 100 + 20 * k, 400, 110 + 20 * k], "size": 9,
+                          "bold": True, "italic": False, "colour": colour, "font": "F"} for k, (text, colour) in enumerate(lines, 1)]}
+    blue, black = "#02377c", "#231f20"
+    pieces = [page(1, [("1. Policies", blue)]), page(2, [("Impairment of Assets", black)]), page(3, [("2. Estimates", blue)]),
+              page(4, [("3. Property", blue), ("Gross Block", black)]), page(5, [("4. Investments", blue)])]
+    def lab(n, title):
+        lp = {"page": n, "title_ids": title, "page_title": "", "continues_previous": False,
+              "blocks": [{"type": "heading", "level": 1, "ids": [f"p{n}-t1"]}] + ([{"type": "paragraph", "ids": [f"p{n}-t2"]}] if n == 4 else []),
+              "meta": {"own_title": {}}}
+        lp["page_title"] = pieces[n - 1]["text"][0]["text"] if title else ""
+        return lp
+    pages = [lab(1, ["p1-t1"]), lab(2, ["p2-t1"]), lab(3, ["p3-t1"]), lab(4, []), lab(5, ["p5-t1"])]
+    lb.topic_style_titles(pages, pieces, set())
+    assert [(p["page_title"], p["continues_previous"]) for p in pages] == [
+        ("1. Policies", False), ("", True),                                   # (a sub-heading's style: it carries on)
+        ("2. Estimates", False), ("3. Property", False), ("4. Investments", False)]   # (p4: its heading in the topic style)

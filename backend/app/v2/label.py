@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import base64
 import concurrent.futures as cf
+from collections import Counter
 import copy
 import hashlib
 import json
@@ -997,9 +998,11 @@ def apply_second(block: dict, answer: dict | None) -> tuple[int, int]:
 def bind_values(page: dict, block: dict) -> int:
     """A point's value_id must print exactly its value. One that doesn't is bound to the chart's one
     unused line that does; with none (or several), its value_id is dropped and the point flagged
-    for review. Returns how many points were rebound or flagged."""
+    for review, the line staying in the chart's ids. Returns how many points were rebound or
+    flagged."""
     text = {t["id"]: t["text"] for t in page["text"]}
     mine = [i for i in block_ids(block) if i in text]
+    had = [p.get("value_id") for p in block.get("points") or () if p.get("value_id")]
     # (a binding that holds keeps its line; every wrong one lets its line go before any is rebound)
     taken = {p.get("value_id") for p in block.get("points") or ()
              if p.get("value_id") and _same_value(text.get(p["value_id"], ""), p.get("value") or "")}
@@ -1019,6 +1022,8 @@ def bind_values(page: dict, block: dict) -> int:
             p["value_id"] = None
             p["value_id_mismatch"] = vid
             p["review"] = True
+    # (a line a point lets go stays the chart's: a label of it, never in no block)
+    block.setdefault("ids", []).extend(i for i in dict.fromkeys(had) if i not in set(block_ids(block)))
     return n
 
 
@@ -1378,6 +1383,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "pictures_under_their_headings": band_pictures(page, labelled),
             "diagrams_merged": merge_overlapping_diagrams(page, labelled),
             "boxes_made_a_diagram": cards_to_diagram(page, labelled),
+            "panel_pictures_out_of_decoration": panel_photos(page, labelled),
             "pictures_in_their_headings_panels": pictures_under_headings(page, labelled),
             "charts_row_by_row": charts_in_rows(page, labelled)}
     if any(tidy.values()):
@@ -1449,6 +1455,7 @@ def _failed(page: dict, provider: Provider, error: str, seconds: float) -> dict:
 
 RUNNING_PAGES = 4           # a title line on this many pages or more may be a running header
 HEADER_SHARE = 0.5          # ...and on at least this share of the document's pages
+TITLE_STYLE_SHARE = 0.6     # own titles share one style (colour, weight) when at least this share of them do
 _DIGITS = re.compile(r"\d+")
 _BARE = re.compile(r"[\W\divxlcdm_]*", re.I)     # a page number, bare: digits, roman numerals, marks
 
@@ -2096,13 +2103,12 @@ ROW_TEXT = ("paragraph", "label", "caption", "quote", "note")
 
 def logo_rows(page: dict, labelled: dict) -> int:
     """A logo with no caption set at the left of a row of text (an award's or a partner's logo, then
-    its sentence) comes right before that row's text in reading order: the one text block
-    beside it on its row (overlapping half the smaller height, within the chart crop's margin to
-    its right), which no other picture stands beside. Text never moves, only the picture.
+    its sentence) comes right before that row's text in reading order: the text block beside it on
+    its row (overlapping half the smaller height, to its right, clearly the nearest), which no
+    other picture stands beside. Text never moves, only the picture.
     Returns how many pictures moved."""
     blocks = labelled["blocks"]
     box = _boxes(page)
-    m = CHART_MARGIN * min(page["width"], page["height"])
 
     def area(b: dict, text: bool):
         return _union([box[i] for i in block_ids(b) if i in box and _is_text(i) == text])
@@ -2119,8 +2125,8 @@ def logo_rows(page: dict, labelled: dict) -> int:
             t = area(t_, True)
             if t is None or t.x0 < r.x1 - 0.25 * r.width:
                 continue
-            if _overlap(r.y0, r.y1, t.y0, t.y1) >= 0.5 * min(r.height, t.height) and t.x0 - r.x1 <= m:
-                got.append((t.x0 - r.x1, id(t_)))
+            if _overlap(r.y0, r.y1, t.y0, t.y1) >= 0.5 * min(r.height, t.height):
+                got.append((max(0.0, t.x0 - r.x1), id(t_)))
         if len(got) == 1 or (len(got) > 1 and sorted(got)[0][0] < CLEAR * sorted(got)[1][0]):
             beside.setdefault(sorted(got)[0][1], []).append(id(p_))
     moved = 0
@@ -2578,6 +2584,37 @@ def pictures_under_headings(page: dict, labelled: dict) -> int:
     return moved
 
 
+def panel_photos(page: dict, labelled: dict) -> int:
+    """A picture put in decoration that only a panel's heading is printed over (no paragraph, list
+    or tile text on it) shows that panel: it is the panel's picture, an image block right after
+    that heading. A picture behind running text or numbers stays a backdrop. Returns how many."""
+    blocks = labelled["blocks"]
+    owner = _owner(blocks)
+    area_p = max(page["width"] * page["height"], 1.0)
+    title = set(labelled.get("title_ids") or ())
+    made = 0
+    for im in page["images"]:
+        i = im["id"]
+        b = im["bbox"]
+        if owner.get(i) is None or blocks[owner[i]]["type"] != "decoration" or im.get("hidden") or im.get("plain"):
+            continue
+        if (b[2] - b[0]) * (b[3] - b[1]) >= BACKGROUND * area_p:
+            continue
+        on = [t["id"] for t in page["text"] if _inside(t["bbox"], pymupdf.Rect(b))]
+        heads = {owner.get(t) for t in on}
+        if not on or any(h is None or blocks[h]["type"] != "heading" for h in heads) or set(on) & title:
+            continue
+        head = blocks[max(heads)]
+        _drop(blocks[owner[i]], {i})
+        at = next(k for k, o in enumerate(blocks) if o is head) + 1
+        blocks.insert(at, {"type": "image", "image_kind": "photo", "ids": [i], "caption_ids": [], "panel_picture": True})
+        owner = _owner(blocks)
+        made += 1
+    if made:
+        labelled["blocks"] = [b for b in blocks if _kept(b)]
+    return made
+
+
 def figure_sig(labelled: dict, page: dict) -> dict:
     """What two readings of a page must agree on: its title, whether it carries on the page before,
     and its figures (each one's type, title and, for charts and diagrams, its pictures and shapes)."""
@@ -2805,6 +2842,41 @@ def same_size_everywhere(all_pages: list[dict], page: dict, ids: list[str], near
     return max(sizes) - min(sizes) <= 0.5
 
 
+def topic_style_titles(pages: list[dict], pieces: list[dict], running: set[str]) -> None:
+    """The document's topic titles share one style (colour and weight). When most own titles (pages
+    asked for their own title, at least three) share one, an own title in another style is a
+    sub-heading: the page carries on; and a page given no title whose first line in that style is
+    a heading (or a figure's title) and repeats no earlier title takes it as its title."""
+    asked = [k for k in range(len(pages)) if "own_title" in pages[k]["meta"]]
+    style = {t["id"]: (t["colour"], bool(t["bold"])) for pg in pieces for t in pg["text"]}
+    votes = Counter(style[pages[k]["title_ids"][0]] for k in asked if pages[k].get("title_ids"))
+    if not votes or sum(votes.values()) < 3:
+        return
+    topic, n = votes.most_common(1)[0]
+    if n < TITLE_STYLE_SHARE * sum(votes.values()):
+        return
+    seen: list[str] = []
+    for k, lp in enumerate(pages):
+        if k in asked:
+            ids = lp.get("title_ids") or []
+            if ids and style.get(ids[0]) != topic:
+                lp["meta"]["own_title"]["not_in_topic_style"] = lp["page_title"]
+                apply_own_title(lp, pieces[k], {"title_ids": [], "continues_previous": True}, set())
+            elif not ids:
+                hf = header_lines(lp, running)
+                heads = {i for b in lp["blocks"] if b["type"] == "heading" for i in block_ids(b)} | \
+                        {i for b in lp["blocks"] if b["type"] in FIGURES for i in b.get("title_ids") or ()}
+                cand = [t for t in sorted(pieces[k]["text"], key=lambda t: (t["bbox"][1], t["bbox"][0]))
+                        if t["id"] in heads and style[t["id"]] == topic and t["id"] not in hf
+                        and not any(_norm(t["text"]).startswith(x) or _norm(t["text"]) in x for x in seen)]
+                if cand:
+                    lp["meta"]["own_title"]["from_topic_style"] = True
+                    apply_own_title(lp, pieces[k], {"title_ids": [cand[0]["id"]], "continues_previous": False}, hf)
+        t = _norm(lp.get("page_title"))
+        if t:
+            seen.append(t)
+
+
 def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, provider: Provider | None = None,
           cache_dir: str | None = None, call=call_model, progress=None, all_pieces: list[dict] | None = None) -> list[dict]:
     """Label every page (pieces from pieces.pieces, or some of its pages: `n_pages` is then the
@@ -2983,10 +3055,10 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                     meta[key] += usage[u]
                 if answer is not None:
                     meta["own_title"] = apply_own_title(pages[k], pieces[k], answer, header_lines(pages[k], running))
-        # (an own title that repeats an earlier page's title, with or without more after it, a topic
-        # marked as carried on, starts no new topic: the page carries on)
+        # (the document's topic titles share one style: topic_style_titles; then a repeated title)
+        topic_style_titles(pages, pieces, running)
         seen: list[str] = []
-        for lp in pages:
+        for k, lp in enumerate(pages):
             t = _norm(lp.get("page_title"))
             if t and (lp["meta"].get("own_title") or {}).get("title") and any(t.startswith(x) for x in seen):
                 for b in lp["blocks"]:
