@@ -466,9 +466,25 @@ def shape_dropper(shown: list[Piece], gone: list[Piece], clip):
     ox, oy = clip[0], clip[1]
     move = lambda r: (r[0] - ox, r[1] - oy, r[2] - ox, r[3] - oy)  # noqa: E731
     rects = [(move(r), [move(g) for g in guards]) for r, guards in _shape_rects(shown, gone, clip, pictures=True)]
-    if not rects:
+    # (a single box of a shown group of shapes that holds only removed words — another block's tile
+    # in a group of same-styled tiles — is that block's panel: it goes with its words, no empty shell)
+    removed_words = [((p.bbox[0] + p.bbox[2]) / 2 - ox, (p.bbox[1] + p.bbox[3]) / 2 - oy, _area(p.bbox))
+                     for p in gone if p.kind == "text" and _content(p) and _area(_inter(p.bbox, clip)) > 0]
+    shown_things = [((p.bbox[0] + p.bbox[2]) / 2 - ox, (p.bbox[1] + p.bbox[3]) / 2 - oy, _area(p.bbox))
+                    for p in shown if p.kind in ("text", "image") or p.kind == "drawing"]
+    if not rects and not removed_words:
         return None
-    return lambda b: any(_inside(b, r, 0.0) and not any(_inside(b, g, 0.0) for g in guards) for r, guards in rects)
+
+    def holds(b, pts) -> bool:
+        a = _area(b)
+        return any(b[0] <= x <= b[2] and b[1] <= y <= b[3] and ar < a for x, y, ar in pts)
+
+    def drop(b, tag: str = "path") -> bool:
+        if any(_inside(b, r, 0.0) and not any(_inside(b, g, 0.0) for g in guards) for r, guards in rects):
+            return True
+        # (a picture is never such a panel: a photo stays, whoever's words lie on it)
+        return tag != "image" and bool(removed_words) and holds(b, removed_words) and not holds(b, shown_things)
+    return drop
 
 
 def cleaned_page(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone: list[Piece], *,
@@ -806,7 +822,7 @@ def prune_svg(svg: str, w: float, h: float, drop_glyph=None, drop_shape=None, la
         else:
             return True
         bb = _apply(m, b)
-        if drop_shape is not None and tag in ("path", "rect", "image") and drop_shape(bb):
+        if drop_shape is not None and tag in ("path", "rect", "image") and drop_shape(bb, tag):
             return False
         inside = bb[2] >= view[0] and bb[0] <= view[2] and bb[3] >= view[1] and bb[1] <= view[3]
         if inside and tag == "image" and label_image is not None:
