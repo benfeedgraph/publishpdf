@@ -308,3 +308,30 @@ def test_a_row_of_logos_printed_under_a_panel_of_boxes_is_its_own_unit_not_the_b
     cwords = [_txt(f"p1-t{k}", (70 + 200 * k, 140, 210 + 200 * k, 155), f"Card {k}") for k in range(3)]
     cicons = [_pic(f"p1-i{k}", (110 + 200 * k, 60, 170 + 200 * k, 110)) for k in range(3)]
     assert site_v2._row_outside_boxes(cwords + cicons, cards + cwords + cicons) == []
+
+
+def _card_png(size=(150, 190), colour=(218, 227, 243), stripe=(46, 84, 150)) -> bytes:
+    from PIL import Image, ImageDraw
+    im = Image.new("RGBA", size, colour + (255,))
+    ImageDraw.Draw(im).rectangle((0, 0, size[0], 4), fill=stripe + (255,))
+    buf = io.BytesIO()
+    im.save(buf, "PNG")
+    return buf.getvalue()
+
+
+def test_a_light_card_under_another_blocks_list_is_its_ground_not_a_picture():
+    b = {"id": "s1b9", "type": "image", "ids": ["p1-i7"], "source": {"page": 1, "bbox": [5, 299, 161, 498]}}
+    im = {"bbox": [5, 299, 161, 498]}
+    lines = [_txt(f"p1-t{k}", (12, 330 + 14 * k, 120, 342 + 14 * k), f"Variant {k}") for k in range(4)]
+    pp = {1: [_pic("p1-i7", (5, 299, 161, 498))] + lines}
+    assert site_v2.band_under_words(b, im, pp, _card_png())
+    # a photo on white with a caption over its foot stays a photo
+    from PIL import Image
+    photo = Image.new("RGB", (150, 190), (250, 250, 250))
+    for x in range(40, 110):
+        for y in range(40, 150):
+            photo.putpixel((x, y), ((x * 7) % 255, (y * 3) % 255, (x * y) % 255))
+    buf = io.BytesIO()
+    photo.save(buf, "PNG")
+    pp2 = {1: [_pic("p1-i7", (5, 299, 161, 498)), _txt("p1-t1", (20, 480, 140, 492), "Caption")]}
+    assert not site_v2.band_under_words(b, im, pp2, buf.getvalue())

@@ -179,13 +179,14 @@ def plain_picture(data: bytes) -> bool:
 
 SMOOTH_PICTURE = 1.0      # most neighbouring pixels of a picture with no detail differ by less than this (0-255)
 SMOOTH_MOST = 5.0         # and three in four by less than this: a band, not a photo on a plain ground
+CARD_WORDS = 0.1          # another block's words covering this share of a light, smooth picture: it is their card
 
 
-def smooth_picture(data: bytes) -> bool:
+def smooth_picture(data: bytes, paper: bool = False) -> bool:
     """A coloured band with no detail in it — a flat or graded bar, a chevron, a banner's ground: at
     a 64 x 64 sample its neighbouring pixels mostly differ by less than SMOOTH_PICTURE (and three in
     four by less than SMOOTH_MOST), and its commonest colour is no light paper (a product photo on
-    white is no band)."""
+    white is no band) — unless `paper`: a light card is asked about."""
     try:
         from PIL import Image
         with Image.open(io.BytesIO(data)) as im:
@@ -210,8 +211,8 @@ def smooth_picture(data: bytes) -> bool:
         return False
     diffs.sort()
     top = max(counts, key=counts.get)
-    paper = lum(tuple(v * 32 + 16 for v in top)) / 255 >= LIGHT_PICTURE
-    return diffs[len(diffs) // 2] < SMOOTH_PICTURE and diffs[3 * len(diffs) // 4] < SMOOTH_MOST and not paper
+    light = lum(tuple(v * 32 + 16 for v in top)) / 255 >= LIGHT_PICTURE
+    return diffs[len(diffs) // 2] < SMOOTH_PICTURE and diffs[3 * len(diffs) // 4] < SMOOTH_MOST and (paper or not light)
 
 
 def band_under_words(b: dict, im: dict, pp: dict, data: bytes) -> bool:
@@ -223,7 +224,14 @@ def band_under_words(b: dict, im: dict, pp: dict, data: bytes) -> bool:
         return False
     mine = set(b.get("ids") or [])
     words = [p for p in pp[n] if p.kind == "text" and p.id not in mine and _real(p) and cutouts._centre_in(p, box)]
-    return bool(words) and smooth_picture(data)
+    if not words:
+        return False
+    if smooth_picture(data):
+        return True
+    # (a light card holding a block of another's words — a list on a pale panel — is that list's
+    # ground too: light, no detail, its words covering CARD_WORDS of it or more)
+    cover = cutouts._union_area([p.bbox for p in words], tuple(box)) / max(cutouts._area(box), 1e-9)
+    return cover >= CARD_WORDS and smooth_picture(data, paper=True)
 
 
 ABUT = 2.0                # points: two pictures this close, edge to edge along the same side, are one picture
