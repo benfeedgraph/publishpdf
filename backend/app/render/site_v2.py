@@ -646,6 +646,70 @@ def place_captions(doc: dict, pp: dict, units: dict) -> None:
             blocks.insert(j + 1 if below else j, c)
 
 
+FADED = 1.4               # words printed at a contrast below this against the ground under them are faded into it
+FADED_PLAIN = 12.0        # a ground whose pixels lie this close (mean, 0-255) to its middle colour is plain, no photo
+FADED_TYPES = ("list", "paragraph")
+FADED_ZOOM = 2.0
+
+
+def _contrast(a: tuple, b: tuple) -> float:
+    """The contrast ratio of two colours (1 to 21), as WCAG measures it."""
+    def lum(c: tuple) -> float:
+        def ch(v: float) -> float:
+            v = v / 255
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _faded(page, box, colour) -> bool:
+    """Words of `colour` in `box` (of the PyMuPDF page) printed faded into a plain ground: the page's
+    pixels there other than the words' own ink are of one colour, or a smooth grade of it (within
+    FADED_PLAIN of their middle colour), at a contrast below FADED with the words."""
+    import pymupdf
+    s = str(colour or "").lstrip("#")
+    if len(s) != 6:
+        return False
+    try:
+        ink = (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        r = pymupdf.Rect(box)
+        if r.is_empty:
+            return False
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(FADED_ZOOM, FADED_ZOOM), clip=r, alpha=False, colorspace=pymupdf.csRGB)
+    except Exception:  # noqa: BLE001 - words not measured are shown
+        return False
+    data, n = pix.samples, pix.n
+    px = [(data[i], data[i + 1], data[i + 2]) for i in range(0, len(data), n)]
+    ground = [c for c in px if abs(c[0] - ink[0]) + abs(c[1] - ink[1]) + abs(c[2] - ink[2]) > 60]
+    if len(ground) < 0.3 * len(px):
+        ground = px                   # (the ground itself is near the words' colour: its middle is the ground's)
+    ground.sort(key=sum)
+    mid = ground[len(ground) // 2]
+    spread = sum(abs(sum(c) - sum(mid)) for c in ground) / len(ground) / 3
+    return spread < FADED_PLAIN and _contrast(ink, mid) < FADED
+
+
+def faded_blocks(doc: dict, pp: dict, pdf_bytes: bytes) -> None:
+    """A list or paragraph every line of which is printed faded into the plain ground under it (pale
+    words on a pale panel, set behind its title like a watermark: _faded) is the backdrop's
+    lettering, not words to read: shown nowhere, as the page's decoration isn't."""
+    import pymupdf
+    try:
+        src = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:  # noqa: BLE001 - no PDF to measure: every block is shown
+        return
+    for s in doc.get("sections") or []:
+        for b in s.get("blocks") or []:
+            n = _page_of(b)
+            if b.get("type") not in FADED_TYPES or b.get("taken_into") or n not in pp or not 0 < n <= src.page_count:
+                continue
+            on_page = {p.id: p for p in pp[n]}
+            words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+            if words and all(_faded(src[n - 1], w.bbox, w.data.get("colour")) for w in words):
+                b["type"] = "decoration"
+
+
 def place_icons(doc: dict, pp: dict) -> None:
     """An icon is read with the words it is printed beside: an icon block (one small picture, no
     caption) whose nearest block of words in its own panel (the smallest filled shape round it, or none
@@ -2781,6 +2845,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         pp = cutouts.page_pieces(pieces)
         units = plan_units(doc, pp)
         place_icons(doc, pp)
+        faded_blocks(doc, pp, pdf_bytes)
         place_captions(doc, pp, units)
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}

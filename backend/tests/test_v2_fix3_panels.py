@@ -520,3 +520,22 @@ def test_a_photo_in_its_frame_takes_one_place_in_a_row_of_photos():
     # a strip of logos side by side still takes its row, at its printed share
     strip = site_v2.picture_group([{"file": "a.png", "bbox": [63, 554, 300, 600]}, {"file": "b.png", "bbox": [300, 554, 529, 600]}])
     assert site_v2.group_share(strip, 595.28) is not None
+
+
+def test_pale_words_on_a_pale_panel_are_its_lettering_and_shown_nowhere():
+    """Words printed faded into a plain panel ("aluminium upstream …" behind a panel's title) are the
+    backdrop's lettering: their list is shown nowhere. Dark words on the same panel stay."""
+    pdf = pymupdf.open()
+    page = pdf.new_page(width=600, height=400)
+    page.draw_rect(pymupdf.Rect(0, 60, 250, 380), color=None, fill=(0.875, 0.914, 0.937))
+    pale, dark = (0.741, 0.843, 0.933), (0.1, 0.1, 0.1)
+    for k, w in enumerate(("aluminium", "upstream", "copper")):
+        page.insert_text((30, 120 + 34 * k), w, fontsize=30, color=pale)
+    page.insert_text((30, 300), "Novelis shipments", fontsize=14, color=dark)
+    data = pdf.tobytes()
+    words = [P(f"p1-t{k + 1}", "text", (30, 96 + 34 * k, 200, 126 + 34 * k), {"text": w, "colour": "#bdd7ee"})
+             for k, w in enumerate(("aluminium", "upstream", "copper"))]
+    note = P("p1-t9", "text", (30, 288, 160, 304), {"text": "Novelis shipments", "colour": "#1a1a1a"})
+    doc = _doc([_blk("s1b1", "list", [w.id for w in words]), _blk("s1b2", "paragraph", ["p1-t9"], role="paragraph")], page=(600, 400))
+    site_v2.faded_blocks(doc, {1: words + [note]}, data)
+    assert [b["type"] for b in doc["sections"][0]["blocks"]] == ["decoration", "paragraph"]
