@@ -91,6 +91,30 @@ HEADING_SIZE = 1.2            # a shown line this many times the page's usual ty
 OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
 
 
+# a title's joining mark at a line's end: the phrase goes on ("Paperboards, Paper &", "Growth -")
+_JOINING_END = re.compile(r"(?:^|\s)[&+/,(\-–—]$|[,(/]$")
+_LETTER_WORD = re.compile(r"[^\W\d_][\w'’.\-]*")
+
+
+def mid_phrase(text: str) -> bool:
+    """A title's text stops where its phrase can't end: on a joining mark ("Paper &", "Growth –",
+    "Paper,"), or, in a title written in title case (its other words capitalised, most of them),
+    on a word in lower case: title case capitalises a title's last word, so a lower-case word
+    there ("Announcing Strategic Acquisition of") is inside the title, never its end. A title in
+    sentence case or in capitals can't be told this way and is taken as it is."""
+    t = " ".join((text or "").split())
+    if not t:
+        return False
+    if _JOINING_END.search(t):
+        return True
+    words = _LETTER_WORD.findall(t)
+    if len(words) < 2 or not words[-1][0].islower() or t[-1] in _TERMINAL + _CLOSERS:
+        return False
+    before = words[:-1]
+    capital = sum(1 for w in before if w[0].isupper())
+    return capital > len(before) - capital and words[0][0].isupper()
+
+
 # ------------------------------------------------------------------ pieces
 
 
@@ -597,14 +621,24 @@ class Assembler:
     def _alike(self, title_ids: list[str]) -> list[str]:
         """A title is the pieces set like its first one (type size within TITLE_SIZE, the same
         weight): a line set apart from it — a tagline beside a slide's title — is a heading of its
-        own, kept in its block."""
+        own, kept in its block. A title is never cut mid-phrase, though: while the lines kept stop
+        where the phrase can't end (mid_phrase: "Announcing Strategic Acquisition of"), the next
+        line of the title as read is the title's too, however it is set ("Mother Sparsh Baby Care
+        Pvt. Ltd." in another type under it)."""
         if len(title_ids) < 2:
             return title_ids
         first = self.pieces[title_ids[0]]
         size = first.size or (first.bbox[3] - first.bbox[1])
-        return [i for i in title_ids
+        kept = [i for i in title_ids
                 if abs((self.pieces[i].size or (self.pieces[i].bbox[3] - self.pieces[i].bbox[1])) - size) <= TITLE_SIZE * size
                 and self.pieces[i].bold == first.bold]
+        for k, i in enumerate(title_ids):
+            if i in kept or title_ids[k - 1] not in kept:
+                continue
+            upto = [j for j in title_ids[:k] if j in kept]
+            if mid_phrase(" ".join(self.pieces[j].text for j in upto)):
+                kept = [j for j in title_ids if j in kept or j == i]
+        return kept
 
     def _top_title(self, n: int, title_ids: list[str]) -> list[str]:
         """The page's title as the document sets its titles: when the labelled title sits outside

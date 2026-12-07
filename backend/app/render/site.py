@@ -48,7 +48,10 @@ UNIT_LABEL = {"crore": "crore", "lakh": "lakh", "million": "million", "billion":
 
 
 def report_base_path(meta: dict) -> str:
-    """/fy2026/q2/results/   ·   /fy2026/annual-report/   (PLAN D8)."""
+    """/fy2026/q2/results/   ·   /fy2026/annual-report/   (PLAN D8). A v2 document keeps the
+    address its build worked out from what the PDF prints (app/v2/docmeta.site_path)."""
+    if meta.get("site_path"):
+        return meta["site_path"]
     fy = f"fy{meta['fiscal_year']}"
     t = REPORT_TYPE_SLUG[meta["report_type"]]
     if meta["period"] == "fy":

@@ -119,6 +119,14 @@ def version_json(v: ReportVersion, *, live_id: uuid.UUID | None = None) -> dict:
                                       and v.validated_bundle_sha256 == v.bundle_sha256)}
 
 
+def _shown_meta(r: Report, versions: list[ReportVersion]) -> dict | None:
+    """The document metadata of the report's live version (else its latest) when it keeps its
+    own web address (site_path), else None."""
+    v = next((x for x in versions if x.id == r.live_version_id), versions[0] if versions else None)
+    m = ((v.schema_json or {}).get("metadata") or {}) if v is not None else {}
+    return m if m.get("site_path") else None
+
+
 def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None = None) -> dict:
     """`fy_label`: how the company writes the year (reports.fiscal_year_labels), if known."""
     latest = versions[0] if versions else None
@@ -129,7 +137,10 @@ def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None =
             "currency": r.currency, "reporting_unit": r.reporting_unit, "status": report_status(r, latest),
             "live_version_id": str(r.live_version_id) if r.live_version_id else None,
             "latest_version": version_json(latest, live_id=r.live_version_id) if latest else None,
-            "path": report_base_path({"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
+            # the address its pages are built at: the one its (live, else latest) version's document
+            # keeps (v2: from what the PDF prints), else the one its confirmed values give
+            "path": report_base_path(_shown_meta(r, versions)
+                                     or {"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
             "theme_override": r.theme_override, "created_at": _iso(r.created_at),
             "updated_at": _iso(latest.created_at if latest else r.created_at)}
 

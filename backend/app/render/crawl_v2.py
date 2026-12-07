@@ -21,7 +21,8 @@ import re
 import unicodedata
 
 from app.render import charts_svg
-from app.render.site import ORIGIN_PLACEHOLDER, REPORT_TYPE_LABEL, REPORT_TYPE_TITLE
+from app.render.site import ORIGIN_PLACEHOLDER
+from app.v2 import docmeta
 
 DIGIT = re.compile(r"\d")
 DESCRIPTION_MAX = 155
@@ -207,7 +208,7 @@ def describe(secs: list[dict], doc: dict, used: set[str] | None = None, *, more:
         text = f"{head}: {text}" if text else head
     if len(text) < DESCRIPTION_MIN:
         m = doc.get("metadata") or {}
-        bits = [m.get("company"), m.get("period_label"), REPORT_TYPE_LABEL.get(m.get("report_type"), "")]
+        bits = [m.get("company"), *docmeta.listing_labels(m)]
         tail = safe(" ".join(str(b) for b in bits if b), allowed)
         text = f"{text} ({tail})" if text and tail else text or tail
     text = _cap(text, DESCRIPTION_MAX)
@@ -390,8 +391,7 @@ def datasets(doc: dict, secs: list[dict], page_url: str, base: str, *, allowed: 
     figures = doc.get("figures") or {}
     allowed = labels(doc) if allowed is None else allowed
     O = ORIGIN_PLACEHOLDER
-    report = safe(f"{m.get('company', '')} {m.get('period_label', '')} {REPORT_TYPE_LABEL.get(m.get('report_type'), '')}",
-                  allowed)
+    report = safe(" ".join(x for x in (m.get("company", ""), *docmeta.listing_labels(m)) if x), allowed)
     found: list[tuple[dict, str, str]] = []          # (block, its name, its section's title)
     for s in secs:
         heading = ""
@@ -437,7 +437,7 @@ def jsonld(doc: dict, base: str, page_url: str, page_name: str, description: str
     graph = [
         {"@type": "Organization", "@id": f"{O}/#org", "name": m["company"], "url": f"{O}/"},
         {"@type": "Report", "@id": report_id,
-         "name": safe(f"{m['company']} {m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]}", allowed),
+         "name": safe(f"{m['company']} {docmeta.name(m)}".strip(), allowed),
          "url": f"{O}{base}", "inLanguage": "en", "publisher": {"@id": f"{O}/#org"}, "about": {"@id": f"{O}/#org"},
          "isBasedOn": f"{O}{base}source.pdf",
          "encoding": [{"@type": "MediaObject", "encodingFormat": "application/pdf", "contentUrl": f"{O}{base}source.pdf"}]},

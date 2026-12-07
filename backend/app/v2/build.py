@@ -416,6 +416,12 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
     except Exception as e:  # noqa: BLE001 - a build the current way beats no build
         log.exception("v2: assembling failed")
         raise V2Unavailable(f"the labelled pages couldn't be assembled ({type(e).__name__}: {str(e)[:150]})") from e
+    # the report named and addressed by what the PDF prints, not by guesses (docmeta)
+    try:
+        from app.v2 import docmeta
+        schema["metadata"].update(docmeta.decide(schema, pdf_bytes, labels, shown))
+    except Exception:  # noqa: BLE001 - the report is then named as entered for it
+        log.exception("v2: the document's own title and period couldn't be read")
     timing["assemble_seconds"] = round(time.monotonic() - t2, 2)
     t3 = time.monotonic()
     # (today's figure checks run in the validate stage, on the stored document)
