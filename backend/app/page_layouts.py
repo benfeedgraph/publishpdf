@@ -155,8 +155,8 @@ def layouts_for(ctx: Context, version_id: uuid.UUID | None, sha: str, schema: di
     budget = float(cap)
     try:
         allowance = ai_usage.allowance(ctx)
-        if allowance["remaining"] is not None:
-            budget = min(budget, float(allowance["remaining"]))
+        if allowance["available"] is not None:          # the month's credits left plus bought ones
+            budget = min(budget, float(allowance["available"]))
     except Exception:  # noqa: BLE001
         pass
     need = sum(est.values())

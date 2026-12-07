@@ -8,7 +8,9 @@ have no default: until a plan's price is set, its card shows no price and it can
 for. A platform admin can also assign a plan, and
 Enterprise is still a request. Building pages without AI and all nine checks are free on
 every plan. A paid month ends at tenants.plan_paid_through; the workspace then goes back
-to the default plan.
+to the default plan. Months are bought one at a time, so nothing renews by itself: cancelling
+(app.billing) records that the admin wants the plan to stop, and it ends at plan_paid_through
+like any paid month; paying for another month withdraws the cancellation.
 """
 
 from __future__ import annotations
@@ -88,7 +90,7 @@ def state(ctx) -> dict[str, Any]:
     from app.config import get_settings
     a = ai_usage.allowance(ctx)                     # ends a paid month that is over first
     with db.session(ctx) as s:
-        row = s.execute(text("""SELECT plan, plan_requested, plan_requested_at, plan_paid_through,
+        row = s.execute(text("""SELECT plan, plan_requested, plan_requested_at, plan_paid_through, plan_cancelled_at,
                                        date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS month_start
                                 FROM tenants WHERE id = :t"""), {"t": ctx.require_tenant()}).one()
     cfg = get_settings()
@@ -101,8 +103,13 @@ def state(ctx) -> dict[str, Any]:
             "requested": row.plan_requested,
             "requested_at": row.plan_requested_at.isoformat() if row.plan_requested_at else None,
             "paid_through": row.plan_paid_through.isoformat() if row.plan_paid_through else None,
+            "cancelled_at": row.plan_cancelled_at.isoformat() if row.plan_cancelled_at else None,
             "month_start": month_start.isoformat(), "renews_on": renews.isoformat(),
             "allowance": a, "credit_usd": cfg.ai_credit_usd,
+            # Each limit the plan sets, with what is used of it and when it starts again.
+            "limits": [] if a["limit"] is None else [
+                {"key": "monthly_credits", "name": "Monthly AI credits", "limit": a["limit"], "used": a["used"],
+                 "remaining": a["remaining"], "resets_at": renews.isoformat()}],
             "reference_pages": REFERENCE_PAGES, "build_credits": build,
             "payments_ready": bool(cfg.razorpay_key_id and cfg.razorpay_key_secret),
             "plans": [{**p, "payable": payable(p["key"]),
@@ -127,7 +134,8 @@ def lapse_if_due(tenant_id) -> None:
         # ends the month (and audits it).
         before = s.execute(text("""WITH old AS (SELECT id, plan, plan_paid_through FROM tenants
                                                WHERE id = :t AND plan_paid_through <= now() FOR UPDATE)
-                                   UPDATE tenants t SET plan = :p, ai_monthly_credit_limit = :lim, plan_paid_through = NULL
+                                   UPDATE tenants t SET plan = :p, ai_monthly_credit_limit = :lim, plan_paid_through = NULL,
+                                                        plan_cancelled_at = NULL
                                    FROM old WHERE t.id = old.id
                                    RETURNING old.plan, old.plan_paid_through"""),
                            {"p": DEFAULT_PLAN, "lim": lim, "t": tenant_id}).first()
@@ -167,7 +175,7 @@ def assign(s, ctx, tenant, key: str, custom_credits: int | None = None) -> dict[
     limit = allowance_for(key, custom_credits)
     before = s.execute(text("SELECT plan, ai_monthly_credit_limit AS lim FROM tenants WHERE id = :t"), {"t": tenant.id}).one()
     s.execute(text("""UPDATE tenants SET plan = :p, ai_monthly_credit_limit = :lim, plan_paid_through = NULL,
-                      plan_requested = NULL, plan_requested_at = NULL WHERE id = :t"""),
+                      plan_cancelled_at = NULL, plan_requested = NULL, plan_requested_at = NULL WHERE id = :t"""),
               {"p": key, "lim": limit, "t": tenant.id})
     s.expire(tenant)
     audit.record(s, ctx, "tenant.plan_changed", tenant_id=tenant.id, target_type="tenant", target_id=tenant.id,

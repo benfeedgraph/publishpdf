@@ -42,6 +42,10 @@ class FakeOrders:
     def handler(self, request: httpx.Request) -> httpx.Response:
         auth = base64.b64decode(request.headers["authorization"].split(" ", 1)[1]).decode()
         body = json.loads(request.content)
+        if str(request.url).endswith("/customers"):
+            # Each order first makes the workspace's Razorpay customer (tests/test_billing.py covers it).
+            return httpx.Response(200, json={"id": "cust_" + secrets.token_hex(7), "entity": "customer",
+                                             "notes": body.get("notes") or {}})
         self.calls.append({"url": str(request.url), "auth": auth, "body": body})
         if self.fail_with:
             return httpx.Response(self.fail_with[0], json=self.fail_with[1])

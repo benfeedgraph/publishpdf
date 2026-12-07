@@ -6,8 +6,11 @@ halfway still shows what it spent. Credits are kept exact per row and rounded UP
 shown or compared with a limit, so nothing is ever under-counted.
 
 A limit (tenants.ai_monthly_credit_limit, set by a platform admin; NULL = none) applies per
-calendar month, UTC. User-started AI (double-check) is refused up front when its estimate
-would cross the limit; automatic AI (section labelling) is simply skipped once it is reached.
+calendar month, UTC. Credits bought in packs (tenants.credit_balance, app.payments) come on
+top: the part of a request beyond the month's limit is taken from them, one credit_ledger row
+per request. User-started AI (double-check) is refused up front when its estimate would need
+more than the month's credits left plus the bought ones; automatic AI (section labelling) is
+simply skipped once both are used up.
 """
 
 from __future__ import annotations
@@ -73,25 +76,76 @@ def record(ctx: Context, *, feature: str, provider: str, model: str, input_token
            "seconds": None if seconds is None else round(max(0.0, float(seconds)), 2)}
     try:
         with db.session(ctx) as s:
-            s.execute(text("""INSERT INTO ai_usage (tenant_id, version_id, feature, provider, model,
+            usage_id = s.execute(text("""INSERT INTO ai_usage (tenant_id, version_id, feature, provider, model,
                                   input_tokens, output_tokens, usd, credits, ok, seconds)
                               VALUES (:tenant_id, :version_id, :feature, :provider, :model,
-                                  :input_tokens, :output_tokens, :usd, :credits, :ok, :seconds)"""), row)
+                                  :input_tokens, :output_tokens, :usd, :credits, :ok, :seconds)
+                              RETURNING id"""), row).scalar_one()
     except Exception:  # noqa: BLE001
         log.exception("AI usage NOT recorded: %s", row)
+        return row
+    if row["credits"] > 0:
+        try:
+            draw_bought_credits(row["tenant_id"], usage_id)
+        except Exception:  # noqa: BLE001
+            log.exception("Bought credits NOT drawn for AI usage row %s", usage_id)
     return row
 
 
+def draw_bought_credits(tenant_id: uuid.UUID, usage_id: int) -> float:
+    """Take the part of one recorded request that lies beyond its month's limit from the
+    workspace's bought credits (as many as there are), once: the ledger row is unique to the
+    request. The month's earlier requests (lower ids) decide where the limit was crossed.
+    Runs in the system context (members can't write their tenants row), for this workspace only."""
+    from app.tenancy import system_context
+    q = "SELECT ai_monthly_credit_limit AS lim, credit_balance AS bal FROM tenants WHERE id = :t"
+    with db.session(system_context()) as s:
+        # Most workspaces have no bought credits: answer those without locking their row.
+        t = s.execute(text(q), {"t": tenant_id}).one()
+        if t.lim is None or t.bal <= 0:
+            return 0.0
+        t = s.execute(text(q + " FOR UPDATE"), {"t": tenant_id}).one()
+        if t.lim is None or t.bal <= 0:
+            return 0.0
+        u = s.execute(text("""
+            SELECT u.credits,
+                   (SELECT coalesce(sum(e.credits), 0) FROM ai_usage e
+                     WHERE e.tenant_id = u.tenant_id AND e.id < u.id
+                       AND e.created_at >= date_trunc('month', u.created_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS before
+            FROM ai_usage u WHERE u.id = :u AND u.tenant_id = :t"""), {"u": usage_id, "t": tenant_id}).one()
+        before, credits, lim = float(u.before), float(u.credits), float(t.lim)
+        beyond = max(0.0, before + credits - lim) - max(0.0, before - lim)
+        take = round(min(beyond, float(t.bal)), 4)
+        if take <= 0:
+            return 0.0
+        left = round(max(0.0, float(t.bal) - take), 4)
+        # The ledger row first: a request already drawn from inserts nothing and changes nothing.
+        drawn = s.execute(text("""INSERT INTO credit_ledger (tenant_id, kind, credits, balance_after, ai_usage_id)
+                                  VALUES (:t, 'usage', :c, :b, :u) ON CONFLICT DO NOTHING RETURNING id"""),
+                          {"t": tenant_id, "c": -take, "b": left, "u": usage_id}).first()
+        if drawn is None:
+            return 0.0
+        s.execute(text("UPDATE tenants SET credit_balance = :b WHERE id = :t"), {"b": left, "t": tenant_id})
+        return take
+
+
 _ALLOWANCE = text("""
-    SELECT t.ai_monthly_credit_limit AS lim,
+    SELECT t.ai_monthly_credit_limit AS lim, t.credit_balance AS bal,
            (SELECT coalesce(sum(credits), 0) FROM ai_usage u
              WHERE u.tenant_id = t.id AND u.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS used
     FROM tenants t WHERE t.id = :tid
 """)
 
 
+def balance_shown(credits) -> int:
+    """Bought credits as displayed and as spendable: always rounded DOWN, so nobody is shown
+    a credit they don't have."""
+    return math.floor(float(credits) + 1e-9) if credits and float(credits) > 0 else 0
+
+
 def allowance(ctx: Context) -> dict[str, Any]:
-    """This month's use against the limit. `remaining` is None when there is no limit.
+    """This month's use against the limit. `remaining` (the month's credits left) and
+    `available` (those plus the bought credits) are None when there is no limit.
     A paid plan month that has ended is closed first, so its allowance stops applying."""
     from app import plans
     plans.lapse_if_due(ctx.require_tenant())
@@ -99,21 +153,26 @@ def allowance(ctx: Context) -> dict[str, Any]:
         row = s.execute(_ALLOWANCE, {"tid": ctx.require_tenant()}).one()
     used = shown(float(row.used))
     remaining = None if row.lim is None else max(0, row.lim - used)
-    return {"limit": row.lim, "used": used, "remaining": remaining}
+    balance = balance_shown(row.bal)
+    return {"limit": row.lim, "used": used, "remaining": remaining, "balance": balance,
+            "available": None if remaining is None else remaining + balance}
 
 
 def check(ctx: Context, credits_needed: int) -> None:
     a = allowance(ctx)
-    if a["limit"] is not None and a["used"] + credits_needed > a["limit"]:
+    if a["available"] is not None and credits_needed > a["available"]:
+        bought = f" and {a['balance']:,} bought credits" if a["balance"] else ""
         raise LimitReached(
             f"This needs {credits_needed} credits, but your workspace has {a['remaining']} of its "
-            f"{a['limit']} monthly AI credits left. Ask your PublishPDF contact to raise the limit.")
+            f"{a['limit']} monthly AI credits left{bought}. Buy more credits on Usage, or ask your PublishPDF "
+            "contact to raise the limit.")
 
 
 def can_run_automatic(ctx: Context) -> bool:
-    """For automatic AI (no estimate step): allowed until the monthly limit is used up."""
+    """For automatic AI (no estimate step): allowed until the month's credits and the bought
+    ones are used up."""
     a = allowance(ctx)
-    return a["limit"] is None or a["used"] < a["limit"]
+    return a["available"] is None or a["available"] > 0
 
 
 _TOTALS = text("""
