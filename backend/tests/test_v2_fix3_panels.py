@@ -443,3 +443,15 @@ def test_a_heading_over_a_unit_and_a_source_line_under_a_heading_stay_where_they
     order = [b["id"] for b in blocks]
     site_v2.place_captions(doc, pp, {"s1b3": {"own": [pp[1][1]]}, "s1b4": {"own": [pp[1][4]]}})
     assert [b["id"] for b in doc["sections"][0]["blocks"]] == order
+
+
+def test_a_kpi_tiles_value_and_label_are_words_apart_in_the_pages_text():
+    """"~45" and "External stakeholders" of one tile are two words on the page ("~45 External"), never
+    one ("~45External"): the completeness check finds every word of the tile."""
+    from app.render import site
+    from app.v2 import build as bd
+    tmpl = site._ENV.from_string('{% from "_document.html" import v2_kpis with context %}<article>{{ v2_kpis(b, figures) }}</article>')
+    html = tmpl.render(b={"id": "s1b1", "tiles": [{"value": [{"t": "~45"}], "label": [{"t": "External stakeholders"}],
+                                                   "change": [{"t": "up 3%"}]}]}, figures={})
+    words = bd._words(bd.site_text({"x.html": html.encode()}))
+    assert words[:5] == ["45", "external", "stakeholders", "up", "3"]
