@@ -1480,6 +1480,60 @@ def test_side_by_side_panels_own_what_is_printed_under_their_headings():
                    ("image", ["p17-i5"], [])]
 
 
+def test_centred_panel_headings_own_their_panels_from_gutter_to_gutter():
+    # three framed panels side by side, each heading centred over its panel and its bullets set from
+    # the panel's left edge: the right panel's bullets start left of its own heading
+    t = lambda k, text, box: {"id": f"p11-t{k}", "text": text, "bbox": box, "size": 16,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    d = lambda k, box: {"id": f"p11-d{k}", "bbox": box, "fill": None, "stroke": "#000000", "paths": 1}  # noqa: E731
+    page = {"page": 11, "width": 960, "height": 540, "images": [],
+            "text": [t(1, "Focus areas", [340, 28, 619, 57]), t(2, "Environment", [94, 121, 237, 150]),
+                     t(3, "• Water", [35, 186, 226, 208]), t(4, "Social", [450, 121, 521, 150]),
+                     t(5, "• Livelihoods", [308, 186, 544, 208]), t(6, "Governance", [732, 125, 879, 154]),
+                     t(7, "• Ethics", [684, 225, 869, 248])],
+            "drawings": [d(1, [0, 0, 960, 540]), d(2, [27, 174, 286, 505]), d(3, [301, 174, 659, 532]),
+                         d(4, [676, 174, 935, 489])]}
+    b = lambda typ, ids, **kw: {"type": typ, "ids": [f"p11-{i}" for i in ids], **kw}  # noqa: E731
+    blocks = [b("heading", ["t1"], level=1), b("heading", ["t2"], level=2), b("list", ["t3"]),
+              b("heading", ["t4"], level=2), b("list", ["t5"]), b("heading", ["t6"], level=2), b("list", ["t7"]),
+              b("decoration", ["d1", "d2", "d3", "d4"])]
+    labelled = {"page": 11, "title_ids": ["p11-t1"], "blocks": [dict(x) for x in blocks]}
+    assert lb.blocks_in_their_regions(page, labelled) == 0          # (each list already under its own heading)
+    assert [x["ids"] for x in labelled["blocks"]] == [x["ids"] for x in blocks]
+    _heads, _hbox, home = lb._heading_homes(page, labelled)
+    assert home([684, 225, 869, 248], rows=False) is labelled["blocks"][5]     # (Governance's, not Social's)
+    assert home([308, 186, 544, 208], rows=False) is labelled["blocks"][3]     # (Social's, not Environment's)
+
+
+def test_a_picture_block_over_four_panels_is_cut_per_panel():
+    # 2 x 2 panels, headings centred over them; one picture block holds the first panel's photos,
+    # the second panel's photos and a third panel's photo
+    t = lambda k, text, box: {"id": f"p2-t{k}", "text": text, "bbox": box, "size": 12,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    im = lambda k, box: {"id": f"p2-i{k}", "bbox": box, "xref": k, "pixels": [9, 9], "format": "png", "name": f"{k}.png"}  # noqa: E731
+    page = {"page": 2, "width": 960, "height": 540,
+            "text": [t(1, "Title", [204, 29, 757, 57]), t(2, "Marketer", [155, 112, 335, 130]),
+                     t(3, "Hotels", [506, 111, 915, 130]), t(4, "Agri", [68, 330, 420, 346]),
+                     t(5, "Paper", [498, 329, 922, 345])],
+            "images": [im(6, [40, 142, 169, 258]), im(13, [182, 144, 300, 209]), im(14, [290, 148, 335, 185]),
+                       im(30, [310, 266, 447, 309]), im(31, [379, 138, 462, 177]),
+                       im(10, [502, 138, 633, 227]), im(11, [639, 136, 783, 311]), im(5, [35, 358, 271, 490]),
+                       im(37, [276, 359, 453, 512]), im(35, [494, 358, 641, 508])],
+            "drawings": [{"id": "p2-d5", "bbox": [23, 105, 932, 350], "fill": "#1d1815", "stroke": None, "paths": 1}]}
+    b = lambda typ, ids, **kw: {"type": typ, "ids": [f"p2-{i}" for i in ids], **kw}  # noqa: E731
+    blocks = [b("heading", ["t1"], level=1), b("heading", ["t2"], level=2),
+              b("image", ["i6", "i13", "i14", "i30", "i31", "i10", "i11", "i5"], caption_ids=[]),
+              b("heading", ["t3"], level=2), b("heading", ["t4"], level=2), b("image", ["i37"], caption_ids=[]),
+              b("heading", ["t5"], level=2), b("image", ["i35"], caption_ids=[]), b("decoration", ["d5"])]
+    labelled = {"page": 2, "title_ids": ["p2-t1"], "blocks": blocks}
+    assert lb.blocks_in_their_regions(page, labelled) == 2
+    got = [(x["type"], x["ids"]) for x in labelled["blocks"]]
+    assert got == [("heading", ["p2-t1"]), ("heading", ["p2-t2"]), ("image", ["p2-i6", "p2-i13", "p2-i14", "p2-i30", "p2-i31"]),
+                   ("heading", ["p2-t3"]), ("image", ["p2-i10", "p2-i11"]),
+                   ("heading", ["p2-t4"]), ("image", ["p2-i5"]), ("image", ["p2-i37"]),
+                   ("heading", ["p2-t5"]), ("image", ["p2-i35"]), ("decoration", ["p2-d5"])]
+
+
 def test_panels_stacked_one_under_another_are_left_to_pictures_under_headings():
     t = lambda k, text, box: {"id": f"p2-t{k}", "text": text, "bbox": box, "size": 9,  # noqa: E731
                               "bold": False, "italic": False, "colour": "#000000", "font": "F"}

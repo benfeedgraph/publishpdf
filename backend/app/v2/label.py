@@ -2975,13 +2975,88 @@ def columns_in_order(page: dict, labelled: dict) -> int:
     return sum(1 for a, b in zip(slots, new_order) if a != b)
 
 
+def _clear_strips(spans: list[tuple[float, float]], lo: float, hi: float) -> list[tuple[float, float]]:
+    """The x-ranges between lo and hi that no span crosses, left to right."""
+    out, at = [], lo
+    for a, z in sorted(spans):
+        if z <= at:
+            continue
+        if a > at:
+            out.append((at, min(a, hi)))
+        at = max(at, z)
+        if at >= hi:
+            break
+    if at < hi:
+        out.append((at, hi))
+    return [(a, z) for a, z in out if z > a]
+
+
+def _panel_columns(page: dict, heads: list[dict], hbox: dict) -> dict[int, tuple[float | None, float | None]]:
+    """Headings set side by side on one row head panels whose edges are the gutters printed between
+    them: for each two neighbours on a row, the clear vertical strips between their facing edges
+    (else between their middles) in what is printed under the row (down to the next row of
+    headings; a backdrop or frame across both middles parts nothing): each panel reaches to the
+    strip nearest to it. A heading centred over its panel
+    so owns the panel's lines and pictures that start left of the heading itself. The row's first
+    panel reaches left to the page's edge, unless a strip at least as wide as the row's gutters
+    stands between (a column of its own). {id(heading): (left or None, right or None)}; None where
+    no clear strip parts two neighbours (the heading's own edge then)."""
+    box = _boxes(page)
+    gap = spacing(page)
+    own = {i for h in heads for i in block_ids(h)}
+    rows: list[list[dict]] = []
+    for h in sorted(heads, key=lambda h: (hbox[id(h)].y0, hbox[id(h)].x0)):
+        r = hbox[id(h)]
+        row = next((row for row in rows if any(_overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0 for o in row)), None)
+        (row.append(h) if row is not None else rows.append([h]))
+    tops = sorted(min(hbox[id(h)].y0 for h in row) for row in rows)
+    out: dict[int, tuple[float | None, float | None]] = {}
+    for row in rows:
+        if len(row) < 2:
+            continue
+        row.sort(key=lambda h: hbox[id(h)].x0)
+        top = min(hbox[id(h)].y0 for h in row)
+        low = max(hbox[id(h)].y1 for h in row)
+        bottom = next((t for t in tops if t > low), page["height"])
+        mids = [(hbox[id(h)].x0 + hbox[id(h)].x1) / 2 for h in row]
+        spans = [(b[0], b[2]) for i, b in box.items() if i not in own and top <= (b[1] + b[3]) / 2 < bottom
+                 and sum(1 for m in mids if b[0] < m < b[2]) < 2]
+        edges: list[tuple[float, float] | None] = []      # (the left one's right edge, the right one's left edge)
+        widths = []
+        for n, (a, z) in enumerate(zip(mids, mids[1:])):
+            # (between the two headings' facing edges first; else anywhere between their middles;
+            # each panel reaches to the gutter nearest to it: a column between them that is headed
+            # on another row is neither's)
+            near = hbox[id(row[n])].x1, hbox[id(row[n + 1])].x0
+
+            def wide(got: list) -> list:              # (a gap between two words or pictures is no gutter)
+                return [s for s in got if s[1] - s[0] >= 0.5 * gap]
+            strips = (wide(_clear_strips(spans, *near)) if near[0] < near[1] else []) or wide(_clear_strips(spans, a, z))
+            if not strips:
+                edges.append(None)
+                continue
+            edges.append(((strips[0][0] + strips[0][1]) / 2, (strips[-1][0] + strips[-1][1]) / 2))
+            widths += [s[1] - s[0] for s in (strips[0], strips[-1])]
+        if not widths:
+            continue
+        # (the first panel's left edge: the page's, unless a gutter as wide as the row's stands between)
+        lead = [s for s in _clear_strips(spans, 0.0, mids[0]) if s[0] > 0 and s[1] - s[0] >= min(widths)]
+        first_left = lead[-1][1] if lead else 0.0
+        for n, h in enumerate(row):
+            left = first_left if n == 0 else (edges[n - 1][1] if edges[n - 1] else None)
+            right = (edges[n][0] if edges[n] else None) if n < len(edges) else None
+            out[id(h)] = (left, right)
+    return out
+
+
 def _heading_homes(page: dict, labelled: dict):
     """(the page's section headings (the title's aside), their boxes by id(block), home(box)):
     home gives the heading whose panel a box stands in. A heading set at the left of the box's
     row labels that row (unless rows=False: text set beside a heading in the next column is
     that column's); else it is the heading printed nearest above the box's middle in the
     same column (a heading's column runs from its left edge to the next heading on its row, or
-    the page's edge); None when no heading stands above it."""
+    the page's edge; for headings side by side, from gutter to gutter: _panel_columns); None
+    when no heading stands above it."""
     blocks = labelled["blocks"]
     box = _boxes(page)
     gap = spacing(page)
@@ -2990,17 +3065,30 @@ def _heading_homes(page: dict, labelled: dict):
     hbox = {id(h): _union([box[i] for i in block_ids(h) if i in box]) for h in heads}
     heads = [h for h in heads if hbox[id(h)] is not None]
 
+    panels = _panel_columns(page, heads, hbox)
+
     def column(h: dict) -> tuple[float, float]:
         r = hbox[id(h)]
         right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
                      and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
-        return r.x0 - 2 * gap, right
+        left = r.x0 - 2 * gap
+        got = panels.get(id(h))
+        if got:                     # (side by side: the panel's own edges, from the gutters under the row)
+            left = left if got[0] is None else min(left, got[0])
+            right = right if got[1] is None else got[1]
+        return left, right
 
     def home(b, rows: bool = True):
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
+        # (a heading printed on the box itself (a panel's title set on its photo) is its own)
+        on = [(hbox[id(h)].y0, n) for n, h in enumerate(heads) if hbox[id(h)].width < b[2] - b[0]
+              and _inside(list(hbox[id(h)]), pymupdf.Rect(b))]
+        if on:
+            return heads[min(on)[1]]
         # (a heading set at the left of the picture's row labels that row; else the nearest above)
         row = [(b[0] - hbox[id(h)].x1, n) for n, h in enumerate(heads)
-               if _overlap(b[1], b[3], hbox[id(h)].y0, hbox[id(h)].y1) > 0 and hbox[id(h)].x1 <= b[0] + gap]
+               if _overlap(b[1], b[3], hbox[id(h)].y0, hbox[id(h)].y1) > 0 and hbox[id(h)].x1 <= b[0] + gap
+               and column(h)[0] <= cx <= column(h)[1]]
         if row and rows:
             return heads[min(row)[1]]
         above = [(hbox[id(h)].y0, n) for n, h in enumerate(heads) if hbox[id(h)].y0 <= cy
