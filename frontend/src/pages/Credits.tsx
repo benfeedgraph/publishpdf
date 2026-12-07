@@ -6,47 +6,25 @@ import { useMe } from "../App";
 import AiUsagePanel, { type AiUsageSummary } from "../components/AiUsage";
 import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
+import { CHECKOUT_DID_NOT_LOAD, checkoutLoadError, checkoutOptions, loadCheckout, type Order, type RazorpaySuccess } from "../checkout";
 
 interface Plan {
   key: string; name: string; price_inr_month: number | null; credits: number | null; blurb: string; features: string[];
   payable: boolean; per_credit_inr: number | null; builds: number | null;
 }
+export interface PlanLimit { key: string; name: string; limit: number; used: number; remaining: number; resets_at: string }
 export interface PlanState {
   plan: string | null; plan_info: Plan | null; requested: string | null; requested_at: string | null;
-  paid_through: string | null; month_start: string; renews_on: string; credit_usd: number;
+  paid_through: string | null; cancelled_at: string | null; month_start: string; renews_on: string; credit_usd: number;
   reference_pages: number; build_credits: number; payments_ready: boolean;
-  allowance: { limit: number | null; used: number; remaining: number | null }; plans: Plan[];
+  allowance: { limit: number | null; used: number; remaining: number | null; balance: number; available: number | null };
+  limits: PlanLimit[]; plans: Plan[];
 }
 interface Payment {
   at: string; plan: string; plan_name: string; amount_paise: number; currency: string; credits: number;
   status: "paid" | "failed"; reason: string | null; order_id: string; payment_id: string | null; paid_through: string | null;
 }
-interface Order {
-  key_id: string; order_id: string; amount: number; currency: string; plan: string; name: string; description: string;
-  prefill: { email?: string };
-}
 interface Verified { counted: boolean; payment: Payment | null; plan_state: PlanState }
-
-/** Razorpay Checkout.js, as its docs describe it (only what this page uses). */
-interface RazorpayFailure { error: { code?: string; description?: string; reason?: string; metadata?: { order_id?: string; payment_id?: string } } }
-interface RazorpaySuccess { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
-interface RazorpayCheckout { open(): void; on(event: "payment.failed", cb: (r: RazorpayFailure) => void): void }
-declare global { interface Window { Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckout } }
-
-const CHECKOUT_JS = "https://checkout.razorpay.com/v1/checkout.js";
-let checkoutLoading: Promise<void> | null = null;
-function loadCheckout(): Promise<void> {
-  if (window.Razorpay) return Promise.resolve();
-  checkoutLoading ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = CHECKOUT_JS;
-    s.async = true;
-    s.onload = () => (window.Razorpay ? resolve() : reject(new Error("no Razorpay")));
-    s.onerror = () => { checkoutLoading = null; s.remove(); reject(new Error("checkout.js did not load")); };
-    document.head.appendChild(s);
-  });
-  return checkoutLoading;
-}
 
 export const inr = (n: number, digits = 0) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
@@ -130,7 +108,7 @@ function BalanceCard({ data }: { data: PlanState }) {
 
 type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 
-function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
+export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}`;
   const [selected, setSelected] = useState<string | null>(null);
@@ -177,15 +155,11 @@ function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: P
     } catch (e) {
       setBusy(false);
       const m = (e as Error).message;
-      setNotice({ kind: "bad", body: m === "checkout.js did not load" || m === "no Razorpay"
-        ? "Razorpay's checkout didn't load, so nothing was charged. Check your connection and try again." : m });
+      setNotice({ kind: "bad", body: checkoutLoadError(m) ? CHECKOUT_DID_NOT_LOAD : m });
       return;
     }
-    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
     const rzp = new window.Razorpay!({
-      key: order.key_id, amount: order.amount, currency: order.currency, order_id: order.order_id,
-      name: order.name, description: order.description, prefill: order.prefill,
-      ...(accent ? { theme: { color: accent } } : {}),
+      ...checkoutOptions(order),
       handler: (r: RazorpaySuccess) => { void verify(r); },
       modal: {
         ondismiss: () => {

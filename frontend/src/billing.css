@@ -1,0 +1,174 @@
+/* Usage and Billing: a list-style settings layout. Section titles with a thin rule under
+ * them, rows with the label on the left and a rounded action on the right. Colours come
+ * from the design tokens, so the pages follow the dashboard theme (and the dark one below). */
+
+.billing-page { max-width: 820px; margin: 0 auto; }
+.bp-head { margin: 4px 0 18px; }
+.bp-head h1 { font-size: 1.6rem; margin: 0 0 4px; }
+.bp-head p { margin: 0; font-size: 14.5px; }
+
+.bp-tabs { display: flex; gap: 22px; border-bottom: 1px solid var(--border); margin: 0 0 8px; }
+.bp-tabs button { background: none; border: 0; padding: 10px 0 11px; margin-bottom: -1px; color: var(--muted); font-weight: 600;
+  font-family: var(--font-heading); font-size: 14px; border-bottom: 2px solid transparent; border-radius: 0; }
+.bp-tabs button:hover { color: var(--text); }
+.bp-tabs button.on { color: var(--text); border-bottom-color: var(--text); }
+
+.bp-section { margin-top: 30px; }
+.bp-section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.bp-section-head h2 { margin: 0; font-size: 1.02rem; letter-spacing: -.015em; }
+.bp-pad { margin: 12px 0 0; }
+.bp-empty { margin: 0; padding: 18px 0 6px; font-size: 14px; }
+
+.bp-list { list-style: none; margin: 0; padding: 0; }
+.bp-row { display: flex; align-items: center; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--border); min-height: 60px; }
+.bp-list > li:last-child, .bp-list > li:last-child > .bp-row, .bp-section > .bp-row:last-child { border-bottom: 0; }
+.bp-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.bp-row-label { color: var(--text); font-size: 14.5px; line-height: 1.4; }
+.bp-row-detail { font-size: 13px; line-height: 1.4; }
+.bp-row-action { flex: none; display: flex; align-items: center; gap: 8px; }
+.bp-value { color: var(--text-2); text-align: right; max-width: 420px; overflow-wrap: anywhere; }
+.bp-num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* rounded actions */
+button.pill, .button.pill { border-radius: 999px !important; padding: 0 16px; min-height: 36px; }
+button.pill.sm { min-height: 30px; padding: 0 13px; font-size: 12.5px; }
+button.danger-solid { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 36px; padding: 0 16px;
+  background: var(--danger); color: #fff; border: 1px solid var(--danger); font-family: var(--font-heading); font-weight: 650; font-size: 13px; }
+button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
+.bp-icon-btn { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 999px; border: 1px solid transparent;
+  background: none; color: var(--muted); }
+.bp-icon-btn:hover { background: var(--surface-2); color: var(--text); border-color: var(--border); }
+
+/* plan limits */
+.bp-limit { margin-top: 14px; border: 1px solid var(--border); border-radius: 14px; padding: 14px 16px 16px; background: var(--surface); }
+.bp-limit-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.bp-limit-mid { margin: 10px 0 8px; font-size: 14px; }
+.bp-bar { height: 8px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); overflow: hidden; }
+.bp-bar > span { display: block; height: 100%; border-radius: 999px; background: var(--accent); transition: width .3s; }
+
+/* switch */
+.bp-switch { position: relative; width: 44px; height: 26px; border-radius: 999px; border: 1px solid var(--border-strong);
+  background: var(--surface-2); padding: 0; transition: background .15s, border-color .15s; }
+.bp-switch .bp-knob { position: absolute; top: 2px; left: 2px; width: 20px; height: 20px; border-radius: 50%; background: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .15s; }
+.bp-switch.on { background: var(--accent); border-color: var(--accent); }
+.bp-switch.on .bp-knob { transform: translateX(18px); }
+
+.bp-reload-set { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 0 0 12px; font-size: 13.5px; color: var(--text-2); }
+.bp-reload-set label { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bp-reload-set input { width: 96px; }
+.bp-note { margin: 0 0 10px; }
+
+/* pills */
+.bp-pill { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 650; padding: 2px 9px; border-radius: 999px;
+  background: var(--surface-2); color: var(--text-2); border: 1px solid var(--border); white-space: nowrap; vertical-align: 1px; }
+.bp-pill.ok { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.bp-pill.bad { background: var(--danger-bg); color: var(--danger); border-color: transparent; }
+.bp-pill.warn { background: var(--warn-bg); color: var(--warn); border-color: transparent; }
+.bp-pill.info { background: var(--info-bg); color: var(--accent); border-color: transparent; margin-left: 6px; }
+
+/* transactions */
+.bp-txn-row { width: 100%; background: none; border: 0; border-bottom: 1px solid var(--border); text-align: left; color: inherit; cursor: pointer; border-radius: 0; }
+.bp-txn-row:hover .bp-row-label { color: var(--accent); }
+.bp-amount { min-width: 92px; text-align: right; font-weight: 600; color: var(--text); }
+.bp-chev { color: var(--muted); display: grid; transition: transform .15s; }
+.bp-chev.open { transform: rotate(90deg); }
+.bp-txn-detail { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; padding: 10px 14px 14px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.bp-txn-detail dt { color: var(--muted); }
+.bp-txn-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+/* payment methods */
+.bp-method-icon { width: 38px; height: 28px; border-radius: 6px; border: 1px solid var(--border); display: grid; place-items: center; color: var(--muted); flex: none; }
+.bp-menu-wrap { position: relative; }
+.bp-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 160px; padding: 6px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--border); box-shadow: 0 12px 32px -12px rgba(0, 0, 0, .28); }
+.bp-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 8px; color: var(--text); }
+.bp-menu button:hover { background: var(--surface-2); }
+.bp-menu button.danger { color: var(--danger); }
+
+.bp-confirm { margin: 12px 0 0; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 12px;
+  background: var(--surface); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.bp-confirm-actions { display: flex; gap: 8px; }
+
+/* billing details form */
+.bp-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; padding-top: 14px; }
+.bp-form label { display: flex; flex-direction: column; gap: 5px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.bp-form .wide { grid-column: 1 / -1; }
+.bp-form-foot { display: flex; justify-content: flex-end; gap: 8px; }
+
+/* dialogs */
+.bp-overlay { position: fixed; inset: 0; z-index: 100; background: rgba(15, 12, 30, .42); display: grid; place-items: center; padding: 16px; }
+.bp-dialog { width: min(520px, 100%); max-height: calc(100vh - 32px); overflow: auto; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 20px; padding: 18px 20px 20px; box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .45); outline: none; }
+.bp-dialog.wide { width: min(1080px, 100%); }
+.bp-dialog-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.bp-dialog-head h2 { margin: 0; font-size: 1.1rem; }
+.bp-dialog .card { border: 0; box-shadow: none; padding: 0; background: none; }
+.bp-dialog-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+.bp-packs { display: grid; gap: 8px; }
+.bp-pack { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; column-gap: 12px; align-items: center;
+  padding: 12px 14px; border: 1px solid var(--border); border-radius: 14px; cursor: pointer; }
+.bp-pack input { grid-row: 1 / span 2; }
+.bp-pack .muted { grid-column: 2; }
+.bp-pack.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--focus); }
+.bp-pack-n { font-weight: 650; }
+.bp-pack-p { font-weight: 650; grid-row: 1 / span 2; grid-column: 3; }
+
+.bp-analytics { margin-top: 18px; }
+
+@media (max-width: 640px) {
+  .bp-row { flex-wrap: wrap; }
+  .bp-value { text-align: left; }
+  .bp-form { grid-template-columns: 1fr; }
+  .bp-amount { min-width: 0; }
+}
+
+/* ---- dark (opt-in: <html data-theme="dark">) ----
+ * The rest of the dashboard has no dark styles yet, so dark is not switched on from the
+ * system setting; these tokens cover the shell and the Usage and Billing pages. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #0F0E1A;
+  --surface: #17162A;
+  --surface-2: #1F1D36;
+  --text: #ECEAF7;
+  --text-2: #C9C6DD;
+  --muted: #9A97B5;
+  --border: #2A2845;
+  --border-strong: #3A3760;
+  --accent: var(--pp-indigo-glow);
+  --accent-600: #8F8CF0;
+  --accent-50: #24224A;
+  --accent-text: #0F0E1A;
+  --focus: rgba(165, 163, 245, .25);
+  --ok: var(--pp-verified-glow); --ok-bg: rgba(61, 214, 163, .12);
+  --warn: #F0B45A; --warn-bg: rgba(240, 180, 90, .12);
+  --danger: #F07A7A; --danger-bg: rgba(240, 122, 122, .12);
+  --info: var(--pp-indigo-glow); --info-bg: rgba(165, 163, 245, .14);
+  --lv-50: #211F3D; --lv-100: #2A2752; --lv-200: #38346A; --lv-600: #A5A3F5; --lv-700: #C3C1FA;
+}
+:root[data-theme="dark"] body { background: var(--bg); }
+:root[data-theme="dark"] .sidebar { background: #141327; border-right-color: var(--border); }
+:root[data-theme="dark"] .nav a.active { background: var(--lv-100); color: #fff; box-shadow: inset 0 0 0 1px var(--lv-200); }
+:root[data-theme="dark"] .nav a:hover { background: var(--lv-50); color: #fff; }
+:root[data-theme="dark"] .brand img:not(.brand-mark) { filter: brightness(0) invert(.92); }
+:root[data-theme="dark"] input, :root[data-theme="dark"] select { background-color: var(--surface-2); color: var(--text); }
+:root[data-theme="dark"] .callout.info { background: var(--info-bg); border-color: var(--border-strong); color: var(--text-2); }
+:root[data-theme="dark"] .callout.ok { background: var(--ok-bg); border-color: transparent; }
+:root[data-theme="dark"] .callout.bad { background: var(--danger-bg); border-color: transparent; }
+:root[data-theme="dark"] .callout.warn { background: var(--warn-bg); border-color: transparent; }
+:root[data-theme="dark"] button.danger-solid { color: #1A0D0D; }
+:root[data-theme="dark"] .bp-switch .bp-knob { background: #ECEAF7; }
+:root[data-theme="dark"] .bp-overlay { background: rgba(0, 0, 0, .6); }
+:root[data-theme="dark"] button.secondary, :root[data-theme="dark"] a.button.secondary, :root[data-theme="dark"] label.button {
+  background: var(--surface-2); color: var(--text); border-color: var(--border-strong); box-shadow: none; }
+:root[data-theme="dark"] button.secondary:hover:not(:disabled) { background: var(--lv-100); color: #fff; border-color: var(--lv-200); }
+:root[data-theme="dark"] .seg, :root[data-theme="dark"] .tabs { background: var(--surface-2); border-color: var(--border-strong); }
+:root[data-theme="dark"] thead th { background: var(--surface-2); }
+:root[data-theme="dark"] tbody tr:hover { background: var(--surface-2); }
+:root[data-theme="dark"] .card { background: var(--surface); border-color: var(--border); }
+:root[data-theme="dark"] .bo-radio { background: var(--surface-2); }
+/* The Analytics tab sits under the page's own "Usage" title: its panel heading stays for screen readers only. */
+.bp-analytics #usage-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

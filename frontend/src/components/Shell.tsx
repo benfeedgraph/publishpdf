@@ -3,7 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { NavLink, useMatch, useNavigate } from "react-router-dom";
 import { post, ROLE_LABEL, type Me } from "../api";
-import { IconBuilding, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
+import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -53,7 +53,8 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
             <NavLink to={`/t/${tenantId}/domain`} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
             <NavLink to={`/t/${tenantId}/analytics`} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
             <NavLink to={`/t/${tenantId}/team`} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
-            <NavLink to={`/t/${tenantId}/credits`} title={collapsed ? "Credits & plan" : undefined}><IconSparkle /> <span className="nav-text">Credits &amp; plan</span></NavLink>
+            <NavLink to={`/t/${tenantId}/usage`} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
+            <NavLink to={`/t/${tenantId}/billing`} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
             <NavLink to={`/t/${tenantId}/settings`} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
             {isAdmin && <NavLink to={`/t/${tenantId}/audit`} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
           </nav>
