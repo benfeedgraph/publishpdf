@@ -1737,7 +1737,7 @@ WEB_CSS = """
 .layout-document:has(.web){background:var(--c-background)}
 /* A bold, on-brand hero: a deep gradient built from the brand's own two colours (mixed toward
    near-black so white text is always legible, whatever the palette), with a primary-coloured
-   glow and a dimensional cover. Theme-driven — no hard-coded brand colour. */
+   glow and a dimensional cover. Theme-driven, with no hard-coded brand colour. */
 .web-hero{position:relative;isolation:isolate;overflow:hidden;color:#fff;border-bottom:0;
   background:
     radial-gradient(1100px 520px at 88% -25%, color-mix(in srgb,var(--c-hero-glow) 60%, transparent), transparent 62%),
@@ -1787,7 +1787,7 @@ WEB_CSS = """
 .web-rail li a.is-current{color:var(--c-link);border-left-color:var(--c-primary);background:color-mix(in srgb,var(--c-primary) 6%,transparent);font-weight:650}
 .web-main{min-width:0}
 /* A chapter page reads as a clean article: the reconstructed "designed" look is toned right down
-   — no full-width colour-block panels or oversized headings — while the theme's colours stay as
+   (no full-width colour-block panels or oversized headings), while the theme's colours stay as
    accents (headings, links, table headers, label bars). */
 .web-main .ai-page{--ww:100%;width:100%;margin:0;padding:0}
 .web-main .ai-panel{background:transparent;box-shadow:none;border-radius:0;padding:0;margin:18px 0}
@@ -1859,7 +1859,7 @@ WEB_CSS = """
 /* A cut-out as wide as the column, its words laid over it (--mw, ai_layout.overlay_min_width: the
    width at which its smallest word is 9px, never more than its natural width), is never drawn
    narrower than that: where the column is narrower, the picture keeps its --mw and scrolls sideways
-   inside its own frame, as a wide table does — the page itself never scrolls sideways, and the
+   inside its own frame, as a wide table does. The page itself never scrolls sideways, and the
    words are never shown a second time. (Phones keep the picture at the column's width.) */
 @media (min-width:641px){.web-vis[style*="--mw"]{overflow-x:auto}.web-vis[style*="--mw"]>.rf-vis{min-width:var(--mw)}}
 .rf-vis{position:relative;overflow:hidden;container-type:inline-size;border-radius:12px;background:#fff;box-shadow:0 0 0 1px var(--c-border),var(--shadow-1)}
@@ -1926,7 +1926,7 @@ h2.ai-lbl,h3.ai-lbl{width:100%;padding:.4em .8em;border-radius:0 18px 0 0}
 .ai-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(200px,100%),1fr));gap:12px;margin:14px 0 26px}
 .ai-stat{background:var(--c-primary-soft);border:1px solid var(--c-primary-line);border-left:4px solid var(--c-primary);
   border-radius:12px;padding:14px 16px;line-height:1.5;font-weight:550}
-/* the figure inside a KPI tile is the headline — make it stand out */
+/* the figure inside a KPI tile is the headline: make it stand out */
 .ai-stat data,.ai-stat time{font-family:var(--font-heading);font-size:1.25em;color:var(--c-link);
   font-variant-numeric:tabular-nums}
 /* up to --cols tiles a row, but a tile never narrower than 9em (a caption stays readable): in a
@@ -3432,7 +3432,7 @@ def render_markdown(schema: dict, base: str) -> str:
     m = schema["metadata"]
     f = schema["figures"]
     type_label = REPORT_TYPE_LABEL[m["report_type"]]
-    out = [f"# {m['company']} — {m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]}", "",
+    out = [f"# {m['company']}: {m['period_label']} {REPORT_TYPE_TITLE[m['report_type']]}", "",
            f"> The PDF filing is the official document: [original PDF]({ORIGIN_PLACEHOLDER}{base}source.pdf). "
            "Figures below are copied from it unchanged.", ""]
     for s in schema["sections"]:

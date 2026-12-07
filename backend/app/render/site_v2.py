@@ -976,7 +976,7 @@ def chart_json(b: dict, figures: dict) -> dict:
 def render_markdown_v2(doc: dict, base: str) -> str:
     m = doc["metadata"]
     f = doc["figures"]
-    out = [f"# {m['company']} — {m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]}", "",
+    out = [f"# {m['company']}: {m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]}", "",
            f"> The PDF filing is the official document: [original PDF]({ORIGIN_PLACEHOLDER}{base}source.pdf). "
            "Figures below are copied from it unchanged.", ""]
     for s in doc["sections"]:
