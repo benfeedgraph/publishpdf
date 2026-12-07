@@ -49,7 +49,7 @@ export default function ApprovalSummary({ tenantId, report, version, onGo, previ
           <strong>Check before publishing:</strong>
           <ul>
             {disagree.slice(0, SHOW_AT_MOST).map(({ g, r }) => (
-              <li key={g.key}>{g.lead.page ? `page ${g.lead.page}` : "a figure"} — read “{r.read}”, second reading{said(r.other)}</li>
+              <li key={g.key}>{g.lead.page ? `Page ${g.lead.page}` : "A figure"}: read “{r.read}”, second reading{said(r.other)}</li>
             ))}
           </ul>
           {disagree.length > SHOW_AT_MOST && <p className="small">And {disagree.length - SHOW_AT_MOST} more. {seeIssues}</p>}

@@ -41,7 +41,6 @@ export default function Home() {
     queryKey: ["domain", tenantId],
     queryFn: () => api<{ domain: { hostname: string; status: string } | null; site_origin: string; custom_domain_live: boolean }>(`/api/tenants/${tenantId}/domain`),
   });
-  const name = me?.user.name?.split(" ")[0];
   const list = reports.data?.reports ?? [];
 
   return (
@@ -49,8 +48,8 @@ export default function Home() {
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
           <p className="eyebrow">{me?.tenants.find((t) => t.id === tenantId)?.name}</p>
-          <h1>{name ? `Welcome, ${name}` : "Reports"}</h1>
-          <p className="muted">Upload a report, pick a design, review what we built, then publish.</p>
+          <h1>Welcome</h1>
+          <p className="muted home-lead">Upload a report, pick a design, review what we built, then publish.</p>
         </div>
         {domain.data && (
           <a className="button secondary" href={domain.data.site_origin} target="_blank" rel="noreferrer">
@@ -92,7 +91,7 @@ export default function Home() {
                   <div className="rc-foot">
                     <span>
                       {r.status === "Processing" && v?.stage ? v.stage.replace(/^(\w+):\s*/, "") :
-                        v?.validation ? `${v.validation.passed.toLocaleString()} of ${v.validation.figures_checked.toLocaleString()} figures verified` : "—"}
+                        v?.validation ? `${v.validation.passed.toLocaleString()} of ${v.validation.figures_checked.toLocaleString()} figures verified` : "–"}
                     </span>
                     <span>{formatDateTime(r.updated_at).split(",")[0]}</span>
                   </div>

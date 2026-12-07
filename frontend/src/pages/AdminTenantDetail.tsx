@@ -55,7 +55,7 @@ export default function AdminTenantDetail() {
             <tr key={r.id}>
               <td><Link to={`/t/${d.tenant.id}/reports/${r.id}`}>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</Link></td>
               <td>{r.status}</td>
-              <td className="small">{r.latest_version?.validation ? `${r.latest_version.validation.blocking} blocking · ${r.latest_version.validation.warnings} warnings` : "—"}</td>
+              <td className="small">{r.latest_version?.validation ? `${r.latest_version.validation.blocking} blocking · ${r.latest_version.validation.warnings} warnings` : "–"}</td>
             </tr>))}</tbody>
         </table>
       )}

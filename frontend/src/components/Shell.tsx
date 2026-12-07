@@ -45,7 +45,6 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
             </select>
           </label>
         )}
-        {me.tenants.length === 1 && tenant && <div className="ws-name" title={tenant.name}>{tenant.name}</div>}
         {tenantId && (
           <nav className="nav" aria-label="Workspace">
             <NavLink end to={`/t/${tenantId}`} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>

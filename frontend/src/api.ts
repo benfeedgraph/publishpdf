@@ -56,7 +56,7 @@ export const ROLE_LABEL: Record<Role, string> = {
 };
 
 export function formatDateTime(iso: string | null): string {
-  return iso ? new Date(iso).toLocaleString() : "—";
+  return iso ? new Date(iso).toLocaleString() : "–";
 }
 
 export async function upload<T>(path: string, form: FormData): Promise<T> {

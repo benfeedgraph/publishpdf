@@ -385,7 +385,7 @@ function Activity({ tenantId, from, to }: { tenantId: string; from: string; to: 
                       <td className="nowrap">{reqTime(r.at)}</td>
                       <td>{r.label}{!r.ok && <> <span className="badge bad">Failed</span></>}</td>
                       <td className="hide-sm">{r.report && r.report_id
-                        ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}{r.version_no ? ` · v${r.version_no}` : ""}</Link> : "—"}</td>
+                        ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}{r.version_no ? ` · v${r.version_no}` : ""}</Link> : "–"}</td>
                       <td className="hide-sm"><code className="muted small">{r.model}</code></td>
                       <td className="num hide-sm">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                       <td className="num hide-sm">{usdFine(r.usd)}</td>

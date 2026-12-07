@@ -102,7 +102,7 @@ function Transactions({ tenantId }: { tenantId: string }) {
                       {t.reason && <><dt>Reason</dt><dd>{t.reason}</dd></>}
                       {t.refunded_at && <><dt>Refunded</dt><dd>{shortDate(t.refunded_at)}</dd></>}
                       {t.status === "void" && <><dt>Note</dt><dd>Checkout was closed before paying. Nothing was charged.</dd></>}
-                      <dt>Payment ID</dt><dd><code>{t.payment_id ?? "—"}</code></dd>
+                      <dt>Payment ID</dt><dd><code>{t.payment_id ?? "–"}</code></dd>
                       <dt>Order ID</dt><dd><code>{t.order_id}</code></dd>
                     </dl>
                   )}

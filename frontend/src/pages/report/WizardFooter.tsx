@@ -47,7 +47,7 @@ export default function WizardFooter({ back, next, hint, extra }: {
     <div ref={bar} className="wizard-footer" role="region" aria-label="Next step">
       {back && <button type="button" className="link" onClick={back.onClick} aria-label={`Back to ${back.label}`} title={`Back to ${back.label}`}>← Back</button>}
       <div id={id} className={`wf-hint ${blocked && !next?.waiting ? "blocked" : ""}`} aria-live="polite">
-        {blocked && next?.waiting && <Spinner decorative />}
+        {blocked && next?.waiting && next.reason && <Spinner decorative />}
         {message && <span>{message}</span>}
       </div>
       <div className="wf-actions">

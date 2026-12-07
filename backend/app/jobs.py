@@ -362,7 +362,7 @@ def exit_reason(code: int | None) -> str:
         except ValueError:
             name = f"signal {-code}"
         if -code == signal.SIGKILL:
-            return f"the worker process was killed ({name}) — almost always the container running out of memory"
+            return f"the worker process was killed ({name}), almost always because the container ran out of memory"
         return f"the worker process was stopped by {name}"
     return f"the worker process exited unexpectedly (exit code {code})"
 

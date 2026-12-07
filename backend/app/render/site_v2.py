@@ -148,6 +148,104 @@ def running_pictures(doc: dict) -> set[str]:
     return {f for f, ps in pages.items() if len(ps) >= RUNNING_PICTURE_PAGES}
 
 
+# The PDF's own logo, for the site header when the workspace uploaded none. A mark sits in the top
+# band of its page (elements.FURNITURE_BAND, the band running headers sit in) and is narrower than
+# LOGO_MAX_WIDTH of the page: a picture across the top of every page is a banner, not a mark.
+LOGO_MAX_WIDTH = 0.5
+# what the labeller calls a page's content pictures: a picture it labelled so is never the mark
+CONTENT_PICTURE_KINDS = ("product_photo", "photo", "illustration", "qr_code")
+
+
+def pdf_logo(doc: dict, pieces=None) -> dict | None:
+    """The picture the PDF itself carries as its logo ({"key", "xref"}), or None (the header shows
+    the company's name). Either a picture the labeller called a logo, in an image block of its own
+    (one picture, the only logo of its page: a page of several is a set of brands) at the top of its
+    page; or the same picture set at the top of RUNNING_PICTURE_PAGES pages or more (a running mark,
+    the pages' furniture, which the labelled pages' pieces show even where no block holds it). Of
+    several, the one on the most pages, then the first the reader meets. `doc`: the v2 document as
+    assembled (before normalise); `pieces`: the labelled pages (or pieces.py's pages), optional."""
+    from app.render.elements import FURNITURE_BAND, frame_strip
+    size = {p.get("page"): (float(p.get("width") or 0), float(p.get("height") or 0)) for p in doc.get("pages") or []}
+    for lp in pieces if isinstance(pieces, list) else []:
+        if isinstance(lp, dict) and lp.get("page") and lp.get("width") and lp.get("height"):
+            size.setdefault(lp["page"], (float(lp["width"]), float(lp["height"])))
+
+    def at_top(page, bbox) -> bool:
+        W, H = size.get(page) or (0.0, 0.0)
+        if not bbox or len(bbox) != 4 or W <= 0 or H <= 0:
+            return False
+        b = tuple(float(v) for v in bbox)
+        return ((b[1] + b[3]) / 2 <= FURNITURE_BAND * H and b[2] - b[0] <= LOGO_MAX_WIDTH * W
+                and not frame_strip(b, W, H))
+
+    # one picture is one content (its digest): the same picture placed again may have its own file
+    same: dict[str, str] = {}
+    placed: dict[str, dict] = {}            # picture -> {"key", "xref", "top": {page: y}}
+    pp = cutouts.page_pieces(pieces) if pieces else {}
+    for n, lst in pp.items():
+        for p in lst:
+            f = p.data.get("file") if p.kind == "image" else None
+            if f:
+                same.setdefault(str(f), str(p.data.get("sha1") or f))
+    content: set[str] = set()
+    logos: dict[int, list[tuple]] = {}      # page -> [(picture, its file ref)] of the blocks labelled a logo
+
+    def place(f, page, bbox, xref=None) -> None:
+        k = same.get(str(f), str(f))
+        rec = placed.setdefault(k, {"key": str(f), "xref": xref, "top": {}})
+        rec["xref"] = rec["xref"] or xref
+        if page and at_top(page, bbox):
+            rec["top"].setdefault(page, float(bbox[1]))
+
+    for n, lst in pp.items():
+        for p in lst:
+            if p.kind == "image" and p.data.get("file"):
+                place(p.data["file"], n, p.bbox, p.data.get("xref"))
+
+    def walk(x, page):
+        if isinstance(x, dict):
+            for im in x.get("images") or []:
+                f = im.get("file") if isinstance(im, dict) else im
+                if f and not pp:
+                    place(f, page, im.get("bbox") if isinstance(im, dict) else None,
+                          im.get("xref") if isinstance(im, dict) else None)
+            for v in x.values():
+                if isinstance(v, (dict, list)):
+                    walk(v, page)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, page)
+    for s in doc.get("sections") or []:
+        for b in s.get("blocks") or []:
+            n = _page_of(b)
+            walk(b, n)
+            if b.get("type") != "image":
+                continue
+            refs = [im for im in b.get("images") or [] if isinstance(im, dict) and im.get("file")]
+            kinds = {same.get(str(im["file"]), str(im["file"])) for im in refs}
+            if b.get("image_kind") in CONTENT_PICTURE_KINDS:
+                content |= kinds
+            elif b.get("image_kind") == "logo" and len(kinds) == 1 and n:
+                logos.setdefault(n, []).append((next(iter(kinds)), refs[0]))
+
+    found: dict[str, dict] = {}
+    for n, marks in logos.items():
+        if len({k for k, _ in marks}) != 1:
+            continue
+        k, ref = marks[0]
+        if k not in content and at_top(n, ref.get("bbox")):
+            rec = placed.setdefault(k, {"key": str(ref["file"]), "xref": ref.get("xref"), "top": {}})
+            rec["top"].setdefault(n, float(ref["bbox"][1]))
+            found[k] = rec
+    for k, rec in placed.items():
+        if k not in content and len(rec["top"]) >= RUNNING_PICTURE_PAGES:
+            found[k] = rec
+    if not found:
+        return None
+    best = min(found.values(), key=lambda r: (-len(r["top"]), min(r["top"]), r["top"][min(r["top"])]))
+    return {"key": best["key"], "xref": best["xref"]}
+
+
 PLAIN_PICTURE = 4.0       # a picture whose shades vary less than this (0-255, standard deviation) is a plain shape
 
 
@@ -2046,6 +2144,8 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     from their data (charts_svg) and diagrams set as steps or boxes."""
     units: dict = {}
     pp: dict = {}
+    # the workspace's uploaded logo heads the pages; without one, the logo the PDF itself carries
+    own_logo = None if logo_src else pdf_logo(doc, pieces)
     if pdf_bytes and pieces:
         doc = copy.deepcopy(doc)
         pp = cutouts.page_pieces(pieces)
@@ -2085,6 +2185,9 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         for b in s["blocks"]:
             if b.get("cutout") and b["cutout"]["svg"]:
                 b["cutout"]["svg"] = Markup(b["cutout"]["svg"].replace("{base}", href("")))
+    logo_file = logo_picture(own_logo, images, pdf_bytes, theme) if own_logo else None
+    if logo_file:
+        logo_src = href(logo_file[0])
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=css, company=m["company"],
         report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=href(""),
@@ -2156,7 +2259,44 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
             files[base.lstrip("/") + path] = images[key]
         elif images and path in images:
             files[base.lstrip("/") + path] = images[path]
+    if logo_file and logo_file[1] is not None:
+        files[base.lstrip("/") + logo_file[0]] = logo_file[1]
     return crawl_v2.finish(files, base)     # every Dataset's address is an element of its page
+
+
+def logo_picture(logo: dict, images: dict | None, pdf_bytes: bytes | None, theme: dict) -> tuple[str, bytes | None] | None:
+    """(the bundle path of the PDF's own logo, its file) for the site header, or None (the header
+    shows the company's name): a picture of one flat colour is no logo, nor is a light picture on a
+    light header (it would not be seen). Its file comes from the pictures at hand, else from the PDF;
+    with no pictures at hand at all (a design preview, which links the stored page's pictures), the
+    path alone."""
+    path = bundle_path(logo["key"])
+    data = (images or {}).get(logo["key"]) or (images or {}).get(path)
+    if data is None and pdf_bytes and logo.get("xref"):
+        import pymupdf
+        from app.v2 import pieces as v2pieces
+        try:
+            with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
+                got = v2pieces._image_file(src, int(logo["xref"]))
+        except Exception:  # noqa: BLE001 - a picture not read: the name shows instead
+            got = None
+        data = got[0] if got else None
+    if data is None:
+        return (path, None) if images is None else None
+    if plain_picture(data) or (light_picture(data) and _light_header(theme)):
+        return None
+    return path, data
+
+
+def _light_header(theme: dict) -> bool:
+    """Whether the site header is drawn on a light ground (its style's background colour)."""
+    c = theme.get("colors") or {}
+    style = (theme.get("header") or {}).get("style")
+    bg = c.get("primary") if style == "solid" else c.get("background") if style == "minimal" else c.get("header_bg")
+    try:
+        return theming.luminance(str(bg or "#FFFFFF")) > 0.5
+    except (ValueError, IndexError):
+        return True     # a colour that can't be read: take the header as light
 
 
 def _mark_light(x, light: set[str]) -> None:
