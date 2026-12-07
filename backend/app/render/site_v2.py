@@ -1486,6 +1486,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
     panels would take in a chart, diagram or table, or more running text than PANEL_PROSE words."""
     hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     for seed in blocks:
         n = _page_of(seed)
@@ -1543,7 +1544,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
                 o["taken_into"] = lead["id"]
         content = {i for o in blocks if o not in group for i in o.get("ids") or []}
         units[lead["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content,
-                                  hf.get(n, set()) | heads, used if used is not None else set())
+                                  hf.get(n, set()) | taken_heads, used if used is not None else set())
         units[lead["id"]]["page_w"] = page_rect[2] - page_rect[0]
 
 
@@ -1678,6 +1679,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
     pictures, in at least COLLAGE_SPLIT picture blocks."""
     hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     order = {o["id"]: k for k, o in enumerate(blocks)}
     running = frozenset(running_pictures(doc))
@@ -1755,7 +1757,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                      and cutouts._inside(p.bbox, box) and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * cutouts._area(page_rect)]
             own = [p for o in group for p in pieces(o)] + list(ground) + loose
             clip = cutouts.area_of(own, page_rect)
-            hidden_n = (hf.get(n, set()) | heads) - {p.id for p in loose}
+            hidden_n = (hf.get(n, set()) | taken_heads) - {p.id for p in loose}
             shown, gone, _ = cutouts.split(pp[n], own, clip, content, hidden_n, used)
             if not cutouts.worth_cutting(own, clip, gone) or cutouts.unreadable(shown, {p.id for p in own}):
                 log.debug("collage p%s %s: a shell or unreadable", n, box)
@@ -2184,6 +2186,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     page), the page's header and footer, the section's heading. The page's decoration stays."""
     hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     units: dict[str, dict] = {}
     used: set[str] = set()
@@ -2265,7 +2268,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         if rg:
             # (its pieces now shown by a neighbour's cut: not in its cut)
             content.update(rg["moved_out"])
-        hidden_n = hf.get(n, set()) | heads
+        hidden_n = hf.get(n, set()) | taken_heads
 
         def attempt(own_try, content_try):
             """(clip, taken, frames) of the unit's cut with these pieces, or None: no cut to make."""
@@ -2476,6 +2479,36 @@ def _content_share(own: list, clip) -> float:
     real = [p for p in own if (p.kind == "text" and any(ch.isalnum() for ch in str(p.data.get("text") or "")))
             or (p.kind == "image" and not p.data.get("plain") and not p.data.get("hidden"))]
     return min(1.0, sum(cutouts._area(cutouts._inter(p.bbox, clip)) for p in real) / a)
+
+
+def _heads_taken(doc: dict, pp: dict) -> set[str]:
+    """The section headings' pieces a cut leaves out (shown as the heading instead). Not a title
+    printed on a picture (a badge) that took lines of another type so it isn't cut mid-phrase
+    (assemble._alike: "Carbon Positive for" over a large "15 years", "in a row"): the title is set
+    in that picture's lettering, and the lettering stays in the picture's cut, whole, as printed.
+    The page's title repeats it; it never takes it out of the picture. (A picture covering
+    GROUND_SHARE of the page or more is the page's ground, never such a picture.)"""
+    heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    on_page: dict = {}
+    for n, ps in pp.items():
+        for p in ps:
+            on_page[p.id] = (n, p)
+    sizes = {p.get("page"): float(p.get("width") or 0) * float(p.get("height") or 0) for p in doc.get("pages") or []}
+    kept: set[str] = set()
+    for s in doc.get("sections") or []:
+        joined = [on_page[i] for i in s.get("heading_joined_ids") or [] if i in on_page]
+        if not joined:
+            continue
+        n = joined[0][0]
+        ps = pp.get(n) or []
+        area = sizes.get(n) or cutouts._area((0.0, 0.0, max((p.bbox[2] for p in ps), default=0.0),
+                                             max((p.bbox[3] for p in ps), default=0.0)))
+        pictures = [q for q in ps if q.kind == "image" and not q.data.get("plain") and not q.data.get("hidden")
+                    and cutouts._area(q.bbox) < cutouts.GROUND_SHARE * area]
+        under = [q for q in pictures if any(cutouts._on(p, q) for _, p in joined)]
+        kept |= {i for i in s.get("heading_ids") or [] if i in on_page and on_page[i][0] == n
+                 and any(cutouts._on(on_page[i][1], q) for q in under)}
+    return heads - kept
 
 
 def _unit(n: int, own: list, page: list, clip, content, hidden_ids: set, used: set) -> dict:

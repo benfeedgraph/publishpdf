@@ -566,6 +566,7 @@ class _Plan:
     title_source: str = "model"
     model_title_ids: list[str] = field(default_factory=list)
     picture: str = ""                              # why the page was read from its picture, if it was
+    joined_ids: list[str] = field(default_factory=list)   # title lines set otherwise, joined so it isn't cut mid-phrase
 
 
 @dataclass
@@ -634,6 +635,7 @@ class Assembler:
         where the phrase can't end (mid_phrase: "Announcing Strategic Acquisition of"), the next
         line of the title as read is the title's too, however it is set ("Mother Sparsh Baby Care
         Pvt. Ltd." in another type under it)."""
+        self._joined = []
         if len(title_ids) < 2:
             return title_ids
         first = self.pieces[title_ids[0]]
@@ -641,12 +643,14 @@ class Assembler:
         kept = [i for i in title_ids
                 if abs((self.pieces[i].size or (self.pieces[i].bbox[3] - self.pieces[i].bbox[1])) - size) <= TITLE_SIZE * size
                 and self.pieces[i].bold == first.bold]
+        alike = set(kept)
         for k, i in enumerate(title_ids):
             if i in kept or title_ids[k - 1] not in kept:
                 continue
             upto = [j for j in title_ids[:k] if j in kept]
             if mid_phrase(" ".join(self.pieces[j].text for j in upto)):
                 kept = [j for j in title_ids if j in kept or j == i]
+        self._joined = [i for i in kept if i not in alike]
         return kept
 
     def _top_title(self, n: int, title_ids: list[str]) -> list[str]:
@@ -773,6 +777,7 @@ class Assembler:
                     break
         model_ids = list(title_ids)
         title_ids = self._alike(title_ids)
+        joined = list(self._joined)
         title_ids = self._top_title(n, title_ids)
         # a page read from its picture (no usable text layer): its title and blocks are the model's
         # reading, shown and flagged as such
@@ -800,7 +805,8 @@ class Assembler:
                      str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves,
                      "model" if title_ids == model_ids else
                      "trimmed" if set(title_ids) < set(model_ids) else "top_line", model_ids,
-                     str(lp.get("read_from_picture") or "") if picture else "")
+                     str(lp.get("read_from_picture") or "") if picture else "",
+                     joined_ids=[i for i in joined if i in title_ids])
 
     def _unhide(self, n: int, blocks: list[dict], moves: list[str]) -> list[dict]:
         """Text labelled header_footer or decoration is shown nowhere only when it is a running line
@@ -1157,6 +1163,8 @@ class Assembler:
                "heading_text": collapse(tp.title_text) if heading_source else
                collapse(" ".join(self.pieces[i].text for i in heading["ids"])),
                **({"heading_source": "picture"} if heading_source else {}),
+               # (its lines set otherwise than its first, joined so the title isn't cut mid-phrase)
+               **({"heading_joined_ids": joined} if tp is not None and (joined := [i for i in heading["ids"] if i in tp.joined_ids]) else {}),
                "order": int(s.id[1:]), "slug": "", "pages": [],
                "source": {"page": tp.n if tp is not None else first_page, "bbox": src_bbox}, "blocks": []}
         out["slug"] = _slug(out["heading_text"]) or f"page-{first_page}"
