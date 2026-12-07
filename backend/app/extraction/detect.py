@@ -974,23 +974,15 @@ def _period(texts: list[str], text: str, cover: str, fy_start: int,
     return None, None, "low", None
 
 
-# What a document's report types are called where it names itself: an annual report by its
-# annual phrases, the others by their own names ("Q2 FY27 Results", "Earnings Presentation").
-_TYPE_NAMED = {"annual_report": _ANNUAL, "quarterly_results": re.compile(r"\bresults\b", re.I),
-               "investor_presentation": re.compile(r"\bpresentation\b", re.I),
-               "other": re.compile(r"\breport\b", re.I)}
-
-
 def stated(text: str, fy_start: int) -> dict:
     """What these words — a document's own title words: its cover, first page and running lines —
-    state outright about its period and kind, read in its fiscal calendar (`fy_start`, the month
-    its year starts): {"periods": {(period, fiscal year)}, "years": {fiscal year}, "types":
-    {report type}}. Only what is written: a period label ("Q2 FY27", "3Q25", "3. Quartal 2025",
+    state outright about its period, read in its fiscal calendar (`fy_start`, the month its year
+    starts) with the formats this module reads: {"periods": {(period, fiscal year)}, "years":
+    {fiscal year}}. Only what is written: a period label ("Q2 FY27", "3Q25", "3. Quartal 2025",
     "2026年3月期第2四半期"), a span ended on a date ("Quarter and Six Months ended 30th
     September, 2026", "year ended 31st March, 2026"), an annual report's year ("Report and
-    Accounts 2026"), a fiscal year ("FY 2025-26", "FY26", "2026年3月期"), and the report's kind by
-    its name; and "dates", the days written out on them, in order ("12th June 2019"). Never a
-    quarter worked out from the date a deck was presented, nor a bare year."""
+    Accounts 2026"), a fiscal year ("FY 2025-26", "FY26", "2026年3月期"). Never a quarter worked
+    out from the date a deck was presented, nor a bare year."""
     t = unicodedata.normalize("NFKC", text or "")
     periods: set[tuple[str, int]] = set()
     years: set[int] = set()
@@ -1019,16 +1011,7 @@ def stated(text: str, fy_start: int) -> dict:
     for m in _FY_JA.finditer(t):
         years.add(int(m.group(1)))
     years |= {fy for _, fy in periods}
-    # words run together in a text layer are read apart: "EarningsPresentation"
-    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", t)
-    types = {k for k, rx in _TYPE_NAMED.items() if rx.search(spaced)}
-    dates = []                                                        # "22nd February, 2021": the day it is dated
-    for m in _COVER_DATE.finditer(t):
-        day, mon, year = (m.group(1), m.group(2), m.group(3)) if m.group(1) else (m.group(5), m.group(4), m.group(6))
-        d = parse_date(f"{day} {mon.rstrip('.')} {year}")
-        if d and d.precision == "day" and d.iso not in dates:
-            dates.append(d.iso)
-    return {"periods": periods, "years": years, "types": types, "dates": dates}
+    return {"periods": periods, "years": years}
 
 
 def fiscal_start(text: str, currency: str | None) -> int:

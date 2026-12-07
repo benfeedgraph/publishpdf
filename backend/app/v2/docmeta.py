@@ -1,22 +1,21 @@
-"""The report's name, period, kind and web address, as the PDF itself prints them.
+"""The report's name, period and web address, as the PDF itself prints them.
 
 The upload form files a report under a company, a kind, a fiscal year and a period: the person's
 confirmed values. Some of those are guesses the PDF doesn't back (a deck's quarter worked out from
 the day it was presented, its kind from the shape of its pages) or typed into a box the PDF left
-blank. The web edition names the report only by what the PDF says: its own title, the period it
-states and the kind it calls itself, read from its own title words (its cover, its first page and
-the lines running at the top or foot of its pages, as printed, and as the model read its first
-page and cover). A period, year or kind the PDF doesn't state is left out of the page's title, hero
-and address, and the document's printed title names it instead.
+blank. The web edition names the report only by what the PDF prints: its own printed title, as
+printed (it says "Results" or "Annual Report" when the PDF does), and the period it states, read
+with the period formats the upload form reads (detect.stated) from its own title words (its cover,
+its first page's and cover's titles and headings, the lines the model read as their header or
+footer, and the lines running at the top or foot of its pages). The report's kind is never claimed
+from its words; a period or year the PDF doesn't state is left out of the page and its address.
 
 `decide` runs once when a document is built and keeps its answer in the document's metadata:
-  printed    {"year", "period", "kind"}: whether the PDF states the report's fiscal year, its
-             period (for a whole year's report: its year) and its kind
+  printed    {"year", "period", "in_title"}: whether the PDF states the report's fiscal year and
+             its period (for a whole year's report: its year), and whether its title itself does
   title      the document's own printed title (its cover's title, else its first page's), or None
-  dated      the day its title words are dated ("2021-02-22"), or None
-  site_path  the report's web address ("/fy2027/q2/results/" when the PDF states all three; else
-             only what it states, named by its title (and the day it is dated, when it states no
-             period): "/key-ratios-for-itc-ltd-standalone/")
+  site_path  the report's web address: the period it prints and its title
+             ("/fy2027/q2/q2-fy27-results/", "/key-ratios-for-itc-ltd-standalone/")
 A document built before this has none of them and is named and addressed as it always was.
 """
 
@@ -185,18 +184,28 @@ def doc_title(schema: dict) -> str | None:
         p = pages.get(n) or {}
         model = " ".join(str(p.get("model_title") or "").split())
         cands += [(str(p.get("title") or ""), model), (model, model)]
+    first = min(covers)
     for s in doc.get("sections") or []:
         for b in s.get("blocks") or []:
             n = b.get("page") or (b.get("source") or {}).get("page")
-            if b.get("type") == "heading" and n in covers and (pages.get(n) or {}).get("page_role") == "cover":
+            # a heading on a cover: one the model calls a cover, or the deck's own cover after a letter
+            if b.get("type") == "heading" and n in covers and \
+                    ((pages.get(n) or {}).get("page_role") == "cover" or n != first):
                 words: list[str] = []
                 _strings(b.get("runs") or b.get("text") or [], schema.get("figures") or {}, words)
                 cands.append((" ".join(words), ""))
+    from app.extraction.dates import parse_date
+    from app.extraction.detect import _LEGAL_SUFFIX         # (its legal form, as is_the_company drops it)
+    core = key(_LEGAL_SUFFIX.sub("", " " + str(company or "")).strip()).split()
     for t, model in cands:
         t = " ".join(t.split())
         if t and mid_phrase(t) and model.startswith(t) and len(model) > len(t):
             t = model
-        if t and key(t) and not is_the_company(t, company):
+        words = key(t).split()
+        # never the company's name alone, nor the short form of it a cover sets as a logo
+        # ("HINDALCO" for Hindalco Industries Limited, "Dr. Reddy's"), nor a date alone
+        # ("September 2025" on a cover)
+        if words and not is_the_company(t, company) and words != core[:len(words)] and not parse_date(t):
             return t
     return None
 
@@ -211,20 +220,29 @@ def decide(schema: dict, pdf_bytes: bytes | None, labels: list[dict] | None = No
     from app.extraction.detect import fiscal_start, stated
     m = schema["metadata"]
     words, head = title_words(schema, pdf_bytes, labels, pieces)
-    said = stated(words, fiscal_start(head, m.get("currency")))
+    fs = fiscal_start(head, m.get("currency"))
+    said = stated(words, fs)
     fy = m.get("fiscal_year")
     year = fy in said["years"]
     period = year if m.get("period") in (None, "fy") else (m["period"], fy) in said["periods"]
-    out = {"printed": {"year": year, "period": period, "kind": m.get("report_type") in said["types"]},
-           "title": doc_title(schema), "dated": said["dates"][0] if said["dates"] else None}
+    title = doc_title(schema)
+    # whether the title itself says the period shown (then the hero doesn't say it again)
+    own = stated(title or "", fs)
+    in_title = (m["period"], fy) in own["periods"] if period and m.get("period") not in (None, "fy") else fy in own["years"]
+    out = {"printed": {"year": year, "period": period, "in_title": bool(in_title and (year or period))},
+           "title": title}
     out["site_path"] = site_path({**m, **out})
     return out
 
 
-def all_printed(m: dict) -> bool:
-    """The PDF states the report's year, period and kind (or the document predates this check)."""
-    pr = m.get("printed")
-    return pr is None or bool(pr.get("year") and pr.get("period") and pr.get("kind"))
+def is_title(m: dict, text: str | None) -> bool:
+    """`text` is the document's printed title (as `decide` found it)."""
+    return bool(text) and " ".join(str(text).split()) == m.get("title")
+
+
+def legacy(m: dict) -> bool:
+    """A document built before docmeta: named by its period and kind as entered, as it always was."""
+    return m.get("printed") is None
 
 
 def period_shown(m: dict) -> str:
@@ -238,28 +256,38 @@ def period_shown(m: dict) -> str:
     return ""
 
 
+def period_extra(m: dict) -> str:
+    """The printed period, when the document's printed title doesn't state it itself ("Q2 FY27
+    Results", "... for the Quarter ended 30th June, 2026" do); else ""."""
+    return "" if (m.get("printed") or {}).get("in_title") else period_shown(m)
+
+
 def kind_shown(m: dict, labels: dict[str, str]) -> str:
-    """The report's kind in `labels`' words, when the PDF calls itself that; else ""."""
-    pr = m.get("printed")
-    return labels.get(m.get("report_type"), "") if pr is None or pr.get("kind") else ""
+    """The report's kind in `labels`' words: only for a document built before docmeta (as it always
+    was); never claimed otherwise."""
+    return labels.get(m.get("report_type"), "") if legacy(m) else ""
 
 
 def name(m: dict) -> str:
-    """The report's name for its web page's title, description and structured data: its period
-    and kind ("Q2 FY27 Results") when the PDF states both, else its own printed title, else the
-    parts it states."""
+    """The report's name for its web page's title, report.md, description and structured data: the
+    PDF's own printed title, else the period it prints (a document built before: its period and
+    kind as entered)."""
     from app.render.site import REPORT_TYPE_TITLE
-    if all_printed(m):
+    if legacy(m):
         return f"{m.get('period_label') or ''} {REPORT_TYPE_TITLE.get(m.get('report_type'), '')}".strip()
-    return m.get("title") or f"{period_shown(m)} {kind_shown(m, REPORT_TYPE_TITLE)}".strip()
+    return m.get("title") or period_shown(m)
 
 
 def listing_labels(m: dict) -> tuple[str, str]:
-    """(period label, kind label) a list of the company's reports names this one by."""
+    """(period label, name) a list of the company's reports names this one by: the period it
+    prints (unless its title says it) and its printed title; the company's name when it prints
+    neither. A document built before: its period and kind label as entered."""
     from app.render.site import REPORT_TYPE_LABEL
-    if all_printed(m):
+    if legacy(m):
         return str(m.get("period_label") or ""), REPORT_TYPE_LABEL.get(m.get("report_type"), "")
-    return period_shown(m), (m.get("title") or kind_shown(m, REPORT_TYPE_LABEL))
+    if m.get("title"):
+        return period_extra(m), m["title"]
+    return period_shown(m), ("" if period_shown(m) else str(m.get("company") or ""))
 
 
 # ------------------------------------------------------------------ the web address
@@ -279,27 +307,21 @@ def title_slug(title: str | None) -> str:
 
 
 def site_path(m: dict) -> str:
-    """The report's web address (see the module's note): "/fy<year>/<period>/<kind>/" when the
-    PDF states its year, period and kind; otherwise only the parts it states, the last one the
-    document's title ("/fy2026/q2/<title>/", "/<title>/"; its kind when it states that and no
-    title), with the day it is dated when it states no period ("/<title>-2021-02-22/"), and
-    "/report/" when it states nothing at all."""
+    """The report's web address (see the module's note): the year and period the PDF prints, then
+    its printed title ("/fy2027/q2/q2-fy27-results/", "/fy2026/<title>/", "/<title>/"); "/report/"
+    when it prints none of them (reports.unique_site_path tells two such reports apart). A document
+    built before docmeta: "/fy<year>/<period>/<kind>/", as it always was."""
     from app.render.site import REPORT_TYPE_SLUG
-    pr = m.get("printed")
     period = m.get("period") or "fy"
-    kind = REPORT_TYPE_SLUG.get(m.get("report_type"), REPORT_TYPE_SLUG["other"])
-    if all_printed(m):
+    if legacy(m):
+        kind = REPORT_TYPE_SLUG.get(m.get("report_type"), REPORT_TYPE_SLUG["other"])
         return f"/fy{m['fiscal_year']}/{kind}/" if period == "fy" else f"/fy{m['fiscal_year']}/{period}/{kind}/"
+    pr = m["printed"]
     segs = []
     if pr.get("year"):
         segs.append(f"fy{m['fiscal_year']}")
     if pr.get("period") and period != "fy":
         segs.append(period)
-    slug = title_slug(m.get("title")) or (kind if pr.get("kind") else "")
-    if not pr.get("period") and m.get("dated"):
-        # the day the PDF is dated keeps apart two documents of one title ("Investor Conference
-        # 22nd February, 2021" and "9th June, 2021")
-        slug = f"{slug}-{m['dated']}" if slug else m["dated"]
-    if slug:
+    if slug := title_slug(m.get("title")):
         segs.append(slug)
     return "/" + "/".join(segs or [REPORT_TYPE_SLUG["other"]]) + "/"
