@@ -233,3 +233,40 @@ def test_a_tile_on_a_faded_photo_is_cut_whole_with_its_marks_and_the_photo_once(
     assert main.count("<img") == 0 or "backdrop" not in main     # the photo is not shown on its own beside the cut
     f17 = next(k for k, f in doc["figures"].items() if f["raw"] == "17%")
     assert f'<tspan data-fig="{f17}" data-value="-17">17%</tspan>' in main
+
+
+def test_a_mark_set_over_its_number_signs_it_and_one_by_a_drivers_name_is_found():
+    doc = {"figures": {"a": {"raw": "9%", "kind": "percent", "value": "9", "source": {"page": 1, "bbox": [722, 263, 735, 275]}},
+                       "b": {"raw": "422", "kind": "number", "value": "422", "source": {"page": 1, "bbox": [653, 253, 686, 275]}}}}
+    pages = [{"page": 1, "marks": [{"id": "p1-d14", "bbox": [718, 251, 729, 259], "points": "down", "colour": "#ff0000"}]}]
+    assert marks.signs(doc, pages) == 1
+    assert doc["figures"]["a"]["value"] == "-9" and doc["figures"]["b"]["value"] == "422"
+    assert marks._by_words((484, 463, 507, 489), [(377, 469, 468, 486)])          # "S. Acid Price" then its arrow
+    assert not marks._by_words((484, 300, 507, 326), [(377, 469, 468, 486)])      # (not on its line)
+
+
+def test_a_table_of_a_row_or_two_is_set_out_as_tiles():
+    one = {"type": "table", "page_groups": [{"header_rows": [[{"runs": [{"t": "Revenue"}]}]], "rows": [[{"runs": [{"t": "58,203"}]}]]}]}
+    many = {"type": "table", "page_groups": [{"header_rows": [[{}]], "rows": [[{}], [{}], [{}]]}]}
+    assert site_v2._tile_table(one) and not site_v2._tile_table(many)
+
+
+def test_tile_tables_are_cut_to_their_words_and_marks_and_a_caption_set_in_anothers_tiles_is_its():
+    from tests.test_v2_fix3_panels import P, _txt
+    pieces = [_txt("p1-t7", (63, 197, 126, 219), "66,058"), _txt("p1-t12", (139, 207, 158, 219), "13%"),
+              _txt("p1-t10", (66, 303, 103, 316), "58,203"), _txt("p1-t2", (66, 239, 128, 256), "Revenue"),
+              P("p1-d7", "drawing", (138, 195, 149, 203), {"fill": "#00b050"}),
+              P("p1-d2", "drawing", (42, 41, 881, 42), {"stroke": "#d9d9d9"}),
+              _txt("p1-t45", (534, 403, 596, 425), "25,494"), _txt("p1-t50", (609, 413, 628, 425), "10%"),
+              _txt("p1-t48", (536, 481, 569, 492), "23,135"), P("p1-d19", "drawing", (608, 401, 619, 409), {"fill": "#00933a"})]
+    one = {"id": "s1b1", "type": "table", "ids": ["p1-t7", "p1-t12", "p1-t10", "p1-d2", "p1-d7"], "source": {"page": 1},
+           "page_groups": [{"header_rows": [[{"ids": ["p1-t7"]}]], "rows": [{"cells": [{"ids": ["p1-t10"]}]}]}]}
+    three = {"id": "s1b3", "type": "table", "ids": ["p1-t45", "p1-t50", "p1-t48", "p1-t2"], "source": {"page": 1},
+             "page_groups": [{"caption": {"ids": ["p1-t2"]}, "header_rows": [[{"ids": ["p1-t45"]}]],
+                              "rows": [{"cells": [{"ids": ["p1-t48"]}]}]}]}
+    marks_of = {1: [{"id": "p1-d7", "bbox": [138, 195, 149, 203], "points": "up"},
+                    {"id": "p1-d19", "bbox": [608, 401, 619, 409], "points": "up"}]}
+    crops, released = site_v2._tile_crops([one, three], {1: pieces}, marks_of)
+    assert crops["s1b1"] == (63, 195, 158, 316)               # its words and its mark, not the long rule
+    assert crops["s1b3"][0] >= 534                             # not stretched back to the caption
+    assert released == {"p1-t2"}                               # the tile name printed in the first table's tiles

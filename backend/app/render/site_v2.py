@@ -745,6 +745,75 @@ def place_captions(doc: dict, pp: dict, units: dict) -> None:
             blocks.insert(j + 1 if below else j, c)
 
 
+FADED = 1.4               # words printed at a contrast below this against the ground under them are faded into it
+FADED_PLAIN = 12.0        # a ground whose pixels lie this close (mean, 0-255) to its middle colour is plain, no photo
+FADED_TYPES = ("list", "paragraph")
+FADED_ZOOM = 2.0
+
+
+def _contrast(a: tuple, b: tuple) -> float:
+    """The contrast ratio of two colours (1 to 21), as WCAG measures it."""
+    def lum(c: tuple) -> float:
+        def ch(v: float) -> float:
+            v = v / 255
+            return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+        return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+    hi, lo = sorted((lum(a), lum(b)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _faded(page, box, colour) -> bool:
+    """Words of `colour` in `box` (of the PyMuPDF page) printed faded into a plain ground: the page's
+    pixels there other than the words' own ink are of one colour, or a smooth grade of it (within
+    FADED_PLAIN of their middle colour), at a contrast below FADED with the words."""
+    import pymupdf
+    s = str(colour or "").lstrip("#")
+    if len(s) != 6:
+        return False
+    try:
+        ink = (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        r = pymupdf.Rect(box)
+        if r.is_empty:
+            return False
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(FADED_ZOOM, FADED_ZOOM), clip=r, alpha=False, colorspace=pymupdf.csRGB)
+    except Exception:  # noqa: BLE001 - words not measured are shown
+        return False
+    data, n = pix.samples, pix.n
+    px = [(data[i], data[i + 1], data[i + 2]) for i in range(0, len(data), n)]
+    ground = [c for c in px if abs(c[0] - ink[0]) + abs(c[1] - ink[1]) + abs(c[2] - ink[2]) > 60]
+    if len(ground) < 0.3 * len(px):
+        ground = px                   # (the ground itself is near the words' colour: its middle is the ground's)
+    ground.sort(key=sum)
+    mid = ground[len(ground) // 2]
+    spread = sum(abs(sum(c) - sum(mid)) for c in ground) / len(ground) / 3
+    return spread < FADED_PLAIN and _contrast(ink, mid) < FADED
+
+
+def faded_blocks(doc: dict, pp: dict, pdf_bytes: bytes, units: dict) -> None:
+    """A list or paragraph every line of which is printed faded into the plain ground under it (pale
+    words on a pale panel, set behind its title like a watermark: _faded) is the backdrop's
+    lettering, not a list to read: it is cut as printed, faded on its ground (its words in the cut's
+    text layer, so none is lost), never set as bullets."""
+    import pymupdf
+    try:
+        src = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:  # noqa: BLE001 - no PDF to measure: every block is shown
+        return
+    hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
+    heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or []]
+    for b in blocks:
+        n = _page_of(b)
+        if b.get("type") not in FADED_TYPES or b.get("taken_into") or b.get("id") in units or n not in pp \
+                or not 0 < n <= src.page_count:
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+        if words and all(_faded(src[n - 1], w.bbox, w.data.get("colour")) for w in words):
+            content = {i for o in blocks if o is not b for i in o.get("ids") or []}
+            units[b["id"]] = _unit(n, words, pp[n], None, content, hf.get(n, set()) | heads, set())
+
+
 def place_icons(doc: dict, pp: dict) -> None:
     """An icon is read with the words it is printed beside: an icon block (one small picture, no
     caption) whose nearest block of words in its own panel (the smallest filled shape round it, or none
@@ -1518,6 +1587,67 @@ def _picture_table(b: dict) -> bool:
     return any(str(i).split("-")[1].startswith("i") for i in b.get("ids") or [] if "-" in str(i))
 
 
+def _tile_table(b: dict) -> bool:
+    """A table of a row or two (header rows counted): figures set out side by side, as tiles are."""
+    if b.get("type") != "table":
+        return False
+    rows = sum(len(g.get("rows") or []) + len(g.get("header_rows") or []) for g in b.get("page_groups") or [b])
+    return 0 < rows <= 2
+
+
+def _marks_by(b: dict, on_page: dict, marks: list, blocks: list) -> list:
+    """The drawn direction marks of a page (assemble's `marks`) set by the block's words — on their
+    line, or over or under a number — that no other block holds."""
+    from app.v2 import marks as mk
+    words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+    if not words or not marks:
+        return []
+    others = {i for o in blocks if o is not b for i in o.get("ids") or []}
+    boxes = [tuple(w.bbox) for w in words]
+    nums = [tuple(w.bbox) for w in words if any(ch.isdigit() for ch in str(w.data.get("text") or ""))]
+    out = []
+    for m in marks:
+        p = on_page.get(m["id"])
+        if p is None or (m["id"] in others and m["id"] not in (b.get("ids") or [])):
+            continue
+        if m["id"] in (b.get("ids") or []) or mk._by_number(tuple(m["bbox"]), nums) or mk._by_words(tuple(m["bbox"]), boxes):
+            out.append(p)
+    return out
+
+
+def _tile_crops(blocks: list, pp: dict, marks_of: dict) -> tuple[dict, set]:
+    """For each table set out as tiles with direction marks by its words (_tile_table, _marks_by): the
+    box it is cut to — its cells' words and its marks, not the rules and frames its label reached out
+    to — and the words of its caption printed apart from it, inside another such table's box: those
+    are that table's lettering (a row of tile names the reading gave the wrong table), shown in its
+    cut as printed and no one else's."""
+    crops: dict[str, tuple] = {}
+    pages: dict[str, int] = {}
+    caps: dict[str, list] = {}
+    for b in blocks:
+        n = _page_of(b)
+        if not n or n not in pp or not _tile_table(b) or b.get("taken_into"):
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        marked = _marks_by(b, on_page, marks_of.get(n) or [], blocks)
+        if not marked:
+            continue
+        cap = {i for g in b.get("page_groups") or [b] for i in ((g.get("caption") or {}).get("ids") or [])}
+        words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text" and i not in cap]
+        if not words:
+            continue
+        crops[b["id"]] = cutouts._union([p.bbox for p in words + marked])
+        pages[b["id"]] = n
+        caps[b["id"]] = [on_page[i] for i in cap if i in on_page]
+    released: set[str] = set()
+    for bid, words in caps.items():
+        for w in words:
+            if not cutouts._centre_in(w, crops[bid]) and any(
+                    o != bid and pages[o] == pages[bid] and cutouts._centre_in(w, box) for o, box in crops.items()):
+                released.add(w.id)
+    return crops, released
+
+
 def _stepped_table(b: dict) -> bool:
     """A "table" whose every row holds one filled cell, the filled column moving across the table
     from row to row (28% under 2000, 31% under 2010…; award boxes set four to a row): no table but
@@ -1654,6 +1784,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
 COLLAGE_PICTURES = 3      # a panel holding at least this many pictures (photos, logos, packs) ...
 COLLAGE_SPLIT = 2         # ... that the labels split into at least this many blocks is a collage, cut whole
 COLLAGE_TEXT = ("caption", "label")
+INTRO_SLACK = 2.0         # points: a banded panel's opening words end above its pictures, or this far into them
 BAND_LINES = 2.0          # a heading's band is at most this many of its line heights tall
 GRID_GUTTER = 0.1         # pictures set this share of the smaller one's side apart or closer, in line, are one grid
 
@@ -1817,8 +1948,11 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             here = [o for o in page_blocks if not o.get("taken_into") and o["id"] not in units
                     and o.get("type") not in SHOWN_NOWHERE and not furniture(o, on_page)]
 
+            released: set = set()
+            opening: list = []
+
             def pieces(o):
-                return [on_page[i] for i in o.get("ids") or [] if i in on_page]
+                return [on_page[i] for i in o.get("ids") or [] if i in on_page and i not in released]
             touching: list = []
 
             def lies_in(o) -> bool:
@@ -1828,6 +1962,21 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 return any(cutouts._centre_in(p, box) for p in ps)
             for _ in range(8):
                 touching = [o for o in here if lies_in(o)]
+                if grows == "band":
+                    # (a banded panel opens with running text read under its band, above all its
+                    # pictures — "ITC is growing its brands portfolio…": the panel starts under those
+                    # words, and a picture the labels gave them, set among the panel's, is the panel's)
+                    tops = [p.bbox[1] for o in touching if _collage_member(o) for p in pieces(o) if p.kind == "image" and _real(p)]
+                    intro = [o for o in touching if not _collage_member(o) and o.get("type") in TEXT_TYPES and tops
+                             and [p for p in pieces(o) if p.kind == "text"]
+                             and all(p.bbox[3] <= min(tops) + INTRO_SLACK for p in pieces(o) if p.kind == "text")]
+                    if intro:
+                        opening += [o for o in intro if o not in opening]
+                        foot = max(p.bbox[3] for o in intro for p in pieces(o) if p.kind == "text")
+                        box = (box[0], max(box[1], foot), box[2], box[3])
+                        released.update(i for o in intro for i in o.get("ids") or []
+                                        if i in on_page and on_page[i].kind == "image" and cutouts._centre_in(on_page[i], box))
+                        touching = [o for o in here if lies_in(o)]
                 if grows is not True:
                     break
                 # (a picture grid grows to hold the blocks it touches whole: the logos strip a label
@@ -1854,7 +2003,8 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             reading = [o for o in page_blocks if o.get("type") not in SHOWN_NOWHERE and not furniture(o, on_page)]
             # (a banded panel is read with its heading: a photo the reading put just before the heading
             # is still the panel's)
-            run = touching + [o for o in reading if head and o["id"] == head and o not in touching]
+            run = touching + [o for o in reading if head and o["id"] == head and o not in touching] \
+                + [o for o in opening if o not in touching]
             at = sorted(next(k for k, x in enumerate(reading) if x is o) for o in run)
             if at[-1] - at[0] + 1 != len(at):
                 log.debug("collage p%s %s: its blocks are not read in one go", n, box)
@@ -1870,7 +2020,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             if head and head in order:
                 # (the panel's cut stands under its heading)
                 lead = next((o for o in group if o.get("type") != "heading" and order[o["id"]] > order[head]), lead)
-            content = {i: o["id"] for o in blocks if o not in group for i in o.get("ids") or [] if i in on_page}
+            content = {i: o["id"] for o in blocks if o not in group for i in o.get("ids") or [] if i in on_page and i not in released}
             # (the panel's loose shapes and pictures lying wholly in it are its own: a brand's logo drawn
             # as shapes, a caption's dark plate — even one the labels set aside as the page's furniture)
             member = {i for o in group for i in o.get("ids") or []} | {g.id for g in ground}
@@ -1885,6 +2035,12 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 continue
             # (the panel's cut stands as a block of its own, never shrunk into a row of logos)
             lead["_collage_lead"] = True
+            for o in page_blocks:
+                if released & set(o.get("ids") or []):
+                    o["ids"] = [i for i in o["ids"] if i not in released]
+                    # (nor is it shown with the words any more: the panel's cut shows it, once)
+                    if o.get("images"):
+                        o["images"] = [im for im in o["images"] if im.get("id") not in released]
             for o in group:
                 if o is not lead:
                     o["taken_into"] = lead["id"]
@@ -2318,6 +2474,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     # takes it in whole; a part not taken in is planned after, as itself
     inner = _inner_diagrams(blocks, pp)
     strays: list = []
+    marks_of = {p.get("page"): p.get("marks") for p in doc.get("pages") or [] if p.get("marks")}
+    tile_crops, released = _tile_crops(blocks, pp, marks_of)
     # (a chart or diagram whose labelled pieces span other blocks keeps its own graphic: its far
     # words are shown beside its cut, a part of a neighbour goes to that neighbour)
     regrouped = regroup_units(blocks, pp, {n: hf.get(n, set()) | heads for n in pp}, inner, units)
@@ -2333,14 +2491,18 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         if b.get("type") == "image" and not picture:
             continue
         tiles = b.get("type") == "kpi_tiles"
-        if not n or n not in pp or not (b.get("type") in UNIT_TYPES or _picture_table(b) or _stepped_table(b)
-                                        or picture or tiles):
+        if not n or n not in pp:
             continue
         on_page = {p.id: p for p in pp[n]}
-        own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+        # (KPI tiles, or a table of a row or two set out as tiles, whose words have their direction
+        # marks drawn by them — "S. Acid Price ↑", "▼ 6%" — are cut as printed, the marks with them)
+        marked = _marks_by(b, on_page, marks_of.get(n) or [], blocks) if tiles or _tile_table(b) else []
+        if not (b.get("type") in UNIT_TYPES or _picture_table(b) or _stepped_table(b) or picture or tiles or marked):
+            continue
+        own = [on_page[i] for i in b.get("ids") or [] if i in on_page] + [p for p in marked if p.id not in (b.get("ids") or [])]
         # (a shape or picture the label gave the unit from elsewhere on the page doesn't stretch its cut;
         # a stepped table's graphic is where its words are)
-        crop = b.get("crop_bbox")
+        crop = tile_crops.get(b["id"]) or b.get("crop_bbox")
         if not crop and _stepped_table(b):
             crop = cutouts._union([p.bbox for p in own if p.kind == "text"])
         own, _strays = cutouts.trim(own, crop)
@@ -2377,7 +2539,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
                 continue
             ids = [i for i in o.get("ids") or [] if i in on_page]
             for i in ids:
-                content[i] = o["id"]
+                if i not in released:
+                    content[i] = o["id"]
             if o.get("taken_into") or o["id"] in units or (o.get("type") not in TAKEN_TYPES and not _title_only(o)) \
                     or any(o is x for x in merged):
                 continue
@@ -2850,6 +3013,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         pp = cutouts.page_pieces(pieces)
         units = plan_units(doc, pp)
         place_icons(doc, pp)
+        faded_blocks(doc, pp, pdf_bytes, units)
         place_captions(doc, pp, units)
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}

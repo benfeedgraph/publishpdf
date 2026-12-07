@@ -2582,4 +2582,10 @@ def assemble(pieces: Any, labelled_pages: list[dict], metadata: dict | None = No
         words = {pg.get("page"): [tuple(w.bbox) for t in pg.get("text") or [] for w in t.get("words") or []
                                   if hasattr(w, "bbox")] for pg in pages}
         marks.signs(doc, pages, words)
+        # (each page's drawn marks, for the page to show them as printed with the words they stand by)
+        by_page = {pg.get("page"): [{"id": m["id"], "bbox": m["bbox"], "points": m["points"]}
+                                    for m in pg.get("marks") or [] if not m.get("glyph")] for pg in pages}
+        for dp in doc.get("pages") or []:
+            if by_page.get(dp.get("page")):
+                dp["marks"] = by_page[dp["page"]]
     return doc

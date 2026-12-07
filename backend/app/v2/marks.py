@@ -29,6 +29,7 @@ TIP = 0.3               # and at most this share of the mark's widest row
 MIN_ROWS = 8            # a mark drawn this few pixel rows tall or fewer is too small to read
 MARK_PATHS = 4          # a drawn mark is a shape of at most this many paths
 MARK_SIZE = (0.4, 1.5)  # its height, as a share of the height of the number it sits by
+WORD_MARK_SIZE = (0.4, 2.0)  # (and of the line of words it ends: an arrow after a driver's name stands taller)
 MARK_GAP = 1.0          # at most this many of the number's heights from it, along its line
 LINE_SHARE = 0.5        # and on its line: sharing at least this share of the smaller height
 SIGNED_KINDS = ("number", "percent", "bps")
@@ -117,15 +118,38 @@ def _beside(a, b) -> bool:
     return not holds(a, b) and not holds(b, a)
 
 
+def _stacked(box, w) -> bool:
+    """A mark set right over or under a number, in its column: sharing at least half the mark's width,
+    no further from it than the number's height."""
+    share = min(box[2], w[2]) - max(box[0], w[0])
+    dy = max(box[1] - w[3], w[1] - box[3])
+    return share >= (box[2] - box[0]) / 2 and 0 <= dy <= w[3] - w[1]
+
+
+def _sized(box, w) -> bool:
+    h, wh = box[3] - box[1], w[3] - w[1]
+    return wh > 0 and WORD_MARK_SIZE[0] * wh <= h <= WORD_MARK_SIZE[1] * wh
+
+
 def _by_number(box, numbers: list) -> bool:
-    """A mark of this box sits on the line of a number (a word with a digit), close beside it, at its size."""
-    h = box[3] - box[1]
+    """A mark of this box sits by a number (a word with a digit), at its size: on its line, close
+    beside it, or set right over or under it."""
     for w in numbers:
         wh = w[3] - w[1]
-        if wh > 0 and MARK_SIZE[0] * wh <= h <= MARK_SIZE[1] * wh and _same_line(box, w) \
-                and _gap(box, w) <= MARK_GAP * wh and _beside(box, w):
+        if not (MARK_SIZE[0] * wh <= box[3] - box[1] <= MARK_SIZE[1] * wh or _stacked(box, w)):
+            continue
+        if _same_line(box, w) and _gap(box, w) <= MARK_GAP * wh and _beside(box, w):
+            return True
+        if _stacked(box, w) and box[3] - box[1] <= MARK_SIZE[1] * wh:
             return True
     return False
+
+
+def _by_words(box, words: list) -> bool:
+    """A mark set at the end of a line of words, on that line, at its size (an arrow after a driver's
+    name: "S. Acid Price ↑")."""
+    return any(_sized(box, w) and _same_line(box, w) and _gap(box, w) <= 2 * MARK_GAP * (w[3] - w[1])
+               and _beside(box, w) for w in words)
 
 
 def find(page, pg: dict, words: list) -> list[dict]:
@@ -133,12 +157,14 @@ def find(page, pg: dict, words: list) -> list[dict]:
     text-layer words): its small filled shapes and its direction glyphs set beside a number."""
     from app.extraction.pdf import direction_mark
     numbers = [tuple(w.bbox) for w in words if any(ch.isdigit() for ch in w.text)]
-    if not numbers:
+    texts = [tuple(w.bbox) for w in words if any(ch.isalnum() for ch in w.text)]
+    if not texts:
         return []
     out: list[dict] = []
     for d in pg.get("drawings") or []:
         box = d.get("bbox")
-        if not d.get("fill") or not box or int(d.get("paths") or 0) > MARK_PATHS or not _by_number(box, numbers):
+        if not d.get("fill") or not box or int(d.get("paths") or 0) > MARK_PATHS \
+                or not (_by_number(box, numbers) or _by_words(box, texts)):
             continue
         ink = _ink(page, box, d["fill"])
         way = pointing(ink) if ink else None
@@ -177,15 +203,18 @@ def signs(doc: dict, pages: list[dict], words: dict[int, list] | None = None) ->
                 fb = f["source"]["bbox"]
                 fh = fb[3] - fb[1]
                 mh = box[3] - box[1]
-                if fh <= 0 or not (MARK_SIZE[0] * fh <= mh <= MARK_SIZE[1] * fh) or not _same_line(box, fb) \
-                        or not _beside(box, fb):
+                if fh <= 0:
+                    continue
+                stacked = _stacked(box, fb) and mh <= MARK_SIZE[1] * fh
+                if not stacked and (not (MARK_SIZE[0] * fh <= mh <= MARK_SIZE[1] * fh) or not _same_line(box, fb)
+                                    or not _beside(box, fb)):
                     continue
                 gap = _gap(box, fb)
-                if gap > MARK_GAP * fh:
+                if not stacked and gap > MARK_GAP * fh:
                     continue
                 lo, hi = (box[2], fb[0]) if fb[0] >= box[2] else (fb[2], box[0])
-                if any(_same_line(w, box) and w[0] >= lo - 0.5 and w[2] <= hi + 0.5 and w[2] - w[0] > 0.5
-                       for w in (words or {}).get(n, [])):
+                if not stacked and any(_same_line(w, box) and w[0] >= lo - 0.5 and w[2] <= hi + 0.5 and w[2] - w[0] > 0.5
+                                       for w in (words or {}).get(n, [])):
                     continue                      # another word sits between them
                 key = (round(gap, 1), 0 if fb[0] >= box[2] else 1)
                 if best is None or key < best[0]:

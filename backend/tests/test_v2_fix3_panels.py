@@ -421,6 +421,25 @@ def test_two_panel_titles_on_one_band_strip_head_a_panel_each():
     assert blocks[3].get("taken_into") == "s1b6" and blocks[2].get("taken_into") == "s1b2"
 
 
+def test_a_banded_panel_opening_with_running_text_is_cut_under_those_words():
+    """Under a banded heading, a line of running text and then brand rows of logos and packs split over
+    several blocks; the labels gave the running text one brand's logo. The panel is cut whole under
+    the text, the logo in it; the text stays words of its own."""
+    pieces = [P("p1-d8", "drawing", (45, 117, 545, 136), {"fill": "#23569d"}), _txt("p1-t4", (55, 118, 166, 135), "Recent"),
+              _txt("p1-t5", (46, 149, 540, 162), "ITC is growing its brands portfolio"),
+              _pic("p1-i1", (80, 190, 260, 260)), _pic("p1-i2", (270, 190, 500, 260)),
+              _pic("p1-i3", (80, 300, 260, 380)), _pic("p1-i4", (66, 400, 134, 420)), _pic("p1-i5", (150, 400, 500, 470))]
+    blocks = [_blk("s1b1", "heading", ["p1-t4"], level=2),
+              _blk("s1b2", "paragraph", ["p1-t5", "p1-i4"], role="paragraph", images=[{"id": "p1-i4", "file": "images/x4.png"}]),
+              _blk("s1b3", "image", ["p1-i1", "p1-i2"], image_kind="other_image"),
+              _blk("s1b4", "image", ["p1-i3"], image_kind="other_image"), _blk("s1b5", "image", ["p1-i5"], image_kind="other_image")]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(595, 842)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b3"]
+    assert "p1-i4" in {p.id for p in units["s1b3"]["own"]} and blocks[1]["ids"] == ["p1-t5"] and blocks[1]["images"] == []
+    assert not blocks[1].get("taken_into") and blocks[3].get("taken_into") == "s1b3"
+
+
 def test_a_panels_caption_printed_under_its_cut_is_read_right_after_it():
     pp = {1: [_txt("p1-t1", (290, 290, 560, 305), "Increasing affluence"), _txt("p1-t2", (110, 490, 370, 505), "Rapidly urbanising"),
               _pic("p1-i1", (280, 110, 575, 280)), _pic("p1-i2", (100, 330, 360, 480))]}
@@ -502,3 +521,23 @@ def test_a_photo_in_its_frame_takes_one_place_in_a_row_of_photos():
     # a strip of logos side by side still takes its row, at its printed share
     strip = site_v2.picture_group([{"file": "a.png", "bbox": [63, 554, 300, 600]}, {"file": "b.png", "bbox": [300, 554, 529, 600]}])
     assert site_v2.group_share(strip, 595.28) is not None
+
+
+def test_pale_words_on_a_pale_panel_are_its_lettering_cut_as_printed():
+    """Words printed faded into a plain panel ("aluminium upstream …" behind a panel's title) are the
+    backdrop's lettering: their list is cut as printed, never set as bullets. Dark words stay text."""
+    pdf = pymupdf.open()
+    page = pdf.new_page(width=600, height=400)
+    page.draw_rect(pymupdf.Rect(0, 60, 250, 380), color=None, fill=(0.875, 0.914, 0.937))
+    pale, dark = (0.741, 0.843, 0.933), (0.1, 0.1, 0.1)
+    for k, w in enumerate(("aluminium", "upstream", "copper")):
+        page.insert_text((30, 120 + 34 * k), w, fontsize=30, color=pale)
+    page.insert_text((30, 300), "Novelis shipments", fontsize=14, color=dark)
+    data = pdf.tobytes()
+    words = [P(f"p1-t{k + 1}", "text", (30, 96 + 34 * k, 200, 126 + 34 * k), {"text": w, "colour": "#bdd7ee"})
+             for k, w in enumerate(("aluminium", "upstream", "copper"))]
+    note = P("p1-t9", "text", (30, 288, 160, 304), {"text": "Novelis shipments", "colour": "#1a1a1a"})
+    doc = _doc([_blk("s1b1", "list", [w.id for w in words]), _blk("s1b2", "paragraph", ["p1-t9"], role="paragraph")], page=(600, 400))
+    units: dict = {}
+    site_v2.faded_blocks(doc, {1: words + [note]}, data, units)
+    assert sorted(units) == ["s1b1"] and {p.id for p in units["s1b1"]["own"]} == {w.id for w in words}
