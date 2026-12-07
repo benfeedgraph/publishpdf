@@ -332,3 +332,14 @@ def test_a_tiles_arrow_given_to_the_chart_below_does_not_stretch_its_cut():
     clip, taken, frames = cutouts.unit_of(chart + [arrow], {}, (0, 0, 960, 540), [], {"p1-t10": "b2", "p1-t11": "b2"},
                                           {p.id: p for p in chart + [arrow] + tile})
     assert clip[1] > 300                                                               # the cut stays on the chart
+
+
+def test_a_tile_of_a_shown_group_holding_only_removed_words_is_left_out():
+    svg = ('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100" viewBox="0 0 300 100">'
+           '<path d="M10 10H90V90H10Z" fill="#efe5e8"/><path d="M110 10H190V90H110Z" fill="#efe5e8"/></svg>')
+    own = [P("p1-t1", "text", (20, 40, 80, 50), {"text": "Engage"})]
+    tile_word = P("p1-t2", "text", (120, 40, 180, 50), {"text": "70+"})              # another block's KPI, shown as HTML
+    group = P("p1-d2", "drawing", (10, 10, 190, 90), {"fill": "#efe5e8"})             # one group: the unit's box and the tile
+    drop = cutouts.shape_dropper(own + [group], [tile_word], (0, 0, 300, 100))
+    out = cutouts.prune_svg(svg, 300, 100, drop_shape=drop)
+    assert "M10 10H90" in out and "M110 10H190" not in out
