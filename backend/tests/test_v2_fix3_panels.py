@@ -224,3 +224,39 @@ def test_another_blocks_stray_shape_in_a_panel_does_not_stop_it():
     units: dict = {}
     site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: pieces}, units, set())
     assert list(units) == ["s1b1"] and blocks[3].get("taken_into") is None
+
+
+def test_a_panels_cut_led_by_a_logo_is_no_member_of_the_logo_row_before_it():
+    from app.render import theme as theming
+    d = pymupdf.open()
+    pg = d.new_page(width=960, height=540)
+    pg.insert_image(pymupdf.Rect(10, 10, 300, 50), stream=_photo((290, 40)))        # a header logo
+    for k in range(4):
+        pg.insert_image(pymupdf.Rect(40 + 220 * k, 100, 250 + 220 * k, 200), stream=_photo((210, 100)))
+    pg.insert_text((40, 300), "Fine dining across the country.", fontsize=11)
+    data = d.tobytes()
+    xs = [im[0] for im in d[0].get_images(full=True)]
+    imgs = [{"id": "p1-i1", "bbox": [10, 10, 300, 50], "xref": xs[0], "file": f"images/x{xs[0]}.png"}] + \
+        [{"id": f"p1-i{k + 2}", "bbox": [40 + 220 * k, 100, 250 + 220 * k, 200], "xref": xs[k + 1], "file": f"images/x{xs[k + 1]}.png"}
+         for k in range(4)]
+    text = [{"id": "p1-t1", "text": "Fine dining across the country.", "bbox": [40, 290, 260, 302], "size": 11}]
+    blk = lambda bid, ids: {"id": bid, "type": "image", "image_kind": "logo", "ids": ids, "images": [  # noqa: E731
+        {"id": i, "file": next(m["file"] for m in imgs if m["id"] == i), "bbox": next(m["bbox"] for m in imgs if m["id"] == i)} for i in ids],
+        "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+    doc = {"schema_version": "2.0", "figures": {},
+           "metadata": {"company": "Sample Co", "report_type": "annual_report", "fiscal_year": 2026, "period": "fy",
+                        "period_label": "FY2026", "currency": "INR", "reporting_unit": "crore",
+                        "source_pdf": {"sha256": "5" * 64, "page_count": 1}, "extraction": {}, "version": 1},
+           "pages": [{"page": 1, "width": 960, "height": 540}],
+           "sections": [{"id": "s1", "heading": [{"t": "Cuisines"}], "slug": "cuisines", "pages": [1], "blocks": [
+               {"id": "s1b1", "type": "page_marker", "page": 1, "ids": [], "source": {"page": 1, "bbox": [0, 0, 960, 540]}},
+               blk("s1b2", ["p1-i1"]), blk("s1b3", ["p1-i2"]), blk("s1b4", ["p1-i3"]), blk("s1b5", ["p1-i4", "p1-i5"]),
+               {"id": "s1b6", "type": "paragraph", "role": "paragraph", "runs": [{"t": "Fine dining across the country."}],
+                "ids": ["p1-t1"], "source": {"page": 1, "bbox": [40, 290, 260, 302]}}]}]}
+    pieces = [{"page": 1, "pieces": {"text": text, "images": imgs, "drawings": []}}]
+    files = site_v2.render_report_v2(doc, theme=theming.validate({}), pdf_bytes=data, pieces=pieces)
+    page = files["fy2026/annual-report/index.html"].decode()
+    main = page[page.index("<main"):page.index("</main>")]
+    assert 'id="s1b3"' in main and "v2-unit" in main.split('id="s1b3"')[0][-200:]       # the grid is a cut
+    gal = main.split('<div class="v2-gallery')
+    assert all('id="s1b3"' not in g.split("</div>")[0] for g in gal[1:])                 # not inside the logo row
