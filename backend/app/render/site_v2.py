@@ -815,22 +815,25 @@ def _md_block(b: dict, f: dict, base: str) -> list[str]:
 
 
 def figures_v2(doc: dict, base: str) -> tuple[str, str]:
+    """figures.json and figures.csv: one record per figure (records.export_rows): its row, column,
+    period, basis and sign as its page sets them, and its unit as the page prints it (none when
+    the page prints none; never the report's unit by default)."""
+    from app.v2 import records
     m = doc["metadata"]
-    rows = []
-    for fid, f in doc["figures"].items():
-        src = f.get("source") or {}
-        rows.append({"id": fid, "raw": f.get("raw"), "value": f.get("value"), "kind": f.get("kind"),
-                     "page": src.get("page"), "bbox": src.get("bbox"), "method": f.get("method"),
-                     "section": f.get("section_id")})
+    rows = records.export_rows(doc)
     js = json.dumps({"report": {k: m.get(k) for k in ("company", "report_type", "fiscal_year", "period", "period_label",
                                                      "currency", "reporting_unit")},
                      "source_pdf": {"url": f"{ORIGIN_PLACEHOLDER}{base}source.pdf",
                                     "sha256": (m.get("source_pdf") or {}).get("sha256")},
-                     "note": "raw = exactly as printed in the PDF; value = normalised decimal string; method picture = "
-                             "read from a chart's image, not printed as text. The PDF is the official source.",
+                     "note": "raw = exactly as printed in the PDF; value = normalised decimal string (signed); "
+                             "row_label / column / period / basis = where the figure sits on its page; unit = the unit "
+                             "the page prints for it (unit_from: where it is printed; empty when the page prints "
+                             "none), scale = its money scale when the unit names one ('absolute' = in the currency "
+                             "itself); method picture = read from a chart's image, not printed as text. The PDF is "
+                             "the official source.",
                      "figures": rows}, ensure_ascii=False, indent=1)
     buf = io.StringIO()
-    w = csv.DictWriter(buf, fieldnames=["id", "raw", "value", "kind", "page", "bbox", "method", "section"])
+    w = csv.DictWriter(buf, fieldnames=records.EXPORT_FIELDS)
     w.writeheader()
     for r in rows:
         w.writerow({**r, "bbox": " ".join(str(x) for x in r["bbox"] or [])})

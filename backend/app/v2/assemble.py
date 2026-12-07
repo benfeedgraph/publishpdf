@@ -2383,4 +2383,7 @@ def assemble(pieces: Any, labelled_pages: list[dict], metadata: dict | None = No
     Its numbers are read in the document's own style: a comma or a point as the decimal mark."""
     texts = (p.text for pg in normalise_pieces(pieces).values() for p in pg["pieces"].values() if p.is_text)
     with decimal_comma(decimal_mark(texts) == ","):
-        return Assembler(pieces, labelled_pages, metadata).build()
+        asm = Assembler(pieces, labelled_pages, metadata)
+        doc = asm.build()
+    from app.v2 import records      # each figure's row, period, basis and unit as its page prints them
+    return records.attach(doc, {pid: p.bbox for pid, p in asm.pieces.items()})

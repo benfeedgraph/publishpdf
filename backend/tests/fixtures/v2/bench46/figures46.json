@@ -1,0 +1,909 @@
+{
+ "about": "46 figures hand-picked by an outside tester (compare-3report/fact-results.csv) from three public ITC PDF slices; expected value, row label start, basis, period, unit as printed in the PDF. page = page of the sliced PDF. 'label' (when given) is the row's name as printed, where the tester's metric is a description.",
+ "pdfs": {
+  "q2": "ITC-Q2-FY27-pages-1-30.pdf",
+  "annual": "ITC-FY26-standalone-pages-158-187.pdf",
+  "sustainability": "ITC-BRSR-2026-pages-27-56.pdf"
+ },
+ "sha256": {
+  "q2": "ef494fba4e0254b648e2b15f2d6d000371b6c56ff2edf2c461ad8155f24a4c64",
+  "annual": "76a0e17b011bd156b420571dbdfa6a206e5760dd06ade30cdd54f036a7420d8c",
+  "sustainability": "e9013eb7a4034c0c8200be67ae58a58848a6316f427a1efc7bb1bf148cf99931"
+ },
+ "figures": [
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "Gross Revenue",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "28152",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "Gross Revenue",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "19208",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "EBITDA",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "5160",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "EBITDA",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "6250",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "PAT",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "4137",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "PAT",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "5176",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "Exceptional Item",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "-26",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 29,
+   "metric": "Exceptional Item",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "88",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "Gross Revenue",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "30431",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "Gross Revenue",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "21047",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "EBITDA",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "5645",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "EBITDA",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "6695",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "PAT",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "4229",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "PAT",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "5187",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "Exceptional Item",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "-26",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 30,
+   "metric": "Exceptional Item",
+   "basis": "Consolidated",
+   "basis_re": "Consolidated",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "88",
+   "kind": "table"
+  },
+  {
+   "doc": "q2",
+   "page": 17,
+   "metric": "FMCG Others chart revenue",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY27",
+   "period_tokens": [
+    "Q2",
+    "FY27"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "6967",
+   "kind": "chart",
+   "label": "Revenue"
+  },
+  {
+   "doc": "q2",
+   "page": 17,
+   "metric": "FMCG Others chart revenue",
+   "basis": "Standalone",
+   "basis_re": "Standalone",
+   "period": "Q2 FY26",
+   "period_tokens": [
+    "Q2",
+    "FY26"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "6024",
+   "kind": "chart",
+   "label": "Revenue"
+  },
+  {
+   "doc": "annual",
+   "page": 1,
+   "metric": "TOTAL ASSETS",
+   "basis": "Standalone balance sheet",
+   "basis_re": "Balance Sheet",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "88915.86",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 1,
+   "metric": "TOTAL ASSETS",
+   "basis": "Standalone balance sheet",
+   "basis_re": "Balance Sheet",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "84004.71",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 1,
+   "metric": "(a) Inventories",
+   "basis": "Standalone balance sheet",
+   "basis_re": "Balance Sheet",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "17931.90",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 1,
+   "metric": "(a) Inventories",
+   "basis": "Standalone balance sheet",
+   "basis_re": "Balance Sheet",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "15061.01",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "Revenue From Operations",
+   "basis": "Standalone P&L",
+   "basis_re": "Profit and Loss",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "81640.11",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "Revenue From Operations",
+   "basis": "Standalone P&L",
+   "basis_re": "Profit and Loss",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "74238.13",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "Exceptional Items",
+   "basis": "Standalone P&L",
+   "basis_re": "Profit and Loss",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "-183.87",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "Exceptional Items",
+   "basis": "Standalone P&L",
+   "basis_re": "Profit and Loss",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "527.96",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "Profit for the year (IX+XIII)",
+   "basis": "Standalone P&L",
+   "basis_re": "Profit and Loss",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "20286.42",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "Profit for the year (IX+XIII)",
+   "basis": "Standalone P&L",
+   "basis_re": "Profit and Loss",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR crore",
+   "unit_re": {
+    "html": "Rs\\.?\\s*Cr|in\\s+Crores?",
+    "export": "\\bcr(ore)?s?\\b|\\bcr\\.",
+    "not": "lakh|per\\s+share"
+   },
+   "expected": "35197.05",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "(a) Basic (in",
+   "basis": "Continuing operations",
+   "basis_re": "^For Continuing Operations$",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR/share",
+   "unit_re": {
+    "html": "\\(in\\s*[₹`]\\s*\\)|per\\s+(equity\\s+)?share",
+    "export": "₹|`|INR|Rs|per\\s+share",
+    "not": "crore|lakh|million"
+   },
+   "expected": "16.20",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "(a) Basic (in",
+   "basis": "Continuing operations",
+   "basis_re": "^For Continuing Operations$",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR/share",
+   "unit_re": {
+    "html": "\\(in\\s*[₹`]\\s*\\)|per\\s+(equity\\s+)?share",
+    "export": "₹|`|INR|Rs|per\\s+share",
+    "not": "crore|lakh|million"
+   },
+   "expected": "16.07",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "(a) Basic (in",
+   "basis": "Continuing and discontinued operations",
+   "basis_re": "^For Continuing and Discontinued Operations$",
+   "period": "31 Mar 2026",
+   "period_tokens": [
+    "2026"
+   ],
+   "unit": "INR/share",
+   "unit_re": {
+    "html": "\\(in\\s*[₹`]\\s*\\)|per\\s+(equity\\s+)?share",
+    "export": "₹|`|INR|Rs|per\\s+share",
+    "not": "crore|lakh|million"
+   },
+   "expected": "16.20",
+   "kind": "table"
+  },
+  {
+   "doc": "annual",
+   "page": 2,
+   "metric": "(a) Basic (in",
+   "basis": "Continuing and discontinued operations",
+   "basis_re": "^For Continuing and Discontinued Operations$",
+   "period": "31 Mar 2025",
+   "period_tokens": [
+    "2025"
+   ],
+   "unit": "INR/share",
+   "unit_re": {
+    "html": "\\(in\\s*[₹`]\\s*\\)|per\\s+(equity\\s+)?share",
+    "export": "₹|`|INR|Rs|per\\s+share",
+    "not": "crore|lakh|million"
+   },
+   "expected": "28.15",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 11,
+   "metric": "Total energy consumed from renewable sources",
+   "basis": "Energy",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "TJ",
+   "unit_re": {
+    "html": "\\bTJ\\b",
+    "export": "\\bTJ\\b",
+    "not": "lakh|crore"
+   },
+   "expected": "12334",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 11,
+   "metric": "Total energy consumed from renewable sources",
+   "basis": "Energy",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "TJ",
+   "unit_re": {
+    "html": "\\bTJ\\b",
+    "export": "\\bTJ\\b",
+    "not": "lakh|crore"
+   },
+   "expected": "13434",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 11,
+   "metric": "Total energy consumed from non-renewable sources",
+   "basis": "Energy",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "TJ",
+   "unit_re": {
+    "html": "\\bTJ\\b",
+    "export": "\\bTJ\\b",
+    "not": "lakh|crore"
+   },
+   "expected": "11691",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 11,
+   "metric": "Total energy consumed from non-renewable sources",
+   "basis": "Energy",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "TJ",
+   "unit_re": {
+    "html": "\\bTJ\\b",
+    "export": "\\bTJ\\b",
+    "not": "lakh|crore"
+   },
+   "expected": "12357",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 11,
+   "metric": "Total energy consumed (A+B+C+D+E+F)",
+   "basis": "Energy",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "TJ",
+   "unit_re": {
+    "html": "\\bTJ\\b",
+    "export": "\\bTJ\\b",
+    "not": "lakh|crore"
+   },
+   "expected": "24025",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 11,
+   "metric": "Total energy consumed (A+B+C+D+E+F)",
+   "basis": "Energy",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "TJ",
+   "unit_re": {
+    "html": "\\bTJ\\b",
+    "export": "\\bTJ\\b",
+    "not": "lakh|crore"
+   },
+   "expected": "25791",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 12,
+   "metric": "Total volume of water withdrawal",
+   "basis": "Water",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "million kilolitres",
+   "unit_re": {
+    "html": "million\\s+kilolitres",
+    "export": "million\\s+kilolitres",
+    "not": "lakh|crore"
+   },
+   "expected": "30.1",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 12,
+   "metric": "Total volume of water withdrawal",
+   "basis": "Water",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "million kilolitres",
+   "unit_re": {
+    "html": "million\\s+kilolitres",
+    "export": "million\\s+kilolitres",
+    "not": "lakh|crore"
+   },
+   "expected": "31.2",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 12,
+   "metric": "Total volume of water consumption",
+   "basis": "Water",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "million kilolitres",
+   "unit_re": {
+    "html": "million\\s+kilolitres",
+    "export": "million\\s+kilolitres",
+    "not": "lakh|crore"
+   },
+   "expected": "11.0",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 12,
+   "metric": "Total volume of water consumption",
+   "basis": "Water",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "million kilolitres",
+   "unit_re": {
+    "html": "million\\s+kilolitres",
+    "export": "million\\s+kilolitres",
+    "not": "lakh|crore"
+   },
+   "expected": "10.5",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 14,
+   "metric": "Total Scope 1 emissions",
+   "basis": "GHG",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "kilo tonnes CO2e",
+   "unit_re": {
+    "html": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "export": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "not": "lakh|crore"
+   },
+   "expected": "1045",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 14,
+   "metric": "Total Scope 1 emissions",
+   "basis": "GHG",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "kilo tonnes CO2e",
+   "unit_re": {
+    "html": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "export": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "not": "lakh|crore"
+   },
+   "expected": "1101",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 14,
+   "metric": "Total Scope 2 emissions",
+   "basis": "GHG",
+   "basis_re": null,
+   "period": "FY 2025-26",
+   "period_tokens": [
+    "2025-26"
+   ],
+   "unit": "kilo tonnes CO2e",
+   "unit_re": {
+    "html": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "export": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "not": "lakh|crore"
+   },
+   "expected": "151",
+   "kind": "table"
+  },
+  {
+   "doc": "sustainability",
+   "page": 14,
+   "metric": "Total Scope 2 emissions",
+   "basis": "GHG",
+   "basis_re": null,
+   "period": "FY 2024-25",
+   "period_tokens": [
+    "2024-25"
+   ],
+   "unit": "kilo tonnes CO2e",
+   "unit_re": {
+    "html": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "export": "kilo\\s*tonnes\\s+of\\s+CO\\s*2\\s*equivalent",
+    "not": "lakh|crore"
+   },
+   "expected": "153",
+   "kind": "table"
+  }
+ ]
+}
