@@ -382,3 +382,40 @@ def test_a_footer_band_on_the_slides_ground_is_left_out_of_the_cut():
     # a shown shape with the band's own box keeps that path
     twin = P("p1-d9", "drawing", (799.98, 521.4, 960, 540), {"fill": "#ffffff", "paths": 1})
     assert not cutouts.shape_dropper([ground, twin], [band], clip)((799.98, 445.02, 960.04, 463.62))
+
+
+def test_a_banded_panel_is_cut_under_its_heading_even_when_one_photo_was_read_before_it():
+    """Two banded headings side by side. Under the right one, five photos; the labels read the first
+    of them before its heading. The panel is one cut standing under its heading. Under the left one,
+    two photos: a panel too (its band says so)."""
+    pieces = [P("p1-d1", "drawing", (10, 90, 258, 112), {"fill": "#1f4e79"}), _txt("p1-t1", (30, 92, 240, 110), "Flavour-Led"),
+              P("p1-d2", "drawing", (266, 90, 630, 112), {"fill": "#1f4e79"}), _txt("p1-t2", (300, 92, 600, 110), "Festive"),
+              _pic("p1-i1", (10, 118, 258, 245)), _pic("p1-i2", (10, 250, 258, 385)),
+              _pic("p1-i3", (267, 118, 387, 265)), _pic("p1-i4", (390, 118, 508, 265)), _pic("p1-i5", (511, 118, 630, 265)),
+              _pic("p1-i6", (267, 268, 508, 385)), _pic("p1-i7", (511, 268, 630, 385))]
+    blocks = [_blk("s1b1", "heading", ["p1-t1"], level=2), _blk("s1b2", "image", ["p1-i1"], image_kind="photo"),
+              _blk("s1b3", "image", ["p1-i2"], image_kind="photo"), _blk("s1b4", "image", ["p1-i3"], image_kind="photo"),
+              _blk("s1b5", "heading", ["p1-t2"], level=2)] + \
+        [_blk(f"s1b{k}", "image", [f"p1-i{k - 2}"], image_kind="photo") for k in (6, 7, 8, 9)]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(640, 400)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b2", "s1b6"]
+    assert blocks[3].get("taken_into") == "s1b6" and blocks[2].get("taken_into") == "s1b2"
+
+
+def test_two_panel_titles_on_one_band_strip_head_a_panel_each():
+    """Both panels' titles sit on one band shape across the slide: each heading's band is its own half
+    of the strip, so each panel is cut under its own title, never one cut of both."""
+    pieces = [P("p1-d4", "drawing", (15, 81, 943, 113), {"fill": "#0f4c5c"}),
+              _txt("p1-t3", (82, 90, 318, 108), "Flavour-Led"), _txt("p1-t4", (537, 90, 805, 108), "Festive"),
+              _pic("p1-i3", (15, 120, 386, 310)), _pic("p1-i2", (16, 317, 387, 521)), _pic("p1-i8", (400, 119, 579, 339)),
+              _pic("p1-i6", (585, 119, 761, 339)), _pic("p1-i7", (767, 120, 943, 339)), _pic("p1-i4", (400, 345, 761, 521)),
+              _pic("p1-i5", (768, 344, 944, 521))]
+    blocks = [_blk("s1b1", "heading", ["p1-t3"], level=2)] + \
+        [_blk(f"s1b{k}", "image", [i], image_kind="product_photo") for k, i in ((2, "p1-i3"), (3, "p1-i2"), (4, "p1-i8"))] + \
+        [_blk("s1b5", "heading", ["p1-t4"], level=2)] + \
+        [_blk(f"s1b{k}", "image", [i], image_kind="product_photo") for k, i in ((6, "p1-i6"), (7, "p1-i7"), (8, "p1-i4"), (9, "p1-i5"))]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks, page=(960, 540)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b2", "s1b6"]
+    assert blocks[3].get("taken_into") == "s1b6" and blocks[2].get("taken_into") == "s1b2"
