@@ -1152,6 +1152,59 @@ def text_layer(texts: list[Piece], clip, figures: list[tuple[str, str, tuple]]) 
             + "".join(out) + "</g>"), missed
 
 
+SLICE_INK = 0.9          # a side strip of a cut this share of whose pixels are a panel's own colour shows only that panel
+SLICE_NEAR = 60          # (a pixel within this summed RGB distance, of 765, of the panel's colour is its colour)
+
+
+def trim_slices(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone: list[Piece], own_ids: set,
+                page_pieces: list[Piece]) -> tuple:
+    """The cut with a slice of a neighbouring panel along its edge left out: a dark filled shape that
+    is none of the unit's, running the cut's whole side and reaching less than half way into it, whose
+    strip inside the cut — once the other blocks' pieces are taken out — shows that panel's colour
+    alone (SLICE_INK of its pixels: what of the unit's lies there is painted under it, unseen). A
+    strip holding the unit's words or pictures shows them and stays."""
+    if src[pno - 1].rotation:
+        return clip
+    x0, y0, x1, y1 = clip
+    strips = []
+    for f in page_pieces:
+        fill = str(f.data.get("fill") or "")
+        if f.kind != "drawing" or f.id in own_ids or not fill.startswith("#") or _lum(fill) >= LIGHT:
+            continue
+        a = f.bbox
+        across = a[1] <= y0 + INSIDE and a[3] >= y1 - INSIDE
+        down = a[0] <= x0 + INSIDE and a[2] >= x1 - INSIDE
+        if across and a[0] <= x0 + INSIDE and x0 + 1 < a[2] < (x0 + x1) / 2:
+            strips.append(((x0, y0, a[2], y1), fill, 0, a[2]))
+        if across and a[2] >= x1 - INSIDE and (x0 + x1) / 2 < a[0] < x1 - 1:
+            strips.append(((a[0], y0, x1, y1), fill, 2, a[0]))
+        if down and a[1] <= y0 + INSIDE and y0 + 1 < a[3] < (y0 + y1) / 2:
+            strips.append(((x0, y0, x1, a[3]), fill, 1, a[3]))
+        if down and a[3] >= y1 - INSIDE and (y0 + y1) / 2 < a[1] < y1 - 1:
+            strips.append(((x0, a[1], x1, y1), fill, 3, a[1]))
+    # (a strip holding a word of the unit's own shows it: it stays)
+    words = [p for p in page_pieces if p.id in own_ids and p.kind == "text" and _content(p)]
+    strips = [s for s in strips if not any(_centre_in(w, s[0]) for w in words)]
+    if not strips:
+        return clip
+    tmp = cleaned_page(src, pno, clip, shown, gone, text_as_path=True, words=True, page_pieces=page_pieces)
+    try:
+        out = list(clip)
+        for box, fill, side, edge in strips:
+            pix = tmp[0].get_pixmap(clip=pymupdf.Rect(box), alpha=False, colorspace=pymupdf.csRGB)
+            h_ = fill.lstrip("#")
+            rgb = [int(h_[i:i + 2], 16) for i in (0, 2, 4)]
+            n, sm, total, hit = pix.n, pix.samples, pix.width * pix.height, 0
+            for k in range(0, len(sm) - n + 1, n):
+                if abs(sm[k] - rgb[0]) + abs(sm[k + 1] - rgb[1]) + abs(sm[k + 2] - rgb[2]) <= SLICE_NEAR:
+                    hit += 1
+            if total and hit >= SLICE_INK * total:
+                out[side] = edge
+    finally:
+        tmp.close()
+    return tuple(out)
+
+
 def _vector(tmp: pymupdf.Document, clip, w: float, h: float, text_as_path: bool, drop_glyph=None, drop_shape=None,
             label_image=None) -> str:
     page = tmp[0]
@@ -1221,6 +1274,8 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
         shown, gone = list(own), list(others)
         ids_all = set()
     clip = (max(page_rect[0], clip[0]), max(page_rect[1], clip[1]), min(page_rect[2], clip[2]), min(page_rect[3], clip[3]))
+    if page is not None:
+        clip = trim_slices(src, pno, clip, shown, gone, {p.id for p in own}, page)
     if not worth_cutting(own, clip, gone) or unreadable(shown, {p.id for p in own}):
         return None
     w, h = clip[2] - clip[0], clip[3] - clip[1]

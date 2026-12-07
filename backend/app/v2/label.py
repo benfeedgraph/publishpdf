@@ -1577,7 +1577,10 @@ def finish(labelled: dict, page: dict) -> dict:
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
             "one_caption_under_two_pictures": caption_under_two(page, labelled),
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
-            "pictures_in_page_order": pictures_in_page_order(page, labelled)}
+            "pictures_in_page_order": pictures_in_page_order(page, labelled),
+            # (fix3's two tidy steps after fixl3's: each repeats safely, finding nothing the other already did)
+            "marked_lines_made_lists": marked_lines(page, labelled),
+            "top_headings_first": top_heading_first(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
     again = settle(labelled, page)
@@ -2891,6 +2894,61 @@ def cards_to_diagram(page: dict, labelled: dict) -> int:
     blocks.insert(at, diagram)
     labelled["blocks"] = [b for b in blocks if _kept(b)]
     return len(best)
+
+
+def marked_lines(page: dict, labelled: dict) -> int:
+    """A paragraph whose lines start with a list mark ("▪ Dairy, Snacks…", "▪ Atta performance…") is a
+    list, as the page prints it: an item per marked line, a line with no mark carrying on the item
+    above it. Never a paragraph whose first line has no mark (a mark inside running text). Returns
+    how many paragraphs became lists."""
+    from app.extraction.pdf import lead_list_mark
+    text = {t["id"]: str(t.get("text") or "") for t in page["text"]}
+    made = 0
+    for k, b in enumerate(labelled["blocks"]):
+        if b.get("type") != "paragraph":
+            continue
+        ids = block_ids(b)
+        if len(ids) < 2 or any(i not in text or not text[i].strip() for i in ids):
+            continue
+        marked = [bool(lead_list_mark(text[i])) for i in ids]
+        if not marked[0] or sum(marked) < 2:
+            continue
+        items: list[dict] = []
+        for i, m in zip(ids, marked):
+            if m or not items:
+                items.append({"ids": [i], "level": 1})
+            else:
+                items[-1]["ids"].append(i)
+        labelled["blocks"][k] = {"type": "list", "ordered": False, "start": 1, "items": items, "ids": []}
+        made += 1
+    return made
+
+
+def top_heading_first(page: dict, labelled: dict) -> int:
+    """A heading printed in the page's top band, above every other word of the page but its title (a
+    slide's tagline set beside its title), reads first: before the page's other blocks, wherever the
+    reading listed it. Returns how many moved."""
+    blocks = labelled["blocks"]
+    box = {t["id"]: t["bbox"] for t in page["text"] if str(t.get("text") or "").strip()}
+    title = set(labelled.get("title_ids") or [])
+    content = [b for b in blocks if b.get("type") not in ("header_footer", "decoration")]
+
+    def words(b: dict) -> list:
+        return [box[i] for i in block_ids(b) if i in box]
+    moved = 0
+    for b in list(content):
+        if b.get("type") != "heading" or title & set(block_ids(b)) or not words(b):
+            continue
+        foot = max(w[3] for w in words(b))
+        others = [o for o in content if o is not b and not (title & set(block_ids(o))) and words(o)]
+        if not others or any(min(w[1] for w in words(o)) < foot for o in others):
+            continue
+        first = next(k for k, o in enumerate(blocks) if any(o is x for x in others))
+        at = next(k for k, o in enumerate(blocks) if o is b)
+        if at > first:
+            blocks.insert(first, blocks.pop(at))
+            moved += 1
+    return moved
 
 
 def charts_in_rows(page: dict, labelled: dict) -> int:
