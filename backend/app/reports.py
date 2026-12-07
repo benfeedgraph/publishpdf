@@ -38,6 +38,7 @@ from app.models import (
 )
 from app.render import site
 from app.render import theme as theming
+from app.v2 import docmeta
 from app.validation import issue_key
 from app.tenancy import Context
 
@@ -973,8 +974,8 @@ def site_nav(s: Session, ctx: Context, report: Report, v: ReportVersion | None =
         v = s.scalars(select(ReportVersion).where(ReportVersion.report_id == report.id)
                       .order_by(ReportVersion.version_no.desc())).first()
     m = (v.schema_json or {}).get("metadata") if v else None
-    latest = {"report_id": str(report.id), "period_label": m["period_label"] if m else None,
-              "type_label": site.REPORT_TYPE_LABEL[m["report_type"]] if m else None,
+    named = docmeta.listing_labels(m) if m else (None, None)     # (as the PDF names it: docmeta)
+    latest = {"report_id": str(report.id), "period_label": named[0], "type_label": named[1],
               "fiscal_year": m["fiscal_year"] if m else None, "period": m["period"] if m else None,
               "published": bool(v and v.published_at and report.live_version_id == v.id)}
     archive = []
@@ -982,8 +983,8 @@ def site_nav(s: Session, ctx: Context, report: Report, v: ReportVersion | None =
         if r.id == report.id:
             continue
         lm = lv.schema_json["metadata"]
-        archive.append({"report_id": str(r.id), "period_label": lm["period_label"],
-                        "type_label": site.REPORT_TYPE_LABEL[lm["report_type"]],
+        lp, lt = docmeta.listing_labels(lm)
+        archive.append({"report_id": str(r.id), "period_label": lp, "type_label": lt,
                         "fiscal_year": lm["fiscal_year"], "period": lm["period"],
                         "url": origin + site.report_base_path(lm),
                         "published_at": lv.published_at.isoformat() if lv.published_at else None})
@@ -1030,8 +1031,8 @@ def rebuild_site(s: Session, ctx: Context) -> dict:
         section_pages = sorted("/" + rel[: -len("index.html")] for rel in files
                                if rel.startswith(prefix) and rel.endswith("/index.html")
                                and rel not in (prefix + "index.html", prefix + "overview/index.html"))
-        entries.append({"base": base, "period_label": m["period_label"],
-                        "type_label": site.REPORT_TYPE_LABEL[m["report_type"]],
+        lp, lt = docmeta.listing_labels(m)
+        entries.append({"base": base, "period_label": lp, "type_label": lt,
                         "has_landing": (base.lstrip("/") + "overview/index.html") in files,
                         "sections": [sec["slug"] for sec in v.schema_json["sections"]],
                         "section_pages": section_pages,

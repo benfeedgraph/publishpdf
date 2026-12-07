@@ -37,6 +37,7 @@ from app.render import site
 from app.render.site import (ORIGIN_PLACEHOLDER, REPORT_TYPE_TITLE, WEB_CSS, disclaimer_html,
                              page_css, powered_by_html, report_base_path)
 from app.render import theme as theming
+from app.v2 import docmeta
 
 log = logging.getLogger(__name__)
 
@@ -988,7 +989,7 @@ def chart_json(b: dict, figures: dict) -> dict:
 def render_markdown_v2(doc: dict, base: str) -> str:
     m = doc["metadata"]
     f = doc["figures"]
-    out = [f"# {m['company']}: {m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]}", "",
+    out = [f"# {m['company']}: {docmeta.name(m)}".rstrip(": "), "",
            f"> The PDF filing is the official document: [original PDF]({ORIGIN_PLACEHOLDER}{base}source.pdf). "
            "Figures below are copied from it unchanged.", ""]
     for s in doc["sections"]:
@@ -2509,7 +2510,9 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     base = report_base_path(m)
     figures = doc["figures"]
     sections = doc["sections"]
-    title = f"{m.get('period_label', '')} {REPORT_TYPE_TITLE[m['report_type']]} · {m['company']}".strip()
+    # named by what the PDF prints (docmeta): its period and kind, else its own title
+    named = docmeta.name(m)
+    title = f"{named} · {m['company']}" if named else m["company"]
     href = lambda rel: f"{ORIGIN_PLACEHOLDER}{base}{rel}"  # noqa: E731
     front = front_section(doc)
     used: set[str] = set()          # each web page's description is its own sections' words, none repeated
@@ -2525,6 +2528,8 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     common = dict(
         m=m, figures=figures, sections=sections, theme=theme, css=css, company=m["company"],
         report_type_label=REPORT_TYPE_TITLE[m["report_type"]], origin=ORIGIN_PLACEHOLDER, base_path=href(""),
+        hero_period=docmeta.period_shown(m), hero_kind=docmeta.kind_shown(m, REPORT_TYPE_TITLE),
+        hero_title=None if docmeta.all_printed(m) else m.get("title"),
         pdf_href=href("source.pdf"), disclaimer_html=Markup(disclaimer_html(disclaimer)), logo_src=logo_src,
         powered_by=powered_by_html(theme), fonts_href=theming.google_fonts_href(theme),
         downloads=[{"href": href("report.md"), "title": "Markdown"}, {"href": href("figures.json"), "title": "Figures (JSON)"},
