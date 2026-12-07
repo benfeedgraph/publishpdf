@@ -811,6 +811,7 @@ def _plan(s: dict, anchored: set[int]) -> None:
         prev = out[-1] if out else None
         if (b and b["type"] == "image" and not it["marker"] and prev and prev["b"] and prev["page"] == it["page"]
                 and prev["b"]["type"] == "image" and b.get("image_kind") in GALLERY_KINDS
+                and not b.get("_collage_lead") and not prev["b"].get("_collage_lead")
                 and prev["b"].get("image_kind") == b.get("image_kind") and not b["caption"] and not prev["b"]["caption"]):
             prev.setdefault("gallery", [prev["b"]]).append(b)
             continue
@@ -1625,6 +1626,8 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             if not cutouts.worth_cutting(own, clip, gone) or cutouts.unreadable(shown, {p.id for p in own}):
                 log.debug("collage p%s %s: a shell or unreadable", n, box)
                 continue
+            # (the panel's cut stands as a block of its own, never shrunk into a row of logos)
+            lead["_collage_lead"] = True
             for o in group:
                 if o is not lead:
                     o["taken_into"] = lead["id"]
