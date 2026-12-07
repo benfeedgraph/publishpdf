@@ -1923,3 +1923,49 @@ def test_a_line_over_the_title_in_its_style_is_a_heading_of_its_own():
     assert lb.kicker_over_title(page, labelled) == 1
     assert [(b["type"], b["ids"]) for b in labelled["blocks"]] == [("heading", ["p1-t6"]), ("heading", ["p1-t4"]),
                                                                    ("paragraph", ["p1-t5"]), ("paragraph", ["p1-t8"])]
+
+
+def test_captions_of_a_row_of_awards_never_join_the_row_into_one_picture():
+    # three award pictures in a row; the labels gave the first block all three captions
+    page = {"page": 13, "width": 960, "height": 540, "drawings": [],
+            "text": [_T(13, 5, "World Business Award", [64, 269, 289, 283]), _T(13, 1, "UNDP-ICC Award", [385, 280, 542, 294]),
+                     _T(13, 4, "Leadership Award, Zurich", [648, 279, 877, 293])],
+            "images": [_I(13, 24, [150, 116, 202, 259]), _I(13, 5, [379, 136, 547, 248]), _I(13, 17, [718, 133, 812, 254])]}
+    blocks = [{"type": "image", "image_kind": "photo", "ids": ["p13-i24"], "caption_ids": ["p13-t4", "p13-t5", "p13-t1"]},
+              {"type": "image", "image_kind": "photo", "ids": ["p13-i5"], "caption_ids": []},
+              {"type": "image", "image_kind": "photo", "ids": ["p13-i17"], "caption_ids": []}]
+    labelled = {"page": 13, "title_ids": [], "blocks": blocks}
+    assert lb.caption_under_two(page, labelled) == 0
+    assert lb.pictures_in_page_order(page, labelled) == 0
+
+
+def test_a_row_holding_only_a_wrapped_label_goes_to_the_rows_call_and_joins_the_row_above():
+    page = {"page": 1, "width": 595, "height": 842, "images": [], "drawings": [],
+            "text": [_T(1, 1, "PAID UP EQUITY SHARE CAPITAL (Ordinary Shares of 1/-", [34, 583, 220, 591], 7),
+                     _T(1, 2, "1253.05", [269, 588, 294, 595], 7), _T(1, 3, "each)", [34, 591, 51, 599], 7),
+                     _T(1, 4, "EXPENSES", [34, 612, 70, 619], 7),
+                     _T(1, 5, "a) Cost of materials consumed", [39, 620, 136, 627], 7), _T(1, 6, "7481.97", [269, 620, 294, 627], 7)]}
+    table = {"type": "table", "title_ids": [], "ids": [], "header_rows": [],
+             "rows": [[["p1-t1"], ["p1-t2"]], [["p1-t3"], []], [["p1-t4"], []], [["p1-t5"], ["p1-t6"]]]}
+    labelled = {"page": 1, "title_ids": [], "blocks": [table]}
+    flagged = lb.label_only_rows(page, labelled)
+    assert flagged == [(0, 1)]                      # ("EXPENSES" stands apart from the row above it)
+    text = lb.rows_job(page, labelled, flagged)
+    assert "0 | above:" in text and "each)" in text
+    assert lb.apply_rows(labelled, {"rows": [{"n": 0, "continues": True}]}, flagged) == 1
+    assert table["rows"] == [[["p1-t1", "p1-t3"], ["p1-t2"]], [["p1-t4"], []], [["p1-t5"], ["p1-t6"]]]
+    assert lb.apply_rows(labelled, None, flagged) == 0
+
+
+def test_a_maps_legend_lying_on_the_map_stays_with_the_map():
+    page = {"page": 5, "width": 960, "height": 540, "drawings": [],
+            "text": [_T(5, 1, "Brent Crude", [20, 90, 200, 100]), _T(5, 2, "Rainfall deficit", [650, 110, 900, 122]),
+                     _T(5, 3, "Global Uncertainty", [20, 310, 200, 320]), _T(5, 4, "Crude Palm Oil", [320, 310, 500, 320])],
+            "images": [_I(5, 6, [19, 103, 303, 274]), _I(5, 2, [621, 131, 932, 462]), _I(5, 7, [758, 376, 935, 478]),
+                       _I(5, 3, [15, 327, 298, 498]), _I(5, 4, [316, 327, 600, 497])]}
+    c = lambda t, ids, kind="line": {"type": "chart", "chart_kind": kind, "title_ids": [t], "ids": ids, "points": []}  # noqa: E731
+    brent, rain = c("p5-t1", ["p5-i6"]), c("p5-t2", ["p5-i2", "p5-i7"], "map")
+    glob, palm = c("p5-t3", ["p5-i3"]), c("p5-t4", ["p5-i4"])
+    labelled = {"page": 5, "title_ids": [], "blocks": [brent, rain, glob, palm]}
+    assert lb.pictures_to_their_figures(page, labelled) == 0
+    assert rain["ids"] == ["p5-i2", "p5-i7"]

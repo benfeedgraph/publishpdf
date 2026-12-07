@@ -3769,8 +3769,9 @@ def _caps(b: dict) -> list[str]:
 
 def caption_under_two(page: dict, labelled: dict) -> int:
     """A caption printed under two picture blocks read one after the other (the second has no
-    caption and stands wholly above the caption, across from it): both pictures are what the
-    caption describes, one block, so the caption reads after both. Returns how many joined."""
+    caption; one caption unit of the first stands right under both blocks' pictures, within a chart
+    margin, across from each): both pictures are what the caption describes, one block, so the
+    caption reads after both. Returns how many joined."""
     blocks = labelled["blocks"]
     box = _boxes(page)
     joined = 0
@@ -3781,20 +3782,21 @@ def caption_under_two(page: dict, labelled: dict) -> int:
                 or b.get("source") == "picture":
             k += 1
             continue
-        cap = _union([box[i] for i in _caps(a) if i in box])
         pa = _union([box[i] for i in a.get("ids") or () if i in box and not _is_text(i)])
         pb = _union([box[i] for i in b.get("ids") or () if i in box and not _is_text(i)])
-        if cap is None or pa is None or pb is None:
+        m = CHART_MARGIN * min(page["width"], page["height"])
+
+        def under_both(u: list[str]) -> bool:      # (one caption, set right under both blocks' pictures)
+            cap = _union([box[i] for i in u if i in box])
+            tol = 0.5 * cap.height
+            return all(r.y1 <= cap.y0 + tol and cap.y0 - r.y1 <= m and _overlap(cap.x0, cap.x1, r.x0, r.x1) > 0
+                       for r in (pa, pb))
+        if pa is None or pb is None or not any(under_both(u) for u in caption_units(page, _caps(a))):
             k += 1
             continue
-        tol = 0.5 * min(cap.height, 12.0)
-        if pa.y1 <= cap.y0 + tol and pb.y1 <= cap.y0 + tol and _overlap(cap.x0, cap.x1, pb.x0, pb.x1) > 0 \
-                and _overlap(cap.x0, cap.x1, pa.x0, pa.x1) > 0:
-            a["ids"] = list(a["ids"]) + [i for i in b["ids"] if i not in a["ids"]]
-            del blocks[k + 1]
-            joined += 1
-            continue
-        k += 1
+        a["ids"] = list(a["ids"]) + [i for i in b["ids"] if i not in a["ids"]]
+        del blocks[k + 1]
+        joined += 1
     return joined
 
 
@@ -3909,7 +3911,9 @@ def pictures_in_page_order(page: dict, labelled: dict) -> int:
         k = max(j, k + 1)
         if len(run) < 3:
             continue
-        rects = {n: _union([box[i] for i in block_ids(blocks[n]) if i in box]) for n in run}
+        # (where the pictures stand: a caption the labels gave to another picture moves no box)
+        rects = {n: _union([box[i] for i in blocks[n].get("ids") or () if i in box and not _is_text(i)])
+                 or _union([box[i] for i in block_ids(blocks[n]) if i in box]) for n in run}
         if any(r is None for r in rects.values()):
             continue
         if any((rects[a] & rects[b]).get_area() > GRID_OVERLAP * min(rects[a].get_area(), rects[b].get_area())
@@ -3953,10 +3957,13 @@ def pictures_to_their_figures(page: dict, labelled: dict) -> int:
     for f in figs:
         if f["type"] != "chart":
             continue
+        frames = _framer(page, f, blocks)
         for i in f.get("ids") or ():
             if _is_picture(i) and i in box:
                 g = fig_of(i)
-                if g is not None and g is not f:
+                # (a picture lying on the chart's own pictures or shapes is part of it: a map's legend)
+                own = [box[j] for j in f.get("ids") or () if j != i and j in box and not _is_text(j) and not frames(box[j])]
+                if g is not None and g is not f and not any(pymupdf.Rect(box[i]).intersects(pymupdf.Rect(o)) for o in own):
                     moves.append((i, f, g))
     empty = {id(g): sum(1 for n in g.get("nodes") or () if not n) for g in figs if g["type"] == "diagram"}
     taken: list[dict] = []
@@ -4189,6 +4196,91 @@ def apply_panels(page: dict, labelled: dict, answer: dict | None, spread: list[i
             shown += 1
     return {"applied": True, "blocks": len(out), "lines": len(lines), "left_out": len(missing),
             "pictures_placed": len(placed), "hidden_shown": shown}
+
+
+# ---------------------------------------------------------------------------------------------
+# a targeted repair call: a table row holding only a label, set right under the row above
+
+ROWS_SCHEMA = _obj({"rows": _arr(_obj({"n": _INT, "continues": _BOOL}))})
+ROWS_PROMPT = """You labelled a table on ONE page of a PDF into rows. Some rows (listed below, each with the row printed right above it) hold a row label and no values, and are set right under the row above. Look at the page picture and, for EACH listed row, say whether its label carries on the label of the row above (the same item, its label wrapped onto another line: continues = true) or starts an item, a sub-item or a heading of its own (continues = false). A row label wrapped over several lines is ONE row, with its values on that one row; each printed item (such as a), b), (i), (ii)) is its own row. Answer for every listed row, once each, with its n."""
+_FIGURE_LINE = re.compile(r"^\s*[(\[]?[-–−+]?\s*\W{0,2}\s*\d[\d.,\s]*[%)\]]?\s*$")
+
+
+def label_only_rows(page: dict, labelled: dict) -> list[tuple[int, int]]:
+    """(table block, row) of each body row that holds text only in its first cell, no figures, set
+    right under the row above (its first line within half a line's height of that row's label,
+    across from it), where the row above prints figures: a row label wrapped onto a line the
+    labels made a row of its own, or a sub-heading. For the rows call to tell apart."""
+    text = {t["id"]: t for t in page["text"]}
+    out = []
+    for k, b in enumerate(labelled["blocks"]):
+        if b["type"] != "table" or b.get("source") == "picture":
+            continue
+        rows = b.get("rows") or []
+        for r in range(1, len(rows)):
+            row, above = rows[r], rows[r - 1]
+            if not row or not above or not row[0] or any(i in text for c in row[1:] for i in c):
+                continue
+            if not any(i in text and _FIGURE_LINE.match(text[i]["text"]) for c in above[1:] for i in c):
+                continue
+            mine = [text[i]["bbox"] for i in row[0] if i in text]
+            over = [text[i]["bbox"] for i in above[0] if i in text]
+            if not mine or not over:
+                continue
+            top = min(m[1] for m in mine)
+            last = max(over, key=lambda o: o[3])
+            h = last[3] - last[1]
+            if -0.5 * h <= top - last[3] <= 0.5 * h and _overlap(min(m[0] for m in mine), max(m[2] for m in mine), last[0], last[2]) > 0:
+                out.append((k, r))
+    return out
+
+
+def row_carries_on(page: dict, labelled: dict, f: tuple[int, int]) -> bool:
+    """Does a flagged row's label plainly carry on the row above's (tables.wrapped_on)?"""
+    text = {t["id"]: t for t in page["text"]}
+    rows = labelled["blocks"][f[0]]["rows"]
+    above = [text[i] for i in rows[f[1] - 1][0] if i in text]
+    mine = [text[i] for i in rows[f[1]][0] if i in text]
+    if not above or not mine:
+        return False
+    last = max(above, key=lambda t: t["bbox"][3])
+    first = min(mine, key=lambda t: (t["bbox"][1], t["bbox"][0]))
+    return tables.wrapped_on(last["text"], first["text"])
+
+
+def rows_job(page: dict, labelled: dict, flagged: list[tuple[int, int]]) -> str:
+    text = {t["id"]: t for t in page["text"]}
+    w, h = page["width"], page["height"]
+
+    def line(ids: list[str]) -> str:
+        got = [text[i] for i in ids if i in text]
+        r = _union([t["bbox"] for t in got])
+        return f"{_scale(list(r), w, h)} | " + " ".join(t["text"] for t in got) if got else "(none)"
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+            "ROWS (n | the row above: its label's box | its label | the listed row: its label's box | its label):"]
+    for n, (k, r) in enumerate(flagged):
+        b = labelled["blocks"][k]
+        rows.append(f"{n} | above: {line(b['rows'][r - 1][0])} | row: {line(b['rows'][r][0])}")
+    return "\n".join(rows)
+
+
+def apply_rows(labelled: dict, answer: dict | None, flagged: list[tuple[int, int]]) -> int:
+    """The rows the call says carry on the row above join it, cell by cell. Returns how many."""
+    if not answer:
+        return 0
+    yes = {int(x.get("n", -1)) for x in answer.get("rows") or () if x.get("continues") is True}
+    joined = 0
+    for n, (k, r) in sorted(enumerate(flagged), key=lambda x: (x[1][0], -x[1][1])):
+        if n not in yes:
+            continue
+        rows = labelled["blocks"][k]["rows"]
+        above, row = rows[r - 1], rows[r]
+        above += [[] for _ in range(len(row) - len(above))]
+        for c, ids in enumerate(row):
+            above[c] = list(above[c]) + list(ids)
+        del rows[r]
+        joined += 1
+    return joined
 
 
 OWN_TITLE_SCHEMA = _obj({"title_ids": _IDS, "continues_previous": _BOOL})
@@ -4760,6 +4852,41 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 rec.update(apply_panels(pieces[k], pages[k], answer, spread[k], job[1], job[2]))
                 rec.update({"cached": cached, "by": by, "tokens_in": usage["in"], "tokens_out": usage["out"]})
             meta["panels"] = rec
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
+    # table rows holding only a label set right under the row above (a wrapped label, or a
+    # sub-heading): one targeted call per page that has them, the rows that carry on are joined
+    flagged = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+               for got in [label_only_rows(pieces[k], lp)] if got}
+    # (a row whose label plainly carries on the label above, its bracket left open or its first
+    # word in lower case, needs no call)
+    sure = {k: [n for n, f in enumerate(flagged[k]) if row_carries_on(pieces[k], pages[k], f)] for k in flagged}
+    ask = {k: [f for n, f in enumerate(flagged[k]) if n not in sure[k]] for k in flagged}
+
+    def ask_rows(k: int):
+        if not ask[k]:
+            return k, {"rows": []}, dict(_NO_USE), True, "code"
+        text = rows_job(pieces[k], pages[k], ask[k])
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "rows", ROWS_PROMPT + text),
+                                             [{"text": ROWS_PROMPT}, {"text": text}, img], ROWS_SCHEMA,
+                                             provider=provider, call=call)
+            return k, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return k, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, answer, usage, cached, by in ex.map(ask_rows, sorted(flagged)):
+            meta = pages[k]["meta"]
+            yes = set(sure[k]) | {flagged[k].index(ask[k][int(x.get("n", -1))]) for x in (answer or {}).get("rows") or ()
+                                  if x.get("continues") is True and 0 <= int(x.get("n", -1)) < len(ask[k])}
+            joined = apply_rows(pages[k], {"rows": [{"n": n, "continues": True} for n in sorted(yes)]}, flagged[k])
+            meta["table_rows"] = {"label_only": len(flagged[k]), "by_code": len(sure[k]), "asked": len(ask[k]),
+                                  "joined": joined, "cached": cached, "by": by, "tokens_in": usage["in"],
+                                  "tokens_out": usage["out"]}
+            if answer is None:
+                meta.setdefault("review", []).append("a table row holding only a label could not be checked")
             for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                 meta[key] += usage[u]
     # (after every call, so each request's text, and its cached answer, stays as it was: running

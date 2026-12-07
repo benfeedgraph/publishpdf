@@ -153,3 +153,49 @@ def test_a_years_items_and_subtotals_in_staggered_columns_under_one_header_are_o
     assert got["bands"] == 3 and got["bands_joined_under_headers"]
     assert all(len(r) == 3 for r in block["rows"])
     assert [r[2] for r in block["rows"][:4]] == [["p0"], ["p1"], ["p2"], ["p3"]]
+
+
+def test_a_columns_own_header_wrapped_over_lines_stays_in_one_header_row():
+    page = _page()
+    page["text"] += [_t("f1", 220, 280, 8, "Face Value"), _t("f2", 220, 280, 18, "(Fully Paid"), _t("f3", 220, 280, 28, "otherwise)")]
+    page["text"] = [t for t in page["text"] if t["id"] not in ("h3", "h4", "h5", "h6")] + [
+        _t("h3", 300, 360, 30), _t("h4", 380, 420, 30), _t("h5", 480, 540, 30), _t("h6", 560, 600, 30)]
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[[], ["f1", "f2", "f3"], ["h1", "h3"], ["h4"], ["h2", "h5"], ["h6"]]],
+             "rows": [[["a1"], [], ["a2"], ["a3"], ["a4"], ["a5"]], [["b1"], [], ["b2"], ["b3"], ["b4"], ["b5"]]]}
+    page["text"] = [t for t in page["text"] if t["id"] not in ("a1", "b1")] + [_t("a1", 40, 150, 55), _t("b1", 40, 150, 70)]
+    got = tables.columns(block, page)
+    assert got["header_tiers_split"] == 1
+    top, low = block["header_rows"]
+    assert {"f1", "f2", "f3"} <= {i for c in top for i in c} and not any(set(c) & {"f1", "f2", "f3"} for c in low)
+    assert {"h3", "h4", "h5", "h6"} <= {i for c in low for i in c}
+
+
+def test_a_tile_row_whose_label_is_set_in_its_own_style_stays_one_row():
+    text = [{**_t("l1", 602, 630, 134, "Retail"), "bold": True, "colour": "#ffffff"},
+            {**_t("l2", 605, 627, 152, "Tech"), "bold": True, "colour": "#ffffff"},
+            _t("d1", 660, 872, 121, "• App for online ordering with"), _t("d2", 669, 722, 134, "top outlets"),
+            _t("d3", 660, 822, 149, "• Virtual Salesman App"), _t("d4", 669, 831, 162, "ordering"),
+            {**_t("l3", 606, 626, 205, "POS"), "bold": True, "colour": "#ffffff"}, _t("d5", 665, 878, 205, "AI driven offers")]
+    pic = lambda i, b: {"id": i, "bbox": b, "xref": 1, "pixels": [9, 9]}  # noqa: E731
+    page = {"page": 19, "width": 960, "height": 540, "text": text, "drawings": [],
+            "images": [pic("t1", [579, 118, 652, 184]), pic("t2", [579, 181, 652, 246])]}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [],
+             "rows": [[["t1"], ["d1"]], [["l1", "l2"], ["d2", "d3"]], [[], ["d4"]], [["t2", "l3"], ["d5"]]]}
+    tables.columns(block, page)
+    assert block["rows"] == [[["l1", "l2"], ["d1", "d2", "d3", "d4"]], [["l3"], ["d5"]]]
+
+
+def test_a_label_wrapped_in_another_style_stays_one_row_with_its_figures():
+    # "PAID UP EQUITY SHARE CAPITAL (Ordinary Shares of 1/-" (bold) wraps onto "each)" (plain),
+    # its figures set between the two lines
+    page = _page()
+    page["text"] += [{**_t("p1", 40, 200, 85, "PAID UP EQUITY SHARE CAPITAL (Ordinary Shares of 1/-"), "bold": True},
+                     _t("p2", 330, 360, 89, "1253.05"), _t("p3", 395, 420, 89, "1252.71"), _t("p4", 40, 60, 93, "each)")]
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]], [["p1", "p4"], ["p2"], ["p3"], [], []]]}
+    got = tables.columns(block, page)
+    assert got["rows_split"] == 0
+    assert block["rows"][1] == [["p1", "p4"], ["p2"], ["p3"], [], []]
+    assert tables.wrapped_on("Changes in inventories of goods, Stock-in-", "Trade, work-in-progress")
+    assert not tables.wrapped_on("Quoted", "Government Stock")

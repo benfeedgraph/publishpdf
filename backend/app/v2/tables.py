@@ -14,10 +14,12 @@ between two columns there is a strip of the page that no row prints anything in.
     band (empty cells where the row prints nothing). The rows and the lines' order inside each cell
     stay the model's;
   - a header line set over several bands is recorded in `header_spans` ([row, column, bands]);
-  - a body row the model made of lines stacked one under another is cut where a line is set in
-    another style (weight, slant or colour) than the line above it: a sub-heading ("Quoted",
+  - a body row the model made of lines stacked one under another is cut where its label line is
+    set in another style (weight, slant or colour) than the label line above it: a sub-heading ("Quoted",
     a lender's name) over an item's line is a row of its own, while a label wrapped onto a second
-    line in the same style stays one row. It is also cut where a line prints its own label AND its
+    line in the same style stays one row, and so does a label line carried on in another style (the
+    line above leaves a bracket open, ends on a hyphen or comma, or the line starts in lower case).
+    It is also cut where a line prints its own label AND its
     own figures after a line of the row that printed figures: items set one under another (a
     statement's sub-items, each with its numbers) are rows of their own, while a label wrapped
     above or below its figures stays one row.
@@ -135,6 +137,11 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
             h = box[i][3] - box[i][1]
             return i not in wide and box[i][1] >= cut - 0.25 * h
         low = {i for i in ids if under(i)}
+        # (a column's own header wrapped over lines, starting above the cut, stays whole in the upper row)
+        for c in row:
+            lines = [i for i in c if i in box]
+            if lines and not set(lines) & set(wide) and not all(i in low for i in lines):
+                low -= set(lines)
         if not low or len(low) == len(ids):
             out.append(row)
             continue
@@ -231,13 +238,23 @@ def _tile_rows(block: dict, page: dict, box: dict) -> int:
     return joined
 
 
+def wrapped_on(above: str, line: str) -> bool:
+    """Does `line` carry on the label line `above` (one label wrapped onto two lines)? When `above`
+    leaves a bracket open or ends on a hyphen, comma or slash, or `line` starts in lower case."""
+    a, b = above.rstrip(), line.lstrip()
+    if not a or not b:
+        return False
+    return a.count("(") > a.count(")") or a.count("[") > a.count("]") or a[-1] in "-‐–,/&" or b[0].islower()
+
+
 _FIGURE = re.compile(r"^\s*[(\[]?[-–−+]?\s*\W{0,2}\s*[\d][\d.,\s]*[%)\]]?\s*$")
 
 
 def _stacked(row: list[list[str]], box: dict, style: dict, text: dict | None = None) -> list[list[list[str]]]:
     """A row cut into the rows its lines make: its lines gathered into visual lines (boxes that
     overlap up and down by half the lower one), top to bottom; a new row starts at a visual line
-    whose first line is set in another style than the first line of the visual line above it."""
+    whose label line (its first line in the label cell) is set in another style than the label
+    line above it, or where a visual line prints its own label and figures after one with figures."""
     text = text or {}
     ids = [i for c in row for i in c if i in box]
     if len(ids) < 2:
@@ -253,17 +270,25 @@ def _stacked(row: list[list[str]], box: dict, style: dict, text: dict | None = N
             lines.append([i])
     if len(lines) < 2:
         return [row]
-    first = [min(ln, key=lambda i: box[i][0]) for ln in lines]
     cell = {i: k for k, c in enumerate(row) for i in c}
     label = [any(cell.get(i) == 0 for i in ln) for ln in lines]
     figures = [any(cell.get(i, 0) > 0 and i in text and _FIGURE.match(text[i]) for i in ln) for ln in lines]
+    # (the style a visual line's label is set in: its first line in the label cell; a line of
+    # figures or of another column's text alone says nothing of the label)
+    lab_line = [next((i for i in sorted(ln, key=lambda i: box[i][0]) if cell.get(i) == 0), None) for ln in lines]
     cuts = [0]
+    last = lab_line[0]
     for n in range(1, len(lines)):
         # (a visual line printing its own label and its own figures, after a line with figures of
         # its own in this row: an item of its own, not a label wrapped onto a second line)
         own_item = label[n] and figures[n] and any(figures[cuts[-1]:n])
-        if style.get(first[n]) != style.get(first[n - 1]) or own_item:
+        cur = lab_line[n]
+        restyled = cur is not None and last is not None and style.get(cur) != style.get(last) \
+            and not wrapped_on(text.get(last, ""), text.get(cur, ""))
+        if restyled or own_item:
             cuts.append(n)
+        if cur is not None:
+            last = cur
     if len(cuts) == 1:
         return [row]
     where = {i: n for n, ln in enumerate(lines) for i in ln}
