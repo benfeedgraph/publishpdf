@@ -47,7 +47,7 @@ export default function VersionsTab({ tenantId, report, current }: { tenantId: s
     <div className="stack">
       <p className="muted">A published version never changes. To change a page that's already live, choose <strong>Edit a copy</strong>: it makes a new version to review and publish, and the live page stays as it is until you publish the copy. Rolling back makes an earlier published version live again.</p>
       {err && <p className="error" role="alert">{err}</p>}
-      <table>
+      <div className="table-wrap"><table>
         <thead><tr><th scope="col">Version</th><th scope="col">Status</th><th scope="col">Created</th><th scope="col">Published</th><th scope="col">Checks</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
         <tbody>
           {versions.map((v) => (
@@ -70,7 +70,7 @@ export default function VersionsTab({ tenantId, report, current }: { tenantId: s
             </tr>
           ))}
         </tbody>
-      </table>
+      </table></div>
       <p className="muted small">SHA-256 of each version's source PDF and generated files is recorded in the audit log when it's published.</p>
     </div>
   );
