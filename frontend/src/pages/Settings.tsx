@@ -53,8 +53,9 @@ export default function Settings() {
           <h2>AI and credits</h2>
           <p className="muted small" style={{ marginTop: 0 }}>
             You choose how much AI each report uses when you upload it: build without AI, AI just for layout, or AI throughout,
-            each with the most credits it can use shown first. Your plan, this month's credits and the full history are on{" "}
-            <Link to={`/t/${tenantId}/credits`}>Credits &amp; plan</Link>.
+            each with the most credits it can use shown first. Your plan, its limits, bought credits and their history are on{" "}
+            <Link to={`/t/${tenantId}/usage`}>Usage</Link>; payments and billing details are on{" "}
+            <Link to={`/t/${tenantId}/billing`}>Billing</Link>.
           </p>
         </div>
         {isAdmin && <div><Button className="primary" busy={save.isPending} busyLabel="Saving settings">Save settings</Button> {msg && <span className="small" role="status">{msg}</span>}</div>}

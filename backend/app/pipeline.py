@@ -675,8 +675,8 @@ def _maybe_auto_ai_check(s, ctx: Context, v: ReportVersion, issues: list, schema
         return
     try:
         allowance = ai_usage.allowance(ctx)
-        if allowance["remaining"] is not None:
-            cap = min(cap, allowance["remaining"])
+        if allowance["available"] is not None:          # the month's credits left plus bought ones
+            cap = min(cap, allowance["available"])
     except Exception:  # noqa: BLE001 - the stage re-checks the limit anyway
         pass
     n = ai_check.items_within(cap, len(fids))

@@ -243,6 +243,37 @@ class Settings(BaseSettings):
             raise ValueError("must be a whole number of rupees above 0, like 1500")
         return int(text)
 
+    # Credit packs a workspace admin buys on Usage ("Add more"), as credits:rupees pairs,
+    # comma-separated, e.g. "500:2000,2000:7000". No default: with none set, Add more says packs
+    # aren't on sale yet. Bought credits are added once Razorpay's signature (or webhook) is
+    # checked, never from the browser's word, and are used after the plan's monthly credits.
+    credit_packs: str = Field(default="", alias="CREDIT_PACKS")
+
+    @field_validator("credit_packs", mode="before")
+    @classmethod
+    def _packs(cls, v: object) -> str:
+        """Each pack is "<credits>:<whole rupees>", both whole numbers above 0, one pack per
+        number of credits. Anything else stops the settings from loading, like a plan price."""
+        if v is None or not str(v).strip():
+            return ""
+        seen: set[int] = set()
+        for part in str(v).split(","):
+            credits, sep, rupees = part.strip().partition(":")
+            if not (sep and credits.isascii() and credits.isdigit() and rupees.isascii() and rupees.isdigit()
+                    and int(credits) > 0 and int(rupees) > 0):
+                raise ValueError('must be credits:rupees pairs of whole numbers above 0, like "500:2000,2000:7000"')
+            if int(credits) in seen:
+                raise ValueError("lists the same number of credits twice")
+            seen.add(int(credits))
+        return str(v).strip()
+
+    @property
+    def credit_pack_prices(self) -> list[tuple[int, int]]:
+        """The packs on sale as (credits, whole rupees), fewest credits first."""
+        if not self.credit_packs:
+            return []
+        return sorted((int(c), int(r)) for c, _, r in (p.strip().partition(":") for p in self.credit_packs.split(",")))
+
     # --- Jobs -----------------------------------------------------------------
     job_max_attempts: int = Field(default=3, alias="JOB_MAX_ATTEMPTS")
     # Several jobs at once, so one long report never holds up a new upload.

@@ -15,7 +15,7 @@ export interface BuildOption {
 export interface BuildOptions {
   default: BuildMode;
   options: BuildOption[];
-  allowance: { limit: number | null; used: number; remaining: number | null } | null;
+  allowance: { limit: number | null; used: number; remaining: number | null; balance?: number; available?: number | null } | null;
   credit_usd: number;
   /** The extractive "overview" landing page, offered only for long reports. */
   landing?: { available: boolean; min_pages: number };
@@ -93,7 +93,9 @@ export default function BuildModePicker({ data, value, onChange, current }: {
 }) {
   const a = data.allowance;
   const chosen = data.options.find((o) => o.mode === value);
-  const short = !!chosen && !!a && a.remaining !== null && chosen.max_credits > a.remaining;
+  // What AI may still spend: the month's credits left plus any bought ones.
+  const left = a ? (a.available ?? a.remaining) : null;
+  const short = !!chosen && left !== null && chosen.max_credits > left;
   return (
     <fieldset className="build-picker">
       <legend>How should we build the web page?</legend>
@@ -132,11 +134,12 @@ export default function BuildModePicker({ data, value, onChange, current }: {
         Credits shown are the most an option can use. Most reports use far less: only design-heavy pages go to the AI, a layout
         already made for this PDF is reused for free, and the double-check only runs if figures are flagged.
         {a && (a.limit === null ? " Your workspace has no monthly limit." :
-          ` You have ${a.remaining!.toLocaleString()} of ${a.limit.toLocaleString()} credits left this month.`)}
+          ` You have ${a.remaining!.toLocaleString()} of ${a.limit.toLocaleString()} credits left this month` +
+          (a.balance ? `, plus ${a.balance.toLocaleString()} bought credits.` : "."))}
       </p>
       {short && (
         <p className="callout warn small" style={{ marginTop: 8 }}>
-          This could need more than the {a!.remaining} credits you have left. AI stops when they run out: the rest of the page
+          This could need more than the {left} credits you have left. AI stops when they run out: the rest of the page
           is built without AI, and nothing fails.
         </p>
       )}
