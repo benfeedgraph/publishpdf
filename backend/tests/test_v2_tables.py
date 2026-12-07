@@ -269,3 +269,55 @@ def test_a_header_over_two_columns_keeps_the_lines_stacked_on_it_in_print_order(
     assert "header_tiers_split" not in got
     assert block["header_rows"][0] == [[], ["h1", "h2", "h3"], [], ["h4", "h5", "h6"], []]
     assert block["header_spans"] == [[0, 1, 2], [0, 3, 2]]
+
+
+def test_a_note_number_in_its_own_printed_column_stays_in_that_column():
+    # labels | Note | 2026 | 2025, a long label reaching to the notes' left edge: the notes are a column
+    text = [_t("h1", 241, 259, 10, "Note"), _t("h2", 314, 351, 10, "2026"), _t("h3", 456, 492, 10, "2025"),
+            _t("a1", 48, 182, 30, "(a) Property"), _t("a2", 245, 256, 30, "3A"), _t("a3", 314, 351, 30, "16501.73"),
+            _t("a4", 456, 492, 30, "16446.08"),
+            _t("b1", 48, 157, 42, "(b) Capital work"), _t("b2", 245, 256, 42, "3B"), _t("b3", 319, 351, 42, "1472.56"),
+            _t("b4", 461, 492, 42, "1067.79"),
+            _t("c1", 77, 244, 54, "(B) total outstanding dues of creditors"), _t("c2", 319, 351, 54, "4925.93"),
+            _t("c3", 461, 492, 54, "4311.67")]
+    page = {"page": 1, "width": 595, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [[["h1"], ["h2"], ["h3"]]],
+             "rows": [[["a1", "a2"], ["a3"], ["a4"]], [["b1", "b2"], ["b3"], ["b4"]], [["c1"], ["c2"], ["c3"]]]}
+    got = tables.columns(block, page)
+    assert got["bands"] == 4
+    assert block["header_rows"] == [[[], ["h1"], ["h2"], ["h3"]]]
+    assert block["rows"] == [[["a1"], ["a2"], ["a3"], ["a4"]], [["b1"], ["b2"], ["b3"], ["b4"]], [["c1"], [], ["c2"], ["c3"]]]
+
+
+def test_a_header_centred_over_the_labels_heads_no_column_of_its_own():
+    # "Particulars" centred over labels set as a mark and its words: the labels stay one column
+    text = [_t("h1", 90, 140, 10, "Particulars"), _t("h2", 314, 351, 10, "2026"),
+            _t("a1", 48, 62, 30, "(a)"), _t("a2", 65, 170, 30, "Revenue from operations"), _t("a3", 314, 351, 30, "1.0"),
+            _t("b1", 48, 62, 42, "(b)"), _t("b2", 66, 162, 42, "Other income"), _t("b3", 314, 351, 42, "2.0"),
+            _t("c1", 48, 62, 54, "(c)"), _t("c2", 66, 164, 54, "Total income"), _t("c3", 314, 351, 54, "3.0")]
+    page = {"page": 1, "width": 595, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [[["h1"], ["h2"]]],
+             "rows": [[["a1", "a2"], ["a3"]], [["b1", "b2"], ["b3"]], [["c1", "c2"], ["c3"]]]}
+    got = tables.columns(block, page)
+    assert got["bands"] == 2
+    assert block["rows"] == [[["a1", "a2"], ["a3"]], [["b1", "b2"], ["b3"]], [["c1", "c2"], ["c3"]]]
+
+
+def test_a_years_header_over_figures_in_the_labels_band_heads_no_note_column():
+    # labels and eleven years of figures merged into the first band (a chart's numbers): the last
+    # year's header over its figures is no "Note" header (figures stand left of it, not a label)
+    text = [_t("h1", 4, 122, 10, "Financials snapshot"), _t("h2", 145, 173, 10, "FY08"), _t("h3", 545, 574, 10, "FY18"),
+            _t("h4", 592, 621, 10, "FY19")]
+    rows = []
+    for k, (label, y) in enumerate((("Loans booked", 30), ("Customer franchise", 42), ("AUM", 54))):
+        text += [_t(f"r{k}a", 4, 111, y, label), _t(f"r{k}b", 153, 169, y, "1.0"), _t(f"r{k}c", 507, 530, y, "10.1"),
+                 _t(f"r{k}d", 550, 574, y, "15.3"), _t(f"r{k}e", 597, 620, y, "23.5")]
+        rows.append([[f"r{k}a", f"r{k}b", f"r{k}c", f"r{k}d"], [f"r{k}e"]])
+    # (one row's years read as one line, over all their columns: the band stays one)
+    text += [_t("r9a", 4, 90, 66, "Total income"), _t("r9b", 95, 574, 66, "503 599 916 1,406 2,172 3,110"),
+             _t("r9e", 594, 623, 66, "18,500")]
+    rows.append([["r9a", "r9b"], ["r9e"]])
+    page = {"page": 1, "width": 960, "height": 200, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [[["h1", "h2", "h3"], ["h4"]]], "rows": rows}
+    got = tables.columns(block, page)
+    assert got["bands"] == 2
