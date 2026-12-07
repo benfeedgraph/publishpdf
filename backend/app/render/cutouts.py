@@ -338,15 +338,19 @@ def worth_cutting(own: list[Piece], clip, gone: list[Piece]) -> bool:
     return _union_area([p.bbox for p in _marks(own)], clip) >= _union_area(out, clip)
 
 
-def unreadable(shown: list[Piece]) -> list[str]:
-    """Light words the cut shows with nothing drawn behind them: on the web page's light ground
-    they would vanish (white text whose coloured box is not in the cut)."""
+def unreadable(shown: list[Piece], own: set[str] | None = None) -> list[str]:
+    """Light words of the unit's own (`own`: its piece ids; all shown words without it) the cut
+    shows with nothing drawn behind them: on the web page's light ground they would vanish (white
+    text whose coloured box is not in the cut). The page's decoration left in the cut (a running
+    header's white label whose band isn't the unit's) is no word of the unit's and stops nothing."""
     backs = [p for p in shown if (p.kind == "image" and not p.data.get("hidden"))
              or (p.kind == "drawing" and str(p.data.get("fill") or "").startswith("#") and _lum(p.data["fill"]) < LIGHT)]
     out = []
     for t in shown:
         col = str(t.data.get("colour") or "")
         if t.kind != "text" or not _content(t) or not col.startswith("#") or _lum(col) < LIGHT:
+            continue
+        if own is not None and t.id not in own:
             continue
         if not any(_centre_in(t, b.bbox) for b in backs):
             out.append(t.id)
@@ -1122,7 +1126,7 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     else:
         shown, gone = list(own), list(others)
     clip = (max(page_rect[0], clip[0]), max(page_rect[1], clip[1]), min(page_rect[2], clip[2]), min(page_rect[3], clip[3]))
-    if not worth_cutting(own, clip, gone) or unreadable(shown):
+    if not worth_cutting(own, clip, gone) or unreadable(shown, {p.id for p in own}):
         return None
     w, h = clip[2] - clip[0], clip[3] - clip[1]
     # (as outlines, the removed lines' letters are left out of the SVG one by one; as text, or drawn

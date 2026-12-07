@@ -1189,7 +1189,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # cut showing a light word with nothing behind it isn't cut (cutouts measures both; the shell
         # decision is the cut module's)
         shown, gone, _ = cutouts.split(pp[n], whole, clip, content, hf.get(n, set()) | heads, used)
-        if not cutouts.worth_cutting(whole, clip, gone) or cutouts.unreadable(shown):
+        if not cutouts.worth_cutting(whole, clip, gone) or cutouts.unreadable(shown, {p.id for p in whole}):
             continue
         for o in blocks:
             if o["id"] in taken:

@@ -320,3 +320,14 @@ def test_a_number_whose_box_meets_its_neighbour_keeps_its_figure_in_the_text_lay
     b = P("p1-t6", "text", (303.0, 160.0, 360.0, 189.0), {"text": "Hotels", "size": 12})   # its box starts inside the number's
     layer, missed = cutouts.text_layer([a, b], (0, 0, 600, 400), [("f2", "275", (271.1, 157.0, 303.9, 189.9))])
     assert '<tspan data-fig="f2">275</tspan>' in layer and missed == 0
+
+
+def test_a_running_headers_white_label_left_in_a_cut_doesnt_stop_the_cut():
+    # the page's header pill ("Introduction", white on its band) lies inside a whole-page diagram's
+    # area; its band is the page's, not the unit's. That decoration word is no word of the unit's,
+    # so it never turns a real diagram into loose text; a white word of the unit's own still does
+    P = cutouts.Piece
+    nav = P("p12-t179", "text", (857, 35, 903, 44), {"text": "Introduction", "colour": "#ffffff"})
+    word = P("p12-t5", "text", (100, 100, 160, 110), {"text": "Inputs", "colour": "#ffffff"})
+    assert cutouts.unreadable([nav, word], {"p12-t5"}) == ["p12-t5"]
+    assert cutouts.unreadable([nav], {"p12-t5"}) == []
