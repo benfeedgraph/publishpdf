@@ -532,3 +532,20 @@ def test_a_logo_sized_picture_is_kept_and_a_speck_is_not():
     pg.insert_text((130, 125), "Enhancing the snacking portfolio", fontsize=11)
     pics = [e for e in elements.page_elements(pg, {"figures": {}}, 1) if e.kind == "picture"]
     assert len(pics) == 1 and abs(pics[0].bbox[1] - 100) < 1
+
+
+def test_a_note_number_in_brackets_is_re_read_without_its_brackets():
+    # "(1)" opening a note: its figure is the number 1 (note_number), printed with its brackets; the
+    # re-read matches it without them, never as a negative amount; any other figure keeps its brackets
+    import pymupdf
+    assert validation._unbracketed("(1)") == "1" and validation._unbracketed(" [12] ") == "12"
+    assert validation._unbracketed("(12.30)") == "12.30" and validation._unbracketed("1)") == "1)"
+    doc = pymupdf.open()
+    page = doc.new_page()
+    page.insert_text((72, 120), "(1)", fontname="helv", fontsize=11)
+    page.insert_text((110, 120), "The Group's corporate strategy", fontname="helv", fontsize=11)
+    r = page.search_for("(1)")[0]
+    fig = {"id": "f1", "raw": "1", "kind": "number", "status": "active", "method": "text_layer", "note_number": True,
+           "source": {"page": 1, "bbox": [r.x0, r.y0, r.x1, r.y1]}}
+    issues = validation.check_reextraction({"figures": {"f1": fig}}, doc, verified=set(), text_confirmed={"f1"})
+    assert issues == []

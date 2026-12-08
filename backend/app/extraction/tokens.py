@@ -41,6 +41,7 @@ class Token:
     currency_hint: str | None = None
     raised: bool = False                  # a note's reference number set raised ("ARR" + "2"): Word.sup
     lowered: bool = False                 # ...or digits set lowered into a word ("tCO" + "2" + "e"): Word.sub
+    note_number: bool = False             # a note's own number printed in brackets, opening the note ("(1)")
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -195,7 +196,7 @@ def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = Fals
     n = len(words)
     if note_number and words and (m := NOTE_NUMBER.match(words[0].text)):
         out.add_text("(")
-        tok = Token("number", m.group(1), [words[0]], try_parse_number(m.group(1)))  # type: ignore[arg-type]
+        tok = Token("number", m.group(1), [words[0]], try_parse_number(m.group(1)), note_number=True)  # type: ignore[arg-type]
         out.runs.append(Run(token=tok))
         out.add_text(")")
         i = 1
