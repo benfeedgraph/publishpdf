@@ -4307,6 +4307,94 @@ def text_grid(page: dict, block: dict) -> dict | None:
     return {"rows": out, "ids": [i for r in out for c in r for i in c]}
 
 
+def _segments(ids: list[str], box: dict, gutter: float) -> list[list[str]]:
+    """Lines in their reading segments: a clear vertical strip wider than `gutter` (crossed by no line)
+    parts columns, each read on its own, left to right; bands of rows (parted by a gap of half the
+    gutter) with no such strip read as one segment, top to bottom."""
+    def split(ids: list[str], axis: int, gap: float) -> list[list[str]]:
+        spans = sorted((box[i][axis], box[i][axis + 2], i) for i in ids)
+        groups, reach = [[spans[0][2]]], spans[0][1]
+        for a, z, i in spans[1:]:
+            if a - reach > gap:
+                groups.append([])
+            groups[-1].append(i)
+            reach = max(reach, z)
+        return groups
+    if len(ids) < 2:
+        return [ids]
+    cols = split(ids, 0, gutter)
+    if len(cols) > 1:
+        return [s for g in cols for s in _segments(g, box, gutter)]
+    bands = split(ids, 1, gutter / 2)
+    if len(bands) == 1:
+        return [sorted(ids, key=lambda i: (box[i][1], box[i][0]))]
+    out: list[list[str]] = []
+    run: list[str] = []
+    for g in bands:
+        sub = _segments(g, box, gutter) if len(g) > 1 else [g]
+        if len(sub) == 1:
+            run += sorted(sub[0], key=lambda i: (box[i][1], box[i][0]))
+        else:
+            if run:
+                out.append(run)
+                run = []
+            out += sub
+    if run:
+        out.append(run)
+    return out
+
+
+def side_by_side_stacks(page: dict, labelled: dict) -> int:
+    """A paragraph holding stacks of short lines set side by side (two or more, each of two lines or
+    more of words, sharing a right edge or a centre but not a left edge, as signatories are printed:
+    each one's mark, title and number under each other) is read column by column: each segment of it
+    (_segments: columns parted by a clear strip, read left to right) a paragraph of its own, and a
+    segment parted again where a gap wider than a line falls between two of its lines. A grid whose
+    columns share left edges (text_grid) is not this. Run after every call (each request's text stays
+    as it was). Returns how many paragraphs were added."""
+    text = {t["id"]: t for t in page["text"]}
+    box = _boxes(page)
+    gutter = spacing(page)
+    added = 0
+    out: list[dict] = []
+    for b in labelled["blocks"]:
+        ids = [i for i in b.get("ids") or () if i in text and i in box]
+        if b["type"] != "paragraph" or len(ids) < 4 or len(ids) != len(b.get("ids") or ()) or text_grid(page, b):
+            out.append(b)
+            continue
+        segs = _segments(ids, box, gutter)
+        size = statistics.median(float(text[i]["size"] or (box[i][3] - box[i][1])) for i in ids)
+
+        def stack(seg: list[str]) -> bool:
+            if len(seg) < 2 or any(sum(c.isalpha() for c in text[i]["text"]) < 2 for i in seg):
+                return False
+            lefts = [box[i][0] for i in seg]
+            rights = [box[i][2] for i in seg]
+            mids = [(box[i][0] + box[i][2]) / 2 for i in seg]
+            return max(lefts) - min(lefts) > size and (max(rights) - min(rights) <= size or max(mids) - min(mids) <= size)
+        stacks = [g for g in segs if stack(g)]
+        side = any(_overlap(min(box[i][1] for i in a), max(box[i][3] for i in a),
+                            min(box[i][1] for i in c), max(box[i][3] for i in c)) > 0
+                   for n, a in enumerate(stacks) for c in stacks[n + 1:])
+        if len(stacks) < 2 or not side:
+            out.append(b)
+            continue
+        parts: list[list[str]] = []
+        for g in segs:
+            g = sorted(g, key=lambda i: (box[i][1], box[i][0]))
+            parts.append([g[0]])
+            for a, c in zip(g, g[1:]):
+                if box[c][1] - box[a][3] > max(box[a][3] - box[a][1], box[c][3] - box[c][1]):
+                    parts.append([])
+                parts[-1].append(c)
+        keep = {k: v for k, v in b.items() if k not in ("ids", "continues_previous")}
+        out += [{**keep, "ids": g, **({"continues_previous": True} if b.get("continues_previous") and n == 0 else {})}
+                for n, g in enumerate(parts)]
+        added += len(parts) - 1
+    labelled["blocks"] = out
+    return added
+
+
 CENTRED_ROWS = 4            # a paragraph of this many rows or more, each set centred, may be separate statements
 CENTRED_SCHEMA = _obj({"kind": _one_of(["paragraph", "items"]), "groups": _arr(_obj({"ids": _IDS}))})
 CENTRED_PROMPT = """You labelled ONE page of a PDF. The lines listed below were read as ONE paragraph; they are set centred, one under another. Look at the page picture and say how they read: "paragraph" when they are one running text (its sentences carry on from line to line); "items" when they are separate statements set one under another (awards, facts, figures, names), each of one line or more. For items, give groups: each statement's line ids, in reading order, every listed line in exactly one group."""
@@ -5976,6 +6064,11 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 meta.setdefault("review", []).append("an item read under another column's heading could not be checked")
             for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                 meta[key] += usage[u]
+    # (after every call: signatories set side by side, read column by column)
+    for k, lp in enumerate(pages):
+        if not lp["meta"].get("error") and not lp.get("read_from_picture"):
+            if (got := side_by_side_stacks(pieces[k], lp)):
+                lp["meta"]["side_by_side_stacks"] = got
     if progress:
         for lp in pages:
             progress(lp)

@@ -2765,3 +2765,32 @@ def test_a_section_beside_a_heading_in_another_column_stays_where_it_is_read():
     before = [dict(b) for b in labelled["blocks"]]
     assert lb.sections_in_print_order(page, labelled) == 0
     assert labelled["blocks"] == before
+
+
+def test_signatories_set_side_by_side_in_one_paragraph_are_read_column_by_column():
+    # the address on the left, "For and on behalf of the Board" over two signatories, each one's
+    # "Sd/-", title and DIN right-aligned under each other: one paragraph read across the rows ->
+    # a paragraph per column (the address parted from the date and place by its gap)
+    t = lambda k, s, x0, y0, x1: _T(6, k, s, [x0, y0, x1, y0 + 9], 7.92)  # noqa: E731
+    page = {"page": 6, "width": 612, "height": 792, "images": [], "drawings": [], "text": [
+        t(21, "Registered Office :", 30, 359, 96), t(22, "Virginia House, 37 J.L. Nehru Road,", 30, 369, 158),
+        t(23, "Kolkata 700 071, India", 30, 378, 109), t(24, "Dated : 2nd November, 2026", 30, 398, 132),
+        t(25, "Place : Bengaluru, India", 30, 408, 115), t(43, "For and on behalf of the Board", 344, 369, 452),
+        t(26, "Sd/-", 379, 408, 394), t(27, "Sd/-", 512, 408, 526),
+        t(44, "Director & Chief Financial Officer", 283, 418, 394), t(45, "Chairman & Managing Director", 422, 418, 526),
+        t(46, "(DIN: 01804345)", 338, 427, 394), t(47, "(DIN: 00280529)", 470, 427, 526)]}
+    ids = [f"p6-t{k}" for k in (21, 22, 23, 24, 25, 43, 26, 27, 44, 45, 46, 47)]
+    labelled = {"page": 6, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids}]}
+    assert lb.side_by_side_stacks(page, labelled) == 4
+    assert [b["ids"] for b in labelled["blocks"]] == [
+        ["p6-t21", "p6-t22", "p6-t23"], ["p6-t24", "p6-t25"], ["p6-t43"],
+        ["p6-t26", "p6-t44", "p6-t46"], ["p6-t27", "p6-t45", "p6-t47"]]
+    # (labels beside their values, the values right-aligned: one stack only, the paragraph stays)
+    v = lambda k, s, x0, y0, x1: _T(7, k, s, [x0, y0, x1, y0 + 9], 8)  # noqa: E731
+    page2 = {"page": 7, "width": 612, "height": 792, "images": [], "drawings": [], "text": [
+        v(1, "Revenue from operations", 30, 100, 150), v(2, "Rs. 12,345 crore", 400, 100, 480),
+        v(3, "Profit before tax", 30, 112, 110), v(4, "Rs. 5,432 crore", 405, 112, 480),
+        v(5, "Earnings per share", 30, 124, 120), v(6, "Rs. 4.12 each", 412, 124, 480)]}
+    one = {"type": "paragraph", "ids": [f"p7-t{k}" for k in range(1, 7)]}
+    labelled2 = {"page": 7, "title_ids": [], "blocks": [one]}
+    assert lb.side_by_side_stacks(page2, labelled2) == 0 and labelled2["blocks"] == [one]
