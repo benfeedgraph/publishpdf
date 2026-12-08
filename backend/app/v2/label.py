@@ -2087,6 +2087,10 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
         stays = stranded and any(k == home.get(unit[0]) for _g, k in got)
         if stays and ways.get(home.get(unit[0])) == "over":
             overs.append((unit, got, ways))       # (by its own picture only from above it)
+        if stays and ways.get(home.get(unit[0])) == "under":
+            # (how far under its own picture the labels set a caption: a row's captions set level,
+            # under a row of pictures, by the next row's)
+            reach.append(min(g for g, k in got if k == home.get(unit[0])))
         if len(got) == 1 or got[0][0] < CLEAR * got[1][0]:
             if not stays and got[0][1] not in taken:
                 for i in unit:
@@ -4646,8 +4650,11 @@ def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
     caption lines' height, every caption of it printed under one group (its middle within the
     group's width): one picture per group, each with its own caption lines in reading order
     (Nimyle and Nimwash with "Nimyle / Floor Cleaner" and "Nimwash / Fruits & Veggie Cleaner",
-    read as one picture under one scrambled caption). A caption between two groups, or a group with
-    no caption, leaves the block as it is. Returns how many blocks were cut."""
+    read as one picture under one scrambled caption). A group with no caption of its own that stands
+    over another picture block's caption (that caption under it across half its width: the second
+    Mangaldeep pack, read with Sunrise's) goes to that block. A caption between two groups, or a
+    group with no caption under it, leaves the block as it is. Returns how many blocks were cut or
+    gave pictures away."""
     blocks = labelled["blocks"]
     box = _boxes(page)
     made, k = 0, 0
@@ -4678,14 +4685,41 @@ def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
                 home = {}
                 break
             home.update({i: at[0] for i in u})
-        if not home or len(set(home.values())) < len(groups) or len(home) < len(caps):
+        if not home or len(home) < len(caps):
             k += 1
             continue
+        given: dict[int, int] = {}          # (a group with no caption: the block whose caption is under it)
+        for n in sorted(set(range(len(groups))) - set(home.values())):
+            x0, x1, y1 = spans[n]
+            under = []
+            for j, x in enumerate(blocks):
+                if j == k or x["type"] != "image" or x.get("source") == "picture":
+                    continue
+                for u in caption_units(page, [i for i in _caps(x) if i in box]):
+                    r = _union([box[i] for i in u])
+                    if _overlap(r.x0, r.x1, x0, x1) >= 0.5 * (x1 - x0) and y1 - 0.5 * r.height <= r.y0 <= y1 + 2 * r.height:
+                        under.append((r.y0 - y1, j))
+            if not under:
+                break
+            given[n] = min(under)[1]
+        if len(set(home.values())) + len(given) < len(groups):
+            k += 1
+            continue
+        for n, j in given.items():
+            blocks[j]["ids"] = list(blocks[j].get("ids") or ()) + groups[n]
+        kept = [g for n, g in enumerate(groups) if n not in given]
+        if len(kept) < 2:
+            gone = {i for n in given for i in groups[n]}
+            b["ids"] = [i for i in b["ids"] if i not in gone]
+            made += 1
+            k += 1
+            continue
+        order = {n: m for m, n in enumerate(n for n in range(len(groups)) if n not in given)}
         parts = []
-        for n, g in enumerate(groups):
+        for m, g in enumerate(kept):
             part = {x: v for x, v in b.items() if x not in ("ids", "caption_ids", "description")}
-            part["ids"] = [i for i in b["ids"] if i in g or (n == 0 and i not in pics)]
-            part["caption_ids"] = sorted((i for i in caps if home[i] == n), key=lambda i: (box[i][1], box[i][0]))
+            part["ids"] = [i for i in b["ids"] if i in g or (m == 0 and i not in pics)]
+            part["caption_ids"] = sorted((i for i in caps if order[home[i]] == m), key=lambda i: (box[i][1], box[i][0]))
             parts.append(part)
         if b.get("description"):
             parts[0]["description"] = b["description"]
