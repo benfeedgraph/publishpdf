@@ -709,6 +709,7 @@ def test_a_note_number_in_brackets_is_its_number_never_a_negative_amount():
     t = tokenize(ws, note_number=True)
     toks = [r.token for r in t.runs if r.token is not None]
     assert [(k.raw, k.parsed.value_str, k.parsed.negative) for k in toks] == [("1", "1", False)]
+    assert toks[0].note_number                         # (marked: re-read without its brackets)
     assert "".join(r.text or "" for r in t.runs).startswith("()")
     [plain] = [r.token for r in tokenize(ws).runs if r.token is not None]
     assert plain.parsed.negative

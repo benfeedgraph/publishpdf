@@ -99,6 +99,8 @@ class Builder:
             # a note's reference number set raised in the PDF ("ARR" + "2"): the page sets it raised
             # (digits set lowered into a word, "tCO" + "2" + "e": the page sets them lowered)
             **({"sub": True} if tok.lowered else {"sup": True} if tok.raised else {}),
+            # a note's own number printed in brackets ("(1)" opening the note): the number, its brackets text
+            **({"note_number": True} if tok.note_number else {}),
         }
         p = tok.parsed
         if isinstance(p, ParsedNumber):

@@ -333,6 +333,12 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     return reads
 
 
+def _unbracketed(read: str) -> str:
+    """A re-read without the one pair of brackets round it ("(1)" -> "1")."""
+    m = re.fullmatch(r"\s*[(\[]\s*(.*?)\s*[)\]]\s*", read)
+    return m.group(1) if m else read
+
+
 def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int | None = None,
                        verified: set[str] | None = None, text_confirmed: set[str] | None = None,
                        reads: dict[str, list[str]] | None = None, checked: set[str] | None = None) -> list[Issue]:
@@ -345,7 +351,10 @@ def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int 
     issues = []
     if reads is None:
         reads = reextraction_reads(figs, doc, workers or _ocr_workers())
-    ok = lambda f: any(reextraction_matches(f["raw"], r, f["kind"]) for r in reads.get(f["id"], []))  # noqa: E731
+    # (a note's own number is printed in brackets, "(1)", its brackets text: the re-read is matched
+    # without them, so it reads as the note's number, never as a negative amount)
+    ok = lambda f: any(reextraction_matches(f["raw"], _unbracketed(r) if f.get("note_number") else r, f["kind"])  # noqa: E731
+                       for r in reads.get(f["id"], []))
     for f in figs:
         if ok(f):
             if verified is not None:
