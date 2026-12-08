@@ -1871,9 +1871,10 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         BAND_LINES of its lines tall): as wide as the band, from the band's foot down to the next
         such band across it, or to the foot of the page's content;
       - a grid of pictures set edge to edge (_picture_grids), which grows to the blocks it touches;
-      - diagrams dealt each other's pictures (_interleaved).
-    Each is (box, the ground's shapes, kind: False for a ground, "band", True for a grid, "cards", and
-    for a band the id of its heading)."""
+      - diagrams dealt each other's pictures (_interleaved);
+      - a row of logos with logos drawn as shapes among its pictures (_logo_rows).
+    Each is (box, the ground's shapes, kind: False for a ground, "band", True for a grid, "cards",
+    "logos", and for a band the id of its heading)."""
     on_page = {p.id: p for p in pp[n]}
     area = cutouts._area(page_rect)
     content = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
@@ -1916,7 +1917,8 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         under.append(((b[0], b[3], b[2], min(below + [foot])), [], "band", head))
     return [(*r, False, None) for r in grounds] + sorted(under, key=lambda r: (r[0][1], r[0][0])) \
         + [(r, [], True, None) for r in _picture_grids(pp[n], running, area)] \
-        + [(r, [], "cards", None) for r in _interleaved(blocks, on_page)]
+        + [(r, [], "cards", None) for r in _interleaved(blocks, on_page)] \
+        + [(r, [], "logos", None) for r in _logo_rows(blocks, pp[n], area)]
 
 
 def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
@@ -1938,6 +1940,46 @@ def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
             groups.append({a["id"], b["id"]}.union(*near) if near else {a["id"], b["id"]})
     return sorted((cutouts._union([p.bbox for k in g for p in ps[k]]) for g in groups),
                   key=lambda r: (-cutouts._area(r), r))
+
+
+LOGO_DRAWN_SHARE = 0.5    # a drawn shape covering this share of a row of logos or more is its panel, not a logo in it
+
+
+def _logo_rows(blocks: list, page: list, area: float = 0.0) -> list[tuple]:
+    """The boxes of the page's rows of logos that hold logos drawn as shapes: the logo blocks' pictures
+    (blocks lying over or against one another joined: one band of logos the labels split in two),
+    where a drawn shape lies wholly among them — no block's of the band, no panel behind them all, no
+    word on it — and they hold COLLAGE_PICTURES pictures or more. Such a band is printed as one: it is
+    cut as-is, its drawn logos with its pictures (a row of picture files would show holes there)."""
+    on_page = {p.id: p for p in page}
+    logos = []
+    for o in blocks:
+        if o.get("type") != "image" or o.get("image_kind") != "logo":
+            continue
+        pics = [on_page[i] for i in o.get("ids") or [] if i in on_page and on_page[i].kind == "image" and _real(on_page[i])]
+        if pics:
+            logos.append(({o["id"]}, [p.bbox for p in pics]))
+    groups: list = []
+    for ids, boxes in logos:
+        box = cutouts._union(boxes)
+        near = [g for g in groups if cutouts._gap(box, cutouts._union(g[1])) <= ABUT]
+        for g in near:
+            groups.remove(g)
+        groups.append((ids.union(*(g[0] for g in near)), boxes + [b for g in near for b in g[1]]))
+    out = []
+    words = [p for p in page if p.kind == "text" and _real(p)]
+    for ids, boxes in groups:
+        box = cutouts._union(boxes)
+        if len(boxes) < COLLAGE_PICTURES:
+            continue
+        mine = {i for o in blocks if o["id"] in ids for i in o.get("ids") or []}
+        drawn = [p for p in page if p.kind == "drawing" and p.id not in mine and cutouts._inside(p.bbox, box, 0.5)
+                 and cutouts._area(p.bbox) < LOGO_DRAWN_SHARE * cutouts._area(box)
+                 and not (area and cutouts._area(p.bbox) >= cutouts.GROUND_SHARE * area)
+                 and not any(cutouts._centre_in(w, p.bbox) for w in words)]
+        if drawn:
+            out.append(box)
+    return sorted(out, key=lambda r: (-cutouts._area(r), r))
 
 
 def _in_line(a, b) -> bool:
@@ -2102,6 +2144,16 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                         released.update(i for o in intro for i in o.get("ids") or []
                                         if i in on_page and on_page[i].kind == "image" and cutouts._centre_in(on_page[i], box))
                         touching = [o for o in here if lies_in(o)]
+                if grows == "logos":
+                    # (a block whose only pieces in a row of logos are drawn shapes, its own picture or
+                    # words printed away from it — a drawn logo a label gave the photo below — gives
+                    # those shapes to the row: they are logos of it)
+                    for o in touching:
+                        ins = [p for p in pieces(o) if cutouts._centre_in(p, box)]
+                        if o.get("image_kind") != "logo" and ins and all(p.kind == "drawing" and cutouts._inside(p.bbox, box, 0.5) for p in ins) \
+                                and any(not cutouts._centre_in(p, box) and (p.kind == "text" or _real(p)) for p in pieces(o)):
+                            released.update(p.id for p in ins)
+                    touching = [o for o in here if lies_in(o)]
                 if grows is not True:
                     break
                 # (a picture grid grows to hold the blocks it touches whole: the logos strip a label
@@ -2174,7 +2226,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             pics += [p for p in orph if p not in pics]
             kind = "diagram" if grows == "cards" else "image"
             split = [o for o in touching if o.get("type") == kind and any(p.kind == "image" and _real(p) for p in pieces(o))]
-            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < COLLAGE_SPLIT:
+            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < (1 if grows == "logos" else COLLAGE_SPLIT):
                 log.debug("collage p%s %s: %s pictures in %s blocks", n, box, len(pics), len(split))
                 continue
             group = sorted(touching, key=lambda o: order[o["id"]])
@@ -2209,7 +2261,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                     o["_collage"] = lead["id"]
             units[lead["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
             units[lead["id"]].update(page_w=page_rect[2] - page_rect[0], collage=[o["id"] for o in group],
-                                     region="cards" if grows == "cards" else "band" if grows == "band" else "grid" if grows else "ground")
+                                     region=grows if grows in ("cards", "band", "logos") else "grid" if grows else "ground")
 
 
 def _words_on_own_picture(b: dict, page: list | None) -> bool:
