@@ -3014,11 +3014,32 @@ def signed_layer(svg: str, figures: dict) -> str:
     return _LAYER_FIG.sub(one, svg) if svg and "data-fig" in svg else svg
 
 
+_FOLIO = re.compile(r"\W*\d{1,4}\W*")
+
+
+def printed_width(page: dict | None, pieces, clip, page_w: float | None) -> float | None:
+    """The width of the printed page a cut lies on. A PDF page holding two printed pages side by side —
+    a spread: its running header or footer prints a page number in each half — is two pages: a cut
+    lying within one half is sized by that half, as a cut on a page of its own is (its share of the
+    web column is its share of the page it is printed on)."""
+    if not page_w or not page or not pieces or not clip or float(page_w) <= float(page.get("height") or 0):
+        return page_w                     # (a page taller than wide is one printed page)
+    hf = set(page.get("header_footer_ids") or [])
+    mid = float(page_w) / 2
+    folios = [p for p in pieces if p.id in hf and p.kind == "text" and _FOLIO.fullmatch(str(p.data.get("text") or ""))]
+    if not (any(p.bbox[2] <= mid for p in folios) and any(p.bbox[0] >= mid for p in folios)):
+        return page_w
+    if clip[2] <= mid + cutouts.MARGIN or clip[0] >= mid - cutouts.MARGIN:
+        return mid
+    return page_w
+
+
 def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -> dict[str, bytes]:
     """Each unit cut from its page (b["cutout"]); returns the picture files the cuts point at."""
     import pymupdf
     files: dict[str, bytes] = {}
     figures = doc["figures"]
+    pages_by_n = {p.get("page"): p for p in doc.get("pages") or []}
     claimed: set[str] = set()      # pictures and loose frames an earlier cut shows (each shown once)
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
         for s in doc["sections"]:
@@ -3075,7 +3096,8 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                             "bbox": ",".join(f"{v:.2f}" for v in c.clip),
                             "file": bundle_path(c.file) if c.file else None, "key": c.file,
                             "max": round(c.width * cutouts.MAX_SCALE),
-                            "share": round(min(1.0, c.width / (u.get("page_w") or c.width)) * 100, 1)}
+                            "share": round(min(1.0, c.width / (printed_width(pages_by_n.get(n), u.get("pieces"), c.clip,
+                                                                               u.get("page_w")) or c.width)) * 100, 1)}
                 files.update(c.files)
     return files
 

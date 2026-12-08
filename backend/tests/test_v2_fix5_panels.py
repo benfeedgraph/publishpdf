@@ -173,3 +173,20 @@ def test_a_grid_of_ads_and_the_logo_strip_read_as_a_table_of_pictures_is_one_cut
     assert [b.get("taken_into") for b in blocks] == [None, None] + ["s1b2"] * 8
     assert {p.id for p in units["s1b2"]["own"]} >= {p.id for p in row1 + row2 + strip}
     assert "p1-t2" not in {p.id for p in units["s1b2"]["own"]}
+
+
+def test_a_cut_on_a_spread_is_sized_by_the_printed_page_it_lies_on():
+    """A PDF page holding two printed pages (a page number printed in each half of its footer): a cut
+    within one half takes its share of that half; one across both, of the whole; a page with one page
+    number is one page."""
+    pieces = [_txt("p1-t1", (40, 808, 51, 818), "46"), _txt("p1-t2", (1141, 808, 1151, 818), "47")]
+    page = {"page": 1, "width": 1190.55, "height": 841.89, "header_footer_ids": ["p1-t1", "p1-t2"]}
+    assert site_v2.printed_width(page, pieces, (37.7, 291.6, 546.3, 571.0), 1190.55) == 1190.55 / 2
+    assert site_v2.printed_width(page, pieces, (644.2, 291.6, 1152.9, 796.5), 1190.55) == 1190.55 / 2
+    assert site_v2.printed_width(page, pieces, (0.0, 0.0, 1190.55, 793.8), 1190.55) == 1190.55
+    one = {**page, "header_footer_ids": ["p1-t2"]}
+    assert site_v2.printed_width(one, pieces, (37.7, 291.6, 546.3, 571.0), 1190.55) == 1190.55
+    # (a page taller than wide is one printed page, whatever numbers its footer prints left and right)
+    tall = {**page, "width": 595.28, "height": 841.89}
+    assert site_v2.printed_width(tall, [_txt("p1-t1", (40, 808, 60, 818), "158"), _txt("p1-t2", (520, 808, 550, 818), "2026")],
+                                 (37.7, 291.6, 280.0, 571.0), 595.28) == 595.28
