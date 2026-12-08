@@ -503,6 +503,29 @@ def test_a_later_page_that_prints_the_tables_caption_again_starts_its_part_with_
     assert body.count('id="p5"') == 1
 
 
+def test_a_pages_repeated_lines_are_shown_on_that_page_and_its_running_furniture_never():
+    # a continued table's "(Contd.)" title riding on its page's marker (and a paragraph's, and a
+    # page marker block's) is shown on that page, as printed, at the marker; a running line riding
+    # with it (chrome: the report's name over every page) is page furniture and stays out
+    doc = load("statements.json")
+    blocks = [b for s in doc["sections"] for b in s["blocks"]]
+    g = next(b for b in blocks if b["id"] == "s2b12")["page_groups"][1]
+    g["page_start"] = {**g["page_start"], "repeats": [{"runs": [{"t": "9. Investments (Contd.)"}], "ids": []},
+                                                      {"runs": [{"t": "RUNNING FURNITURE"}], "ids": [], "chrome": True}]}
+    para = next(b for b in blocks if b["id"] == "s1b5")
+    para["breaks"] = [{**para["breaks"][0], "repeats": [{"runs": [{"t": "1. Accounting Policies (Contd.)"}], "ids": []}]}]
+    pm = next(b for b in blocks if b["type"] == "page_marker" and b.get("page") == 6)
+    pm["repeats"] = [{"runs": [{"t": "12. Events (Contd.)"}], "ids": []}]
+    page = html_pages(site_v2.render_report_v2(doc, theme=THEME, images=pictures()))[STMT_BASE + "index.html"]
+    body = re.findall(r"<tbody[^>]*>(.*?)</tbody>", re.search(r'<table id="s2b12".*?</table>', page, re.S).group(), re.S)[1]
+    row = re.search(r'<tr class="v2-pm-row" id="p5">(.*?)</tr>', body, re.S).group(1)
+    assert ">Page 5</span>" in row and "9. Investments (Contd.)" in row and "RUNNING FURNITURE" not in page
+    assert '<tr class="v2-rep-head">' in body and body.count('id="p5"') == 1
+    p = re.search(r"<p>Revenue is recognised.*?</p>", page, re.S).group()
+    assert p.index('id="p3"') < p.index("1. Accounting Policies (Contd.)") < p.index("when the goods are loaded")
+    assert re.search(r">Page 6 <span class=\"v2-pm-t\">12\. Events \(Contd\.\)</span></p>", page)
+
+
 def test_a_diagram_shown_as_boxes_never_shows_its_nodes_words_twice():
     # an org chart whose links aren't a plain chain: the links name their ends for screen readers
     # only (the boxes already show those words); a link's own label stays visible

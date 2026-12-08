@@ -664,7 +664,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     for r in runs:
         style = {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}  # emphasis stays with its words
         if "pa" in r:
-            toks.append({"pa": r["pa"], "s": "", "st": {}})      # a page's anchor (_join_across_pages)
+            toks.append({"pa": r["pa"], "s": "", "st": {}, "keep": {k: r[k] for k in ("rep", "na") if k in r}})   # a page's anchor (_join_across_pages)
         elif "f" in r:
             toks.append({"f": r["f"], "s": figures[r["f"]]["raw"], "st": style})
         else:
@@ -676,7 +676,7 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     while i < len(toks):
         t = toks[i]
         if not _URL_START.match(t["s"]):
-            out.append({"t": "", "pa": t["pa"]} if "pa" in t else {"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
+            out.append({"t": "", "pa": t["pa"], **t["keep"]} if "pa" in t else {"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
             i += 1
             continue
         group, href, j = [t], t["s"], i + 1

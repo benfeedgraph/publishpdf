@@ -90,6 +90,13 @@ def _start_page(x: dict) -> int | None:
     return ps.get("page") if isinstance(ps, dict) else ps if isinstance(ps, int) else None
 
 
+def _reps(marker: object) -> list[list[dict]]:
+    """The lines a page marker carries that the page prints again ("4. Investments (Contd.)"): shown
+    on that page, quietly, as its marker's line (a running line of page furniture, `chrome`, never)."""
+    reps = marker.get("repeats") if isinstance(marker, dict) else None
+    return [r for r in (_runs(x) for x in reps or [] if isinstance(x, dict) and not x.get("chrome")) if r]
+
+
 def bundle_path(key: str | None) -> str | None:
     """Where one of the PDF's own picture files sits in the report's bundle."""
     if not key:
@@ -302,7 +309,8 @@ def _list_tree(items: list[dict], page: int | None) -> list[dict]:
     for it in items or []:
         lvl = max(1, int(it.get("level") or 1))
         node = {"runs": _runs(it.get("runs") if "runs" in it else it), "page": it.get("page") or _page_of(it) or page,
-                "start": _start_page(it), "anchor": None, "children": [], "ordered": bool(it.get("ordered")),
+                "start": _start_page(it), "reps": _reps(it.get("page_start")), "anchor": None, "children": [],
+                "ordered": bool(it.get("ordered")),
                 "marker": _runs(it.get("marker")), "pics": _pics(it)}
         while len(stack) > 1 and stack[-1][0] >= lvl:
             stack.pop()
@@ -343,7 +351,7 @@ def _table(b: dict) -> dict:
         out.append({"page": g.get("page"), "start": _start_page(g),
                     "header_rows": [[_cell(c) for c in (r.get("cells") if isinstance(r, dict) else r) or []]
                                     for r in g.get("header_rows") or []],
-                    "rows": rows, "caption": _runs(g.get("caption")),
+                    "rows": rows, "caption": _runs(g.get("caption")), "rep_lines": _reps(g.get("page_start")),
                     "notes": [_runs(n) for n in g.get("notes") or []], "anchor": None, "marker": False})
     width = int(b.get("columns") or 0) if isinstance(b.get("columns"), int) else 0
     for g in out:
@@ -549,13 +557,16 @@ def _normalise(doc: dict) -> dict:
             t = b["type"]
             if t == "page_marker":
                 b["title"] = _runs(b.get("title"))
+                for r in _reps(b):                      # (its repeated lines on the marker's line)
+                    b["title"] = b["title"] + ([{"t": " · "}] if b["title"] else []) + r
             elif t == "paragraph":
                 b["role"] = b.get("role") if b.get("role") in PARA_ROLES else "paragraph"
                 runs = _runs(b.get("runs"))
                 for br in sorted(b.get("breaks") or [], key=lambda x: -int(x.get("at") or 0)):
                     if br.get("page"):
                         at = int(br.get("at") or 0)
-                        runs = runs[:at] + [{"pa": int(br["page"])}] + runs[at:]
+                        reps = _reps(br)
+                        runs = runs[:at] + [{"pa": int(br["page"]), **({"rep": reps} if reps else {})}] + runs[at:]
                 b["runs"] = runs
                 b["pics"] = _pics(b)
             elif t == "heading":
@@ -679,6 +690,8 @@ def _plan(s: dict, anchored: set[int]) -> None:
                     if new(r["pa"]) and claim(r["pa"]):
                         inline.add(r["pa"])
                         keep.append(r)
+                    elif r.get("rep"):
+                        keep.append({**r, "na": True})      # (the page's repeated lines still shown, no anchor)
                     seen.add(r["pa"])
                     continue
                 keep.append(r)
@@ -1043,6 +1056,8 @@ V2_CSS = """
 .v2-disclaimer{font-size:.8em;line-height:1.5;color:var(--c-muted)}
 .v2-label{font-size:.82em;font-weight:700;letter-spacing:.05em;text-transform:uppercase;color:var(--c-link);margin:1.1em 0 .3em!important}
 .v2-pm-t{text-transform:none;letter-spacing:0;font-weight:500}
+.v2-pm-rep{display:block;margin:.2em 0 .5em;font-size:.82em;font-weight:500;color:var(--c-muted)}
+.v2-pm-row .v2-pm-rep{display:inline;margin:0 0 0 .8em}
 .v2-list{margin:0 0 1em;padding-left:1.45em}.v2-list .v2-list{margin:.3em 0 .2em}
 .v2-list.v2-marked{list-style:none;padding-left:0}.v2-marked .v2-marked{padding-left:1.6em}
 .v2-marked>li{display:flex;gap:.55em;align-items:baseline}

@@ -179,7 +179,7 @@
 {%- macro v2_items(nodes, figures, ordered, start=1, marked=false) -%}
 <{{ 'ol' if ordered else 'ul' }} class="v2-list{% if marked %} v2-marked{% endif %}"{% if ordered and start != 1 and not marked %} start="{{ start }}"{% endif %}>
 {%- for n in nodes %}
-<li>{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{% if marked %}<span class="v2-li-m">{{ runs(n.marker, figures) }}</span><div class="v2-li-b">{% endif %}{{ v2_pics(n.pics) }}{{ runs(n.runs, figures) }}{% if n.children %}{{ v2_items(n.children, figures, n.ordered, 1, marked) }}{% endif %}{% if marked %}</div>{% endif %}</li>
+<li>{% if n.anchor %}<span class="pa" id="p{{ n.anchor }}"></span>{% endif %}{% for x in n.reps %}<span class="v2-pm-rep" data-nocheck="page">{{ runs(x, figures) }}</span>{% endfor %}{% if marked %}<span class="v2-li-m">{{ runs(n.marker, figures) }}</span><div class="v2-li-b">{% endif %}{{ v2_pics(n.pics) }}{{ runs(n.runs, figures) }}{% if n.children %}{{ v2_items(n.children, figures, n.ordered, 1, marked) }}{% endif %}{% if marked %}</div>{% endif %}</li>
 {%- endfor %}
 </{{ 'ol' if ordered else 'ul' }}>
 {%- endmacro -%}

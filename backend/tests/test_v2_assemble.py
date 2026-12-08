@@ -992,6 +992,7 @@ def test_a_notes_table_goes_on_under_its_repeated_caption_and_running_title():
     assert len(tables) == 1 and [g["page"] for g in tables[0]["page_groups"]] == [1, 2, 3]
     start = tables[0]["page_groups"][2]["page_start"]
     assert [r["ids"] for r in start["repeats"]] == [["p3-t21"], ["p3-t22"]]     # they ride on the page marker
+    assert not any(r.get("chrome") for r in start["repeats"])                   # (titles: shown on their page)
     assert verify(doc, pieces, labels)["pass"]
 
 
@@ -1253,8 +1254,35 @@ def test_a_table_carried_over_goes_on_past_its_running_title_read_after_it():
     pieces, labels, doc = _doc([p1, p2])
     assert [[g["page"] for g in t["page_groups"]] for t in _blocks(doc, "table")] == [[1, 2]]
     assert not [b for b in _blocks(doc, "heading") if "p1-t90" in (b.get("ids") or [])]
+    # (it rides on its own page's marker, the page its table starts on: never on the next page's)
+    (pm,) = [b for b in _blocks(doc, "page_marker") if b.get("page") == 1]
+    assert [r["ids"] for r in pm.get("repeats") or []] == [["p1-t90"]]
+    assert not (_blocks(doc, "table")[0]["page_groups"][1].get("page_start") or {}).get("repeats")
     assert _check(verify(doc, pieces, labels), "ids")["pass"]
     assert _check(verify(doc, pieces, labels), "tables")["pass"]
+
+
+def test_a_running_title_read_after_a_tables_part_rides_on_that_parts_own_page_marker():
+    # (fy26sa p29: the title printed again inside the table's area on a middle page, read after the
+    # table, rode on the next page's marker: shown nowhere, the page lost its words)
+    p1 = _note_page(1, "4. Investments", ["Bond A", "Carried over"], title="Notes to the Accounts")
+    p2 = _note_page(2, None, ["Brought forward", "Bond B", "Carried over"])
+    p2[0]["pieces"].append({"id": "p2-t90", "text": "4. Investments (Contd.)", "bbox": [50, 130, 200, 142]})
+    p2[1]["blocks"].append({"type": "heading", "level": 2, "ids": ["p2-t90"]})
+    p3 = _note_page(3, None, ["Brought forward", "Bond C"])
+    for pg, (a, b) in ((p2, ("11", "10")), (p3, ("12", "11"))):
+        firsts = {c[0] for c in next(x for x in pg[1]["blocks"] if x["type"] == "table")["rows"][0][1:]}
+        for p in pg[0]["pieces"]:
+            if p["id"] in firsts:
+                p["text"] = a if p["bbox"][0] < 300 else b
+    pieces, labels, doc = _doc([p1, p2, p3])
+    (t,) = _blocks(doc, "table")
+    assert [g["page"] for g in t["page_groups"]] == [1, 2, 3]
+    g2, g3 = t["page_groups"][1:]
+    assert g2["page_start"]["page"] == 2 and [r["ids"] for r in g2["page_start"]["repeats"]] == [["p2-t90"]]
+    assert not (g3.get("page_start") or {}).get("repeats")
+    report = verify(doc, pieces, labels)
+    assert _check(report, "ids")["pass"] and _check(report, "tables")["pass"]
 
 
 def test_a_new_heading_after_a_table_still_starts_its_own_table():
