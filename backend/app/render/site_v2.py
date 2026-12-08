@@ -1846,10 +1846,11 @@ GRID_GUTTER = 0.1         # pictures set this share of the smaller one's side ap
 
 def _collage_member(o: dict) -> bool:
     """A block a collage panel is made of: its pictures, their captions and labels, the panel's own
-    headings (a grid's column names) and a diagram of its tiles; never running text, a list, a table,
-    a chart or KPI tiles."""
+    headings (a grid's column names), a diagram of its tiles and a table of pictures (a logo strip read
+    as a grid: no words in its cells); never running text, a list, a table of words, a chart or KPI tiles."""
     t = o.get("type")
-    return t in ("image", "diagram", "heading") + COLLAGE_TEXT or (t == "paragraph" and o.get("role") in COLLAGE_TEXT)
+    return t in ("image", "diagram", "heading") + COLLAGE_TEXT or (t == "paragraph" and o.get("role") in COLLAGE_TEXT) \
+        or _picture_table(o)
 
 
 def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozenset | set = frozenset()) -> list[tuple]:

@@ -1,6 +1,7 @@
 """Fix round 5, panels: a panel's photos that the labels set aside as decoration are never lost (an empty
 heading's grid of photos is cut as printed under it; a grid shown in part takes them back); a KPI tile's
-stray line is shown by the panel it is printed on, and a panel's closing notes stay text."""
+stray line is shown by the panel it is printed on, and a panel's closing notes stay text; a logo strip read
+as a table of pictures is part of the ad grid it is printed with."""
 
 from __future__ import annotations
 
@@ -147,3 +148,25 @@ def test_tiles_with_a_stray_badge_across_the_spread_and_notes_under_the_other_pa
     left, right = units["s1b1"], units["s1b3"]
     assert "p1-t15" not in {p.id for p in left["own"]} and max(p.bbox[2] for p in left["own"]) <= 544
     assert "p1-t15" not in right["content"] and "p1-t51" in right["content"]
+
+
+def test_a_grid_of_ads_and_the_logo_strip_read_as_a_table_of_pictures_is_one_cut():
+    """A 4 x 2 grid of ads, each photo labelled alone, the first one with two logos printed in the logo
+    strip under the grid (the strip's logos reach up over the grid's foot); the strip labelled as a table
+    of pictures (no words in its cells): the grid and the strip are one cut, as the PDF prints them, led by
+    the first photo's block; no logo is shown apart. A table of words beside the grid stays its own."""
+    row1 = [_pic(f"p1-i{k}", (305 + 164 * k, 0, 465 + 164 * k, 177)) for k in range(4)]
+    row2 = [_pic(f"p1-i{k + 4}", (305 + 164 * k, 180, 465 + 164 * k, 357)) for k in range(4)]
+    strip = [_pic(f"p1-i{k + 10}", (305 + 70 * k, 347, 355 + 70 * k, 405)) for k in range(9)] + \
+        [_pic(f"p1-i{k + 20}", (305 + 70 * k, 420, 355 + 70 * k, 455)) for k in range(9)]
+    pieces = row1 + row2 + strip + [_txt("p1-t1", (73, 270, 227, 298), "Others"), _txt("p1-t2", (28, 439, 94, 456), "Revenue: +16%")]
+    blocks = [_blk("s1b1", "table", ["p1-t2"], rows=[[{"runs": [{"t": "Revenue: +16%"}]}]]),
+              _blk("s1b2", "image", ["p1-i0", "p1-i25", "p1-i21"], image_kind="product_photo"),
+              *[_blk(f"s1b{3 + k}", "image", [f"p1-i{k}"], image_kind="product_photo") for k in range(1, 8)],
+              _blk("s1b20", "table", [p.id for p in strip if p.id not in ("p1-i25", "p1-i21")])]
+    units: dict = {}
+    site_v2.plan_collages(_doc(blocks), {1: pieces}, units, set())
+    assert list(units) == ["s1b2"] and units["s1b2"]["region"] == "grid"
+    assert [b.get("taken_into") for b in blocks] == [None, None] + ["s1b2"] * 8
+    assert {p.id for p in units["s1b2"]["own"]} >= {p.id for p in row1 + row2 + strip}
+    assert "p1-t2" not in {p.id for p in units["s1b2"]["own"]}
