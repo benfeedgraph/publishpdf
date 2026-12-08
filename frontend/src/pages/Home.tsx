@@ -38,7 +38,6 @@ export default function Home() {
     <div className="stack" style={{ gap: 24 }}>
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
-          <p className="eyebrow">{me?.tenants.find((t) => t.id === tenantId)?.name}</p>
           <h1>Welcome</h1>
           <p className="muted home-lead">Upload a report, pick a design, review what we built, then publish.</p>
         </div>
