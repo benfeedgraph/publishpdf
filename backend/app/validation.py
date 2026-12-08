@@ -334,8 +334,8 @@ def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int 
     if checked is not None:
         checked.update(f["id"] for f in figs)
     issues = []
-    if reads is None:
-        reads = reextraction_reads(figs, doc, workers or _ocr_workers())
+    if reads is None:                       # (the same chunks as the pool reads: the same readings)
+        reads = reextraction_reads_chunked(figs, doc, workers or _ocr_workers())
     ok = lambda f: any(reextraction_matches(f["raw"], r, f["kind"]) for r in reads.get(f["id"], []))  # noqa: E731
     for f in figs:
         if ok(f):
@@ -374,28 +374,42 @@ def _reads_chunk(pdf_bytes: bytes, figs: list[dict], workers: int) -> dict[str, 
         doc.close()
 
 
+def reread_chunks(figs: list[dict]) -> list[list[dict]]:
+    """The figures in the chunks every OCR reading takes, however it runs: in page order, whole
+    batches, REREAD_CHUNKS chunks on a report of PARALLEL_REREAD_MIN figures or more (else one).
+    Each chunk is read on its own (its pass 1b and single reads take that chunk's unconfirmed
+    figures), so one process reading them in turn gets the same readings as a pool: the reading
+    of a figure depends on its batch's neighbours, and the batches are always the same."""
+    figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
+    n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
+    size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
+    return [figs[i:i + size] for i in range(0, len(figs), size)] or [[]]
+
+
+def reextraction_reads_chunked(figs: list[dict], doc: pymupdf.Document, workers: int) -> dict[str, list[str]]:
+    """reextraction_reads chunk by chunk (reread_chunks), in this process."""
+    out: dict[str, list[str]] = {}
+    for c in reread_chunks(figs):
+        out.update(reextraction_reads(c, doc, workers))
+    return out
+
+
 def reextraction_reads_parallel(schema: dict, pdf_bytes: bytes, pool=None) -> dict[str, list[str]]:
-    """The OCR readings for every figure, split by page range across processes (cutting
-    crops is single-threaded per PDF document). Same readings as one process, sooner."""
-    import os
+    """The OCR readings for every figure, its chunks (reread_chunks) across processes (cutting
+    crops is single-threaded per PDF document). The same readings as one process, sooner."""
     figs = [f for f in _active(schema) if f["kind"] in REEXTRACT_KINDS]
     from app.runtime import process_workers
     cores = process_workers(cap=16)
     # Always the same split for the same document, whatever the machine: results must not
-    # depend on hardware. Chunks are whole batches, so pass 1 reads identical batches.
-    n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
-    figs.sort(key=lambda f: (f["source"]["page"], f["id"]))
-    size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
-    chunks = [figs[i:i + size] for i in range(0, len(figs), size)] or [[]]
+    # depend on hardware, nor on whether a pool ran them.
+    chunks = reread_chunks(figs)
     per = max(2, -(-cores // len(chunks)) + 1)
     if pool is None or len(chunks) == 1:
-        out: dict[str, list[str]] = {}
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         try:
-            out.update(reextraction_reads(figs, doc, _ocr_workers()))
+            return reextraction_reads_chunked(figs, doc, _ocr_workers())
         finally:
             doc.close()
-        return out
     futures = [pool.submit(_reads_chunk, pdf_bytes, c, per) for c in chunks]
     merged: dict[str, list[str]] = {}
     for fut in futures:
