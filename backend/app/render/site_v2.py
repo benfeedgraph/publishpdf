@@ -1930,6 +1930,52 @@ def _header_row(heads: list, rest: list, pieces) -> bool:
     return top < foot and max(b[3] for b in hb) <= below
 
 
+def _orphans(page: list, blocks: list, page_rect, running) -> list:
+    """The page's pictures no block shows: real pictures (no plain shape, hidden layer or covered copy,
+    no picture printed on page after page, no ground behind the page) that the labels left in the
+    page's decoration or in no block, with no word printed on them (a backdrop behind words stays one)
+    and lying in no chart's, diagram's or table's area (its cut shows them, as printed). A picture that
+    shows something is never decoration: a panel of photos the labels set aside."""
+    shown = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
+    words = [p for p in page if p.kind == "text" and _real(p)]
+    on_page = {p.id: p for p in page}
+    figures = [cutouts._union([on_page[i].bbox for i in o.get("ids") or [] if i in on_page])
+               for o in blocks if o.get("type") in UNIT_TYPES + ("table",)]
+    area = cutouts._area(page_rect)
+    return [p for p in page if p.kind == "image" and _real(p) and not p.data.get("covered_copy") and p.id not in shown
+            and str(p.data.get("file") or "") not in running and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area
+            and not any(cutouts._on(t, p) for t in words) and not any(f and cutouts._centre_in(p, f) for f in figures)]
+
+
+def _heading_over(box, page_blocks: list, on_page: dict) -> dict | None:
+    """The heading printed nearest above an area, its words' middle within the area's width: the
+    heading whose panel the area is."""
+    best = None
+    for o in page_blocks:
+        ws = [on_page[i] for i in o.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+        if o.get("type") != "heading" or not ws:
+            continue
+        u = cutouts._union([w.bbox for w in ws])
+        if u[3] <= box[1] + ABUT and box[0] <= (u[0] + u[2]) / 2 <= box[2] and (best is None or u[3] > best[0]):
+            best = (u[3], o)
+    return best[1] if best else None
+
+
+def _place_after(doc: dict, head: dict, b: dict) -> None:
+    """Block `b` read at the end of its heading's part of the page: after the heading and the blocks
+    read after it on its page, before the next heading or page."""
+    for s in doc.get("sections") or []:
+        bs = s.get("blocks") or []
+        k = next((k for k, o in enumerate(bs) if o is head), None)
+        if k is None:
+            continue
+        j = k + 1
+        while j < len(bs) and bs[j].get("type") not in ("heading", "page_marker") and _page_of(bs[j]) == _page_of(head):
+            j += 1
+        bs.insert(j, b)
+        return
+
+
 def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
     """A collage panel — a page area (a ground, or the area under a banded heading) holding many small
     pictures and their captions that the labels split into several blocks (a brand page: logo, packs
@@ -1937,13 +1983,26 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
     under its first block: its photos inside the cut as themselves, its words in the text layer,
     every picture once, none emptied by a neighbour's cut. Every block with a piece in the area
     must lie wholly inside it and be one of a panel's (_collage_member); at least COLLAGE_PICTURES
-    pictures, in at least COLLAGE_SPLIT picture blocks."""
+    pictures, in at least COLLAGE_SPLIT picture blocks.
+
+    A grid's photos that no block shows (_orphans: the labels set them aside as decoration) are the
+    panel's too: a part the labels split off. A grid of only such photos is cut as printed under the
+    heading over it (_heading_over), read at the end of that heading's part of the page: a heading
+    is never left empty while its photos go unshown."""
     hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
     taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     order = {o["id"]: k for k, o in enumerate(blocks)}
     running = frozenset(running_pictures(doc))
+    # (a picture file printed on page after page, shown or not — a corner logo the labels set aside —
+    # is never a panel's lost photo)
+    on_pages: dict[str, set] = {}
+    for m, ps in pp.items():
+        for p in ps:
+            if p.kind == "image" and p.data.get("file"):
+                on_pages.setdefault(str(p.data["file"]), set()).add(m)
+    repeated = running | {f for f, ms in on_pages.items() if len(ms) >= RUNNING_PICTURE_PAGES}
 
     def furniture(o: dict, on_page: dict) -> bool:
         # (a block that is only a picture running on page after page — the corner logo — is shown
@@ -2000,13 +2059,49 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 if more == box:
                     break
                 box = more
-            if not touching or any(not _collage_member(o) or not all(_id_page(i) == n for i in o.get("ids") or [])
-                                   or not all(cutouts._centre_in(p, box) for p in pieces(o)) for o in touching):
+            # (the grid's photos no block shows: a part of the panel the labels split off)
+            orph = [p for p in _orphans(pp[n], blocks, page_rect, repeated) if cutouts._centre_in(p, box)] if grows is True else []
+            home = _heading_over(box, page_blocks, on_page) if orph and not touching else None
+            if (not touching and home is None) or any(
+                    not _collage_member(o) or not all(_id_page(i) == n for i in o.get("ids") or [])
+                    or not all(cutouts._centre_in(p, box) for p in pieces(o)) for o in touching):
                 log.debug("collage p%s %s: a block in it is no panel's or crosses it", n, box)
                 continue
             # (a panel lies under the page's title: an area holding the title is the slide itself)
             if any(i in on_page and cutouts._centre_in(on_page[i], box) for i in heads):
                 log.debug("collage p%s %s: the page's title lies in it", n, box)
+                continue
+            if home is not None:
+                # (only photos no block shows, under a heading: cut as printed, read after that heading)
+                pics = [p for p in orph if _real(p)]
+                if len(pics) < COLLAGE_PICTURES:
+                    log.debug("collage p%s %s: %s pictures no block shows", n, box, len(pics))
+                    continue
+                bid, k = f"{home['id']}o", 2
+                while bid in order or bid in units:         # (two such grids under one heading: an id each)
+                    bid, k = f"{home['id']}o{k}", k + 1
+                lead = {"id": bid, "type": "image", "image_kind": "photo", "ids": [p.id for p in orph],
+                        "images": [{"id": p.id, "file": p.data.get("file"), "bbox": list(p.bbox)} for p in orph],
+                        "caption": [], "source": {"page": n, "bbox": list(cutouts._union([p.bbox for p in orph]))}}
+                group = [lead]
+                content = {i: o["id"] for o in blocks for i in o.get("ids") or [] if i in on_page}
+                member = set(lead["ids"]) | {g.id for g in ground}
+                loose = [p for p in pp[n] if p.id not in member and p.id not in content and p.kind in ("drawing", "image")
+                         and cutouts._inside(p.bbox, box) and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * cutouts._area(page_rect)]
+                own = list(orph) + list(ground) + loose
+                clip = cutouts.area_of(own, page_rect)
+                hidden_n = (hf.get(n, set()) | taken_heads) - {p.id for p in loose}
+                shown, gone, _ = cutouts.split(pp[n], own, clip, content, hidden_n, used)
+                if not cutouts.worth_cutting(own, clip, gone) or cutouts.unreadable(shown, {p.id for p in own}):
+                    log.debug("collage p%s %s: a shell or unreadable", n, box)
+                    continue
+                lead["_collage_lead"] = True
+                _place_after(doc, home, lead)
+                blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
+                order = {o["id"]: k for k, o in enumerate(blocks)}
+                page_blocks = [o for o in blocks if _page_of(o) == n]
+                units[lead["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
+                units[lead["id"]].update(page_w=page_rect[2] - page_rect[0], collage=[lead["id"]], region="grid")
                 continue
             # (a grid of pictures found by their gutters holds no heading: pictures under two headings
             # set side by side are two panels; and a panel is read in one go: its blocks follow one
@@ -2025,9 +2120,10 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                 log.debug("collage p%s %s: its blocks are not read in one go", n, box)
                 continue
             pics = [p for o in touching for p in pieces(o) if p.kind == "image" and _real(p)]
+            pics += [p for p in orph if p not in pics]
             kind = "diagram" if grows == "cards" else "image"
             split = [o for o in touching if o.get("type") == kind and any(p.kind == "image" and _real(p) for p in pieces(o))]
-            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) < COLLAGE_SPLIT:
+            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < COLLAGE_SPLIT:
                 log.debug("collage p%s %s: %s pictures in %s blocks", n, box, len(pics), len(split))
                 continue
             group = sorted(touching, key=lambda o: order[o["id"]])
@@ -2038,10 +2134,10 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             content = {i: o["id"] for o in blocks if o not in group for i in o.get("ids") or [] if i in on_page and i not in released}
             # (the panel's loose shapes and pictures lying wholly in it are its own: a brand's logo drawn
             # as shapes, a caption's dark plate — even one the labels set aside as the page's furniture)
-            member = {i for o in group for i in o.get("ids") or []} | {g.id for g in ground}
+            member = {i for o in group for i in o.get("ids") or []} | {g.id for g in ground} | {p.id for p in orph}
             loose = [p for p in pp[n] if p.id not in member and p.id not in content and p.kind in ("drawing", "image")
                      and cutouts._inside(p.bbox, box) and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * cutouts._area(page_rect)]
-            own = [p for o in group for p in pieces(o)] + list(ground) + loose
+            own = [p for o in group for p in pieces(o)] + list(ground) + list(orph) + loose
             clip = cutouts.area_of(own, page_rect)
             hidden_n = (hf.get(n, set()) | taken_heads) - {p.id for p in loose}
             shown, gone, _ = cutouts.split(pp[n], own, clip, content, hidden_n, used)
