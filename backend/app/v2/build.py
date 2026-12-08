@@ -1159,15 +1159,42 @@ def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
     return issues
 
 
+def figure_tiebreak(pdf_bytes: bytes, stats: dict, *, provider: lb.Provider | None = None,
+                    cache_dir: str | None = None, call=None):
+    """The re-read's tie-break (validation.check_reextraction): one model reading of each printed
+    figure the OCR outvotes, through the labels' provider chain and cache (the server's settings
+    unless given); None when no provider is set (the findings then stay as they are). `stats`
+    gets what it cost (lb.read_figures)."""
+    provider = provider or provider_from_settings()
+    if provider is None:
+        return None
+    sha = hashlib.sha256(pdf_bytes).hexdigest()
+    cache_dir = cache_dir if cache_dir is not None else cache_dir_from_settings()
+
+    def ask(crops: list[tuple[dict, bytes]]) -> dict[str, str | None]:
+        got, st = lb.read_figures(crops, sha=sha, provider=provider, cache_dir=cache_dir,
+                                  **({"call": call} if call is not None else {}))
+        stats.update(st)
+        return got
+    return ask
+
+
 def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str, bytes] | None, *,
-                threshold: float, progress=None, reextract: bool = True) -> tuple[list, dict]:
-    """(issues, summary) as validation.run_all gives them, for a v2 document."""
+                threshold: float, progress=None, reextract: bool = True, tiebreak=True) -> tuple[list, dict]:
+    """(issues, summary) as validation.run_all gives them, for a v2 document. `tiebreak`: True
+    for the re-read's tie-break from the server's settings (figure_tiebreak), a function to use
+    one, or None for none; what it asked and cost is in summary["reread_tiebreak"]."""
     from app import validation
     from app.v2.verify import v1_view
     view = v1_view(schema, {})            # the text-layer figures, as today's checks read a document
+    tie_stats: dict = {}
+    if tiebreak is True:
+        tiebreak = figure_tiebreak(pdf_bytes, tie_stats)
     with words_once():                    # (the source trace and completeness read the same words)
         issues, summary = validation.run_all(view, pdf_bytes, artifact, None, threshold=threshold,
-                                             reextract=reextract, progress=progress)
+                                             reextract=reextract, progress=progress, tiebreak=tiebreak)
+    if tie_stats:
+        summary["reread_tiebreak"] = tie_stats
     page: list = []
     if files is not None:
         # the web page shows every figure, picture-read chart values too, with the report's labels
