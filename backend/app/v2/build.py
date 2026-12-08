@@ -943,6 +943,9 @@ _LEFT_OUT_CLASSES = ("chart-data", "v2-data", "doc-note", "web-actions", "web-ey
                      "v2-rep-head", "sr-only", "cap-sr")
 
 
+BLOCK_MARK = "\x00"          # where a block of a web page starts or ends, for counting an element's words within one
+
+
 def _words(text: str) -> list[str]:
     import unicodedata
     return re.sub(r"[^\w]+", " ", unicodedata.normalize("NFKC", text).casefold().replace("_", " ")).split()
@@ -1000,10 +1003,12 @@ def section_files(schema: dict, files: dict[str, bytes]) -> dict[str, str]:
     return {sid: f for sid, f in out.items() if f in files}
 
 
-def site_text(files: dict[str, bytes]) -> str:
+def site_text(files: dict[str, bytes], blocks: bool = False) -> str:
     """The report's content as a reader (or a crawler) gets it from every web page: the article's
     visible text and the cut figures' text layers, without the site's chrome (navigation, page
-    markers, notes), the charts' values tables, scripts, titles and descriptions."""
+    markers, notes), the charts' values tables, scripts, titles and descriptions. `blocks`: each
+    block's text starts at BLOCK_MARK (a heading and the caption printed after it are two texts)."""
+    gap = BLOCK_MARK if blocks else " "
     import html.parser
 
     class Scan(html.parser.HTMLParser):
@@ -1021,7 +1026,7 @@ def site_text(files: dict[str, bytes]) -> str:
 
         def handle_starttag(self, tag, attrs):
             if tag not in self.INLINE:
-                self.parts.append(" ")         # (a block's text never runs into the next block's)
+                self.parts.append(gap)         # (a block's text never runs into the next block's)
             if tag in self.VOID:
                 return
             a = dict(attrs)
@@ -1037,7 +1042,7 @@ def site_text(files: dict[str, bytes]) -> str:
 
         def handle_endtag(self, tag):
             if tag not in self.INLINE:
-                self.parts.append(" ")
+                self.parts.append(gap)
             if tag in self.VOID or not self.stack:
                 return
             self.stack.pop()
@@ -1069,7 +1074,11 @@ def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
     where = section_files(schema, files)
     texts = {f: site_text({f: files[f]}) for f in set(where.values())}
     have = {f: Counter(_words(t)) for f, t in texts.items()}
-    flat = {f: " " + " ".join(_words(t)) + " " for f, t in texts.items()}
+    # (an element's words counted within one block of the page: a heading and the caption set after
+    # it never make up another element's text together, as the document's elements never do)
+    blocked = {f: site_text({f: files[f]}, blocks=True) for f in texts}
+    flat = {f: " " + "  ".join(" ".join(ws) for seg in t.split(BLOCK_MARK) for ws in [_words(seg)] if ws) + " "
+            for f, t in blocked.items()}
     lost: dict[int, list[str]] = {}
     total: Counter = Counter()
     for f in texts:
