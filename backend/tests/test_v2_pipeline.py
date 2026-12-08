@@ -686,3 +686,29 @@ def test_cross_table_compares_only_tables_of_one_basis():
     found = v2build.same_basis_cross_tables(doc, view)
     # standalone vs consolidated: not compared; two standalone tables that disagree: one note
     assert [(i.fid, i.check) for i in found] == [("c", "cross_table")]
+
+
+def test_a_heading_and_the_caption_after_it_are_no_doubled_element():
+    # a note's title (the section's heading) with its table's unit caption, then the note's table
+    # continued on the next page under its caption printed again: title and unit in one line
+    para = lambda bid, pid, text: {"id": bid, "type": "paragraph", "runs": [{"t": text}], "ids": [pid],  # noqa: E731
+                                   "source": {"page": int(pid[1:pid.index("-")]), "bbox": [0, 0, 1, 1]}}
+    doc = {"schema_version": "2.0", "figures": {},
+           "metadata": {"company": "Acme", "report_type": "quarterly_results", "fiscal_year": 2027, "period": "q2",
+                        "source_pdf": {"page_count": 2}},
+           "pages": [{"page": 1}, {"page": 2}],
+           "sections": [{"id": "s1", "pages": [1, 2], "heading": [{"t": "3A. Property, Plant and Equipment 1"}],
+                         "heading_ids": ["p1-t1"], "heading_text": "3A. Property, Plant and Equipment 1", "blocks": [
+                             para("b1", "p1-t2", "(₹ in Crores)"),
+                             {"id": "b2", "type": "page_marker", "page": 2, "ids": [], "source": {"page": 2}},
+                             para("b3", "p2-t1", "3A. Property, Plant and Equipment 1 (₹ in Crores)")]}]}
+    base = "fy2027/q2/results/index.html"
+    page = ("<html><body><article><h1>3A. Property, Plant and Equipment <sup>1</sup></h1><p>(₹ in Crores)</p>"
+            "<p class='v2-pm' data-nocheck='page'>Page 2</p>"
+            "<p><strong>3A</strong>. Property, Plant and Equipment <sup>1</sup> (₹ in Crores)</p></article></body></html>")
+    assert v2build.page_text_check(doc, {base: page.encode()}) == []
+    twice = page.replace("</article>", "<p>3A. Property, Plant and Equipment 1 (₹ in Crores)</p></article>")
+    found = v2build.page_text_check(doc, {base: twice.encode()})
+    # (shown a second time, the line doubles it and the heading in it: both are found)
+    assert found and all(i.severity == "blocking" for i in found)
+    assert any("(₹ in Crores)" in i.message and "2 times" in i.message for i in found)
