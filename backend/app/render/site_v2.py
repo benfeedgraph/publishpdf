@@ -448,6 +448,40 @@ def join_pictures(doc: dict, pp: dict, pdf_bytes: bytes, images: dict) -> None:
             src.close()
 
 
+FRAME_SHARE = 3.0         # a frame picture is at most this many times the area of the photo it holds
+
+
+def frame_pictures(doc: dict, pp: dict, images: dict) -> None:
+    """A frame the PDF draws round each photo of a row — one picture file (a plate, a ring) placed once
+    per photo, each photo inside its copy — is shown with every photo it holds, under it, as printed:
+    pieces.py sets aside the copies a photo covers (covered_copy), so only the copy a label happened to
+    give a photo showed. A copy holds one photo of an image block (inside it, the copy no more than
+    FRAME_SHARE of its area); the file must be placed round two photos or more. Not one a cut shows."""
+    blocks = [b for s in doc["sections"] for b in s["blocks"]]
+    for n, page in pp.items():
+        mine = [b for b in blocks if _page_of(b) == n and b["type"] == "image" and not b.get("cutout") and b.get("files")]
+        if not mine:
+            continue
+        pics = [p for p in page if p.kind == "image" and p.data.get("file") and not p.data.get("plain")]
+        holds: dict = {}
+        for f in pics:
+            inner = [q for q in pics if q is not f and _real(q) and cutouts._inside(q.bbox, f.bbox, 1.0)
+                     and cutouts._area(f.bbox) <= FRAME_SHARE * cutouts._area(q.bbox)]
+            if len(inner) == 1:
+                holds[f.id] = (f, inner[0])
+        by_file: dict = {}
+        for f, q in holds.values():
+            by_file.setdefault(str(f.data["file"]), []).append((f, q))
+        for key, pairs in by_file.items():
+            if len(pairs) < 2 or key not in images:
+                continue
+            for f, q in pairs:
+                b = next((o for o in mine if any(x.get("bbox") and cutouts._same(tuple(x["bbox"]), q.bbox, 1.0) for x in o["files"])), None)
+                if b is None or any(x.get("key") == key for x in b["files"]):
+                    continue
+                b["files"].insert(0, {"file": bundle_path(key), "key": key, "alt": "", "bbox": list(f.bbox)})
+
+
 def light_picture(data: bytes) -> bool:
     """A picture drawn in light colours on a see-through ground (a white logo made for a dark
     band): invisible on a light page, so it is shown on a dark ground."""
@@ -3240,6 +3274,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     if pp:
         images = dict(images or {})
         join_pictures(doc, pp, pdf_bytes, images)
+        frame_pictures(doc, pp, images)
     if pdf_bytes:
         # a chart not cut from its page shows as its own pieces (its title, its picture, its words and
         # its values), never redrawn
