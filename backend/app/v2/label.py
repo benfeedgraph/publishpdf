@@ -1582,6 +1582,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
             "one_caption_under_two_pictures": caption_under_two(page, labelled),
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
+            "pictures_cut_side_by_side": pictures_cut_side_by_side(page, labelled),
             "captions_paired_again": captions_paired_again(page, labelled),
             "pictures_in_page_order": pictures_in_page_order(page, labelled),
             # (fix3's two tidy steps after fixl3's: each repeats safely, finding nothing the other already did)
@@ -2021,7 +2022,8 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
     pictures (CAPTION_SIDE_PAGE of them, CAPTION_SIDE_SHARE of all): the picture over it).
     `stranded`: only a unit that sits by none of its own block's pictures moves (one the labels
     gave to a picture away from it), and only to a picture with no caption of its own; a unit by
-    its own block stays, wherever another stands.
+    its own block stays, wherever another stands, unless it sits only over its own picture and
+    under a picture with no caption, on a page whose captions sit under their pictures (by_side).
     Returns (the ambiguous units, for the caption call; the lines code paired)."""
     blocks = labelled["blocks"]
     box = _boxes(page)
@@ -2035,18 +2037,22 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
     # (stranded: a unit goes only to a picture with no caption of its own)
     taken = {k for k in pics if blocks[k].get("caption_ids")} if stranded else set()
     want: dict[str, int] = {}
-    unclear, sides = [], []
+    unclear, sides, overs, reach, merge = [], [], [], [], []
     for unit in caption_units(page, lines):
         ways: dict[int, str] = {}
         got = caption_candidates(page, unit, pictures, ways)
         if not got:
             continue
         stays = stranded and any(k == home.get(unit[0]) for _g, k in got)
+        if stays and ways.get(home.get(unit[0])) == "over":
+            overs.append((unit, got, ways))       # (by its own picture only from above it)
         if len(got) == 1 or got[0][0] < CLEAR * got[1][0]:
             if not stays and got[0][1] not in taken:
                 for i in unit:
                     want[i] = got[0][1]
             sides.append(ways[got[0][1]])
+            if ways[got[0][1]] == "under":
+                reach.append(got[0][0])           # (how far under their pictures the page sets captions)
         elif not stays:
             unclear.append((unit, got, ways))
     # (a caption about as near a picture over it as one under it, on a page whose captions clearly
@@ -2060,9 +2066,28 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
                 all(ways.get(k) == "over" for k in near if k not in ups) and ups[0] not in taken:
             for i in unit:
                 want[i] = ups[0]
+        elif stranded and by_side and under >= CAPTION_SIDE_PAGE and under >= CAPTION_SIDE_SHARE * len(sides) \
+                and len(ups) >= 2 and all(ways.get(k) == "over" for k in near if k not in ups) \
+                and not set(ups) & taken and _side_by_side(blocks, ups, box):
+            # (a caption under pictures set touching side by side, none captioned: one picture, its own)
+            for i in unit:
+                want[i] = min(ups)
+            merge.append(sorted(ups))
         else:
             left.append(unit)
     unclear = left
+    # (on such a page, a caption set over its own picture and under a picture with no caption of
+    # its own is that picture's: "Inaugural UNDP-ICC Award" under its plaque, over the next row's globe)
+    if by_side and under >= CAPTION_SIDE_PAGE and under >= CAPTION_SIDE_SHARE * len(sides):
+        far = 2 * max(reach, default=0.0)       # (as far as twice the page's own captions sit under theirs)
+        for unit, _got, _ways in overs:
+            u = _union([box[i] for i in unit])
+            over = sorted((u.y0 - r.y1, k) for k, r in pictures.values()
+                          if k not in taken and _overlap(u.x0, u.x1, r.x0, r.x1) >= 0.5 * min(u.width, r.width)
+                          and r.y1 - u.height / 2 <= u.y0 <= r.y1 + far)
+            if over:
+                for i in unit:
+                    want[i] = over[0][1]
     moves = {i: k for i, k in want.items() if home.get(i) != k}
     if moves:
         for k in pics:
@@ -2071,8 +2096,25 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
             blocks[k].setdefault("caption_ids", []).append(i)
         for k in pics:
             blocks[k]["caption_ids"] = sorted(blocks[k]["caption_ids"], key=lambda i: (box[i][1], box[i][0]) if i in box else (0, 0))
+    gone = []
+    for ks in merge:
+        for k in ks[1:]:
+            blocks[ks[0]]["ids"] = list(blocks[ks[0]].get("ids") or ()) + list(blocks[k].get("ids") or ())
+            gone.append(id(blocks[k]))
+    if gone:
+        blocks[:] = [b for b in blocks if id(b) not in gone]
     return unclear, set(want)
 
+
+def _side_by_side(blocks: list[dict], ks: list[int], box: dict) -> bool:
+    """Picture blocks set touching side by side on one row: each the next one's neighbour, their
+    heights overlapping by half the smaller, no gap between them wider than a tenth of the narrower."""
+    rs = sorted((r for r in (_union([box[i] for i in blocks[k].get("ids") or () if i in box and not _is_text(i)])
+                             for k in ks) if r is not None), key=lambda r: r.x0)
+    if len(rs) != len(ks):
+        return False
+    return all(_overlap(a.y0, a.y1, b.y0, b.y1) >= 0.5 * min(a.height, b.height)
+               and b.x0 - a.x1 <= 0.1 * min(a.width, b.width) for a, b in zip(rs, rs[1:]))
 
 
 def captions_paired_again(page: dict, labelled: dict) -> int:
@@ -4492,6 +4534,60 @@ def pictures_cut_at_captions(page: dict, labelled: dict) -> int:
                 second["caption_ids"] = list(nxt["ids"])
                 del blocks[k + 2]
         k += 2
+    return made
+
+
+def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
+    """A picture block whose pictures stand in groups side by side, parted by a gap wider than its
+    caption lines' height, every caption of it printed under one group (its middle within the
+    group's width): one picture per group, each with its own caption lines in reading order
+    (Nimyle and Nimwash with "Nimyle / Floor Cleaner" and "Nimwash / Fruits & Veggie Cleaner",
+    read as one picture under one scrambled caption). A caption between two groups, or a group with
+    no caption, leaves the block as it is. Returns how many blocks were cut."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    made, k = 0, 0
+    while k < len(blocks):
+        b = blocks[k]
+        pics = sorted((i for i in b.get("ids") or () if i in box and not _is_text(i)), key=lambda i: box[i][0])
+        caps = [i for i in _caps(b) if i in box]
+        if b["type"] != "image" or b.get("source") == "picture" or len(pics) < 2 or not caps:
+            k += 1
+            continue
+        gap = max(box[i][3] - box[i][1] for i in caps)
+        groups: list[list[str]] = []
+        for i in pics:
+            if groups and box[i][0] <= max(box[j][2] for j in groups[-1]) + gap:
+                groups[-1].append(i)
+            else:
+                groups.append([i])
+        if len(groups) < 2:
+            k += 1
+            continue
+        spans = [(min(box[i][0] for i in g), max(box[i][2] for i in g), max(box[i][3] for i in g)) for g in groups]
+        home: dict[str, int] = {}
+        for u in caption_units(page, caps):
+            r = _union([box[i] for i in u])
+            mid = (r.x0 + r.x1) / 2
+            at = [n for n, (x0, x1, y1) in enumerate(spans) if x0 <= mid <= x1 and r.y0 >= y1 - 0.5 * r.height]
+            if len(at) != 1:
+                home = {}
+                break
+            home.update({i: at[0] for i in u})
+        if not home or len(set(home.values())) < len(groups) or len(home) < len(caps):
+            k += 1
+            continue
+        parts = []
+        for n, g in enumerate(groups):
+            part = {x: v for x, v in b.items() if x not in ("ids", "caption_ids", "description")}
+            part["ids"] = [i for i in b["ids"] if i in g or (n == 0 and i not in pics)]
+            part["caption_ids"] = sorted((i for i in caps if home[i] == n), key=lambda i: (box[i][1], box[i][0]))
+            parts.append(part)
+        if b.get("description"):
+            parts[0]["description"] = b["description"]
+        blocks[k:k + 1] = parts
+        made += 1
+        k += len(parts)
     return made
 
 
