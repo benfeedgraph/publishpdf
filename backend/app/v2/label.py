@@ -1550,6 +1550,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "text_by_its_columns": (by_columns := columns_in_order(page, labelled)),
             # (a page of running text put in its columns' order is read by them, not by panels)
             "blocks_in_their_headings_panels": 0 if by_columns else blocks_in_their_regions(page, labelled),
+            "sections_in_print_order": 0 if by_columns else sections_in_print_order(page, labelled),
             "charts_row_by_row": charts_in_rows(page, labelled),
             "pictures_to_their_figures": pictures_to_their_figures(page, labelled),
             "headings_kept_to_their_style": headings_by_style(page, labelled),
@@ -3294,6 +3295,62 @@ def _with_notes(page: dict, labelled: dict, b: dict) -> bool:
         if max(r.y0 - u.y1, u.y0 - r.y1) <= 0.5 * line:
             return True
     return False
+
+
+def sections_in_print_order(page: dict, labelled: dict) -> int:
+    """A section heading printed above a heading whose panel reaches over its column, but read
+    after it: its section (the heading and the blocks read after it, up to the next heading; the
+    page's furniture stays) goes right before that heading, as printed ("Non-Executive Directors"
+    and its names, set at the top of the right column, before "Board Committees", whose tables
+    run across both columns under it). The lower heading's panel reaches over the column when its
+    band (_heading_bands) covers the upper heading's middle and its own blocks, printed below it,
+    stand under the upper heading across half its width (a section beside it in another column
+    reaches no further than its own column and stays). Returns how many sections moved."""
+    blocks = labelled["blocks"]
+    title = set(labelled.get("title_ids") or ())
+    box = _boxes(page)
+    heads = [b for b in blocks if b["type"] == "heading" and not set(block_ids(b)) & title
+             and _union([box[i] for i in block_ids(b) if i in box]) is not None]
+    if len(heads) < 2:
+        return 0
+    hbox = {id(h): _union([box[i] for i in block_ids(h) if i in box]) for h in heads}
+    band = _heading_bands(page, heads, hbox)
+
+    def reaches(gk: int, nxt: int, g, h) -> bool:
+        # (G's own blocks, printed below G, stand under H across half its width: G's panel
+        # carries on under H's column; a block the labels read after G but printed above it is
+        # no sign of that)
+        for b in blocks[gk + 1:nxt]:
+            u = _union([box[i] for i in block_ids(b) if i in box]) if b["type"] not in STAY_PUT else None
+            if u is not None and u.y0 >= max(g.y0, h.y1) and _overlap(u.x0, u.x1, h.x0, h.x1) >= 0.5 * h.width:
+                return True
+        return False
+    moved = 0
+    for _ in range(len(heads)):
+        at = [k for k, b in enumerate(blocks) if any(b is h for h in heads)]
+        hit = None
+        for n, gk in enumerate(at):
+            g = hbox[id(blocks[gk])]
+            lo, hi = band[id(blocks[gk])]
+            nxt = at[n + 1] if n + 1 < len(at) else len(blocks)
+            for hk in at[n + 1:]:
+                h = hbox[id(blocks[hk])]
+                if h.y1 <= g.y0 and lo <= (h.x0 + h.x1) / 2 <= hi and reaches(gk, nxt, g, h):
+                    hit = (gk, hk)
+                    break
+            if hit:
+                break
+        if not hit:
+            break
+        gk, hk = hit
+        end = next((j for j in range(hk + 1, len(blocks)) if any(blocks[j] is h for h in heads)), len(blocks))
+        section = [b for b in blocks[hk:end] if b["type"] not in STAY_PUT]
+        rest = [b for b in blocks if not any(b is x for x in section)]
+        g = blocks[gk]
+        k = next(j for j, b in enumerate(rest) if b is g)
+        blocks[:] = rest[:k] + section + rest[k:]
+        moved += 1
+    return moved
 
 
 def _inside_band(page: dict, b: dict, band: tuple[float, float]) -> bool:
