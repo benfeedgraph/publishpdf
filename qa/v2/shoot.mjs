@@ -304,12 +304,16 @@ async function pass(width, want) {
       const top = Math.max(0, R.top - 12), h = Math.min(Math.max(40, R.bottom - top + 12), 7000);
       const file = `web/w${width}-p${nn}.jpg`;
       const x = Math.max(0, R.left - 16), w = Math.max(200, Math.min(width - x, R.right - R.left + 32));
+      // (scrolled to the region first: from the page's top, Chrome's full-page capture of a region starting
+      // in the first screen may repeat that screen down the shot — the hero under the words below it)
+      await page.evaluate((t) => window.scrollTo(0, t), top);
       await page.screenshot({ path: `${dir}/${file}`, type: "jpeg", quality: 80, fullPage: true, clip: { x, y: top, width: w, height: h }, timeout: 120000 })
         .catch((e) => console.log("shot failed", R.page, String(e).slice(0, 100)));
       if (width === 1440) {
         for (const c of R.cuts) {
           if (c.declared || c.box.w < 40 || c.box.h < 30) continue;
           c.shot = `web/cut-p${nn}-${c.i}.png`;
+          await page.evaluate((t) => window.scrollTo(0, t), c.box.y);
           await page.screenshot({ path: `${dir}/${c.shot}`, fullPage: true, clip: { x: c.box.x, y: c.box.y, width: Math.min(c.box.w, width - c.box.x), height: Math.min(c.box.h, 4000) }, timeout: 60000 })
             .catch(() => { c.shot = null; });
         }
