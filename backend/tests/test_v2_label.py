@@ -2286,3 +2286,39 @@ def test_a_wrapped_line_starting_with_an_ampersand_carries_on_its_item():
     labelled = {"page": 24, "title_ids": [], "blocks": [
         {"type": "list", "ordered": False, "items": [{"ids": ["p24-t1", "p24-t2"], "level": 1}, {"ids": ["p24-t3"], "level": 1}]}]}
     assert lb.lists_nested_by_indent(page, labelled) == 0
+
+
+def test_a_columns_title_read_as_its_lists_first_item_heads_the_list():
+    # three columns of bulleted items, each under its own title set larger above it with no bullet: the
+    # title read as the list's first item becomes a heading over the list; a list whose first line is
+    # marked, or set no larger than its items, stays as it is
+    page = {"page": 16, "width": 960, "height": 540, "images": [], "drawings": [],
+            "text": [_T(16, 1, "ESG KEY FOCUS AREAS", [355, 39, 604, 67], 23, True, "#ffffff"),
+                     _T(16, 2, "Environment", [94, 121, 237, 150], 24, True, "#ffffff"),
+                     _T(16, 3, "• Climate Resilience", [35, 186, 226, 208], 19.56, True),
+                     _T(16, 4, "• Water Security", [35, 221, 193, 244], 19.56, True),
+                     _T(16, 5, "Governance", [732, 125, 879, 154], 24, True, "#ffffff"),
+                     _T(16, 6, "•", [684, 179, 691, 201], 19.58),
+                     _T(16, 7, "3-tier Governance", [711, 179, 877, 201], 19.58, True),
+                     _T(16, 8, "• Ethics & Integrity", [684, 225, 869, 248], 19.56, True),
+                     _T(16, 9, "• Code of Conduct", [684, 249, 862, 271], 19.56, True),
+                     _T(16, 10, "Key points", [35, 300, 120, 320], 19.56, True),
+                     _T(16, 11, "• One", [35, 330, 120, 350], 19.56),
+                     _T(16, 12, "• Two", [35, 360, 120, 380], 19.56)]}
+    labelled = {"page": 16, "title_ids": ["p16-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p16-t1"]},
+        {"type": "list", "ordered": False, "start": 1, "ids": [], "items": [
+            {"ids": ["p16-t2"], "level": 1}, {"ids": ["p16-t3"], "level": 1}, {"ids": ["p16-t4"], "level": 1}]},
+        {"type": "list", "ordered": False, "start": 1, "ids": [], "items": [
+            {"ids": ["p16-t5"], "level": 1}, {"ids": ["p16-t6", "p16-t7"], "level": 1},
+            {"ids": ["p16-t8"], "level": 1}, {"ids": ["p16-t9"], "level": 1}]},
+        {"type": "list", "ordered": False, "start": 1, "ids": [], "items": [
+            {"ids": ["p16-t10"], "level": 1}, {"ids": ["p16-t11"], "level": 1}, {"ids": ["p16-t12"], "level": 1}]}]}
+    assert lb.list_heads_out(page, labelled) == 2
+    kinds = [(b["type"], b.get("ids") or [i for it in b["items"] for i in it["ids"]]) for b in labelled["blocks"]]
+    assert kinds == [("heading", ["p16-t1"]),
+                     ("heading", ["p16-t2"]), ("list", ["p16-t3", "p16-t4"]),
+                     ("heading", ["p16-t5"]), ("list", ["p16-t6", "p16-t7", "p16-t8", "p16-t9"]),
+                     ("list", ["p16-t10", "p16-t11", "p16-t12"])]
+    assert labelled["blocks"][1]["level"] == 2
+    assert lb.list_heads_out(page, labelled) == 0          # (repeats safely)
