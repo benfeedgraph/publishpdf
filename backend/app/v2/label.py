@@ -5464,13 +5464,31 @@ def _at_edge(b: list[float], page: dict) -> bool:
     return b[0] <= EDGE * w or b[2] >= (1 - EDGE) * w or b[1] <= EDGE * h or b[3] >= (1 - EDGE) * h
 
 
+def _page_number(text: str) -> int | None:
+    """A printed page number's value: digits, or a roman numeral, marks around it aside ("- 12 -", "XLVIII")."""
+    core = text.strip().strip("-–—|·•.,:()[] ").lower()
+    if core.isdigit() and len(core) <= 4:
+        return int(core)
+    if not core or not re.fullmatch(r"m{0,3}(?:cm|cd|d?c{0,3})(?:xc|xl|l?x{0,3})(?:ix|iv|v?i{0,3})", core):
+        return None
+    val = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+    total, top = 0, 0
+    for ch in reversed(core):
+        total += -val[ch] if val[ch] < top else val[ch]
+        top = max(top, val[ch])
+    return total
+
+
 def running_headers_everywhere(pages: list[dict], pieces: list[dict], near: float = CHART_MARGIN) -> int:
     """A line the document prints at one place, in one size, on many pages (RUNNING_PAGES or more,
     and at least HEADER_SHARE of the pages read) is a running header or footer on all of them when
     most of those pages read it so (header_footer): a page that read it as a heading, paragraph
-    or label (shown as its first heading) reads it as a running line too. A line set sideways
-    along a page's edge, repeated so, is the pages' furniture whatever block it was read in (a
-    figure's included). Never a page's own title. Returns how many lines moved."""
+    or label (shown as its first heading) reads it as a running line too. One place is also its
+    mirror across the page's middle (facing pages set their running lines on the outer side). The
+    page numbers, a bare number on each page (digits or a roman numeral) at one place or its mirror,
+    counting with the pages, are running lines alike. A line set sideways along a page's edge,
+    repeated so, is the pages' furniture whatever block it was read in (a figure's included).
+    Never a page's own title. Returns how many lines moved."""
     ok = [k for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")]
     if len(ok) < RUNNING_PAGES:
         return 0
@@ -5479,6 +5497,10 @@ def running_headers_everywhere(pages: list[dict], pieces: list[dict], near: floa
         for t in pieces[k]["text"]:
             if not _BARE.fullmatch(t["text"].strip()):
                 seen.setdefault(_line_key(t), []).append((k, t))
+            elif (v := _page_number(t["text"])) is not None:
+                # (a page number: grouped by how far the printed numbers run from the PDF's own; the key,
+                # holding digits, is no line's key)
+                seen.setdefault(f"page number {v - pieces[k]['page']}", []).append((k, t))
     moved = 0
     for places in seen.values():
         if len({k for k, _t in places}) < max(RUNNING_PAGES, HEADER_SHARE * len(ok)):
@@ -5487,12 +5509,12 @@ def running_headers_everywhere(pages: list[dict], pieces: list[dict], near: floa
         def at(k: int, t: dict) -> tuple[float, float]:
             b, pg = t["bbox"], pieces[k]
             return (b[0] + b[2]) / 2 / max(pg["width"], 1), (b[1] + b[3]) / 2 / max(pg["height"], 1)
-        # (the largest set of them printed at one place, in one size)
+        # (the largest set of them printed at one place, or its mirror, in one size)
         best: list[tuple[int, dict]] = []
         for k0, t0 in places:
             x0, y0 = at(k0, t0)
-            same = [(k, t) for k, t in places if abs(at(k, t)[0] - x0) <= near and abs(at(k, t)[1] - y0) <= near
-                    and abs(float(t["size"]) - float(t0["size"])) <= 0.5]
+            same = [(k, t) for k, t in places if min(abs(at(k, t)[0] - x0), abs(at(k, t)[0] - (1 - x0))) <= near
+                    and abs(at(k, t)[1] - y0) <= near and abs(float(t["size"]) - float(t0["size"])) <= 0.5]
             if len(same) > len(best):
                 best = same
         best = list({k: (k, t) for k, t in best}.values())         # (one line a page)
