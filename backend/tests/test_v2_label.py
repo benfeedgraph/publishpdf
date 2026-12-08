@@ -2742,3 +2742,56 @@ def test_a_section_beside_a_heading_in_another_column_stays_where_it_is_read():
     before = [dict(b) for b in labelled["blocks"]]
     assert lb.sections_in_print_order(page, labelled) == 0
     assert labelled["blocks"] == before
+
+
+def _q2_p19_page():
+    # (the Q2 FY27 deck's p19, as printed: three rows of product pictures, each caption under its own)
+    T, I = _T, _I
+    text = [T(19, 6, "Sunfeast Farmlite", [220, 188, 322, 203]), T(19, 7, "Protein Oats & Almonds Cookies", [206, 205, 336, 215]),
+            T(19, 10, "Sunrise", [472, 190, 514, 204]), T(19, 11, "Dehati Chicken | Kadai Paneer", [387, 206, 598, 216]),
+            T(19, 12, "Engage", [685, 194, 726, 208]), T(19, 13, "Brazilian Maracuja Cognac | Wine", [637, 210, 775, 220]),
+            T(19, 8, "Mangaldeep", [843, 193, 916, 207]), T(19, 9, "Temple Sandal Gold", [839, 209, 920, 219]),
+            T(19, 14, "Aashirvaad", [253, 356, 318, 370]), T(19, 15, "Dal Paratha | Matar Pudina Paratha", [212, 372, 359, 382]),
+            T(19, 18, "Aashirvaad", [638, 362, 703, 377]), T(19, 19, "Uthukuli Ghee", [642, 379, 700, 389]),
+            T(19, 16, "Sunfeast Dark Fantasy", [434, 362, 562, 376]), T(19, 17, "Rocky Rolls Brownie Almond", [441, 378, 555, 388]),
+            T(19, 20, "Classmate", [814, 364, 873, 378]), T(19, 21, "Twyst", [832, 380, 856, 390]),
+            T(19, 24, "Fabelle", [279, 509, 321, 523]), T(19, 25, "The Nav-Ras Collection", [254, 525, 346, 535]),
+            T(19, 26, "Sunfeast", [456, 507, 507, 521]), T(19, 27, "25gm Protein Choco Mocha", [426, 523, 538, 533]),
+            T(19, 28, "ITC Master Chef", [607, 506, 698, 520]), T(19, 29, "Crunchy Chicken Nuggets", [601, 522, 704, 532])]
+    images = [I(19, 4, [178, 78, 365, 173]), I(19, 6, [393, 87, 591, 171]), I(19, 5, [887, 78, 929, 184]),
+              I(19, 7, [613, 89, 819, 165]), I(19, 15, [835, 75, 882, 186]), I(19, 18, [186, 234, 298, 350]),
+              I(19, 9, [635, 234, 702, 359]), I(19, 8, [432, 231, 561, 360]), I(19, 20, [784, 231, 849, 362]),
+              I(19, 21, [843, 234, 909, 364]), I(19, 16, [179, 399, 317, 504]), I(19, 12, [463, 394, 512, 507]),
+              I(19, 13, [613, 394, 697, 505])]
+    return {"page": 19, "width": 960, "height": 540, "drawings": [], "text": text, "images": images}
+
+
+def _pic(ids, caps):
+    return {"type": "image", "image_kind": "product_photo", "ids": [f"p19-i{k}" for k in ids],
+            "caption_ids": [f"p19-t{k}" for k in caps]}
+
+
+def test_a_caption_set_level_with_its_rows_captions_goes_to_the_picture_over_it():
+    # (the Engage caption, set level with the top row's captions and under the Engage picture, was
+    # read with the Aashirvaad ghee's under it: the row's captions sit as far under their pictures)
+    page = _q2_p19_page()
+    labelled = {"page": 19, "title_ids": [], "blocks": [
+        _pic([4], [6, 7]), _pic([6], [10, 11]), _pic([7], []), _pic([15], [8, 9]), _pic([18], [14, 15]),
+        _pic([8], [16, 17]), _pic([9], [18, 19, 12, 13]), _pic([20, 21], [20, 21]), _pic([16], [24, 25]),
+        _pic([12], [26, 27]), _pic([13], [28, 29])]}
+    lb.captions_paired_again(page, labelled)
+    caps = {tuple(b["ids"]): b.get("caption_ids") for b in labelled["blocks"]}
+    assert caps[("p19-i7",)] == ["p19-t12", "p19-t13"] and caps[("p19-i9",)] == ["p19-t18", "p19-t19"]
+    assert caps[("p19-i4",)] == ["p19-t6", "p19-t7"] and caps[("p19-i15",)] == ["p19-t8", "p19-t9"]
+
+
+def test_a_picture_read_with_another_block_goes_to_the_block_whose_caption_is_under_it():
+    # (the second Mangaldeep pack, read with Sunrise's packs across the row: Mangaldeep's caption is
+    # printed under it, so it is Mangaldeep's picture)
+    page = _q2_p19_page()
+    labelled = {"page": 19, "title_ids": [], "blocks": [
+        _pic([4], [6, 7]), _pic([6, 5], [10, 11]), _pic([7], [12, 13]), _pic([15], [8, 9])]}
+    assert lb.pictures_cut_side_by_side(page, labelled) == 1
+    ids = [b["ids"] for b in labelled["blocks"]]
+    assert ids == [["p19-i4"], ["p19-i6"], ["p19-i7"], ["p19-i15", "p19-i5"]]
+    assert labelled["blocks"][1]["caption_ids"] == ["p19-t10", "p19-t11"]
