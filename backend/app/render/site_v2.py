@@ -1813,6 +1813,19 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
         # out, last first, while the panel would take in more running text than PANEL_PROSE: they stay
         # text after the cut, taken out of its area)
         last = max((k for k, o in enumerate(group) if o.get("type") == "kpi_tiles"), default=len(group))
+        # (and the notes printed under the panel's tiles, read after them all — a legend, a footnote under
+        # one column — are no part of it whatever their length: they stay text after the cut, as the notes
+        # printed beside a panel do; the shapes printed with them, a legend's marks and the rule over them,
+        # go with them)
+        tile_words = [p for o in group if o.get("type") == "kpi_tiles" for p in pieces(o) if p.kind == "text"]
+
+        def under(o) -> bool:
+            ws = [p for p in pieces(o) if p.kind == "text"]
+            over = [t for t in tile_words if ws and t.bbox[0] < max(w.bbox[2] for w in ws) and t.bbox[2] > min(w.bbox[0] for w in ws)]
+            return bool(over) and min(w.bbox[1] for w in ws) >= max(t.bbox[3] for t in over)
+        notes = []
+        while len(group) - 1 > last and group[-1].get("type") in TEXT_TYPES and under(group[-1]):
+            notes.append(group.pop())
         while sum(_words_of(o) for o in group if o.get("type") in TEXT_TYPES) > PANEL_PROSE \
                 and len(group) - 1 > last and group[-1].get("type") in TEXT_TYPES:
             group.pop()
@@ -1831,6 +1844,15 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
         # (another panel's stray line printed here, its own block cut already: shown here, as printed)
         content -= {i for o in blocks if o["id"] in strays and (o["id"] in units or o.get("taken_into") in units)
                     for i in strays[o["id"]]}
+        if notes:
+            # (a loose shape printed in the notes' lines, or within a line and a half of them: theirs)
+            ws = [p for o in notes for p in pieces(o)]
+            line = 1.5 * _line_h(ws)
+            u = cutouts._union([p.bbox for p in ws])
+            box = (u[0] - line, u[1] - line, u[2] + line, u[3] + line)
+            owned_n = {i for o in blocks for i in o.get("ids") or []}
+            content |= {p.id for p in pp[n] if p.kind == "drawing" and p.id not in owned_n and p.id not in {f.id for f in held}
+                        and cutouts._inside(p.bbox, box, 0.0)}
         units[lead["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content,
                                   hf.get(n, set()) | taken_heads, used if used is not None else set())
         units[lead["id"]]["page_w"] = page_rect[2] - page_rect[0]

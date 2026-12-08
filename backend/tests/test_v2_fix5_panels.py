@@ -120,7 +120,8 @@ def test_tiles_with_a_stray_badge_across_the_spread_and_notes_under_the_other_pa
     """Left panel: two tiles, the first given a badge printed on the right panel (across the spread);
     right panel: two tiles, its legend and a long footnote under them, on its ground's box. Each panel is
     one cut; the stray badge is the right panel's (shown in its cut, never stretching the left one), and
-    the footnote read after the right panel's tiles stays text, out of the cut."""
+    the legend and the footnote printed under the right panel's tiles stay text, out of the cut, with the
+    legend's marks and the rule over them."""
     lft = P("p1-d3", "drawing", (40, 294, 544, 569), {"fill": "#efe5e8"})
     rgt = P("p1-d1", "drawing", (646, 294, 1151, 794), {"fill": "#efe5e8"})
     pieces = [lft, rgt, _txt("p1-t1", (40, 75, 404, 109), "Ambitions")]
@@ -135,8 +136,10 @@ def test_tiles_with_a_stray_badge_across_the_spread_and_notes_under_the_other_pa
     b2 = [_txt("p1-t40", (828, 304, 931, 314), "Water Consumption"), _txt("p1-t41", (880, 380, 911, 397), "40%"),
           _txt("p1-t42", (880, 398, 923, 407), "Reduction"), _txt("p1-t43", (880, 442, 902, 454), "42%")]
     legend = _words("p1-t50", (646, 695, 810, 743), 21)
+    marks = [P("p1-d11", "drawing", (646, 695, 654, 703), {"fill": "#e6e7e8"}),
+             P("p1-d14", "drawing", (646, 684, 806, 685), {"stroke": "#45559c"})]
     foot = _words("p1-t51", (646, 750, 810, 805), 44)
-    pieces += a1 + [stray] + a2 + b1 + b2 + [legend, foot]
+    pieces += a1 + [stray] + a2 + b1 + b2 + [legend, foot] + marks
     tiles = lambda bid, ps: _blk(bid, "kpi_tiles", [p.id for p in ps], tiles=[{"value": [], "label": []}])  # noqa: E731
     para = lambda bid, p, n: _blk(bid, "paragraph", [p.id], role="paragraph", runs=[{"t": " ".join(["word"] * n)}])  # noqa: E731
     blocks = [tiles("s1b1", a1 + [stray]), tiles("s1b2", a2), tiles("s1b3", b1), tiles("s1b4", b2),
@@ -144,10 +147,10 @@ def test_tiles_with_a_stray_badge_across_the_spread_and_notes_under_the_other_pa
     units: dict = {}
     site_v2.plan_panels(_doc(blocks, page=(1190.55, 841.89)), {1: pieces}, units, set())
     assert sorted(units) == ["s1b1", "s1b3"]
-    assert [b.get("taken_into") for b in blocks] == [None, "s1b1", None, "s1b3", "s1b3", None]
+    assert [b.get("taken_into") for b in blocks] == [None, "s1b1", None, "s1b3", None, None]
     left, right = units["s1b1"], units["s1b3"]
     assert "p1-t15" not in {p.id for p in left["own"]} and max(p.bbox[2] for p in left["own"]) <= 544
-    assert "p1-t15" not in right["content"] and "p1-t51" in right["content"]
+    assert "p1-t15" not in right["content"] and {"p1-t50", "p1-t51", "p1-d11", "p1-d14"} <= right["content"]
 
 
 def test_a_grid_of_ads_and_the_logo_strip_read_as_a_table_of_pictures_is_one_cut():
