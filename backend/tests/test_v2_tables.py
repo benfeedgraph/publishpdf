@@ -322,3 +322,38 @@ def test_a_years_header_over_figures_in_the_labels_band_heads_no_note_column():
     block = {"type": "table", "title_ids": [], "ids": [], "header_rows": [[["h1", "h2", "h3"], ["h4"]]], "rows": rows}
     got = tables.columns(block, page)
     assert got["bands"] == 2
+
+
+def test_a_unit_set_level_with_a_sub_columns_name_heads_that_column_not_the_year_over_both():
+    # (FY26 standalone p29: the labels gave "(₹ in Crores)" to the year's header row and "Number" to
+    # the next; printed side by side under the year, each heads its own column, as on p28)
+    text = [_t("h1", 335, 427, 128, "As at 31st March, 2026"), _t("h2", 404, 421, 146, "(₹ in"), _t("h3", 397, 427, 157, "Crores)"),
+            _t("h4", 446, 534, 128, "As at 31st March, 2025"), _t("h5", 512, 528, 146, "(₹ in"), _t("h6", 506, 534, 157, "Crores)"),
+            _t("n1", 341, 373, 151, "Number"), _t("n2", 451, 481, 152, "Number"),
+            _t("a1", 61, 170, 180, "Kotak Mahindra Mutual Fund"), _t("a2", 332, 382, 180, "23,75,47,122"), _t("a3", 399, 430, 180, "1107.13"),
+            _t("a4", 440, 489, 180, "23,75,47,122"), _t("a5", 507, 538, 180, "1036.62")]
+    page = {"page": 29, "width": 595, "height": 842, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[[], ["h1", "h2", "h3"], ["h4", "h5", "h6"]], [[], ["n1"], ["n2"]]],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]]]}
+    tables.columns(block, page)
+    assert block["header_rows"] == [[[], ["h1"], [], ["h4"], []], [[], ["n1"], ["h2", "h3"], ["n2"], ["h5", "h6"]]]
+    assert block["header_spans"] == [[0, 1, 2], [0, 3, 2]]
+
+
+def test_a_header_line_split_off_a_years_row_level_with_the_names_row_joins_it():
+    # (the statements' p15: "Particulars" read with the years' row, printed level with the columns'
+    # names under the years: one names row, not a row of its own between them)
+    text = [_t("y1", 210, 300, 621, "As at 31st March, 2025"), _t("y2", 388, 478, 621, "As at 31st March, 2026"),
+            _t("p1", 55, 85, 658, "Particulars"),
+            _t("n1", 193, 228, 658, "Gross Block"), _t("n2", 289, 317, 658, "Net Block"),
+            _t("n3", 371, 406, 658, "Gross Block"), _t("n4", 467, 495, 658, "Net Block"),
+            _t("a1", 55, 120, 680, "Land"), _t("a2", 200, 228, 680, "1.48"), _t("a3", 290, 317, 680, "1.48"),
+            _t("a4", 380, 406, 680, "1.48"), _t("a5", 470, 495, 680, "1.48")]
+    page = {"page": 15, "width": 595, "height": 842, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[["p1"], ["y1"], ["y2"]], [[], ["n1"], ["n2"], ["n3"], ["n4"]]],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]]]}
+    got = tables.columns(block, page)
+    assert got["header_tiers_split"] == 1
+    assert block["header_rows"] == [[[], ["y1"], [], ["y2"], []], [["p1"], ["n1"], ["n2"], ["n3"], ["n4"]]]
