@@ -2083,13 +2083,17 @@ def _orphans(page: list, blocks: list, page_rect, running) -> list:
     """The page's pictures no block shows: real pictures (no plain shape, hidden layer or covered copy,
     no picture printed on page after page, no ground behind the page) that the labels left in the
     page's decoration or in no block, with no word printed on them (a backdrop behind words stays one)
-    and lying in no chart's, diagram's or table's area (its cut shows them, as printed). A picture that
+    and lying in no chart's, diagram's or table's area, nor a picture's holding words of its own (its cut
+    shows them, as printed). A picture that
     shows something is never decoration: a panel of photos the labels set aside."""
     shown = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
     words = [p for p in page if p.kind == "text" and _real(p)]
     on_page = {p.id: p for p in page}
+    # (a picture holding words of its own is cut as printed too: what lies in it shows in its cut)
     figures = [cutouts._union([on_page[i].bbox for i in o.get("ids") or [] if i in on_page])
-               for o in blocks if o.get("type") in UNIT_TYPES + ("table",)]
+               for o in blocks if o.get("type") in UNIT_TYPES + ("table",)
+               or (o.get("type") == "image" and any(i in on_page and on_page[i].kind == "text" for i in o.get("ids") or [])
+                   and (o.get("image_kind") not in PICTURE_FILES or _words_on_own_picture(o, page)))]
     area = cutouts._area(page_rect)
     return [p for p in page if p.kind == "image" and _real(p) and not p.data.get("covered_copy") and p.id not in shown
             and str(p.data.get("file") or "") not in running and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area

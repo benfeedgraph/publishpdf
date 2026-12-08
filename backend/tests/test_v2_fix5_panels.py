@@ -190,3 +190,17 @@ def test_a_cut_on_a_spread_is_sized_by_the_printed_page_it_lies_on():
     tall = {**page, "width": 595.28, "height": 841.89}
     assert site_v2.printed_width(tall, [_txt("p1-t1", (40, 808, 60, 818), "158"), _txt("p1-t2", (520, 808, 550, 818), "2026")],
                                  (37.7, 291.6, 280.0, 571.0), 595.28) == 595.28
+
+
+def test_photos_left_in_decoration_inside_a_picture_cut_with_its_words_are_that_cuts_not_a_panel():
+    """The Grand Prix picture cut with its words (its caption across from it) and three award photos the
+    labels set aside lying in it, set edge to edge with it: they show in its cut; no panel is made."""
+    pieces = [_txt("p1-t7", (514, 24, 703, 48), "Global Recognition"),
+              _pic("p1-i5", (536, 102, 825, 256)), _txt("p1-t5", (545, 270, 860, 288), "Savlon - 1st Indian brand"),
+              _pic("p1-i6", (776, 154, 896, 199)), _pic("p1-i7", (776, 183, 887, 272)), _pic("p1-i8", (786, 90, 862, 164))]
+    blocks = [_blk("s1b1", "heading", ["p1-t7"], level=2),
+              _blk("s1b2", "image", ["p1-i5", "p1-t5"], image_kind="other_image", caption_ids=["p1-t5"])]
+    doc = _doc(blocks)
+    units: dict = {}
+    site_v2.plan_collages(doc, {1: pieces}, units, set())
+    assert units == {} and [b["id"] for b in doc["sections"][0]["blocks"]] == ["s1b1", "s1b2"]
