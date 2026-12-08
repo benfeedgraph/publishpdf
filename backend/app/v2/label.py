@@ -3239,6 +3239,36 @@ def _panel_columns(page: dict, heads: list[dict], hbox: dict) -> dict[int, tuple
     return out
 
 
+BANNER_TALL = 3.0       # a heading's banner is at most this many times the heading's own height
+
+
+def _own_spans(page: dict, heads: list[dict], hbox: dict) -> dict[int, tuple[float, float]]:
+    """Each heading's own span across, {id(heading): (left, right)}: a heading set centred on a banner
+    of its own (a shown picture or a filled shape behind it, wider than it by a type size or more and
+    at most BANNER_TALL times its height, holding it whole, its middle within half a type size of the
+    heading's, holding no other text line, no page background) spans the banner (its panel is centred
+    under it); else its own box. The narrowest such banner counts."""
+    gap = spacing(page)
+    area = page["width"] * page["height"]
+    own = {i for h in heads for i in block_ids(h)}
+    texts = [t["bbox"] for t in page["text"] if t["id"] not in own]
+    grounds = [p["bbox"] for p in page["images"] if not p.get("hidden") and not p.get("plain")] + [
+        d["bbox"] for d in page["drawings"] if d.get("fill")]
+    out: dict[int, tuple[float, float]] = {}
+    for h in heads:
+        r = hbox[id(h)]
+        mid = (r.x0 + r.x1) / 2
+        fits = [g for g in grounds if g[0] <= r.x0 + 0.5 and r.x1 - 0.5 <= g[2] and g[1] <= r.y0 + 0.5 and r.y1 - 0.5 <= g[3]
+                and g[2] - g[0] >= r.width + gap and g[3] - g[1] <= BANNER_TALL * r.height
+                and abs((g[0] + g[2]) / 2 - mid) <= 0.5 * gap
+                and (g[2] - g[0]) * (g[3] - g[1]) < BACKGROUND * area
+                and not any(_inside(t, pymupdf.Rect(g)) for t in texts)
+                and not any(o is not h and _inside(list(hbox[id(o)]), pymupdf.Rect(g)) for o in heads)]
+        g = min(fits, key=lambda g: g[2] - g[0]) if fits else None
+        out[id(h)] = (g[0], g[2]) if g else (r.x0, r.x1)
+    return out
+
+
 def _heading_bands(page: dict, heads: list[dict], hbox: dict, title=None) -> dict[int, tuple[float, float]]:
     """Each section heading's column band, {id(heading): (left, right)}, worked out in print order
     (top to bottom) so that a band can follow the bands of the headings above it:
@@ -3247,7 +3277,9 @@ def _heading_bands(page: dict, heads: list[dict], hbox: dict, title=None) -> dic
       inside one panel's column while the panels beside it carry on level with it (a card's
       sub-heading), that column's band; set across two or more panels' columns of that row (a
       heading over a panel as wide as theirs), their bands together;
-    - else from its left edge (less two line gaps) to the next heading on its row, or the page's edge;
+    - else from its left edge (less two line gaps) to the next heading on its row, or the page's edge
+      (each heading's own span: a heading set centred on a banner of its own spans the banner,
+      _own_spans);
     and any of them ends where the content of a column headed on a row above begins, right of it
     (or begins where it ends, left of it), when that content carries on down beside this heading,
     on its row, and no heading is set in that column (or across most of it) below its own down to
@@ -3265,14 +3297,17 @@ def _heading_bands(page: dict, heads: list[dict], hbox: dict, title=None) -> dic
         return any(lo <= (m[0] + m[2]) / 2 <= hi and _overlap(m[1], m[3], r.y0, r.y1) > 0 for m in marks)
     band: dict[int, tuple[float, float]] = {}
     paneled: set[int] = set()           # (headings whose band comes from a row of panels)
+    span = _own_spans(page, heads, hbox)
     for h in sorted(heads, key=lambda h: (hbox[id(h)].y0, hbox[id(h)].x0)):
         r = hbox[id(h)]
-        right = min((hbox[id(o)].x0 for o in heads if o is not h and hbox[id(o)].x0 > r.x0
+        # (where no gutter is found: from the heading's own span (its banner's, when it is set centred
+        # on one) to the next heading's on its row)
+        right = min((span[id(o)][0] for o in heads if o is not h and hbox[id(o)].x0 > r.x0
                      and _overlap(r.y0, r.y1, hbox[id(o)].y0, hbox[id(o)].y1) > 0), default=page["width"])
-        left = r.x0 - 2 * gap
+        left = span[id(h)][0] - 2 * gap
         got = panels.get(id(h))
         if got:                         # (side by side: the panel's own edges, from the gutters under the row)
-            left = left if got[0] is None else min(left, got[0])
+            left = left if got[0] is None else min(r.x0 - 2 * gap, got[0])
             right = right if got[1] is None else got[1]
             paneled.add(id(h))
         else:
