@@ -4386,7 +4386,14 @@ def apply_grid(page: dict, labelled: dict, k: int, grid: dict) -> bool:
     keep = {x: v for x, v in b.items() if x not in ("ids", "continues_previous")}
     table = {"type": "table", "title_ids": [], "header_rows": [], "rows": grid["rows"], "note_ids": [], "ids": [],
              "from_text_grid": True}
+    cols = max((len(r) for r in grid["rows"]), default=0)
     table["column_check"] = tables.columns(table, page)
+    if table["column_check"].get("bands", cols) < cols:
+        # (the grid's columns are where its lines start on their rows; the bands of tables.columns join
+        # every line's span, so a line set across two of them — a group's name over its sub-items' column —
+        # folds them into one: the grid's own cells stand)
+        table["rows"] = [[list(c) for c in r] for r in grid["rows"]]
+        table["column_check"] = {**table["column_check"], "grid_columns_kept": cols}
     parts = ([{**keep, "ids": above, **({"continues_previous": True} if b.get("continues_previous") else {})}] if above else []) + \
         [table] + ([{**keep, "ids": below}] if below else [])
     labelled["blocks"][k:k + 1] = parts
