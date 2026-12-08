@@ -31,7 +31,7 @@
     site colours in a readable shade of that colour (site.emphasis_css); a direction mark keeps the
     colour it is printed in (c). -#}
 {%- macro runs(rs, figures) -%}
-{%- for r in linkify(rs, figures) -%}{%- if r.pa is defined %}{% if inline_anchors is defined and r.pa in inline_anchors %}<span class="pa" id="p{{ r.pa }}"></span>{% endif %}{% elif r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" data-pc="{{ r.c|lower }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
+{%- for r in linkify(rs, figures) -%}{%- if r.pa is defined %}{% if inline_anchors is defined and r.pa in inline_anchors and not r.get('na') %}<span class="pa" id="p{{ r.pa }}"></span>{% endif %}{% for x in r.get('rep') or [] %}<span class="v2-pm-rep" data-nocheck="page">{{ plain_runs(x, figures) }}</span>{% endfor %}{% elif r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" data-pc="{{ r.c|lower }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
 {%- if r.a is defined -%}<a class="ext" href="{{ r.a }}" rel="noopener">{{ plain_runs(r.runs, figures) }}</a>{%- elif r.f is defined -%}{{ fig(figures[r.f]) }}{%- else -%}{{ r.t }}{%- endif -%}
 {%- if r.i %}</em>{% endif %}{% if r.b or (r.em and not r.c) %}</strong>{% endif %}{% if r.c %}</span>{% endif -%}{%- endfor -%}
 {%- endmacro -%}
@@ -114,10 +114,10 @@
     no header to repeat) -#}
 {%- for g in b.page_groups %}
 {%- set reps = (g.header_rows or g0.header_rows) if not loop.first else [] %}
-{%- set cap_row = g.caption and not loop.first %}
+{%- set cap_row = (g.caption or g.rep_lines) and not loop.first %}
 <tbody{% if g.page %} data-page="{{ g.page }}"{% endif %}>
 {%- if g.marker or cap_row %}
-<tr class="v2-pm-row"{% if g.anchor and (not reps or cap_row) %} id="p{{ g.anchor }}"{% endif %}><td colspan="{{ b.ncols }}">{% if g.marker %}<span class="v2-pm" data-nocheck="page">Page {{ g.page }}</span>{% endif %}{% if g.caption %}<span class="v2-gcap">{{ runs(g.caption, figures) }}</span>{% endif %}</td></tr>
+<tr class="v2-pm-row"{% if g.anchor and (not reps or cap_row) %} id="p{{ g.anchor }}"{% endif %}><td colspan="{{ b.ncols }}">{% if g.marker %}<span class="v2-pm" data-nocheck="page">Page {{ g.page }}</span>{% endif %}{% for x in g.rep_lines %}<span class="v2-pm-rep" data-nocheck="page">{{ runs(x, figures) }}</span>{% endfor %}{% if g.caption %}<span class="v2-gcap">{{ runs(g.caption, figures) }}</span>{% endif %}</td></tr>
 {%- endif %}
 {%- for r in reps %}{{ v2_head_row(r, figures, 'v2-rep-head', g.anchor if loop.first and not cap_row else none) }}{% endfor %}
 {%- for row in g.rows %}

@@ -1247,6 +1247,8 @@ class Assembler:
         for b in queue[:k]:
             el, _ = self.element(block_ids(b), n, sec["id"], f"{sec['id']}:repeat", role="heading", emphasis=False)
             if el:
+                if self._chrome(b, n, known):
+                    el["chrome"] = True                  # (page furniture: never shown)
                 repeats.append(el)
         rest = queue[k:]
         mark = {**marker, "repeats": repeats} if repeats else marker
@@ -1325,11 +1327,21 @@ class Assembler:
         ids = block_ids(b)
         if not ids or any(i in self.pieces and not self.pieces[i].is_text for i in ids):
             return False
-        texts = self._texts_of(ids, n)
-        if texts and all(self.running.running(p) for p in texts):
+        if self._running_only(b, n):
             return True                                  # (a running line, however labelled)
         core = core_words(self._text(ids, n))
         return bool(core) and set(core) <= known
+
+    def _running_only(self, b: dict, n: int) -> bool:
+        texts = self._texts_of(block_ids(b), n)
+        return bool(texts) and all(self.running.running(p) for p in texts)
+
+    def _chrome(self, b: dict, n: int, known: set[str]) -> bool:
+        """A line passed over at a page's join that is page furniture (the report's name over each
+        page, its page number: running lines that name nothing the section or table names), not a
+        title the page prints again ("4. Non-current Investments (Contd.)", shown on its page)."""
+        core = core_words(self._text(block_ids(b), n))
+        return self._running_only(b, n) and not (core and set(core) <= known)
 
     def _continue_one(self, sec: dict, out: list[dict], queue: list[dict], n: int, marker: dict) -> bool:
         nxt = queue[0]
@@ -1337,7 +1349,7 @@ class Assembler:
         prev = out[-1]
         # a table going on: the notes printed under its part on the page before go with that part;
         # lines read after it there that add nothing new (its note's running title, printed again
-        # inside the table's area) ride on the page's marker, as such lines at the next page's top do
+        # inside the table's area) ride on that page's own marker, as such lines at a page's top do
         k = len(out) - 1
         known = self._trail_words(sec, out)
         trail: list[dict] = []
@@ -1351,13 +1363,23 @@ class Assembler:
                 break
         tbl = out[k] if k >= 0 and out[k]["type"] == "table" and out[k]["_last_page"] == n - 1 else None
         if t == "table" and tbl is not None and self._table_continues(tbl, nxt, n):
+            last = tbl["page_groups"][-1]
             if trail:
-                marker = {**marker, "repeats": [{"runs": x.get("runs") or [], "ids": x.get("ids") or []} for x in trail]
-                          + list(marker.get("repeats") or [])}
+                # (on their own page: the marker its part starts at, else the page's marker block)
+                reps = [{"runs": x.get("runs") or [], "ids": x.get("ids") or [],
+                         **({"chrome": True} if self._chrome(x["_tail"], n - 1, known) else {})} for x in trail]
+                start = last.get("page_start")
+                own = None if isinstance(start, dict) else \
+                    next((b for b in reversed(out[:k]) if b["type"] == "page_marker" and b.get("page") == n - 1), None)
+                if isinstance(start, dict):
+                    last["page_start"] = {**start, "repeats": list(start.get("repeats") or []) + reps}
+                elif own is not None:
+                    own["repeats"] = list(own.get("repeats") or []) + reps
+                else:
+                    trail = []                           # (no marker on their page: under the part, as notes)
             notes = [x for x in out[k + 1:] if not any(x is y for y in trail)]
             del out[k + 1:]
             if notes:
-                last = tbl["page_groups"][-1]
                 last["notes"] = notes
                 for nb in notes:
                     tbl["ids"] += nb["ids"]
