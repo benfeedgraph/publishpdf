@@ -1,5 +1,6 @@
 """Fix round 5, panels: a panel's photos that the labels set aside as decoration are never lost (an empty
-heading's grid of photos is cut as printed under it; a grid shown in part takes them back)."""
+heading's grid of photos is cut as printed under it; a grid shown in part takes them back); a KPI tile's
+stray line is shown by the panel it is printed on, and a panel's closing notes stay text."""
 
 from __future__ import annotations
 
@@ -108,3 +109,41 @@ def test_photos_left_in_decoration_inside_a_charts_area_are_the_charts_cut_not_a
     units: dict = {}
     site_v2.plan_collages(doc, {1: pieces}, units, set())
     assert units == {} and [b["id"] for b in doc["sections"][0]["blocks"]] == ["s1b1", "s1b2"]
+
+
+def _words(pid, box, n):
+    return _txt(pid, box, " ".join(["word"] * n))
+
+
+def test_tiles_with_a_stray_badge_across_the_spread_and_notes_under_the_other_panel_are_cut_per_panel():
+    """Left panel: two tiles, the first given a badge printed on the right panel (across the spread);
+    right panel: two tiles, its legend and a long footnote under them, on its ground's box. Each panel is
+    one cut; the stray badge is the right panel's (shown in its cut, never stretching the left one), and
+    the footnote read after the right panel's tiles stays text, out of the cut."""
+    lft = P("p1-d3", "drawing", (40, 294, 544, 569), {"fill": "#efe5e8"})
+    rgt = P("p1-d1", "drawing", (646, 294, 1151, 794), {"fill": "#efe5e8"})
+    pieces = [lft, rgt, _txt("p1-t1", (40, 75, 404, 109), "Ambitions")]
+    a1 = [_txt("p1-t10", (50, 304, 150, 314), "Energy from Renewables"), _txt("p1-t11", (51, 337, 86, 346), "Achieved"),
+          _txt("p1-t12", (100, 356, 132, 373), "50%"), _txt("p1-t13", (100, 374, 152, 383), "of Total Energy"),
+          _txt("p1-t14", (100, 414, 127, 430), "51%")]
+    stray = _txt("p1-t15", (657, 364, 693, 373), "Achieved")
+    a2 = [_txt("p1-t20", (222, 304, 324, 314), "Reduction in Emissions"), _txt("p1-t21", (273, 356, 304, 373), "50%"),
+          _txt("p1-t22", (273, 374, 344, 383), "reduction"), _txt("p1-t23", (273, 416, 296, 429), "53%")]
+    b1 = [_txt("p1-t30", (657, 304, 789, 314), "Rainwater Harvesting"), _txt("p1-t31", (706, 380, 726, 397), "5X"),
+          _txt("p1-t32", (706, 398, 769, 407), "Ratio"), _txt("p1-t33", (706, 453, 726, 470), "6X")]
+    b2 = [_txt("p1-t40", (828, 304, 931, 314), "Water Consumption"), _txt("p1-t41", (880, 380, 911, 397), "40%"),
+          _txt("p1-t42", (880, 398, 923, 407), "Reduction"), _txt("p1-t43", (880, 442, 902, 454), "42%")]
+    legend = _words("p1-t50", (646, 695, 810, 743), 21)
+    foot = _words("p1-t51", (646, 750, 810, 805), 44)
+    pieces += a1 + [stray] + a2 + b1 + b2 + [legend, foot]
+    tiles = lambda bid, ps: _blk(bid, "kpi_tiles", [p.id for p in ps], tiles=[{"value": [], "label": []}])  # noqa: E731
+    para = lambda bid, p, n: _blk(bid, "paragraph", [p.id], role="paragraph", runs=[{"t": " ".join(["word"] * n)}])  # noqa: E731
+    blocks = [tiles("s1b1", a1 + [stray]), tiles("s1b2", a2), tiles("s1b3", b1), tiles("s1b4", b2),
+              para("s1b5", legend, 21), para("s1b6", foot, 44)]
+    units: dict = {}
+    site_v2.plan_panels(_doc(blocks, page=(1190.55, 841.89)), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b1", "s1b3"]
+    assert [b.get("taken_into") for b in blocks] == [None, "s1b1", None, "s1b3", "s1b3", None]
+    left, right = units["s1b1"], units["s1b3"]
+    assert "p1-t15" not in {p.id for p in left["own"]} and max(p.bbox[2] for p in left["own"]) <= 544
+    assert "p1-t15" not in right["content"] and "p1-t51" in right["content"]

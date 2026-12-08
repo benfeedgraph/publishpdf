@@ -1693,16 +1693,44 @@ def _words_of(b: dict) -> int:
     return n
 
 
+def _stray_words(b: dict, on_page: dict, blocks: list) -> set[str]:
+    """A KPI tiles block's words printed far from the rest of it — more than NEAR_LINES of its line
+    heights from every other word of it — and less than half as far from another tiles block's words:
+    a line of another tile the labels gave it (that tile's badge, across the spread). No part of its
+    panel: they stay where they are printed, in the panel they sit on."""
+    words = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "text" and _real(on_page[i])]
+    tiles = [on_page[i] for o in blocks if o is not b and o.get("type") == "kpi_tiles"
+             for i in o.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+    if len(words) < 3 or not tiles:
+        return set()
+    line = _line_h(words)
+    out = set()
+    for w in words:
+        own = min(cutouts._gap(w.bbox, q.bbox) for q in words if q is not w)
+        if own > NEAR_LINES * line and 2 * min(cutouts._gap(w.bbox, q.bbox) for q in tiles) < own:
+            out.add(w.id)
+    return out
+
+
 def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> None:
     """KPI tiles set on panels of their own (an infographic: tiles on coloured shapes, with icons and
     photos) are cut as the PDF prints them: the panels the tiles sit on, grown to every panel and
     block lying with them, as one unit under its first block (the rest `taken_into` it). Not when the
-    panels would take in a chart, diagram or table, or more running text than PANEL_PROSE words."""
+    panels would take in a chart, diagram or table, or more running text than PANEL_PROSE words
+    (the notes read after all its tiles are left out first: they stay text, after the cut). A tile's
+    stray line (_stray_words) is no part of its panel; it shows in the cut of the panel it is printed on."""
     hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
     taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     split_grounds: set = set()        # (grounds a panel was bounded on: the next tiles on them are bounded too)
+    strays: dict[str, set] = {}
+    for o in blocks:
+        m = _page_of(o)
+        if o.get("type") == "kpi_tiles" and m in pp:
+            got = _stray_words(o, {p.id: p for p in pp[m]}, [x for x in blocks if _page_of(x) == m])
+            if got:
+                strays[o["id"]] = got
     for seed in blocks:
         n = _page_of(seed)
         if seed.get("type") != "kpi_tiles" or seed.get("taken_into") or seed["id"] in units or n not in pp:
@@ -1718,7 +1746,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
                   and (p.kind == "image" or (p.kind == "drawing" and p.data.get("fill")))
                   and PANEL_MIN * area <= cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area]
         here = [o for o in blocks if _page_of(o) == n and not o.get("taken_into") and o["id"] not in units]
-        pieces = lambda o: [on_page[i] for i in o.get("ids") or [] if i in on_page]  # noqa: E731
+        pieces = lambda o: [on_page[i] for i in o.get("ids") or [] if i in on_page and i not in strays.get(o["id"], ())]  # noqa: E731
         held = [f for f in frames if any(cutouts._centre_in(p, f.bbox) for p in pieces(seed) if p.kind == "text")]
         if not held:
             continue
@@ -1778,9 +1806,18 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
                 ok, group, held = grow(inside, bounds)
                 bounded = shared
                 split_grounds.update(f.id for f in held if shared(f))
-        if not ok or sum(_words_of(o) for o in group if o.get("type") in TEXT_TYPES) > PANEL_PROSE:
+        if not ok:
             continue
         group.sort(key=lambda o: order[o["id"]])
+        # (the notes read after all the panel's tiles — a legend, a footnote under one column — are left
+        # out, last first, while the panel would take in more running text than PANEL_PROSE: they stay
+        # text after the cut, taken out of its area)
+        last = max((k for k, o in enumerate(group) if o.get("type") == "kpi_tiles"), default=len(group))
+        while sum(_words_of(o) for o in group if o.get("type") in TEXT_TYPES) > PANEL_PROSE \
+                and len(group) - 1 > last and group[-1].get("type") in TEXT_TYPES:
+            group.pop()
+        if sum(_words_of(o) for o in group if o.get("type") in TEXT_TYPES) > PANEL_PROSE:
+            continue
         # (the unit stands where its first block that isn't a picture stands: a logo or a photo can
         # be left out of the page — a running logo, a picture shown already — and the unit with it)
         lead = next((o for o in group if o.get("type") != "image"), group[0])
@@ -1791,6 +1828,9 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
             if o is not lead:
                 o["taken_into"] = lead["id"]
         content = {i for o in blocks if o not in group for i in o.get("ids") or []}
+        # (another panel's stray line printed here, its own block cut already: shown here, as printed)
+        content -= {i for o in blocks if o["id"] in strays and (o["id"] in units or o.get("taken_into") in units)
+                    for i in strays[o["id"]]}
         units[lead["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content,
                                   hf.get(n, set()) | taken_heads, used if used is not None else set())
         units[lead["id"]]["page_w"] = page_rect[2] - page_rect[0]
