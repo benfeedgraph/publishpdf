@@ -619,3 +619,26 @@ def test_a_block_whose_cut_is_refused_shows_as_itself(monkeypatch):
         pdf.new_page()
     site_v2.make_cuts(doc, units, pdf.tobytes(), text_as_path=True)
     assert not b.get("cut_empty") and not b.get("cutout")
+
+
+def test_a_tiles_value_label_and_change_read_as_separate_words(deck_files):
+    # (the Morgan deck's p25: a tile's "4 million" and "Globally Recognized e-Choupal Platform" read
+    # "millionGlobally" in the page's text, though the tile shows them on lines of their own: the
+    # page's text check counted both words lost, and so does any reader of the page's text)
+    class Text(HTMLParser):
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.parts: list[str] = []
+
+        def handle_data(self, data: str) -> None:
+            self.parts.append(data)
+    pages = [h for h in html_pages(deck_files).values() if "v2-kpi-l" in h]
+    assert pages
+    for h in pages:
+        assert not re.search(r'</span><span class="v2-kpi-[lc]"', h)
+    texts = []
+    for h in pages:
+        p = Text()
+        p.feed(h)
+        texts.append("".join(p.parts))
+    assert any(re.search(r"cr\s+Gross Revenue\s+\+", t) for t in texts)
