@@ -2286,3 +2286,20 @@ def test_a_wrapped_line_starting_with_an_ampersand_carries_on_its_item():
     labelled = {"page": 24, "title_ids": [], "blocks": [
         {"type": "list", "ordered": False, "items": [{"ids": ["p24-t1", "p24-t2"], "level": 1}, {"ids": ["p24-t3"], "level": 1}]}]}
     assert lb.lists_nested_by_indent(page, labelled) == 0
+
+
+def test_marked_lines_under_an_items_lead_in_are_its_points_though_set_in_only_a_little():
+    # (the CMD deck p8: "Make a significant and growing contribution towards :" and its two bullets,
+    # set in less than a type size, read as one item running them inline)
+    page = {"page": 8, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(8, 1, "Make a significant and growing contribution towards :", [136, 112, 583, 132], 20),
+                     _T(8, 2, "• mitigating societal challenges", [145, 146, 406, 166], 20),
+                     _T(8, 3, "• enhancing shareholder rewards", [145, 176, 429, 196], 20),
+                     _T(8, 4, "Grow the business", [136, 210, 400, 230], 20),
+                     _T(8, 5, "- a line that only wraps", [136, 234, 400, 254], 20)]}
+    labelled = {"page": 8, "title_ids": [], "blocks": [
+        {"type": "list", "ordered": False, "items": [{"ids": ["p8-t1", "p8-t2", "p8-t3"], "level": 1},
+                                                     {"ids": ["p8-t4", "p8-t5"], "level": 1}]}]}
+    assert lb.lists_nested_by_indent(page, labelled) == 3
+    assert [(it["ids"], it["level"]) for it in labelled["blocks"][0]["items"]] == [
+        (["p8-t1"], 1), (["p8-t2"], 2), (["p8-t3"], 2), (["p8-t4", "p8-t5"], 1)]
