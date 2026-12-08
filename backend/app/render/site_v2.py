@@ -1756,6 +1756,12 @@ def _stray_words(b: dict, on_page: dict, blocks: list) -> set[str]:
     return out
 
 
+def _paint_seq(p) -> int | None:
+    """A drawn shape's place in the order the page paints its shapes (pieces.py numbers them so)."""
+    m = re.search(r"-d(\d+)$", p.id)
+    return int(m.group(1)) if m else None
+
+
 def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> None:
     """KPI tiles set on panels of their own (an infographic: tiles on coloured shapes, with icons and
     photos) are cut as the PDF prints them: the panels the tiles sit on, grown to every panel and
@@ -1791,7 +1797,26 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
                   and PANEL_MIN * area <= cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area]
         here = [o for o in blocks if _page_of(o) == n and not o.get("taken_into") and o["id"] not in units]
         pieces = lambda o: [on_page[i] for i in o.get("ids") or [] if i in on_page and i not in strays.get(o["id"], ())]  # noqa: E731
-        held = [f for f in frames if any(cutouts._centre_in(p, f.bbox) for p in pieces(seed) if p.kind == "text")]
+        # (a shape the page paints before an opaque ground is hidden where the ground covers it: it holds
+        # no words there — a title band's shape reaching down under the page's ground is no tile's panel)
+        grounds = [p for p in pp[n] if p.kind == "drawing" and p.data.get("fill")
+                   and cutouts._area(p.bbox) >= cutouts.GROUND_SHARE * area and _paint_seq(p) is not None]
+
+        def holds(f, p) -> bool:
+            if not cutouts._centre_in(p, f.bbox):
+                return False
+            k = _paint_seq(f) if f.kind == "drawing" else None
+            return k is None or not any(_paint_seq(g) > k and cutouts._centre_in(p, g.bbox) for g in grounds)
+        held = [f for f in frames if any(holds(f, p) for p in pieces(seed) if p.kind == "text")]
+        if not held:
+            # (the tiles' words lie on a shape the page hides under a ground painted after it: the panel
+            # they are seen on is that ground, the smallest such, where it doesn't reach the page's edges)
+            words = [p for p in pieces(seed) if p.kind == "text"]
+            hid = [f for f in frames if f.kind == "drawing" and any(cutouts._centre_in(p, f.bbox) for p in words)]
+            over = [g for g in grounds if any(_paint_seq(g) > _paint_seq(f) for f in hid)
+                    and all(cutouts._centre_in(p, g.bbox) for p in words)
+                    and g.bbox[0] > page_rect[0] and g.bbox[2] < page_rect[2] and g.bbox[3] < page_rect[3]]
+            held = sorted(over, key=lambda g: cutouts._area(g.bbox))[:1]
         if not held:
             continue
         order = {o["id"]: k for k, o in enumerate(blocks)}
@@ -1814,7 +1839,7 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
                     group_.append(o)
                     grown = True
                 for f in frames:
-                    if f not in held_ and any(cutouts._centre_in(p, f.bbox) for o in group_ for p in pieces(o) if p.kind == "text"):
+                    if f not in held_ and any(holds(f, p) for o in group_ for p in pieces(o) if p.kind == "text"):
                         held_.append(f)
                         grown = True
                 if not grown:

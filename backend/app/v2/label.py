@@ -4474,6 +4474,47 @@ def side_by_side_stacks(page: dict, labelled: dict) -> int:
     return added
 
 
+HEAD_OVER = 0.8             # a heading this share of whose width lies over a block's is set over that block's column
+
+
+def headings_over_their_blocks(page: dict, labelled: dict) -> int:
+    """A heading read right after a block it is printed over (wholly above it, HEAD_OVER of its width
+    within the block's) heads that block: it goes before it. Blocks set clear of the heading's column
+    (no part of their width under it), decoration and running lines are passed over to find that block;
+    a block that already has a heading over its column right before it keeps its own. Never the page's
+    title. Run after every call (each request's text stays as it was). Returns how many headings moved."""
+    box = _boxes(page)
+    title = set(labelled.get("title_ids") or ())
+    moved = 0
+
+    def area(b: dict) -> list[float] | None:
+        got = [box[i] for i in block_ids(b) if i in box]
+        return list(_union(got)) if got else None
+    k = 0
+    while k < len(labelled["blocks"]):
+        blocks = labelled["blocks"]
+        h = blocks[k]
+        k += 1
+        if h["type"] != "heading" or set(block_ids(h)) & title or not (hb := area(h)):
+            continue
+        j = k - 2
+        while j >= 0 and (blocks[j]["type"] in STAY_PUT or not (a := area(blocks[j]))
+                          or _overlap(a[0], a[2], hb[0], hb[2]) <= 0):
+            j -= 1
+        if j < 0 or blocks[j]["type"] == "heading":
+            continue
+        a = area(blocks[j])
+        if a[1] < hb[3] or _overlap(a[0], a[2], hb[0], hb[2]) < HEAD_OVER * (hb[2] - hb[0]):
+            continue
+        before = next((blocks[i] for i in range(j - 1, -1, -1) if blocks[i]["type"] not in STAY_PUT and area(blocks[i])), None)
+        if before is not None and before["type"] == "heading" and (pb := area(before)) and pb[3] <= a[1] \
+                and _overlap(pb[0], pb[2], a[0], a[2]) >= HEAD_OVER * (pb[2] - pb[0]):
+            continue
+        labelled["blocks"] = blocks[:j] + [h] + blocks[j:k - 1] + blocks[k:]
+        moved += 1
+    return moved
+
+
 CENTRED_ROWS = 4            # a paragraph of this many rows or more, each set centred, may be separate statements
 CENTRED_SCHEMA = _obj({"kind": _one_of(["paragraph", "items"]), "groups": _arr(_obj({"ids": _IDS}))})
 CENTRED_PROMPT = """You labelled ONE page of a PDF. The lines listed below were read as ONE paragraph; they are set centred, one under another. Look at the page picture and say how they read: "paragraph" when they are one running text (its sentences carry on from line to line); "items" when they are separate statements set one under another (awards, facts, figures, names), each of one line or more. For items, give groups: each statement's line ids, in reading order, every listed line in exactly one group."""
@@ -6186,6 +6227,8 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         if not lp["meta"].get("error") and not lp.get("read_from_picture"):
             if (got := side_by_side_stacks(pieces[k], lp)):
                 lp["meta"]["side_by_side_stacks"] = got
+            if (got := headings_over_their_blocks(pieces[k], lp)):
+                lp["meta"]["headings_over_their_blocks"] = got
     if progress:
         for lp in pages:
             progress(lp)

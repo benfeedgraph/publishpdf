@@ -2854,3 +2854,35 @@ def test_signatories_set_side_by_side_in_one_paragraph_are_read_column_by_column
     one = {"type": "paragraph", "ids": [f"p7-t{k}" for k in range(1, 7)]}
     labelled2 = {"page": 7, "title_ids": [], "blocks": [one]}
     assert lb.side_by_side_stacks(page2, labelled2) == 0 and labelled2["blocks"] == [one]
+
+
+def test_column_headings_read_after_their_tiles_go_over_them():
+    # an infographic's columns, each a heading printed over its tiles, read tile-first (each column's
+    # heading after its tiles, a logo of the title bar between): each heading goes before its own tiles;
+    # the page's title stays where it is
+    t = lambda k, s, box: _T(25, k, s, box)  # noqa: E731
+    page = {"page": 25, "width": 960, "height": 540, "drawings": [],
+            "images": [{"id": "p25-i1", "bbox": [882, 0, 960, 85]}],
+            "text": [t(1, "ITC: A Global Exemplar", [10, 45, 210, 62]),
+                     t(2, "Action on Climate Change", [25, 97, 150, 125]), t(3, "41.2% Energy", [25, 130, 150, 330]),
+                     t(4, "Water Security for All", [180, 97, 300, 125]), t(5, "40 million kl", [180, 130, 300, 330]),
+                     t(6, "Sustainable Livelihoods", [640, 105, 760, 135]), t(7, "6 million", [640, 145, 760, 330])]}
+    blk = lambda typ, *ks: {"type": typ, "ids": [f"p25-t{k}" for k in ks]}  # noqa: E731
+    logo = {"type": "image", "ids": ["p25-i1"]}
+    labelled = {"page": 25, "title_ids": ["p25-t1"], "blocks": [
+        blk("heading", 1), blk("kpi_tiles", 3), logo, blk("heading", 2), blk("kpi_tiles", 5), blk("heading", 4),
+        blk("kpi_tiles", 7), blk("heading", 6)]}
+    assert lb.headings_over_their_blocks(page, labelled) == 3
+    assert [b["ids"] for b in labelled["blocks"]] == [
+        ["p25-t1"], ["p25-t2"], ["p25-t3"], ["p25-i1"], ["p25-t4"], ["p25-t5"], ["p25-t6"], ["p25-t7"]]
+    # (a heading read after a block printed beside it, or under it, or after a block that has its own
+    # heading over it already, stays where it is read)
+    page2 = {"page": 26, "width": 960, "height": 540, "drawings": [], "images": [], "text": [
+        _T(26, 1, "Overview", [25, 97, 300, 125]), _T(26, 2, "Our year in brief", [25, 130, 300, 330]),
+        _T(26, 3, "Outlook", [25, 340, 300, 360]), _T(26, 4, "Markets", [400, 97, 700, 125]),
+        _T(26, 5, "Exports doubled", [25, 370, 300, 420]), _T(26, 6, "Footnote heading", [25, 80, 300, 92]),
+        _T(26, 7, "Closing", [25, 430, 300, 445])]}
+    b = lambda typ, *ks: {"type": typ, "ids": [f"p26-t{k}" for k in ks]}  # noqa: E731
+    keep = [b("heading", 1), b("paragraph", 2), b("heading", 6), b("heading", 3), b("paragraph", 5), b("heading", 4), b("heading", 7)]
+    labelled2 = {"page": 26, "title_ids": [], "blocks": [dict(x) for x in keep]}
+    assert lb.headings_over_their_blocks(page2, labelled2) == 0 and labelled2["blocks"] == keep
