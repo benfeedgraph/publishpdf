@@ -5,7 +5,9 @@
   the old slugs back;
 - a published report rebuilt by v2 keeps its live web address (a v2 build otherwise names the
   page from the PDF's printed title);
-"""
+- the report list reads each report's address without loading every report's whole document;
+- the dashboard released before this (still served until the new one ships) keeps working:
+  its "PDF or images" design upload and its plan cards."""
 
 from __future__ import annotations
 
@@ -20,7 +22,7 @@ from app.models import Report
 from app.public import clear_caches
 from app.tenancy import worker_context
 from tests.conftest import make_tenant
-from tests.test_pipeline_e2e import admin_client, drain  # noqa: F401
+from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
 from tests.test_v2_pipeline import _base, _create, _pdf, v2_on  # noqa: F401
 
 
@@ -141,3 +143,45 @@ def test_an_unpublished_report_takes_the_address_its_pdf_gives(admin_client, v2_
     path = client.get(_base(t, rid, vid) + "/schema").json()["metadata"]["site_path"]
     assert path and path != "/fy2026/q2/results/"
     assert client.get(f"/api/tenants/{t.id}/reports").json()["reports"][0]["path"] == path
+
+
+def test_the_report_list_never_loads_whole_documents(admin_client, monkeypatch):  # noqa: F811
+    client, t, _ = admin_client
+    upload(client, t, "acme_q2fy26_results.pdf")
+    drain()
+    from sqlalchemy import event
+    seen: list[str] = []
+
+    def spy(conn, cursor, statement, params, context, executemany):
+        seen.append(statement)
+    engine = db.get_engine()
+    event.listen(engine, "before_cursor_execute", spy)
+    try:
+        assert client.get(f"/api/tenants/{t.id}/reports").status_code == 200
+    finally:
+        event.remove(engine, "before_cursor_execute", spy)
+    assert seen
+    loads = [q for q in seen if "report_versions.schema_json" in q and "->" not in q]
+    assert not loads, loads
+
+
+# ------------------------------------------------------------------ the dashboard released before
+
+
+def test_the_old_dashboards_design_upload_reads_a_pdf_and_refuses_pictures_plainly(admin_client):  # noqa: F811
+    client, t, _ = admin_client
+    pdf = _pdf()
+    r = client.post(f"/api/tenants/{t.id}/theme/analyze-references", files=[("images", ("brand.pdf", pdf, "application/pdf"))])
+    assert r.status_code == 200, r.text
+    assert r.json()["theme"]["colors"]
+    r = client.post(f"/api/tenants/{t.id}/theme/analyze-references", files=[("images", ("shot.png", b"\x89PNG....", "image/png"))])
+    assert r.status_code == 400 and "PDF" in r.json()["detail"]
+
+
+def test_the_old_dashboards_plan_cards_never_show_a_wrong_price(admin_client):  # noqa: F811
+    client, t, _ = admin_client
+    plans = {p["key"]: p for p in client.get(f"/api/tenants/{t.id}/plan").json()["plans"]}
+    assert plans["free"]["price_usd_month"] == 0
+    assert all(plans[k]["price_usd_month"] is None for k in ("starter", "pro", "enterprise"))
+    assert "price_inr_month" in plans["starter"]
+

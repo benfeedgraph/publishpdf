@@ -66,7 +66,11 @@ def price_paise(key: str) -> int:
 
 def rows() -> list[dict[str, Any]]:
     """The plan table with each plan's current price."""
-    return [{**p, "price_inr_month": price_inr(p["key"])} for p in PLANS]
+    # price_usd_month: only for the dashboard released before INR prices, while it is still the one
+    # served (the API is deployed before it; see DEPLOY.md). It never states a price: 0 for Free,
+    # None ("Talk to us") for the rest. Remove once the new dashboard is live.
+    return [{**p, "price_inr_month": price_inr(p["key"]), "price_usd_month": 0 if p["key"] == "free" else None}
+            for p in PLANS]
 
 
 def get(key: str | None) -> dict[str, Any] | None:
