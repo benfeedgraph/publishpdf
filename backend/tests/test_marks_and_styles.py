@@ -55,3 +55,12 @@ def test_a_row_number_or_a_written_out_value_is_no_value_with_a_reference_mark()
     from app.extraction.layout import is_numeric_cell
     for v in ("1.", "2.", "9.", "1/-", "10/-"):
         assert not is_numeric_cell(v), v
+
+
+def test_an_em_dash_before_a_title_opens_no_list_item():
+    # "— Auf einen Blick": reports set an em dash before their titles; an en dash or a bar with a
+    # space after it is still a list dash
+    for ch in "—⸺⸻":
+        assert not list_mark(ch), ch
+    assert not lead_list_mark("— Auf einen Blick") and not lead_list_mark("— Auf einen Blick", space=True)
+    assert lead_list_mark("– Operating leverage") == 2 and lead_list_mark("― Robust GMV growth") == 2

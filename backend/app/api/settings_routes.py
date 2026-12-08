@@ -4,17 +4,19 @@ analytics (GA4 + consent + stats) and the custom domain flow."""
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import threading
 from collections import OrderedDict
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
-from app import audit, db, domain_jobs, domains, storage
+from app import audit, db, domain_jobs, domains, plans, storage
 from app.api.deps import require
 from app.config import get_settings as get_platform_settings
 from app.models import Domain, EdgeHit, Report, ReportVersion, Tenant
@@ -35,6 +37,23 @@ from app.reports import (
 from app.tenancy import Context
 
 router = APIRouter(prefix="/api/tenants/{tenant_id}", tags=["settings"])
+# Called by Razorpay, not a signed-in browser: checked by its signature instead.
+webhook_router = APIRouter(prefix="/api/payments", tags=["payments"])
+WEBHOOK_PATH = "/api/payments/razorpay/webhook"
+
+
+@webhook_router.post("/razorpay/webhook", include_in_schema=False)
+async def razorpay_webhook(request: Request) -> dict:
+    """Razorpay's payment.captured / order.paid / payment.failed / refund.processed, signed with
+    RAZORPAY_WEBHOOK_SECRET; X-Razorpay-Event-Id (and the payment or refund it is about) makes a
+    repeated delivery do nothing."""
+    from app import payments
+    raw = await request.body()
+    try:
+        return await run_in_threadpool(payments.handle_webhook, raw, request.headers.get("x-razorpay-signature"),
+                                       request.headers.get("x-razorpay-event-id"))
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
 
 
 # ------------------------------------------------------------------ general settings
@@ -125,13 +144,152 @@ def get_ai_history_csv(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|
     return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+def _usage_dates(start: date | None, end: date | None) -> tuple[date, date]:
+    """A UTC date range; unset = the last 30 days up to today."""
+    today = datetime.now(timezone.utc).date()
+    end = end or today
+    return start or end - timedelta(days=29), end
+
+
+def _bad_range(e: Exception) -> HTTPException:
+    return HTTPException(400, str(e))
+
+
+@router.get("/ai-usage/range")
+def get_ai_usage_range(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                       group: str = Query("feature", pattern="^(feature|report|model)$"),
+                       ctx: Context = Depends(require("report.view"))) -> dict:
+    """Usage between two UTC dates: totals, the period before, and each day by feature, report or model."""
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        return ai_usage.usage_range(ctx, start=start, end=end, group=group)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+
+
+@router.get("/ai-usage/range.csv")
+def get_ai_usage_range_csv(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                           group: str = Query("feature", pattern="^(feature|report|model)$"),
+                           ctx: Context = Depends(require("report.view"))) -> Response:
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        body = ai_usage.usage_range_csv(ctx, start=start, end=end, group=group)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+    name = f"publishpdf-ai-usage-{start}-to-{end}-by-{group}.csv"
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+_ID = r"^[0-9a-f-]{36}$|^none$"
+
+
+def _activity_filters(feature: str | None, report: str | None, model: str | None, status: str | None) -> dict:
+    return {"feature": feature, "report": report, "model": model, "status": status}
+
+
+@router.get("/ai-usage/requests")
+def get_ai_usage_requests(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                          feature: str | None = Query(None, max_length=60), report: str | None = Query(None, pattern=_ID),
+                          model: str | None = Query(None, max_length=120), status: str | None = Query(None, pattern="^(ok|failed)$"),
+                          page: int = Query(1, ge=1), page_size: int = Query(15, ge=1, le=200),
+                          ctx: Context = Depends(require("report.view"))) -> dict:
+    """Every request in a range, newest first, filtered by feature, report, model and status, paged."""
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        return ai_usage.request_log(ctx, start=start, end=end, filters=_activity_filters(feature, report, model, status),
+                                    page=page, page_size=page_size)
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+
+
+@router.get("/ai-usage/requests.csv")
+def get_ai_usage_requests_csv(start: date | None = Query(None, alias="from"), end: date | None = Query(None, alias="to"),
+                              feature: str | None = Query(None, max_length=60), report: str | None = Query(None, pattern=_ID),
+                              model: str | None = Query(None, max_length=120), status: str | None = Query(None, pattern="^(ok|failed)$"),
+                              ctx: Context = Depends(require("report.view"))) -> Response:
+    from app import ai_usage
+    start, end = _usage_dates(start, end)
+    try:
+        body = ai_usage.request_log_csv(ctx, start=start, end=end, filters=_activity_filters(feature, report, model, status))
+    except ai_usage.BadRange as e:
+        raise _bad_range(e) from None
+    name = f"publishpdf-ai-requests-{start}-to-{end}.csv"
+    return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 # ------------------------------------------------------------------ plan
 
 
 @router.get("/plan")
 def get_plan(ctx: Context = Depends(require("report.view"))) -> dict:
-    from app import plans
     return plans.state(ctx)
+
+
+# ------------------------------------------------------------------ paying for a plan (Razorpay)
+
+
+def _payment_failed(e) -> HTTPException:
+    return HTTPException(e.status, e.message)
+
+
+@router.get("/payments")
+def get_payments(ctx: Context = Depends(require("report.view"))) -> dict:
+    """The workspace's paid and failed plan payments, newest first."""
+    from app import payments
+    return {"payments": payments.listing(ctx)}
+
+
+class CheckoutIn(BaseModel):
+    # Only plans sold through Razorpay can be bought (not Free, not Enterprise); one whose price
+    # isn't set yet is refused by payments.create_order.
+    plan: str = Field(pattern="^(" + "|".join(p["key"] for p in plans.PLANS if plans.payable(p["key"])) + ")$")
+
+
+@router.post("/plan/checkout")
+def start_checkout(body: CheckoutIn, request: Request, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Open a Razorpay order for one month of a plan. The price comes from the server's settings."""
+    from app import payments
+    auth = getattr(request.state, "auth", None)
+    try:
+        return payments.create_order(ctx, body.plan, email=auth.user.email if auth else None)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
+
+
+class CheckoutDoneIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    razorpay_signature: str = Field(max_length=200)
+
+
+@router.post("/plan/checkout/verify")
+def verify_checkout(body: CheckoutDoneIn, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Checkout's success result: the signature is checked, then the plan starts (once)."""
+    from app import payments
+    try:
+        out = payments.verify(ctx, body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
+    return {**out, "plan_state": plans.state(ctx)}
+
+
+class CheckoutFailedIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str | None = Field(default=None, pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    description: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/plan/checkout/failed")
+def checkout_failed(body: CheckoutFailedIn, ctx: Context = Depends(require("team.manage"))) -> dict:
+    """Checkout's payment.failed: kept with Razorpay's reason; the plan doesn't change."""
+    from app import payments
+    try:
+        return payments.record_failure(ctx, body.razorpay_order_id, body.razorpay_payment_id, body.description)
+    except payments.PaymentError as e:
+        raise _payment_failed(e) from None
 
 
 class PlanRequestIn(BaseModel):
@@ -140,8 +298,7 @@ class PlanRequestIn(BaseModel):
 
 @router.post("/plan/request")
 def request_plan(body: PlanRequestIn, ctx: Context = Depends(require("team.manage"))) -> dict:
-    """Ask for another plan. There's no card payment yet: a PublishPDF admin assigns it."""
-    from app import plans
+    """Ask for a plan a PublishPDF admin sets up (Enterprise: "Contact us"); they assign it."""
     plans.request_upgrade(ctx, body.plan)
     return plans.state(ctx)
 
@@ -195,19 +352,18 @@ def analyze_website(body: UrlIn, ctx: Context = Depends(require("theme.manage"))
         raise HTTPException(400, str(e)) from e
 
 
-@router.post("/theme/analyze-references")
-async def analyze_references(urls: str = Form(""), images: list[UploadFile] = File(default=[]),
-                             ctx: Context = Depends(require("theme.manage"))) -> dict:
-    url_list = [u.strip() if re.match(r"^https?://", u.strip()) else "https://" + u.strip()
-                for u in urls.splitlines() if u.strip()]
-    blobs = [await f.read(20 * 1024 * 1024) for f in images[:5]]
-    pdfs = [b for b in blobs if b.startswith(b"%PDF-")]
-    pics = [b for b in blobs if not b.startswith(b"%PDF-")]
+@router.post("/theme/analyze-references", include_in_schema=False)
+async def analyze_references_legacy(images: list[UploadFile] = File(default=[]),
+                                    ctx: Context = Depends(require("theme.manage"))) -> dict:
+    """Only for the dashboard released before the design step's "PDF or images" choice was taken
+    out, while it is still the one served (the API is deployed before it; see DEPLOY.md): a PDF
+    is read as design/from-pdf reads one, anything else is refused with what to use instead.
+    Remove once the new dashboard is live."""
+    first = await images[0].read(20 * 1024 * 1024) if images else b""
+    if not first.startswith(b"%PDF-"):
+        raise HTTPException(400, "Choose a PDF, or take the design from a website or a colour palette.")
     try:
-        if pdfs and not url_list and not pics:
-            return analyze.analyze_pdf(pdfs[0])
-        result = analyze.analyze_references(url_list, pics) if (url_list or pics) else analyze.analyze_pdf(pdfs[0])
-        return result
+        return await run_in_threadpool(analyze.analyze_pdf, first)
     except analyze.FetchError as e:
         raise HTTPException(400, str(e)) from e
 
@@ -346,6 +502,7 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
         stored_base = (f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/reports/{v.report_id}/versions/{v.id}/preview/"
                        if v is not None and v.bundle_key else None)
         bundle_key = v.bundle_key if v is not None else None
+        ext_key = v.extraction_key if v is not None else None
         memo_key = (ctx.tenant_id, v.id) if v is not None else None
         report = s.get(Report, v.report_id) if v is not None else None
         nav = site_nav(s, ctx, report, v) if report is not None and v.schema_json else None
@@ -358,10 +515,24 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
             pdf = storage.get(ctx, source_key(sha))
         except Exception:  # noqa: BLE001 - no stored PDF: preview the text layout instead
             pdf = None
-    # The first few pages are enough to judge a design, and keep the preview instant.
-    files = site.render_report(schema, theme=used, disclaimer=disclaimer, pdf_bytes=pdf, max_pages=PREVIEW_PAGES,
-                               logo_src=f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None,
-                               memo=_preview_memo(memo_key) if memo_key and pdf else None)
+    from app.v2 import build as v2build
+    logo = f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None
+    v2 = v2build.is_v2(schema)
+    if v2:
+        # v2: drawing the document is quick, so the preview shows every page; the PDF's own pictures
+        # are linked from the stored page (below)
+        pieces = None
+        if ext_key:
+            try:
+                pieces = v2build.stored_pieces(json.loads(storage.get(ctx, ext_key)))
+            except Exception:  # noqa: BLE001 - charts drawn from their data instead
+                pieces = None
+        files, _ = v2build.render_v2(schema, theme=used, disclaimer=disclaimer, logo_src=logo, pdf_bytes=pdf,
+                                     pieces=pieces)
+    else:
+        # The first few pages are enough to judge a design, and keep the preview instant.
+        files = site.render_report(schema, theme=used, disclaimer=disclaimer, pdf_bytes=pdf, max_pages=PREVIEW_PAGES,
+                                   logo_src=logo, memo=_preview_memo(memo_key) if memo_key and pdf else None)
     base = site.report_base_path(schema["metadata"]).lstrip("/")
     # A long report is one web page per chapter: <base><slug>/index.html after the first.
     pages = {k[len(base):-len("/index.html")] for k in files if k.startswith(base) and k.endswith("/index.html")}
@@ -374,14 +545,20 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
             stored = set(json.loads(storage.get(ctx, bundle_key + "_files.json")))
         except Exception:  # noqa: BLE001 - inline everything instead
             stored = set()
+    pictures = (".webp", ".woff2") + ((".png", ".jpg", ".jpeg", ".gif", ".svg") if v2 else ())
     for name, data in files.items():
-        if name.endswith((".webp", ".woff2")):
+        if name.endswith(pictures):
             target = f"{site.ORIGIN_PLACEHOLDER}/{name}"
             if name in stored and data:
                 html = html.replace(target, stored_base + name)
             else:
                 uri = f"data:{site.content_type(name)};base64,{base64.b64encode(data).decode()}"
                 html = html.replace(target, uri)
+    if v2 and stored_base:
+        # the PDF's own picture files, as the stored page has them
+        for name in sorted(stored):
+            if name.endswith(pictures) and name not in files:
+                html = html.replace(f"{site.ORIGIN_PLACEHOLDER}/{name}", stored_base + name)
     # The site's own navigation works in the preview as it will for visitors: "Latest results"
     # is this report, "Archive" opens the archive over it (as it will read once this report is
     # published) and the PDF opens in a new tab. Every other link would load the dashboard

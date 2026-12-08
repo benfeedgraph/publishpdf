@@ -1,0 +1,69 @@
+{
+ "page": 5,
+ "page_title": "Note 9 Investments",
+ "title_ids": [
+  "p5-t1"
+ ],
+ "page_role": "statement",
+ "blocks": [
+  {
+   "type": "heading",
+   "level": 2,
+   "ids": [
+    "p5-t1"
+   ]
+  },
+  {
+   "type": "table",
+   "header_rows": [
+    [
+     [
+      "p5-t3"
+     ],
+     [
+      "p5-t4"
+     ],
+     [
+      "p5-t5"
+     ]
+    ]
+   ],
+   "rows": [
+    [
+     [
+      "p5-t6"
+     ],
+     [
+      "p5-t7"
+     ],
+     [
+      "p5-t8"
+     ]
+    ],
+    [
+     [
+      "p5-t9"
+     ],
+     [
+      "p5-t10"
+     ],
+     [
+      "p5-t11"
+     ]
+    ]
+   ],
+   "ids": [
+    "p5-d1"
+   ],
+   "caption_ids": [
+    "p5-t2"
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p5-t12"
+   ]
+  }
+ ]
+}

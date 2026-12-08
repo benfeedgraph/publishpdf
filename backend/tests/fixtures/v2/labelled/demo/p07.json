@@ -1,0 +1,51 @@
+{
+ "page": 7,
+ "page_title": null,
+ "title_ids": [],
+ "page_role": "statement",
+ "blocks": [
+  {
+   "type": "table",
+   "header_rows": [],
+   "rows": [
+    [
+     [
+      "p7-t1"
+     ],
+     [
+      "p7-t2"
+     ],
+     [
+      "p7-t3"
+     ]
+    ],
+    [
+     [
+      "p7-t4"
+     ],
+     [
+      "p7-t5"
+     ],
+     [
+      "p7-t6"
+     ]
+    ]
+   ],
+   "ids": [
+    "p7-d1"
+   ]
+  },
+  {
+   "type": "footnote",
+   "ids": [
+    "p7-t7"
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p7-t8"
+   ]
+  }
+ ]
+}

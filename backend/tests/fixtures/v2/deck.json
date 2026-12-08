@@ -1,0 +1,6621 @@
+{
+ "schema_version": "2.0",
+ "metadata": {
+  "company": "Sample Industries Limited",
+  "report_type": "investor_presentation",
+  "fiscal_year": 2027,
+  "period": "q2",
+  "period_label": "Q2 FY27",
+  "currency": "INR",
+  "reporting_unit": "crore",
+  "source_pdf": {
+   "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+   "page_count": 14,
+   "filename": "deck.pdf"
+  },
+  "extraction": {
+   "timestamp": "2026-12-07T00:00:00Z",
+   "pipeline_version": "v2",
+   "methods": {}
+  },
+  "version": 1
+ },
+ "pages": [
+  {
+   "page": 1,
+   "page_role": "cover"
+  },
+  {
+   "page": 2,
+   "page_role": "content"
+  },
+  {
+   "page": 3,
+   "page_role": "divider"
+  },
+  {
+   "page": 4,
+   "page_role": "content"
+  },
+  {
+   "page": 5,
+   "page_role": "content"
+  },
+  {
+   "page": 6,
+   "page_role": "content"
+  },
+  {
+   "page": 7,
+   "page_role": "content"
+  },
+  {
+   "page": 8,
+   "page_role": "content"
+  },
+  {
+   "page": 9,
+   "page_role": "content"
+  },
+  {
+   "page": 10,
+   "page_role": "content"
+  },
+  {
+   "page": 11,
+   "page_role": "content"
+  },
+  {
+   "page": 12,
+   "page_role": "content"
+  },
+  {
+   "page": 13,
+   "page_role": "content"
+  },
+  {
+   "page": 14,
+   "page_role": "content"
+  }
+ ],
+ "sections": [
+  {
+   "id": "s1",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Quarterly Results Presentation"
+    }
+   ],
+   "heading_ids": [
+    "p1-t1"
+   ],
+   "heading_text": "Quarterly Results Presentation",
+   "order": 1,
+   "slug": "quarterly-results-presentation",
+   "pages": [
+    1
+   ],
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s1b1",
+     "type": "page_marker",
+     "page": 1,
+     "ids": [],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b2",
+     "type": "paragraph",
+     "role": "label",
+     "runs": [
+      {
+       "f": "f1"
+      },
+      {
+       "t": " "
+      },
+      {
+       "f": "f2"
+      },
+      {
+       "t": " | "
+      },
+      {
+       "f": "f3"
+      },
+      {
+       "t": " October "
+      },
+      {
+       "f": "f4"
+      }
+     ],
+     "ids": [
+      "p1-t2"
+     ],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s1b3",
+     "type": "image",
+     "image_kind": "photo",
+     "images": [
+      {
+       "id": "p1-i3",
+       "file": "p1-i1.png",
+       "xref": 9,
+       "bbox": [
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "alt": "Packaging line in the company's main plant",
+     "width": 480,
+     "height": 300,
+     "source": {
+      "page": 1,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Highlights"
+    }
+   ],
+   "heading_ids": [
+    "p2-t1"
+   ],
+   "heading_text": "Highlights",
+   "order": 2,
+   "slug": "highlights",
+   "pages": [
+    2
+   ],
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s2b4",
+     "type": "page_marker",
+     "page": 2,
+     "ids": [],
+     "source": {
+      "page": 2,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s2b5",
+     "type": "kpi_tiles",
+     "tiles": [
+      {
+       "value": {
+        "runs": [
+         {
+          "t": "₹"
+         },
+         {
+          "f": "f5"
+         },
+         {
+          "t": " cr"
+         }
+        ],
+        "ids": [
+         "p2-t2"
+        ]
+       },
+       "label": {
+        "runs": [
+         {
+          "t": "Gross Revenue"
+         }
+        ],
+        "ids": [
+         "p2-t3"
+        ]
+       },
+       "change": {
+        "runs": [
+         {
+          "t": "+"
+         },
+         {
+          "f": "f6"
+         },
+         {
+          "t": " YoY"
+         }
+        ],
+        "ids": [
+         "p2-t4"
+        ]
+       }
+      },
+      {
+       "value": {
+        "runs": [
+         {
+          "f": "f7"
+         }
+        ],
+        "ids": [
+         "p2-t5"
+        ]
+       },
+       "label": {
+        "runs": [
+         {
+          "t": "Profit before tax (₹ cr)"
+         }
+        ],
+        "ids": [
+         "p2-t6"
+        ]
+       },
+       "change": {
+        "runs": [
+         {
+          "t": "+"
+         },
+         {
+          "f": "f8"
+         }
+        ],
+        "ids": [
+         "p2-t7"
+        ]
+       }
+      },
+      {
+       "value": {
+        "runs": [
+         {
+          "f": "f9"
+         }
+        ],
+        "ids": [
+         "p2-t8"
+        ]
+       },
+       "label": {
+        "runs": [
+         {
+          "t": "Earnings per share (₹)"
+         }
+        ],
+        "ids": [
+         "p2-t9"
+        ]
+       }
+      }
+     ],
+     "source": {
+      "page": 2,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s2b6",
+     "type": "paragraph",
+     "role": "paragraph",
+     "runs": [
+      {
+       "t": "Revenue growth was broad based, with every operating segment growing over the same quarter last year; the cost of key inputs eased during the quarter."
+      }
+     ],
+     "ids": [
+      "p2-t10"
+     ],
+     "source": {
+      "page": 2,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Macro environment"
+    }
+   ],
+   "heading_ids": [
+    "p3-t1"
+   ],
+   "heading_text": "Macro environment",
+   "order": 3,
+   "slug": "macro-environment",
+   "pages": [
+    3
+   ],
+   "source": {
+    "page": 3,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s3b7",
+     "type": "page_marker",
+     "page": 3,
+     "ids": [],
+     "source": {
+      "page": 3,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "s4",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Global Growth moderating, divergences remain across Economies"
+    }
+   ],
+   "heading_ids": [
+    "p4-t1"
+   ],
+   "heading_text": "Global Growth moderating, divergences remain across Economies",
+   "order": 4,
+   "slug": "global-growth-moderating-divergences-remain-across-economies",
+   "pages": [
+    4
+   ],
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s4b8",
+     "type": "page_marker",
+     "page": 4,
+     "ids": [],
+     "source": {
+      "page": 4,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s4b11",
+     "type": "chart",
+     "chart_kind": "bar_grouped",
+     "categories": [
+      {
+       "name": "World",
+       "runs": [
+        {
+         "t": "World"
+        }
+       ],
+       "ids": [
+        "p4-t2"
+       ]
+      },
+      {
+       "name": "US",
+       "runs": [
+        {
+         "t": "US"
+        }
+       ],
+       "ids": [
+        "p4-t3"
+       ]
+      },
+      {
+       "name": "Euro Area",
+       "runs": [
+        {
+         "t": "Euro Area"
+        }
+       ],
+       "ids": [
+        "p4-t4"
+       ]
+      },
+      {
+       "name": "EMDE",
+       "runs": [
+        {
+         "t": "EMDE"
+        }
+       ],
+       "ids": [
+        "p4-t5"
+       ]
+      },
+      {
+       "name": "China",
+       "runs": [
+        {
+         "t": "China"
+        }
+       ],
+       "ids": [
+        "p4-t6"
+       ]
+      },
+      {
+       "name": "India",
+       "runs": [
+        {
+         "t": "India"
+        }
+       ],
+       "ids": [
+        "p4-t7"
+       ]
+      },
+      {
+       "name": "India*",
+       "runs": [
+        {
+         "t": "India*"
+        }
+       ],
+       "ids": [
+        "p4-t8"
+       ]
+      }
+     ],
+     "series": [
+      {
+       "name": "2025",
+       "runs": [
+        {
+         "f": "f10"
+        }
+       ],
+       "ids": [
+        "p4-t9"
+       ]
+      },
+      {
+       "name": "2026",
+       "runs": [
+        {
+         "f": "f11"
+        }
+       ],
+       "ids": [
+        "p4-t10"
+       ]
+      }
+     ],
+     "points": [
+      {
+       "category": 0,
+       "series": 0,
+       "value": "3.5",
+       "figure": "f12",
+       "source": "text_layer",
+       "value_id": "p4-t11",
+       "runs": [
+        {
+         "f": "f12"
+        }
+       ],
+       "ids": [
+        "p4-t11"
+       ]
+      },
+      {
+       "category": 0,
+       "series": 1,
+       "value": "3.1",
+       "figure": "f13",
+       "source": "text_layer",
+       "value_id": "p4-t12",
+       "runs": [
+        {
+         "f": "f13"
+        }
+       ],
+       "ids": [
+        "p4-t12"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 0,
+       "value": "2.3",
+       "figure": "f14",
+       "source": "text_layer",
+       "value_id": "p4-t13",
+       "runs": [
+        {
+         "f": "f14"
+        }
+       ],
+       "ids": [
+        "p4-t13"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 1,
+       "value": "2.3",
+       "figure": "f15",
+       "source": "text_layer",
+       "value_id": "p4-t14",
+       "runs": [
+        {
+         "f": "f15"
+        }
+       ],
+       "ids": [
+        "p4-t14"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 0,
+       "value": "1.2",
+       "figure": "f16",
+       "source": "text_layer",
+       "value_id": "p4-t15",
+       "runs": [
+        {
+         "f": "f16"
+        }
+       ],
+       "ids": [
+        "p4-t15"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 1,
+       "value": "1.1",
+       "figure": "f17",
+       "source": "text_layer",
+       "value_id": "p4-t16",
+       "runs": [
+        {
+         "f": "f17"
+        }
+       ],
+       "ids": [
+        "p4-t16"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 0,
+       "value": "4.5",
+       "figure": "f18",
+       "source": "text_layer",
+       "value_id": "p4-t17",
+       "runs": [
+        {
+         "f": "f18"
+        }
+       ],
+       "ids": [
+        "p4-t17"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 1,
+       "value": "3.7",
+       "figure": "f19",
+       "source": "picture",
+       "value_id": null,
+       "model_runs": [
+        {
+         "f": "f19"
+        }
+       ]
+      },
+      {
+       "category": 4,
+       "series": 0,
+       "value": "5.0",
+       "figure": "f20",
+       "source": "text_layer",
+       "value_id": "p4-t18",
+       "runs": [
+        {
+         "f": "f20"
+        }
+       ],
+       "ids": [
+        "p4-t18"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 1,
+       "value": "4.5",
+       "figure": "f21",
+       "source": "text_layer",
+       "value_id": "p4-t19",
+       "runs": [
+        {
+         "f": "f21"
+        }
+       ],
+       "ids": [
+        "p4-t19"
+       ]
+      },
+      {
+       "category": 5,
+       "series": 0,
+       "value": "7.3",
+       "figure": "f22",
+       "source": "text_layer",
+       "value_id": "p4-t20",
+       "runs": [
+        {
+         "f": "f22"
+        }
+       ],
+       "ids": [
+        "p4-t20"
+       ]
+      },
+      {
+       "category": 5,
+       "series": 1,
+       "value": "7.2",
+       "figure": "f23",
+       "source": "text_layer",
+       "value_id": "p4-t21",
+       "runs": [
+        {
+         "f": "f23"
+        }
+       ],
+       "ids": [
+        "p4-t21"
+       ]
+      },
+      {
+       "category": 6,
+       "series": 1,
+       "value": "7.8",
+       "figure": "f24",
+       "source": "picture",
+       "value_id": null,
+       "model_runs": [
+        {
+         "f": "f24"
+        }
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Real GDP Growth (%)"
+       }
+      ],
+      "ids": [
+       "p4-t22"
+      ]
+     },
+     "unit": "%",
+     "notes": [
+      {
+       "id": "s4b9",
+       "type": "paragraph",
+       "role": "footnote",
+       "runs": [
+        {
+         "t": "Source: IMF World Economic Outlook, October "
+        },
+        {
+         "f": "f25"
+        }
+       ],
+       "ids": [
+        "p4-t23"
+       ],
+       "source": {
+        "page": 4,
+        "bbox": [
+         0,
+         0,
+         0,
+         0
+        ]
+       }
+      },
+      {
+       "id": "s4b10",
+       "type": "paragraph",
+       "role": "footnote",
+       "runs": [
+        {
+         "t": "*India on a fiscal year basis ("
+        },
+        {
+         "f": "f26"
+        },
+        {
+         "t": ")"
+        }
+       ],
+       "ids": [
+        "p4-t24"
+       ],
+       "source": {
+        "page": 4,
+        "bbox": [
+         0,
+         0,
+         0,
+         0
+        ]
+       }
+      }
+     ],
+     "source": {
+      "page": 4,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s4b12",
+     "type": "list",
+     "ordered": false,
+     "start": null,
+     "items": [
+      {
+       "level": 1,
+       "page": 4,
+       "marker": [
+        {
+         "t": "•"
+        }
+       ],
+       "runs": [
+        {
+         "t": "Growth in advanced economies slows as earlier tariff front-loading unwinds"
+        }
+       ],
+       "ids": [
+        "p4-t25"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 4,
+       "marker": [
+        {
+         "t": "•"
+        }
+       ],
+       "runs": [
+        {
+         "t": "Emerging markets stay ahead, led by South Asia"
+        }
+       ],
+       "ids": [
+        "p4-t26"
+       ]
+      },
+      {
+       "level": 2,
+       "page": 4,
+       "marker": [
+        {
+         "t": "•"
+        }
+       ],
+       "runs": [
+        {
+         "t": "India expected to grow "
+        },
+        {
+         "f": "f27"
+        },
+        {
+         "t": " in "
+        },
+        {
+         "f": "f28"
+        },
+        {
+         "t": ", the fastest among large economies"
+        }
+       ],
+       "ids": [
+        "p4-t27"
+       ]
+      }
+     ],
+     "source": {
+      "page": 4,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s5",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Segment Revenue"
+    }
+   ],
+   "heading_ids": [
+    "p5-t1"
+   ],
+   "heading_text": "Segment Revenue",
+   "order": 5,
+   "slug": "segment-revenue",
+   "pages": [
+    5
+   ],
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s5b13",
+     "type": "page_marker",
+     "page": 5,
+     "ids": [],
+     "source": {
+      "page": 5,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s5b15",
+     "type": "chart",
+     "chart_kind": "bar_vertical",
+     "categories": [
+      {
+       "name": "Consumer goods",
+       "runs": [
+        {
+         "t": "Consumer goods"
+        }
+       ],
+       "ids": [
+        "p5-t2"
+       ]
+      },
+      {
+       "name": "Industrial products",
+       "runs": [
+        {
+         "t": "Industrial products"
+        }
+       ],
+       "ids": [
+        "p5-t3"
+       ]
+      },
+      {
+       "name": "Services",
+       "runs": [
+        {
+         "t": "Services"
+        }
+       ],
+       "ids": [
+        "p5-t4"
+       ]
+      },
+      {
+       "name": "Exports",
+       "runs": [
+        {
+         "t": "Exports"
+        }
+       ],
+       "ids": [
+        "p5-t5"
+       ]
+      },
+      {
+       "name": "Others",
+       "runs": [
+        {
+         "t": "Others"
+        }
+       ],
+       "ids": [
+        "p5-t6"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "5,792.4",
+       "figure": "f29",
+       "source": "text_layer",
+       "value_id": "p5-t7",
+       "runs": [
+        {
+         "f": "f29"
+        }
+       ],
+       "ids": [
+        "p5-t7"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "2,118.6",
+       "figure": "f30",
+       "source": "text_layer",
+       "value_id": "p5-t8",
+       "runs": [
+        {
+         "f": "f30"
+        }
+       ],
+       "ids": [
+        "p5-t8"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "861.3",
+       "figure": "f31",
+       "source": "text_layer",
+       "value_id": "p5-t9",
+       "runs": [
+        {
+         "f": "f31"
+        }
+       ],
+       "ids": [
+        "p5-t9"
+       ]
+      },
+      {
+       "category": 3,
+       "series": null,
+       "value": "1,304.9",
+       "figure": "f32",
+       "source": "text_layer",
+       "value_id": "p5-t10",
+       "runs": [
+        {
+         "f": "f32"
+        }
+       ],
+       "ids": [
+        "p5-t10"
+       ]
+      },
+      {
+       "category": 4,
+       "series": null,
+       "value": "412.0",
+       "figure": "f33",
+       "source": "text_layer",
+       "value_id": "p5-t11",
+       "runs": [
+        {
+         "f": "f33"
+        }
+       ],
+       "ids": [
+        "p5-t11"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Segment revenue, "
+       },
+       {
+        "f": "f34"
+       },
+       {
+        "t": " "
+       },
+       {
+        "f": "f35"
+       },
+       {
+        "t": " (₹ cr)"
+       }
+      ],
+      "ids": [
+       "p5-t12"
+      ]
+     },
+     "unit": "₹ cr",
+     "notes": [
+      {
+       "id": "s5b14",
+       "type": "paragraph",
+       "role": "footnote",
+       "runs": [
+        {
+         "t": "Segment revenue before inter-segment eliminations"
+        }
+       ],
+       "ids": [
+        "p5-t13"
+       ],
+       "source": {
+        "page": 5,
+        "bbox": [
+         0,
+         0,
+         0,
+         0
+        ]
+       }
+      }
+     ],
+     "source": {
+      "page": 5,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s6",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Margin bridge"
+    }
+   ],
+   "heading_ids": [
+    "p6-t1"
+   ],
+   "heading_text": "Margin bridge",
+   "order": 6,
+   "slug": "margin-bridge",
+   "pages": [
+    6
+   ],
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s6b16",
+     "type": "page_marker",
+     "page": 6,
+     "ids": [],
+     "source": {
+      "page": 6,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s6b17",
+     "type": "chart",
+     "chart_kind": "bar_horizontal",
+     "categories": [
+      {
+       "name": "Input costs",
+       "runs": [
+        {
+         "t": "Input costs"
+        }
+       ],
+       "ids": [
+        "p6-t2"
+       ]
+      },
+      {
+       "name": "Pricing",
+       "runs": [
+        {
+         "t": "Pricing"
+        }
+       ],
+       "ids": [
+        "p6-t3"
+       ]
+      },
+      {
+       "name": "Product mix",
+       "runs": [
+        {
+         "t": "Product mix"
+        }
+       ],
+       "ids": [
+        "p6-t4"
+       ]
+      },
+      {
+       "name": "Other expenses",
+       "runs": [
+        {
+         "t": "Other expenses"
+        }
+       ],
+       "ids": [
+        "p6-t5"
+       ]
+      },
+      {
+       "name": "Operating leverage",
+       "runs": [
+        {
+         "t": "Operating leverage"
+        }
+       ],
+       "ids": [
+        "p6-t6"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "-2.4",
+       "figure": "f36",
+       "source": "text_layer",
+       "value_id": "p6-t7",
+       "runs": [
+        {
+         "f": "f36"
+        }
+       ],
+       "ids": [
+        "p6-t7"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "3.1",
+       "figure": "f37",
+       "source": "text_layer",
+       "value_id": "p6-t8",
+       "runs": [
+        {
+         "f": "f37"
+        }
+       ],
+       "ids": [
+        "p6-t8"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "0.8",
+       "figure": "f38",
+       "source": "text_layer",
+       "value_id": "p6-t9",
+       "runs": [
+        {
+         "f": "f38"
+        }
+       ],
+       "ids": [
+        "p6-t9"
+       ]
+      },
+      {
+       "category": 3,
+       "series": null,
+       "value": "(0.6)",
+       "figure": "f39",
+       "source": "text_layer",
+       "value_id": "p6-t10",
+       "runs": [
+        {
+         "f": "f39"
+        }
+       ],
+       "ids": [
+        "p6-t10"
+       ]
+      },
+      {
+       "category": 4,
+       "series": null,
+       "value": "1.2",
+       "figure": "f40",
+       "source": "text_layer",
+       "value_id": "p6-t11",
+       "runs": [
+        {
+         "f": "f40"
+        }
+       ],
+       "ids": [
+        "p6-t11"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Change in operating margin, percentage points"
+       }
+      ],
+      "ids": [
+       "p6-t12"
+      ]
+     },
+     "source": {
+      "page": 6,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s7",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Revenue mix by market"
+    }
+   ],
+   "heading_ids": [
+    "p7-t1"
+   ],
+   "heading_text": "Revenue mix by market",
+   "order": 7,
+   "slug": "revenue-mix-by-market",
+   "pages": [
+    7
+   ],
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s7b18",
+     "type": "page_marker",
+     "page": 7,
+     "ids": [],
+     "source": {
+      "page": 7,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s7b19",
+     "type": "chart",
+     "chart_kind": "bar_stacked",
+     "categories": [
+      {
+       "name": "Q2 FY26",
+       "runs": [
+        {
+         "f": "f41"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f42"
+        }
+       ],
+       "ids": [
+        "p7-t2"
+       ]
+      },
+      {
+       "name": "Q3 FY26",
+       "runs": [
+        {
+         "f": "f43"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f44"
+        }
+       ],
+       "ids": [
+        "p7-t3"
+       ]
+      },
+      {
+       "name": "Q4 FY26",
+       "runs": [
+        {
+         "f": "f45"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f46"
+        }
+       ],
+       "ids": [
+        "p7-t4"
+       ]
+      },
+      {
+       "name": "Q1 FY27",
+       "runs": [
+        {
+         "f": "f47"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f48"
+        }
+       ],
+       "ids": [
+        "p7-t5"
+       ]
+      },
+      {
+       "name": "Q2 FY27",
+       "runs": [
+        {
+         "f": "f49"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f50"
+        }
+       ],
+       "ids": [
+        "p7-t6"
+       ]
+      }
+     ],
+     "series": [
+      {
+       "name": "Domestic",
+       "runs": [
+        {
+         "t": "Domestic"
+        }
+       ],
+       "ids": [
+        "p7-t7"
+       ]
+      },
+      {
+       "name": "Exports",
+       "runs": [
+        {
+         "t": "Exports"
+        }
+       ],
+       "ids": [
+        "p7-t8"
+       ]
+      },
+      {
+       "name": "Other",
+       "runs": [
+        {
+         "t": "Other"
+        }
+       ],
+       "ids": [
+        "p7-t9"
+       ]
+      }
+     ],
+     "points": [
+      {
+       "category": 0,
+       "series": 0,
+       "value": "642",
+       "figure": "f51",
+       "source": "text_layer",
+       "value_id": "p7-t10",
+       "runs": [
+        {
+         "f": "f51"
+        }
+       ],
+       "ids": [
+        "p7-t10"
+       ]
+      },
+      {
+       "category": 0,
+       "series": 1,
+       "value": "118",
+       "figure": "f52",
+       "source": "text_layer",
+       "value_id": "p7-t11",
+       "runs": [
+        {
+         "f": "f52"
+        }
+       ],
+       "ids": [
+        "p7-t11"
+       ]
+      },
+      {
+       "category": 0,
+       "series": 2,
+       "value": "40",
+       "figure": "f53",
+       "source": "text_layer",
+       "value_id": "p7-t12",
+       "runs": [
+        {
+         "f": "f53"
+        }
+       ],
+       "ids": [
+        "p7-t12"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 0,
+       "value": "660",
+       "figure": "f54",
+       "source": "text_layer",
+       "value_id": "p7-t13",
+       "runs": [
+        {
+         "f": "f54"
+        }
+       ],
+       "ids": [
+        "p7-t13"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 1,
+       "value": "121",
+       "figure": "f55",
+       "source": "text_layer",
+       "value_id": "p7-t14",
+       "runs": [
+        {
+         "f": "f55"
+        }
+       ],
+       "ids": [
+        "p7-t14"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 2,
+       "value": "44",
+       "figure": "f56",
+       "source": "text_layer",
+       "value_id": "p7-t15",
+       "runs": [
+        {
+         "f": "f56"
+        }
+       ],
+       "ids": [
+        "p7-t15"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 0,
+       "value": "701",
+       "figure": "f57",
+       "source": "text_layer",
+       "value_id": "p7-t16",
+       "runs": [
+        {
+         "f": "f57"
+        }
+       ],
+       "ids": [
+        "p7-t16"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 1,
+       "value": "117",
+       "figure": "f58",
+       "source": "text_layer",
+       "value_id": "p7-t17",
+       "runs": [
+        {
+         "f": "f58"
+        }
+       ],
+       "ids": [
+        "p7-t17"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 2,
+       "value": "39",
+       "figure": "f59",
+       "source": "text_layer",
+       "value_id": "p7-t18",
+       "runs": [
+        {
+         "f": "f59"
+        }
+       ],
+       "ids": [
+        "p7-t18"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 0,
+       "value": "688",
+       "figure": "f60",
+       "source": "text_layer",
+       "value_id": "p7-t19",
+       "runs": [
+        {
+         "f": "f60"
+        }
+       ],
+       "ids": [
+        "p7-t19"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 1,
+       "value": "125",
+       "figure": "f61",
+       "source": "text_layer",
+       "value_id": "p7-t20",
+       "runs": [
+        {
+         "f": "f61"
+        }
+       ],
+       "ids": [
+        "p7-t20"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 2,
+       "value": "47",
+       "figure": "f62",
+       "source": "text_layer",
+       "value_id": "p7-t21",
+       "runs": [
+        {
+         "f": "f62"
+        }
+       ],
+       "ids": [
+        "p7-t21"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 0,
+       "value": "735",
+       "figure": "f63",
+       "source": "text_layer",
+       "value_id": "p7-t22",
+       "runs": [
+        {
+         "f": "f63"
+        }
+       ],
+       "ids": [
+        "p7-t22"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 1,
+       "value": "131",
+       "figure": "f64",
+       "source": "text_layer",
+       "value_id": "p7-t23",
+       "runs": [
+        {
+         "f": "f64"
+        }
+       ],
+       "ids": [
+        "p7-t23"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 2,
+       "value": "52",
+       "figure": "f65",
+       "source": "text_layer",
+       "value_id": "p7-t24",
+       "runs": [
+        {
+         "f": "f65"
+        }
+       ],
+       "ids": [
+        "p7-t24"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Revenue by market (₹ cr)"
+       }
+      ],
+      "ids": [
+       "p7-t25"
+      ]
+     },
+     "source": {
+      "page": 7,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s8",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Volume trend"
+    }
+   ],
+   "heading_ids": [
+    "p8-t1"
+   ],
+   "heading_text": "Volume trend",
+   "order": 8,
+   "slug": "volume-trend",
+   "pages": [
+    8
+   ],
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s8b20",
+     "type": "page_marker",
+     "page": 8,
+     "ids": [],
+     "source": {
+      "page": 8,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s8b21",
+     "type": "chart",
+     "chart_kind": "line",
+     "categories": [
+      {
+       "name": "Q2 FY26",
+       "runs": [
+        {
+         "f": "f66"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f67"
+        }
+       ],
+       "ids": [
+        "p8-t2"
+       ]
+      },
+      {
+       "name": "Q3 FY26",
+       "runs": [
+        {
+         "f": "f68"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f69"
+        }
+       ],
+       "ids": [
+        "p8-t3"
+       ]
+      },
+      {
+       "name": "Q4 FY26",
+       "runs": [
+        {
+         "f": "f70"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f71"
+        }
+       ],
+       "ids": [
+        "p8-t4"
+       ]
+      },
+      {
+       "name": "Q1 FY27",
+       "runs": [
+        {
+         "f": "f72"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f73"
+        }
+       ],
+       "ids": [
+        "p8-t5"
+       ]
+      },
+      {
+       "name": "Q2 FY27",
+       "runs": [
+        {
+         "f": "f74"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f75"
+        }
+       ],
+       "ids": [
+        "p8-t6"
+       ]
+      }
+     ],
+     "series": [
+      {
+       "name": "Category A",
+       "runs": [
+        {
+         "t": "Category A"
+        }
+       ],
+       "ids": [
+        "p8-t7"
+       ]
+      },
+      {
+       "name": "Category B",
+       "runs": [
+        {
+         "t": "Category B"
+        }
+       ],
+       "ids": [
+        "p8-t8"
+       ]
+      }
+     ],
+     "points": [
+      {
+       "category": 0,
+       "series": 0,
+       "value": "4.1",
+       "figure": "f76",
+       "source": "text_layer",
+       "value_id": "p8-t9",
+       "runs": [
+        {
+         "f": "f76"
+        }
+       ],
+       "ids": [
+        "p8-t9"
+       ]
+      },
+      {
+       "category": 0,
+       "series": 1,
+       "value": "2.0",
+       "figure": "f77",
+       "source": "text_layer",
+       "value_id": "p8-t10",
+       "runs": [
+        {
+         "f": "f77"
+        }
+       ],
+       "ids": [
+        "p8-t10"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 0,
+       "value": "5.6",
+       "figure": "f78",
+       "source": "text_layer",
+       "value_id": "p8-t11",
+       "runs": [
+        {
+         "f": "f78"
+        }
+       ],
+       "ids": [
+        "p8-t11"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 1,
+       "value": "1.4",
+       "figure": "f79",
+       "source": "text_layer",
+       "value_id": "p8-t12",
+       "runs": [
+        {
+         "f": "f79"
+        }
+       ],
+       "ids": [
+        "p8-t12"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 0,
+       "value": "6.2",
+       "figure": "f80",
+       "source": "text_layer",
+       "value_id": "p8-t13",
+       "runs": [
+        {
+         "f": "f80"
+        }
+       ],
+       "ids": [
+        "p8-t13"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 1,
+       "value": "-0.8",
+       "figure": "f81",
+       "source": "text_layer",
+       "value_id": "p8-t14",
+       "runs": [
+        {
+         "f": "f81"
+        }
+       ],
+       "ids": [
+        "p8-t14"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 0,
+       "value": "5.9",
+       "figure": "f82",
+       "source": "text_layer",
+       "value_id": "p8-t15",
+       "runs": [
+        {
+         "f": "f82"
+        }
+       ],
+       "ids": [
+        "p8-t15"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 1,
+       "value": "1.1",
+       "figure": "f83",
+       "source": "text_layer",
+       "value_id": "p8-t16",
+       "runs": [
+        {
+         "f": "f83"
+        }
+       ],
+       "ids": [
+        "p8-t16"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 0,
+       "value": "7.0",
+       "figure": "f84",
+       "source": "text_layer",
+       "value_id": "p8-t17",
+       "runs": [
+        {
+         "f": "f84"
+        }
+       ],
+       "ids": [
+        "p8-t17"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 1,
+       "value": "2.6",
+       "figure": "f85",
+       "source": "text_layer",
+       "value_id": "p8-t18",
+       "runs": [
+        {
+         "f": "f85"
+        }
+       ],
+       "ids": [
+        "p8-t18"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Volume growth (%)"
+       }
+      ],
+      "ids": [
+       "p8-t19"
+      ]
+     },
+     "unit": "%",
+     "source": {
+      "page": 8,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s9",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Capacity utilisation"
+    }
+   ],
+   "heading_ids": [
+    "p9-t1"
+   ],
+   "heading_text": "Capacity utilisation",
+   "order": 9,
+   "slug": "capacity-utilisation",
+   "pages": [
+    9
+   ],
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s9b22",
+     "type": "page_marker",
+     "page": 9,
+     "ids": [],
+     "source": {
+      "page": 9,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s9b23",
+     "type": "chart",
+     "chart_kind": "area",
+     "categories": [
+      {
+       "name": "Q2 FY26",
+       "runs": [
+        {
+         "f": "f86"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f87"
+        }
+       ],
+       "ids": [
+        "p9-t2"
+       ]
+      },
+      {
+       "name": "Q3 FY26",
+       "runs": [
+        {
+         "f": "f88"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f89"
+        }
+       ],
+       "ids": [
+        "p9-t3"
+       ]
+      },
+      {
+       "name": "Q4 FY26",
+       "runs": [
+        {
+         "f": "f90"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f91"
+        }
+       ],
+       "ids": [
+        "p9-t4"
+       ]
+      },
+      {
+       "name": "Q1 FY27",
+       "runs": [
+        {
+         "f": "f92"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f93"
+        }
+       ],
+       "ids": [
+        "p9-t5"
+       ]
+      },
+      {
+       "name": "Q2 FY27",
+       "runs": [
+        {
+         "f": "f94"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f95"
+        }
+       ],
+       "ids": [
+        "p9-t6"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "71",
+       "figure": "f96",
+       "source": "text_layer",
+       "value_id": "p9-t7",
+       "runs": [
+        {
+         "f": "f96"
+        }
+       ],
+       "ids": [
+        "p9-t7"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "74",
+       "figure": "f97",
+       "source": "text_layer",
+       "value_id": "p9-t8",
+       "runs": [
+        {
+         "f": "f97"
+        }
+       ],
+       "ids": [
+        "p9-t8"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "78",
+       "figure": "f98",
+       "source": "text_layer",
+       "value_id": "p9-t9",
+       "runs": [
+        {
+         "f": "f98"
+        }
+       ],
+       "ids": [
+        "p9-t9"
+       ]
+      },
+      {
+       "category": 3,
+       "series": null,
+       "value": "77",
+       "figure": "f99",
+       "source": "text_layer",
+       "value_id": "p9-t10",
+       "runs": [
+        {
+         "f": "f99"
+        }
+       ],
+       "ids": [
+        "p9-t10"
+       ]
+      },
+      {
+       "category": 4,
+       "series": null,
+       "value": "82",
+       "figure": "f100",
+       "source": "text_layer",
+       "value_id": "p9-t11",
+       "runs": [
+        {
+         "f": "f100"
+        }
+       ],
+       "ids": [
+        "p9-t11"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Capacity utilisation (%)"
+       }
+      ],
+      "ids": [
+       "p9-t12"
+      ]
+     },
+     "unit": "%",
+     "source": {
+      "page": 9,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s10",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Portfolio share"
+    }
+   ],
+   "heading_ids": [
+    "p10-t1"
+   ],
+   "heading_text": "Portfolio share",
+   "order": 10,
+   "slug": "portfolio-share",
+   "pages": [
+    10
+   ],
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s10b24",
+     "type": "page_marker",
+     "page": 10,
+     "ids": [],
+     "source": {
+      "page": 10,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s10b25",
+     "type": "chart",
+     "chart_kind": "pie",
+     "categories": [
+      {
+       "name": "Consumer goods",
+       "runs": [
+        {
+         "t": "Consumer goods"
+        }
+       ],
+       "ids": [
+        "p10-t2"
+       ]
+      },
+      {
+       "name": "Industrial products",
+       "runs": [
+        {
+         "t": "Industrial products"
+        }
+       ],
+       "ids": [
+        "p10-t3"
+       ]
+      },
+      {
+       "name": "Exports",
+       "runs": [
+        {
+         "t": "Exports"
+        }
+       ],
+       "ids": [
+        "p10-t4"
+       ]
+      },
+      {
+       "name": "Services",
+       "runs": [
+        {
+         "t": "Services"
+        }
+       ],
+       "ids": [
+        "p10-t5"
+       ]
+      },
+      {
+       "name": "Others",
+       "runs": [
+        {
+         "t": "Others"
+        }
+       ],
+       "ids": [
+        "p10-t6"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "49%",
+       "figure": "f101",
+       "source": "text_layer",
+       "value_id": "p10-t7",
+       "runs": [
+        {
+         "f": "f101"
+        }
+       ],
+       "ids": [
+        "p10-t7"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "18%",
+       "figure": "f102",
+       "source": "text_layer",
+       "value_id": "p10-t8",
+       "runs": [
+        {
+         "f": "f102"
+        }
+       ],
+       "ids": [
+        "p10-t8"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "11%",
+       "figure": "f103",
+       "source": "text_layer",
+       "value_id": "p10-t9",
+       "runs": [
+        {
+         "f": "f103"
+        }
+       ],
+       "ids": [
+        "p10-t9"
+       ]
+      },
+      {
+       "category": 3,
+       "series": null,
+       "value": "7%",
+       "figure": "f104",
+       "source": "text_layer",
+       "value_id": "p10-t10",
+       "runs": [
+        {
+         "f": "f104"
+        }
+       ],
+       "ids": [
+        "p10-t10"
+       ]
+      },
+      {
+       "category": 4,
+       "series": null,
+       "value": "15%",
+       "figure": "f105",
+       "source": "text_layer",
+       "value_id": "p10-t11",
+       "runs": [
+        {
+         "f": "f105"
+        }
+       ],
+       "ids": [
+        "p10-t11"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Share of revenue, "
+       },
+       {
+        "f": "f106"
+       },
+       {
+        "t": " "
+       },
+       {
+        "f": "f107"
+       }
+      ],
+      "ids": [
+       "p10-t12"
+      ]
+     },
+     "source": {
+      "page": 10,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s11",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Channel mix"
+    }
+   ],
+   "heading_ids": [
+    "p11-t1"
+   ],
+   "heading_text": "Channel mix",
+   "order": 11,
+   "slug": "channel-mix",
+   "pages": [
+    11
+   ],
+   "source": {
+    "page": 11,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s11b26",
+     "type": "page_marker",
+     "page": 11,
+     "ids": [],
+     "source": {
+      "page": 11,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s11b27",
+     "type": "chart",
+     "chart_kind": "donut",
+     "categories": [
+      {
+       "name": "General trade",
+       "runs": [
+        {
+         "t": "General trade"
+        }
+       ],
+       "ids": [
+        "p11-t2"
+       ]
+      },
+      {
+       "name": "Modern trade",
+       "runs": [
+        {
+         "t": "Modern trade"
+        }
+       ],
+       "ids": [
+        "p11-t3"
+       ]
+      },
+      {
+       "name": "E-commerce",
+       "runs": [
+        {
+         "t": "E-commerce"
+        }
+       ],
+       "ids": [
+        "p11-t4"
+       ]
+      },
+      {
+       "name": "Institutions",
+       "runs": [
+        {
+         "t": "Institutions"
+        }
+       ],
+       "ids": [
+        "p11-t5"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "58%",
+       "figure": "f108",
+       "source": "text_layer",
+       "value_id": "p11-t6",
+       "runs": [
+        {
+         "f": "f108"
+        }
+       ],
+       "ids": [
+        "p11-t6"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "21%",
+       "figure": "f109",
+       "source": "text_layer",
+       "value_id": "p11-t7",
+       "runs": [
+        {
+         "f": "f109"
+        }
+       ],
+       "ids": [
+        "p11-t7"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "14%",
+       "figure": "f110",
+       "source": "text_layer",
+       "value_id": "p11-t8",
+       "runs": [
+        {
+         "f": "f110"
+        }
+       ],
+       "ids": [
+        "p11-t8"
+       ]
+      },
+      {
+       "category": 3,
+       "series": null,
+       "value": "7%",
+       "figure": "f111",
+       "source": "picture",
+       "value_id": null,
+       "model_runs": [
+        {
+         "f": "f111"
+        }
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Sales by channel"
+       }
+      ],
+      "ids": [
+       "p11-t9"
+      ]
+     },
+     "source": {
+      "page": 11,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s12",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Revenue and margin"
+    }
+   ],
+   "heading_ids": [
+    "p12-t1"
+   ],
+   "heading_text": "Revenue and margin",
+   "order": 12,
+   "slug": "revenue-and-margin",
+   "pages": [
+    12
+   ],
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s12b28",
+     "type": "page_marker",
+     "page": 12,
+     "ids": [],
+     "source": {
+      "page": 12,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s12b29",
+     "type": "chart",
+     "chart_kind": "combo_bar_line",
+     "categories": [
+      {
+       "name": "Q2 FY26",
+       "runs": [
+        {
+         "f": "f112"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f113"
+        }
+       ],
+       "ids": [
+        "p12-t2"
+       ]
+      },
+      {
+       "name": "Q3 FY26",
+       "runs": [
+        {
+         "f": "f114"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f115"
+        }
+       ],
+       "ids": [
+        "p12-t3"
+       ]
+      },
+      {
+       "name": "Q4 FY26",
+       "runs": [
+        {
+         "f": "f116"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f117"
+        }
+       ],
+       "ids": [
+        "p12-t4"
+       ]
+      },
+      {
+       "name": "Q1 FY27",
+       "runs": [
+        {
+         "f": "f118"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f119"
+        }
+       ],
+       "ids": [
+        "p12-t5"
+       ]
+      },
+      {
+       "name": "Q2 FY27",
+       "runs": [
+        {
+         "f": "f120"
+        },
+        {
+         "t": " "
+        },
+        {
+         "f": "f121"
+        }
+       ],
+       "ids": [
+        "p12-t6"
+       ]
+      }
+     ],
+     "series": [
+      {
+       "name": "Revenue",
+       "runs": [
+        {
+         "t": "Revenue"
+        }
+       ],
+       "ids": [
+        "p12-t7"
+       ]
+      },
+      {
+       "name": "EBITDA margin",
+       "runs": [
+        {
+         "t": "EBITDA margin"
+        }
+       ],
+       "ids": [
+        "p12-t8"
+       ]
+      }
+     ],
+     "points": [
+      {
+       "category": 0,
+       "series": 0,
+       "value": "4,812",
+       "figure": "f122",
+       "source": "text_layer",
+       "value_id": "p12-t9",
+       "runs": [
+        {
+         "f": "f122"
+        }
+       ],
+       "ids": [
+        "p12-t9"
+       ]
+      },
+      {
+       "category": 0,
+       "series": 1,
+       "value": "33.9%",
+       "figure": "f123",
+       "source": "text_layer",
+       "value_id": "p12-t10",
+       "runs": [
+        {
+         "f": "f123"
+        }
+       ],
+       "ids": [
+        "p12-t10"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 0,
+       "value": "5,004",
+       "figure": "f124",
+       "source": "text_layer",
+       "value_id": "p12-t11",
+       "runs": [
+        {
+         "f": "f124"
+        }
+       ],
+       "ids": [
+        "p12-t11"
+       ]
+      },
+      {
+       "category": 1,
+       "series": 1,
+       "value": "34.6%",
+       "figure": "f125",
+       "source": "text_layer",
+       "value_id": "p12-t12",
+       "runs": [
+        {
+         "f": "f125"
+        }
+       ],
+       "ids": [
+        "p12-t12"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 0,
+       "value": "5,231",
+       "figure": "f126",
+       "source": "text_layer",
+       "value_id": "p12-t13",
+       "runs": [
+        {
+         "f": "f126"
+        }
+       ],
+       "ids": [
+        "p12-t13"
+       ]
+      },
+      {
+       "category": 2,
+       "series": 1,
+       "value": "35.2%",
+       "figure": "f127",
+       "source": "text_layer",
+       "value_id": "p12-t14",
+       "runs": [
+        {
+         "f": "f127"
+        }
+       ],
+       "ids": [
+        "p12-t14"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 0,
+       "value": "5,118",
+       "figure": "f128",
+       "source": "text_layer",
+       "value_id": "p12-t15",
+       "runs": [
+        {
+         "f": "f128"
+        }
+       ],
+       "ids": [
+        "p12-t15"
+       ]
+      },
+      {
+       "category": 3,
+       "series": 1,
+       "value": "34.1%",
+       "figure": "f129",
+       "source": "text_layer",
+       "value_id": "p12-t16",
+       "runs": [
+        {
+         "f": "f129"
+        }
+       ],
+       "ids": [
+        "p12-t16"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 0,
+       "value": "5,507",
+       "figure": "f130",
+       "source": "text_layer",
+       "value_id": "p12-t17",
+       "runs": [
+        {
+         "f": "f130"
+        }
+       ],
+       "ids": [
+        "p12-t17"
+       ]
+      },
+      {
+       "category": 4,
+       "series": 1,
+       "value": "35.8%",
+       "figure": "f131",
+       "source": "text_layer",
+       "value_id": "p12-t18",
+       "runs": [
+        {
+         "f": "f131"
+        }
+       ],
+       "ids": [
+        "p12-t18"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Revenue (₹ cr) and EBITDA margin (%)"
+       }
+      ],
+      "ids": [
+       "p12-t19"
+      ]
+     },
+     "source": {
+      "page": 12,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s13",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Presence and reach"
+    }
+   ],
+   "heading_ids": [
+    "p13-t1"
+   ],
+   "heading_text": "Presence and reach",
+   "order": 13,
+   "slug": "presence-and-reach",
+   "pages": [
+    13
+   ],
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s13b30",
+     "type": "page_marker",
+     "page": 13,
+     "ids": [],
+     "source": {
+      "page": 13,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s13b31",
+     "type": "chart",
+     "chart_kind": "map",
+     "categories": [
+      {
+       "name": "North",
+       "runs": [
+        {
+         "t": "North"
+        }
+       ],
+       "ids": [
+        "p13-t2"
+       ]
+      },
+      {
+       "name": "South",
+       "runs": [
+        {
+         "t": "South"
+        }
+       ],
+       "ids": [
+        "p13-t3"
+       ]
+      },
+      {
+       "name": "East",
+       "runs": [
+        {
+         "t": "East"
+        }
+       ],
+       "ids": [
+        "p13-t4"
+       ]
+      },
+      {
+       "name": "West",
+       "runs": [
+        {
+         "t": "West"
+        }
+       ],
+       "ids": [
+        "p13-t5"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "18.2",
+       "figure": "f132",
+       "source": "text_layer",
+       "value_id": "p13-t6",
+       "runs": [
+        {
+         "f": "f132"
+        }
+       ],
+       "ids": [
+        "p13-t6"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "21.7",
+       "figure": "f133",
+       "source": "text_layer",
+       "value_id": "p13-t7",
+       "runs": [
+        {
+         "f": "f133"
+        }
+       ],
+       "ids": [
+        "p13-t7"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "12.4",
+       "figure": "f134",
+       "source": "text_layer",
+       "value_id": "p13-t8",
+       "runs": [
+        {
+         "f": "f134"
+        }
+       ],
+       "ids": [
+        "p13-t8"
+       ]
+      },
+      {
+       "category": 3,
+       "series": null,
+       "value": "16.9",
+       "figure": "f135",
+       "source": "text_layer",
+       "value_id": "p13-t9",
+       "runs": [
+        {
+         "f": "f135"
+        }
+       ],
+       "ids": [
+        "p13-t9"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Distribution reach by region (outlets, lakh)"
+       }
+      ],
+      "ids": [
+       "p13-t10"
+      ]
+     },
+     "images": [
+      {
+       "id": "p13-i11",
+       "file": "p13-i1.png",
+       "xref": 7,
+       "bbox": [
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "source": {
+      "page": 13,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s13b32",
+     "type": "chart",
+     "chart_kind": "funnel",
+     "categories": [
+      {
+       "name": "Households reached",
+       "runs": [
+        {
+         "t": "Households reached"
+        }
+       ],
+       "ids": [
+        "p13-t12"
+       ]
+      },
+      {
+       "name": "Regular buyers",
+       "runs": [
+        {
+         "t": "Regular buyers"
+        }
+       ],
+       "ids": [
+        "p13-t13"
+       ]
+      },
+      {
+       "name": "Loyal buyers",
+       "runs": [
+        {
+         "t": "Loyal buyers"
+        }
+       ],
+       "ids": [
+        "p13-t14"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "250 mn",
+       "figure": "f136",
+       "source": "text_layer",
+       "value_id": "p13-t15",
+       "runs": [
+        {
+         "f": "f136"
+        },
+        {
+         "t": " mn"
+        }
+       ],
+       "ids": [
+        "p13-t15"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "120 mn",
+       "figure": "f137",
+       "source": "text_layer",
+       "value_id": "p13-t16",
+       "runs": [
+        {
+         "f": "f137"
+        },
+        {
+         "t": " mn"
+        }
+       ],
+       "ids": [
+        "p13-t16"
+       ]
+      },
+      {
+       "category": 2,
+       "series": null,
+       "value": "48 mn",
+       "figure": "f138",
+       "source": "text_layer",
+       "value_id": "p13-t17",
+       "runs": [
+        {
+         "f": "f138"
+        },
+        {
+         "t": " mn"
+        }
+       ],
+       "ids": [
+        "p13-t17"
+       ]
+      }
+     ],
+     "title": {
+      "runs": [
+       {
+        "t": "Consumer reach"
+       }
+      ],
+      "ids": [
+       "p13-t18"
+      ]
+     },
+     "source": {
+      "page": 13,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    }
+   ]
+  },
+  {
+   "id": "s14",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Creating value"
+    }
+   ],
+   "heading_ids": [
+    "p14-t1"
+   ],
+   "heading_text": "Creating value",
+   "order": 14,
+   "slug": "creating-value",
+   "pages": [
+    14
+   ],
+   "source": {
+    "page": 14,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s14b33",
+     "type": "page_marker",
+     "page": 14,
+     "ids": [],
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    },
+    {
+     "id": "s14b34",
+     "type": "diagram",
+     "diagram_kind": "process_steps",
+     "title": {
+      "runs": [
+       {
+        "t": "How value is created"
+       }
+      ],
+      "ids": [
+       "p14-t2"
+      ]
+     },
+     "nodes": [
+      {
+       "index": 0,
+       "runs": [
+        {
+         "t": "Sourcing: farm-linked sourcing from "
+        },
+        {
+         "f": "f139"
+        },
+        {
+         "t": " million farmers"
+        }
+       ],
+       "ids": [
+        "p14-t3"
+       ]
+      },
+      {
+       "index": 1,
+       "runs": [
+        {
+         "t": "Manufacturing: "
+        },
+        {
+         "f": "f140"
+        },
+        {
+         "t": " plants with shared services"
+        }
+       ],
+       "ids": [
+        "p14-t4"
+       ]
+      },
+      {
+       "index": 2,
+       "runs": [
+        {
+         "t": "Distribution: reach across "
+        },
+        {
+         "f": "f141"
+        },
+        {
+         "t": " million outlets"
+        }
+       ],
+       "ids": [
+        "p14-t5"
+       ]
+      },
+      {
+       "index": 3,
+       "runs": [
+        {
+         "t": "Consumers: brands in "
+        },
+        {
+         "f": "f142"
+        },
+        {
+         "t": " million households"
+        }
+       ],
+       "ids": [
+        "p14-t6"
+       ]
+      }
+     ],
+     "edges": [
+      {
+       "from": 0,
+       "to": 1
+      },
+      {
+       "from": 1,
+       "to": 2
+      },
+      {
+       "from": 2,
+       "to": 3
+      }
+     ],
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s14b35",
+     "type": "diagram",
+     "diagram_kind": "framework_boxes",
+     "title": {
+      "runs": [
+       {
+        "t": "Strategic pillars"
+       }
+      ],
+      "ids": [
+       "p14-t7"
+      ]
+     },
+     "nodes": [
+      {
+       "index": 0,
+       "runs": [
+        {
+         "t": "Grow: new categories and a premium portfolio"
+        }
+       ],
+       "ids": [
+        "p14-t8"
+       ]
+      },
+      {
+       "index": 1,
+       "runs": [
+        {
+         "t": "Build: digital-first brands"
+        }
+       ],
+       "ids": [
+        "p14-t9"
+       ]
+      },
+      {
+       "index": 2,
+       "runs": [
+        {
+         "t": "Sustain: net zero by "
+        },
+        {
+         "f": "f143"
+        },
+        {
+         "t": ", water positive"
+        }
+       ],
+       "ids": [
+        "p14-t10"
+       ]
+      }
+     ],
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s14b36",
+     "type": "image",
+     "image_kind": "logo",
+     "images": [
+      {
+       "id": "p14-i11",
+       "file": "p14-i1.png",
+       "xref": 9,
+       "bbox": [
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "alt": "Brand A logo",
+     "width": 160,
+     "height": 64,
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s14b37",
+     "type": "image",
+     "image_kind": "logo",
+     "images": [
+      {
+       "id": "p14-i12",
+       "file": "p14-i2.png",
+       "xref": 9,
+       "bbox": [
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "alt": "Brand B logo",
+     "width": 160,
+     "height": 64,
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s14b38",
+     "type": "image",
+     "image_kind": "photo",
+     "images": [
+      {
+       "id": "p14-i13",
+       "file": "p14-i3.png",
+       "xref": 9,
+       "bbox": [
+        0,
+        0,
+        0,
+        0
+       ]
+      }
+     ],
+     "alt": "Farmers at a collection centre",
+     "caption": {
+      "runs": [
+       {
+        "t": "A collection centre run with farmer producer groups"
+       }
+      ],
+      "ids": [
+       "p14-t14"
+      ]
+     },
+     "width": 400,
+     "height": 260,
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     },
+     "ids": []
+    },
+    {
+     "id": "s14b39",
+     "type": "paragraph",
+     "role": "disclaimer",
+     "runs": [
+      {
+       "t": "This presentation may contain forward-looking statements; actual results may differ materially."
+      }
+     ],
+     "ids": [
+      "p14-t15"
+     ],
+     "source": {
+      "page": 14,
+      "bbox": [
+       0,
+       0,
+       0,
+       0
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "figures": {
+  "f1": {
+   "id": "f1",
+   "raw": "Q2",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "period",
+   "value": null
+  },
+  "f2": {
+   "id": "f2",
+   "raw": "FY2027",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "period",
+   "value": null
+  },
+  "f3": {
+   "id": "f3",
+   "raw": "30",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "30",
+   "negative": false
+  },
+  "f4": {
+   "id": "f4",
+   "raw": "2026",
+   "source": {
+    "page": 1,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s1",
+   "kind": "number",
+   "value": "2026",
+   "negative": false
+  },
+  "f5": {
+   "id": "f5",
+   "raw": "21,256",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "21256",
+   "negative": false
+  },
+  "f6": {
+   "id": "f6",
+   "raw": "8.4%",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "percent",
+   "value": "8.4",
+   "negative": false
+  },
+  "f7": {
+   "id": "f7",
+   "raw": "6,830",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "6830",
+   "negative": false
+  },
+  "f8": {
+   "id": "f8",
+   "raw": "5.2%",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "percent",
+   "value": "5.2",
+   "negative": false
+  },
+  "f9": {
+   "id": "f9",
+   "raw": "4.12",
+   "source": {
+    "page": 2,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s2",
+   "kind": "number",
+   "value": "4.12",
+   "negative": false
+  },
+  "f10": {
+   "id": "f10",
+   "raw": "2025",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "2025",
+   "negative": false
+  },
+  "f11": {
+   "id": "f11",
+   "raw": "2026",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "2026",
+   "negative": false
+  },
+  "f12": {
+   "id": "f12",
+   "raw": "3.5",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "3.5",
+   "negative": false
+  },
+  "f13": {
+   "id": "f13",
+   "raw": "3.1",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "3.1",
+   "negative": false
+  },
+  "f14": {
+   "id": "f14",
+   "raw": "2.3",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "2.3",
+   "negative": false
+  },
+  "f15": {
+   "id": "f15",
+   "raw": "2.3",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "2.3",
+   "negative": false
+  },
+  "f16": {
+   "id": "f16",
+   "raw": "1.2",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "1.2",
+   "negative": false
+  },
+  "f17": {
+   "id": "f17",
+   "raw": "1.1",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "1.1",
+   "negative": false
+  },
+  "f18": {
+   "id": "f18",
+   "raw": "4.5",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "4.5",
+   "negative": false
+  },
+  "f19": {
+   "id": "f19",
+   "raw": "3.7",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "picture",
+   "confidence": 0.8,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "3.7",
+   "negative": false
+  },
+  "f20": {
+   "id": "f20",
+   "raw": "5.0",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "5.0",
+   "negative": false
+  },
+  "f21": {
+   "id": "f21",
+   "raw": "4.5",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "4.5",
+   "negative": false
+  },
+  "f22": {
+   "id": "f22",
+   "raw": "7.3",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "7.3",
+   "negative": false
+  },
+  "f23": {
+   "id": "f23",
+   "raw": "7.2",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "7.2",
+   "negative": false
+  },
+  "f24": {
+   "id": "f24",
+   "raw": "7.8",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "picture",
+   "confidence": 0.8,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "7.8",
+   "negative": false
+  },
+  "f25": {
+   "id": "f25",
+   "raw": "2026",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "number",
+   "value": "2026",
+   "negative": false
+  },
+  "f26": {
+   "id": "f26",
+   "raw": "FY27",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "period",
+   "value": null
+  },
+  "f27": {
+   "id": "f27",
+   "raw": "7.8%",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "percent",
+   "value": "7.8",
+   "negative": false
+  },
+  "f28": {
+   "id": "f28",
+   "raw": "FY27",
+   "source": {
+    "page": 4,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s4",
+   "kind": "period",
+   "value": null
+  },
+  "f29": {
+   "id": "f29",
+   "raw": "5,792.4",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "number",
+   "value": "5792.4",
+   "negative": false
+  },
+  "f30": {
+   "id": "f30",
+   "raw": "2,118.6",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "number",
+   "value": "2118.6",
+   "negative": false
+  },
+  "f31": {
+   "id": "f31",
+   "raw": "861.3",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "number",
+   "value": "861.3",
+   "negative": false
+  },
+  "f32": {
+   "id": "f32",
+   "raw": "1,304.9",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "number",
+   "value": "1304.9",
+   "negative": false
+  },
+  "f33": {
+   "id": "f33",
+   "raw": "412.0",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "number",
+   "value": "412.0",
+   "negative": false
+  },
+  "f34": {
+   "id": "f34",
+   "raw": "Q2",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "period",
+   "value": null
+  },
+  "f35": {
+   "id": "f35",
+   "raw": "FY27",
+   "source": {
+    "page": 5,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s5",
+   "kind": "period",
+   "value": null
+  },
+  "f36": {
+   "id": "f36",
+   "raw": "-2.4",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s6",
+   "kind": "number",
+   "value": "-2.4",
+   "negative": true
+  },
+  "f37": {
+   "id": "f37",
+   "raw": "3.1",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s6",
+   "kind": "number",
+   "value": "3.1",
+   "negative": false
+  },
+  "f38": {
+   "id": "f38",
+   "raw": "0.8",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s6",
+   "kind": "number",
+   "value": "0.8",
+   "negative": false
+  },
+  "f39": {
+   "id": "f39",
+   "raw": "(0.6)",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s6",
+   "kind": "number",
+   "value": "-0.6",
+   "negative": true
+  },
+  "f40": {
+   "id": "f40",
+   "raw": "1.2",
+   "source": {
+    "page": 6,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s6",
+   "kind": "number",
+   "value": "1.2",
+   "negative": false
+  },
+  "f41": {
+   "id": "f41",
+   "raw": "Q2",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f42": {
+   "id": "f42",
+   "raw": "FY26",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f43": {
+   "id": "f43",
+   "raw": "Q3",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f44": {
+   "id": "f44",
+   "raw": "FY26",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f45": {
+   "id": "f45",
+   "raw": "Q4",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f46": {
+   "id": "f46",
+   "raw": "FY26",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f47": {
+   "id": "f47",
+   "raw": "Q1",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f48": {
+   "id": "f48",
+   "raw": "FY27",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f49": {
+   "id": "f49",
+   "raw": "Q2",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f50": {
+   "id": "f50",
+   "raw": "FY27",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "period",
+   "value": null
+  },
+  "f51": {
+   "id": "f51",
+   "raw": "642",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "642",
+   "negative": false
+  },
+  "f52": {
+   "id": "f52",
+   "raw": "118",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "118",
+   "negative": false
+  },
+  "f53": {
+   "id": "f53",
+   "raw": "40",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "40",
+   "negative": false
+  },
+  "f54": {
+   "id": "f54",
+   "raw": "660",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "660",
+   "negative": false
+  },
+  "f55": {
+   "id": "f55",
+   "raw": "121",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "121",
+   "negative": false
+  },
+  "f56": {
+   "id": "f56",
+   "raw": "44",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "44",
+   "negative": false
+  },
+  "f57": {
+   "id": "f57",
+   "raw": "701",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "701",
+   "negative": false
+  },
+  "f58": {
+   "id": "f58",
+   "raw": "117",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "117",
+   "negative": false
+  },
+  "f59": {
+   "id": "f59",
+   "raw": "39",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "39",
+   "negative": false
+  },
+  "f60": {
+   "id": "f60",
+   "raw": "688",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "688",
+   "negative": false
+  },
+  "f61": {
+   "id": "f61",
+   "raw": "125",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "125",
+   "negative": false
+  },
+  "f62": {
+   "id": "f62",
+   "raw": "47",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "47",
+   "negative": false
+  },
+  "f63": {
+   "id": "f63",
+   "raw": "735",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "735",
+   "negative": false
+  },
+  "f64": {
+   "id": "f64",
+   "raw": "131",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "131",
+   "negative": false
+  },
+  "f65": {
+   "id": "f65",
+   "raw": "52",
+   "source": {
+    "page": 7,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s7",
+   "kind": "number",
+   "value": "52",
+   "negative": false
+  },
+  "f66": {
+   "id": "f66",
+   "raw": "Q2",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f67": {
+   "id": "f67",
+   "raw": "FY26",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f68": {
+   "id": "f68",
+   "raw": "Q3",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f69": {
+   "id": "f69",
+   "raw": "FY26",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f70": {
+   "id": "f70",
+   "raw": "Q4",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f71": {
+   "id": "f71",
+   "raw": "FY26",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f72": {
+   "id": "f72",
+   "raw": "Q1",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f73": {
+   "id": "f73",
+   "raw": "FY27",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f74": {
+   "id": "f74",
+   "raw": "Q2",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f75": {
+   "id": "f75",
+   "raw": "FY27",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "period",
+   "value": null
+  },
+  "f76": {
+   "id": "f76",
+   "raw": "4.1",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "4.1",
+   "negative": false
+  },
+  "f77": {
+   "id": "f77",
+   "raw": "2.0",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "2.0",
+   "negative": false
+  },
+  "f78": {
+   "id": "f78",
+   "raw": "5.6",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "5.6",
+   "negative": false
+  },
+  "f79": {
+   "id": "f79",
+   "raw": "1.4",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "1.4",
+   "negative": false
+  },
+  "f80": {
+   "id": "f80",
+   "raw": "6.2",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "6.2",
+   "negative": false
+  },
+  "f81": {
+   "id": "f81",
+   "raw": "-0.8",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "-0.8",
+   "negative": true
+  },
+  "f82": {
+   "id": "f82",
+   "raw": "5.9",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "5.9",
+   "negative": false
+  },
+  "f83": {
+   "id": "f83",
+   "raw": "1.1",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "1.1",
+   "negative": false
+  },
+  "f84": {
+   "id": "f84",
+   "raw": "7.0",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "7.0",
+   "negative": false
+  },
+  "f85": {
+   "id": "f85",
+   "raw": "2.6",
+   "source": {
+    "page": 8,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s8",
+   "kind": "number",
+   "value": "2.6",
+   "negative": false
+  },
+  "f86": {
+   "id": "f86",
+   "raw": "Q2",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f87": {
+   "id": "f87",
+   "raw": "FY26",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f88": {
+   "id": "f88",
+   "raw": "Q3",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f89": {
+   "id": "f89",
+   "raw": "FY26",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f90": {
+   "id": "f90",
+   "raw": "Q4",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f91": {
+   "id": "f91",
+   "raw": "FY26",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f92": {
+   "id": "f92",
+   "raw": "Q1",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f93": {
+   "id": "f93",
+   "raw": "FY27",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f94": {
+   "id": "f94",
+   "raw": "Q2",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f95": {
+   "id": "f95",
+   "raw": "FY27",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "period",
+   "value": null
+  },
+  "f96": {
+   "id": "f96",
+   "raw": "71",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "number",
+   "value": "71",
+   "negative": false
+  },
+  "f97": {
+   "id": "f97",
+   "raw": "74",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "number",
+   "value": "74",
+   "negative": false
+  },
+  "f98": {
+   "id": "f98",
+   "raw": "78",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "number",
+   "value": "78",
+   "negative": false
+  },
+  "f99": {
+   "id": "f99",
+   "raw": "77",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "number",
+   "value": "77",
+   "negative": false
+  },
+  "f100": {
+   "id": "f100",
+   "raw": "82",
+   "source": {
+    "page": 9,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s9",
+   "kind": "number",
+   "value": "82",
+   "negative": false
+  },
+  "f101": {
+   "id": "f101",
+   "raw": "49%",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "percent",
+   "value": "49",
+   "negative": false
+  },
+  "f102": {
+   "id": "f102",
+   "raw": "18%",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "percent",
+   "value": "18",
+   "negative": false
+  },
+  "f103": {
+   "id": "f103",
+   "raw": "11%",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "percent",
+   "value": "11",
+   "negative": false
+  },
+  "f104": {
+   "id": "f104",
+   "raw": "7%",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "percent",
+   "value": "7",
+   "negative": false
+  },
+  "f105": {
+   "id": "f105",
+   "raw": "15%",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "percent",
+   "value": "15",
+   "negative": false
+  },
+  "f106": {
+   "id": "f106",
+   "raw": "Q2",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "period",
+   "value": null
+  },
+  "f107": {
+   "id": "f107",
+   "raw": "FY27",
+   "source": {
+    "page": 10,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s10",
+   "kind": "period",
+   "value": null
+  },
+  "f108": {
+   "id": "f108",
+   "raw": "58%",
+   "source": {
+    "page": 11,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s11",
+   "kind": "percent",
+   "value": "58",
+   "negative": false
+  },
+  "f109": {
+   "id": "f109",
+   "raw": "21%",
+   "source": {
+    "page": 11,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s11",
+   "kind": "percent",
+   "value": "21",
+   "negative": false
+  },
+  "f110": {
+   "id": "f110",
+   "raw": "14%",
+   "source": {
+    "page": 11,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s11",
+   "kind": "percent",
+   "value": "14",
+   "negative": false
+  },
+  "f111": {
+   "id": "f111",
+   "raw": "7%",
+   "source": {
+    "page": 11,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "picture",
+   "confidence": 0.8,
+   "status": "active",
+   "section_id": "s11",
+   "kind": "percent",
+   "value": "7",
+   "negative": false
+  },
+  "f112": {
+   "id": "f112",
+   "raw": "Q2",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f113": {
+   "id": "f113",
+   "raw": "FY26",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f114": {
+   "id": "f114",
+   "raw": "Q3",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f115": {
+   "id": "f115",
+   "raw": "FY26",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f116": {
+   "id": "f116",
+   "raw": "Q4",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f117": {
+   "id": "f117",
+   "raw": "FY26",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f118": {
+   "id": "f118",
+   "raw": "Q1",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f119": {
+   "id": "f119",
+   "raw": "FY27",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f120": {
+   "id": "f120",
+   "raw": "Q2",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f121": {
+   "id": "f121",
+   "raw": "FY27",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "period",
+   "value": null
+  },
+  "f122": {
+   "id": "f122",
+   "raw": "4,812",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "number",
+   "value": "4812",
+   "negative": false
+  },
+  "f123": {
+   "id": "f123",
+   "raw": "33.9%",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "percent",
+   "value": "33.9",
+   "negative": false
+  },
+  "f124": {
+   "id": "f124",
+   "raw": "5,004",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "number",
+   "value": "5004",
+   "negative": false
+  },
+  "f125": {
+   "id": "f125",
+   "raw": "34.6%",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "percent",
+   "value": "34.6",
+   "negative": false
+  },
+  "f126": {
+   "id": "f126",
+   "raw": "5,231",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "number",
+   "value": "5231",
+   "negative": false
+  },
+  "f127": {
+   "id": "f127",
+   "raw": "35.2%",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "percent",
+   "value": "35.2",
+   "negative": false
+  },
+  "f128": {
+   "id": "f128",
+   "raw": "5,118",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "number",
+   "value": "5118",
+   "negative": false
+  },
+  "f129": {
+   "id": "f129",
+   "raw": "34.1%",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "percent",
+   "value": "34.1",
+   "negative": false
+  },
+  "f130": {
+   "id": "f130",
+   "raw": "5,507",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "number",
+   "value": "5507",
+   "negative": false
+  },
+  "f131": {
+   "id": "f131",
+   "raw": "35.8%",
+   "source": {
+    "page": 12,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s12",
+   "kind": "percent",
+   "value": "35.8",
+   "negative": false
+  },
+  "f132": {
+   "id": "f132",
+   "raw": "18.2",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "18.2",
+   "negative": false
+  },
+  "f133": {
+   "id": "f133",
+   "raw": "21.7",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "21.7",
+   "negative": false
+  },
+  "f134": {
+   "id": "f134",
+   "raw": "12.4",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "12.4",
+   "negative": false
+  },
+  "f135": {
+   "id": "f135",
+   "raw": "16.9",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "16.9",
+   "negative": false
+  },
+  "f136": {
+   "id": "f136",
+   "raw": "250",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "250",
+   "negative": false
+  },
+  "f137": {
+   "id": "f137",
+   "raw": "120",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "120",
+   "negative": false
+  },
+  "f138": {
+   "id": "f138",
+   "raw": "48",
+   "source": {
+    "page": 13,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s13",
+   "kind": "number",
+   "value": "48",
+   "negative": false
+  },
+  "f139": {
+   "id": "f139",
+   "raw": "2.1",
+   "source": {
+    "page": 14,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s14",
+   "kind": "number",
+   "value": "2.1",
+   "negative": false
+  },
+  "f140": {
+   "id": "f140",
+   "raw": "42",
+   "source": {
+    "page": 14,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s14",
+   "kind": "number",
+   "value": "42",
+   "negative": false
+  },
+  "f141": {
+   "id": "f141",
+   "raw": "7",
+   "source": {
+    "page": 14,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s14",
+   "kind": "number",
+   "value": "7",
+   "negative": false
+  },
+  "f142": {
+   "id": "f142",
+   "raw": "250",
+   "source": {
+    "page": 14,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s14",
+   "kind": "number",
+   "value": "250",
+   "negative": false
+  },
+  "f143": {
+   "id": "f143",
+   "raw": "2040",
+   "source": {
+    "page": 14,
+    "bbox": [
+     0,
+     0,
+     0,
+     0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "section_id": "s14",
+   "kind": "number",
+   "value": "2040",
+   "negative": false
+  }
+ }
+}

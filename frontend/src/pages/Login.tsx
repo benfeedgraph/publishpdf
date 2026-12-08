@@ -128,7 +128,7 @@ export default function Login() {
           <p>Upload a results PDF, annual report or investor deck. We extract every figure, check each one against the PDF with independent validation agents, and build a clear, on-brand page for you to approve.</p>
           <ul>
             <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Zero-tolerance figures.</b> Every number traced to its place in the PDF and re-checked independently.</span></li>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Your brand.</b> Match your website, a palette, or a brand PDF.</span></li>
+            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Your brand.</b> Match your website, a palette, or your PDF.</span></li>
             <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Readable by people and AI.</b> Clean pages, tables, Markdown and data downloads.</span></li>
           </ul>
         </div>

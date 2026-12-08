@@ -9,6 +9,7 @@ can only ever show digits that exist in the figure registry.
 from __future__ import annotations
 
 import re
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Literal
 
@@ -38,6 +39,9 @@ class Token:
     parsed: object | None = None          # ParsedNumber | ParsedDate | Period
     unit_hint: str | None = None
     currency_hint: str | None = None
+    raised: bool = False                  # a note's reference number set raised ("ARR" + "2"): Word.sup
+    lowered: bool = False                 # ...or digits set lowered into a word ("tCO" + "2" + "e"): Word.sub
+    note_number: bool = False             # a note's own number printed in brackets, opening the note ("(1)")
 
     @property
     def bbox(self) -> tuple[float, float, float, float]:
@@ -87,7 +91,32 @@ def _split_punct(text: str) -> tuple[str, str, str]:
     while core and core[0] in _LEAD and ")" not in core:
         lead += core[0]
         core = core[1:]
+    # a note's reference mark set against the value it refers from ("12,334#", "7.6*", "45^"):
+    # the value is the figure, the mark its text, when the value reads as one and the whole doesn't
+    k = len(core)
+    whole = None
+    while k > 1 and _after_value_mark(core[k - 1]):
+        k -= 1
+        if whole is None:
+            whole = bool(try_parse_number(core) or parse_period(core) or parse_date(core))
+            if whole:
+                break
+        if not core[k - 1].isspace() and (try_parse_number(core[:k]) or parse_period(core[:k])):
+            trail = core[k:] + trail
+            core = core[:k]
+            break
     return lead, core, trail
+
+
+def _after_value_mark(ch: str) -> bool:
+    """A reference mark set against a value (by its Unicode category: other punctuation, or a
+    symbol that is neither maths nor a currency: '#', '*', '^', '†', '§'), never a bracket, a dash,
+    or a mark that quotes or joins words (a quote, an apostrophe, an ampersand, a slash: by its
+    Unicode name, as layout._note_mark tells them). The caller splits marks off only where the
+    whole doesn't read as a value and what is left of it, set against its last character, does
+    ("12%#" keeps "12%", the percent, and "#" is its mark)."""
+    return not ch.isalnum() and unicodedata.category(ch) in ("Po", "So", "Sk") \
+        and not any(n in unicodedata.name(ch, "") for n in ("QUOTATION", "APOSTROPHE", "AMPERSAND", "SOLIDUS"))
 
 
 def classify(raw: str, *, in_table_cell: bool = False, header: bool = False):
@@ -121,21 +150,73 @@ def looks_numeric_unparsed(raw: str) -> bool:
     return bool(re.match(r"^[(\-−–]?\d[\d,.\-–]*\)?%?$", raw)) and try_parse_number(raw) is None
 
 
-def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = False) -> Tokenized:
-    """Tokenise words (already in reading order) into runs."""
+# A note's number in brackets ("(1)", "(12)"), one or two digits
+NOTE_NUMBER = re.compile(r"^\((\d{1,2})\)$")
+
+
+def _unraised(words: list[Word]) -> tuple[list[Word], set[int]]:
+    """Words with a note's reference number set raised in them (Word.sup: "ARR2", "HIGHLIGHTS1")
+    cut into their pieces — the word before it, the raised number, any word after it — each piece
+    after the first set against the one before with no space; the raised piece's sup covers it
+    whole. Returns (words, indexes of the pieces glued to the word before)."""
+    if not any(w.sup for w in words):
+        return words, set()
+    from dataclasses import replace
+    out: list[Word] = []
+    glued: set[int] = set()
+    for w in words:
+        if not w.sup:
+            out.append(w)
+            continue
+        a, b, box = w.sup
+        x0, y0, x1, y1 = w.bbox
+        pieces = [(w.text[:a], (x0, y0, box[0], y1), ()), (w.text[a:b], box, (0, b - a, box)),
+                  (w.text[b:], (box[2], y0, x1, y1), ())]
+        first = True
+        for text, bb, sup in pieces:
+            if not text:
+                continue
+            if not first:
+                glued.add(len(out))
+            out.append(replace(w, text=text, bbox=bb, src=None, sup=sup, sub=w.sub and bool(sup)))
+            first = False
+    return out, glued
+
+
+def tokenize(words: list[Word], *, table_cell: bool = False, header: bool = False,
+             note_number: bool = False) -> Tokenized:
+    """Tokenise words (already in reading order) into runs. With `note_number`, a first word that
+    is a number in brackets ("(1)") is a note's number: the figure is the number, its brackets
+    text — never a negative amount (the caller has told it opens a note). A note's reference
+    number set raised (Word.sup) is a figure of its own, an identifier marked raised, set against
+    the word it follows: "ARR" then "2", never the name "ARR2"."""
     out = Tokenized()
+    words, glued = _unraised(words)
     i = 0
     n = len(words)
+    if note_number and words and (m := NOTE_NUMBER.match(words[0].text)):
+        out.add_text("(")
+        tok = Token("number", m.group(1), [words[0]], try_parse_number(m.group(1)), note_number=True)  # type: ignore[arg-type]
+        out.runs.append(Run(token=tok))
+        out.add_text(")")
+        i = 1
     while i < n:
         w = words[i]
-        sep = " " if i > 0 else ""
+        sep = " " if i > 0 and i not in glued else ""
+        if w.sup:
+            tok = Token("identifier", w.text, [w], None, raised=True, lowered=w.sub)
+            out.add_text(sep)
+            out.runs.append(Run(token=tok))
+            i += 1
+            continue
         # --- multi-word figures (longest match first) -------------------------------
         best = None
         for span in (4, 3, 2):
             if i + span > n:
                 continue
             group = words[i:i + span]
-            if not any(has_digit(g.text) for g in group):
+            if not any(has_digit(g.text) for g in group) or any(g.sup for g in group) \
+                    or any(k in glued for k in range(i + 1, i + span)):
                 continue
             raw_full = " ".join(g.text for g in group)
             lead, core, trail = _split_punct(raw_full)

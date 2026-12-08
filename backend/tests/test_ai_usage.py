@@ -81,7 +81,7 @@ def test_monthly_limit_blocks_user_started_and_stops_automatic_ai():
     _set_limit(t.id, 3)
     ai_usage.check(ctx, 3)                                                        # exactly at the limit is fine
     ai_usage.record(ctx, feature="ai_check", provider="gemini", model="m", input_tokens=0, output_tokens=8_000)  # $0.02 = 2
-    assert ai_usage.allowance(ctx) == {"limit": 3, "used": 2, "remaining": 1}
+    assert ai_usage.allowance(ctx) == {"limit": 3, "used": 2, "remaining": 1, "balance": 0, "available": 1}
     with pytest.raises(ai_usage.LimitReached, match="1 of its 3"):
         ai_usage.check(ctx, 2)
     assert ai_usage.can_run_automatic(ctx) is True
@@ -132,7 +132,7 @@ def test_ai_check_refused_over_the_limit(admin_client, monkeypatch):
     monkeypatch.setattr(get_settings(), "gemini_api_key", "test-key-not-real")
     _set_limit(t.id, 0)
     st = client.get(url).json()
-    assert st["allowance"] == {"limit": 0, "used": 0, "remaining": 0}
+    assert st["allowance"] == {"limit": 0, "used": 0, "remaining": 0, "balance": 0, "available": 0}
     r = client.post(url, json={"credits_shown": st["estimate"]["credits"]})
     assert r.status_code == 409 and "monthly AI credits" in r.json()["detail"]
 
@@ -297,7 +297,7 @@ def test_ai_lays_out_design_pages_with_ids_only_cached_and_capped(monkeypatch):
     html_ = [v for k, v in files.items() if k.endswith(".html")][0].decode()
     import re as _re
     # the heading keeps the PDF's structure but takes the selected design's typeface and colour
-    assert 'class="ai-page"' in html_ and _re.search(r'<h2 class="ai-h ai-h-a"[^>]*>Our Brands</h2>', html_)
+    assert 'class="ai-page"' in html_ and _re.search(r'<h2 class="ai-h ai-h-a"[^>]*><strong>Our Brands</strong></h2>', html_)  # set bold (hebo): bold
     for c in "ABCD":                                    # nothing the model left out is lost
         assert html_.count(f"Caption for brand range {c}") == 1
     assert validation.check_bundle(schema, files) == []
@@ -311,8 +311,10 @@ def test_ai_lays_out_design_pages_with_ids_only_cached_and_capped(monkeypatch):
 
 
 def test_a_page_the_ai_could_not_lay_out_is_not_retried_on_every_rebuild(monkeypatch):
-    """Each review decision re-renders the page; a page whose layout call failed must not
-    make every one of those re-renders wait on the model again."""
+    """Each review decision re-renders the page; a page whose layout call failed for good (a
+    request the provider refuses) must not make every one of those re-renders wait on the model
+    again. (A busy provider — a timeout, a rate limit — is never remembered:
+    test_ai_layout_resilience.)"""
     from app import page_layouts, storage
     from app.extraction.schema_builder import extract
     from tests.test_faq_story import META
@@ -328,7 +330,7 @@ def test_a_page_the_ai_could_not_lay_out_is_not_retried_on_every_rebuild(monkeyp
 
     def failing(body):
         calls.append(1)
-        raise TimeoutError("model took too long")
+        raise ValueError("HTTP 400: the request was malformed")
     ai_check._OVERRIDE.append(failing)
     try:
         assert page_layouts.layouts_for(ctx, None, "sha-fail-1", schema, pdf) == {} and len(calls) == 1

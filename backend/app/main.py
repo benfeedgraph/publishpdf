@@ -10,7 +10,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from app import db
-from app.api import admin_routes, auth_routes, report_routes, settings_routes, tenant_routes
+from app.api import admin_routes, auth_routes, billing_routes, report_routes, settings_routes, tenant_routes
 from app.tenancy import system_context
 
 _SECRET_IN_URL = re.compile(r"://[^\s/@]+:[^\s/@]+@")
@@ -90,7 +90,9 @@ def create_app() -> FastAPI:
         # Session auth is a cookie, so every state-changing request must carry a custom
         # header. Browsers won't send one cross-site without a CORS preflight, which
         # this API never grants.
+        # Razorpay's webhook carries no cookie and is checked by its own signature instead.
         if request.method in UNSAFE_METHODS and request.url.path.startswith("/api/") \
+                and request.url.path != settings_routes.WEBHOOK_PATH \
                 and request.headers.get(CSRF_HEADER) != "1":
             return JSONResponse({"detail": "Missing CSRF header."}, status_code=403)
         response = await call_next(request)
@@ -157,6 +159,8 @@ def create_app() -> FastAPI:
     app.include_router(tenant_routes.router)
     app.include_router(report_routes.router)
     app.include_router(settings_routes.router)
+    app.include_router(settings_routes.webhook_router)
+    app.include_router(billing_routes.router)
     app.include_router(admin_routes.router)
     return app
 

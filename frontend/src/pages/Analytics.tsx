@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
 import { api, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button, SkeletonRows, Spinner } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 interface Stats {
   days: number;
@@ -12,7 +12,7 @@ interface Stats {
 }
 
 export default function Analytics() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();
@@ -40,7 +40,7 @@ export default function Analytics() {
       <h1>Analytics</h1>
       <form className="card stack" onSubmit={submit}>
         <h2>Google Analytics 4</h2>
-        <p className="muted small">Added only to your published report pages — never to this dashboard or anyone else's site.</p>
+        <p className="muted small">Added only to your published report pages, never to this dashboard or anyone else's site.</p>
         <label className="field"><span className="label">Measurement ID</span><input value={gid} disabled={!isAdmin} onChange={(e) => setGid(e.target.value.toUpperCase())} placeholder="G-XXXXXXXXXX" pattern="G-[A-Z0-9]{4,12}" /></label>
         <label className="check"><input type="checkbox" checked={banner} disabled={!isAdmin} onChange={(e) => setBanner(e.target.checked)} /> Show a cookie consent banner (analytics load only after a visitor accepts)</label>
         {!banner && (
@@ -77,7 +77,7 @@ export default function Analytics() {
               <tbody>
                 {stats.data.reports.map((r) => (
                   <tr key={r.report_id}><td>{r.label}</td><td>{r.views}</td>
-                    <td className="small">{Object.entries(r.crawlers).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(" · ") || "—"}</td></tr>
+                    <td className="small">{Object.entries(r.crawlers).sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} ${n}`).join(" · ") || "–"}</td></tr>
                 ))}
               </tbody>
             </table>

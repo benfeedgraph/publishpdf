@@ -1,6 +1,14 @@
 {#- Figures render as their exact PDF string. value/datetime attributes carry the
     normalised form for machines. Nothing here may format or compute a number. -#}
 {%- macro fig(f) -%}
+{#- digits set lowered into a word ("CO" + "2") are the word's own subscript: the figure is the <sub>
+    itself, no element inside it, so the word reads whole ("CO2"), never a word and a number -#}
+{%- if f.sub -%}<sub data-fig="{{ f.id }}" class="k-{{ f.kind }}">{{ f.raw }}</sub>{%- else -%}
+{#- a note's reference number the PDF sets raised ("ARR" + "2") is a superscript, its digit as printed -#}
+{%- if f.sup %}<sup class="fn-ref">{% endif -%}
+{#- an arrow or triangle the PDF draws by the number (marks.py: no text of its own) is printed as its
+    glyph, in its colour: a fall never reads as growth -#}
+{%- if f.mark_drawn and f.direction in ('up', 'down') -%}<span class="dir" data-pc="{{ f.mark_drawn if f.mark_drawn is string else '' }}">{{ '▼' if f.direction == 'down' else '▲' }}</span>&nbsp;{%- endif -%}
 {#- a dash or blank set for "nil" has no value: it is text, never an empty <data> -#}
 {%- if f.kind in ('number', 'percent', 'bps', 'multiple') and f.value is not none and f.value != '' -%}
 <data value="{{ f.value or '' }}" data-fig="{{ f.id }}"{% if f.status != 'active' %} class="nf"{% elif f.negative %} class="neg"{% endif %}>{{ f.raw }}</data>
@@ -8,6 +16,8 @@
 <time{% if f.iso %} datetime="{{ f.iso }}"{% endif %} data-fig="{{ f.id }}">{{ f.raw }}</time>
 {%- else -%}
 <span data-fig="{{ f.id }}" class="k-{{ f.kind }}">{{ f.raw }}</span>
+{%- endif -%}
+{%- if f.sup %}</sup>{% endif -%}
 {%- endif -%}
 {%- endmacro -%}
 
@@ -21,7 +31,7 @@
     site colours in a readable shade of that colour (site.emphasis_css); a direction mark keeps the
     colour it is printed in (c). -#}
 {%- macro runs(rs, figures) -%}
-{%- for r in linkify(rs, figures) -%}{%- if r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" style="color:{{ r.c }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
+{%- for r in linkify(rs, figures) -%}{%- if r.pa is defined %}{% if inline_anchors is defined and r.pa in inline_anchors and not r.get('na') %}<span class="pa" id="p{{ r.pa }}"></span>{% endif %}{% for x in r.get('rep') or [] %}<span class="v2-pm-rep" data-nocheck="page">{{ plain_runs(x, figures) }}</span>{% endfor %}{% elif r.c and r.em %}<span class="pc" data-pc="{{ r.c }}">{% elif r.c %}<span class="dir" data-pc="{{ r.c|lower }}">{% endif %}{% if r.b or (r.em and not r.c) %}<strong>{% endif %}{% if r.i %}<em>{% endif -%}
 {%- if r.a is defined -%}<a class="ext" href="{{ r.a }}" rel="noopener">{{ plain_runs(r.runs, figures) }}</a>{%- elif r.f is defined -%}{{ fig(figures[r.f]) }}{%- else -%}{{ r.t }}{%- endif -%}
 {%- if r.i %}</em>{% endif %}{% if r.b or (r.em and not r.c) %}</strong>{% endif %}{% if r.c %}</span>{% endif -%}{%- endfor -%}
 {%- endmacro -%}
@@ -29,20 +39,20 @@
 {%- macro meta(key, value) -%}<span data-meta="{{ key }}">{{ value }}</span>{%- endmacro -%}
 
 {%- macro table(b, figures, section, m) -%}
-{%- set long = b.rows|length > 12 %}
-{%- if long %}<input type="checkbox" class="rows-toggle" id="{{ b.id }}-all"><label class="rows-toggle-label" for="{{ b.id }}-all"><span class="show">Show all rows</span><span class="hide">Show fewer rows</span></label>{% endif %}
+{#- Every row is shown: a table is never folded behind a "Show all rows" switch (a table shown
+    in part is the table broken up), and a page's anchor on a joined table's row is always shown. -#}
 {#- The caption names the table with the PDF's own words: its section's heading, its caption. A
     table in a section with no heading and no caption gets no caption: a section-type label
     ("Overview") is not text the page prints. -#}
 {%- set named = section.heading or b.caption %}
-<div class="table-wrap{% if long %} is-long{% endif %}" role="region"{% if named %} aria-labelledby="{{ b.id }}-cap"{% endif %} tabindex="0">
+<div class="table-wrap" role="region"{% if named %} aria-labelledby="{{ b.id }}-cap"{% endif %} tabindex="0">
 {#- The table's unit, currency and periods are machine-readable (data attributes here, and the
     schema / figures JSON), never a line of text the PDF doesn't print: the PDF's own unit text
     ("Rs. Cr.", "(₹ in Crores)") stays where the PDF sets it. "Periods" names the columns only
     when they are periods (FY2026, Q2, 2025); "Snacks, Spices" are not. -#}
 {%- set cols = b.columns or [] %}
 {%- set periods_ok = cols and (cols|selectattr('period')|list) and not (cols|rejectattr('period')|rejectattr('change')|list) %}
-<table id="{{ b.id }}" data-unit="{{ unit_label(b.unit) }}"{% if b.currency %} data-currency="{{ b.currency }}"{% endif %}{% if periods_ok %} data-periods="{% for c in cols %}{{ c.label }}{% if not loop.last %}|{% endif %}{% endfor %}"{% endif %}>
+<table id="{{ b.id }}"{% if b.text %} class="t-text"{% endif %} data-unit="{{ unit_label(b.unit) }}"{% if b.currency %} data-currency="{{ b.currency }}"{% endif %}{% if periods_ok %} data-periods="{% for c in cols %}{{ c.label }}{% if not loop.last %}|{% endif %}{% endfor %}"{% endif %}>
 {%- if named %}
 <caption id="{{ b.id }}-cap"{% if not b.caption and section.heading %} class="cap-sr"{% endif %}>
   {%- if section.heading %}<span class="cap-title sr-only">{{ runs(section.heading, figures) }}</span>{% endif %}
@@ -51,16 +61,21 @@
 {%- endif %}
 <thead>
 {%- for row in b.header_rows %}
-<tr>{% if loop.first %}{% if b.row_groups %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}"></th>{% endif %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% endif %}{% for c in row %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
+<tr>{% if loop.first %}{% if b.row_groups %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}">{% if b.group_corner %}{{ runs(b.group_corner, figures) }}{% endif %}</th>{% endif %}<th scope="col" class="corner" rowspan="{{ b.header_rows|length }}">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% endif %}{% for c in row %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
 {%- endfor %}
-{%- if not b.header_rows %}<tr>{% if b.row_groups %}<th scope="col" class="corner"></th>{% endif %}<th scope="col" class="corner">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% for col in b.columns %}<th scope="col"></th>{% endfor %}</tr>{% endif %}
+{%- if not b.header_rows and not b.text %}<tr>{% if b.row_groups %}<th scope="col" class="corner"></th>{% endif %}<th scope="col" class="corner">{% if b.corner %}{{ runs(b.corner, figures) }}{% endif %}</th>{% for col in b.columns %}<th scope="col"></th>{% endfor %}</tr>{% endif %}
 </thead>
 <tbody>
 {%- for row in b.rows %}
 {#- a row with a name and no values is a group's name ("Expenses"); a row set apart from the one
     above it (a wider gap, a rule) starts a new group of rows -#}
-{%- set cls = (["extra"] if loop.index > 10 and long else []) + (["grp"] if row.label and not (row.cells|selectattr("runs")|list) else []) + (["sep"] if row.group_start else []) %}
-<tr{% if cls %} class="{{ cls|join(' ') }}"{% endif %}{% if row.label_text and ('total' in row.label_text|lower or 'profit' in row.label_text|lower) %} data-emph{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="row">{{ runs(row.label, figures) }}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
+{%- set grp = row.label and not (row.cells|selectattr("runs")|list) %}
+{%- set cls = (["grp"] if grp else []) + (["sep"] if row.group_start else []) %}
+{#- a row named by a numbered note's title ("3A. Property, Plant and Equipment") is that note's
+    heading inside the table: a heading to assistive technology and search (role="heading"), with
+    an anchor, and the table stays whole — its rows below it are the note's (a row group when the
+    title row holds no values) -#}
+<tr{% if row.page_start %} id="p{{ row.page_start }}"{% elif row.title %} id="{{ b.id }}-n{{ loop.index0 }}"{% endif %}{% if cls %} class="{{ cls|join(' ') }}"{% endif %}>{% if row.group %}<th scope="rowgroup" class="rgroup" rowspan="{{ row.group.rowspan }}">{{ runs(row.group.runs, figures) }}</th>{% elif b.row_groups and not row.in_group %}<th scope="rowgroup" class="rgroup"></th>{% endif %}<th scope="{{ 'rowgroup' if row.title and grp else 'row' }}">{% set pc = crops.get(b.id ~ '-r' ~ loop.index0) if row.picture and crops is defined and crops else none %}{% if pc %}<span class="rf-vis cell-pic" style="aspect-ratio:{{ pc.w }}/{{ pc.h }};--vw:{{ (pc.w * 1.6)|round|int }}px"><img src="{{ base_path }}{{ pc.bg }}" alt="" loading="lazy" decoding="async" style="width:{{ pc.img_w }}%;left:-{{ pc.left }}%;top:-{{ pc.top }}%"></span>{% endif %}{% if row.title %}<span role="heading" aria-level="3">{{ runs(row.label, figures) }}</span>{% else %}{{ runs(row.label, figures) }}{% endif %}</th>{% for c in row.cells %}<td>{{ runs(c.runs, figures) }}</td>{% endfor %}</tr>
 {%- endfor %}
 </tbody>
 </table>
@@ -71,4 +86,48 @@
 {%- set qp = (qparts or {}).get(s.id) -%}
 {%- if qp -%}<span class="tq">{{ runs(qp[0], figures) }}</span><span>{{ runs(qp[1], figures) }}</span>
 {%- else -%}<span>{{ runs(s.heading, figures) or section_type_label(s.type) }}</span>{%- endif -%}
+{%- endmacro -%}
+
+{#- v2: a table whose rows run over several PDF pages is one <table>: the first page's header rows
+    in <thead>, then a <tbody> per page group; each later group opens with its page's quiet marker
+    (and #pN anchor), any caption the PDF prints again over that part, and its header rows again, as
+    the PDF prints them at the top of each page. Notes printed under a part end its group. -#}
+{%- macro v2_head_row(r, figures, cls='', anchor=none) -%}
+<tr{% if cls %} class="{{ cls }}"{% endif %}{% if anchor %} id="p{{ anchor }}"{% endif %}>{% if r.pad > 0 %}<th scope="col" class="corner"{% if r.pad > 1 %} colspan="{{ r.pad }}"{% endif %}></th>{% endif %}{% for c in r.cells %}<th scope="col"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ runs(c.runs, figures) }}</th>{% endfor %}</tr>
+{%- endmacro -%}
+
+{%- macro v2_pics(ps) -%}{% for p in ps %}<img class="v2-pic{% if p.light %} v2-on-dark{% endif %}" src="{{ base_path }}{{ p.file }}" alt="{{ p.alt or '' }}" loading="lazy" decoding="async">{% endfor %}{%- endmacro -%}
+
+{%- macro v2_table(b, figures, section) -%}
+{%- set g0 = b.page_groups[0] %}
+<div class="table-wrap v2-table{% if b.ncols >= 6 %} v2-wide{% endif %}" role="region" aria-labelledby="{{ b.id }}-cap" tabindex="0">
+<table id="{{ b.id }}"{% if b.page_groups|length > 1 %} data-pages="{{ b.page_groups|map(attribute='page')|join(' ') }}"{% endif %}{% if b.data_unit %} data-unit="{{ b.data_unit }}"{% endif %}>
+<caption id="{{ b.id }}-cap"{% if not b.caption and not b.unit %} class="cap-sr"{% endif %}>
+  {%- if b.caption %}<span class="cap-title">{{ runs(b.caption, figures) }}</span>{% elif section.heading %}<span class="cap-title sr-only">{{ runs(section.heading, figures) }}</span>{% endif %}
+  {%- if b.unit %}<span class="cap-note">{{ runs(b.unit, figures) }}</span>{% endif %}
+</caption>
+{%- if g0.header_rows %}
+<thead>{% for r in g0.header_rows %}{{ v2_head_row(r, figures) }}{% endfor %}</thead>
+{%- endif %}
+{#- (a later page's #pN anchor is on the row that starts its part: its caption row when the page
+    prints the table's caption again, else its repeated header row; its marker row where there is
+    no header to repeat) -#}
+{%- for g in b.page_groups %}
+{%- set reps = (g.header_rows or g0.header_rows) if not loop.first else [] %}
+{%- set cap_row = (g.caption or g.rep_lines) and not loop.first %}
+<tbody{% if g.page %} data-page="{{ g.page }}"{% endif %}>
+{%- if g.marker or cap_row %}
+<tr class="v2-pm-row"{% if g.anchor and (not reps or cap_row) %} id="p{{ g.anchor }}"{% endif %}><td colspan="{{ b.ncols }}">{% if g.marker %}<span class="v2-pm" data-nocheck="page">Page {{ g.page }}</span>{% endif %}{% for x in g.rep_lines %}<span class="v2-pm-rep" data-nocheck="page">{{ runs(x, figures) }}</span>{% endfor %}{% if g.caption %}<span class="v2-gcap">{{ runs(g.caption, figures) }}</span>{% endif %}</td></tr>
+{%- endif %}
+{%- for r in reps %}{{ v2_head_row(r, figures, 'v2-rep-head', g.anchor if loop.first and not cap_row else none) }}{% endfor %}
+{%- for row in g.rows %}
+<tr>{% if row.label is not none %}<th scope="row">{{ runs(row.label, figures) }}</th>{% endif %}{% for c in row.cells %}{% if loop.first and row.label is none and b.row_headers %}<th scope="row"{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</th>{% else %}<td{% if c.colspan > 1 %} colspan="{{ c.colspan }}"{% endif %}{% if c.tl %} class="tl"{% endif %}>{{ v2_pics(c.pics) }}{{ runs(c.runs, figures) }}</td>{% endif %}{% endfor %}</tr>
+{%- endfor %}
+{%- for n in g.notes %}
+<tr class="v2-note-row"><td colspan="{{ b.ncols }}">{{ runs(n, figures) }}</td></tr>
+{%- endfor %}
+</tbody>
+{%- endfor %}
+</table>
+</div>
 {%- endmacro -%}

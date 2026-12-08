@@ -174,7 +174,7 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
   const reasons: string[] = [];
   if (version.status === "processing") reasons.push("Checks are still running.");
   // Step 1 is where the stepper marks them ("! N to resolve") and lists them for a decision.
-  if (blocking > 0) reasons.push(`${blocking} blocking issue${blocking === 1 ? " is" : "s are"} open — resolve ${blocking === 1 ? "it" : "them"} in ${stepLabel("verify")}.`);
+  if (blocking > 0) reasons.push(`${blocking} blocking issue${blocking === 1 ? " is" : "s are"} open. Resolve ${blocking === 1 ? "it" : "them"} in ${stepLabel("verify")}.`);
   if (!version.validated_current && version.status !== "processing") reasons.push("The latest changes haven't been checked yet.");
   if (version.disclaimer_problem) reasons.push(version.disclaimer_problem);
   const ready = reasons.length === 0;

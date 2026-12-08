@@ -8,7 +8,7 @@ readings are valid and differ is flagged `ambiguous` rather than guessed silentl
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Literal
 
@@ -207,9 +207,9 @@ _PERIOD_PATTERNS: list[tuple[PeriodType, re.Pattern[str]]] = [
     ("nine_months", re.compile(rf"^9\s?M\s?[-']?\s?{_FYNUM}$", re.I)),
     ("year", re.compile(rf"^{_FYNUM}$", re.I)),
 ]
-_ENDED = re.compile(
-    r"^(?P<what>quarter|three months|3 months|half[- ]year|six months|6 months|nine months|9 months|year|twelve months|12 months)"
-    r"\s+ended\s+(?:on\s+)?(?P<date>.+)$", re.I)
+_LENGTH = (r"(?P<what>quarter|three months|3 months|half[- ]year|six months|6 months|nine months|9 months|year"
+           r"|twelve months|12 months)")
+_ENDED = re.compile(rf"^{_LENGTH}\s+ended\s+(?:on\s+)?(?P<date>.+)$", re.I)
 _WHAT = {"quarter": "quarter", "three months": "quarter", "3 months": "quarter",
          "half-year": "half", "half year": "half", "six months": "half", "6 months": "half",
          "nine months": "nine_months", "9 months": "nine_months", "year": "year",
@@ -238,6 +238,55 @@ def parse_as_at(label: str) -> Period | None:
     if d and d.precision == "day":
         return Period(label, "as_at", None, None, d.iso)
     return None
+
+
+# A table's column header says its period in a phrase, "3 Months ended 30.09.2026" or "As at
+# 31.03.2026", with words before it telling the columns apart ("Corresponding 3 Months ended
+# 30.09.2025", "Preceding …") and notes in brackets around it: the audit status after it
+# ("(Unaudited)"), the table's unit line set on the header's first line ("(₹ in Crores)"). The
+# period is the phrase, wherever it starts. parse_period stays a reading of a whole token: a
+# sentence in running text that says "... the year ended 31 March 2026 ..." is no period figure.
+_ENDED_IN = re.compile(rf"\b{_LENGTH}\s+ended\s+(?:on\s+)?(?P<date>.+)$", re.I)
+_AS_AT_IN = re.compile(r"\bas\s+(?:at|on)\s+(?P<date>.+)$", re.I)
+_NOTE_BEFORE = re.compile(r"^\([^()]*\)\s*")
+_NOTE_AFTER = re.compile(r"\s*\([^()]*\)$")
+
+
+def header_notes(label: str) -> tuple[list[str], str, list[str]]:
+    """A column header's notes in brackets set before its words, the words, and the notes after:
+    '(₹ in Crores) Twelve Months ended 31.03.2026 (Audited)' -> (['(₹ in Crores)'],
+    'Twelve Months ended 31.03.2026', ['(Audited)']). A header that is all brackets keeps them
+    as its words."""
+    s = " ".join(label.split())
+    before: list[str] = []
+    while (m := _NOTE_BEFORE.match(s)) and m.end() < len(s):
+        before.append(m.group().strip())
+        s = s[m.end():]
+    after: list[str] = []
+    while (m := _NOTE_AFTER.search(s)) and m.start() > 0:
+        after.insert(0, m.group().strip())
+        s = s[:m.start()]
+    return before, s, after
+
+
+def parse_column_period(label: str) -> Period | None:
+    """The period a table's column header names: its "<length> ended <date>" or "as at <date>"
+    phrase, whatever words come before it, its bracketed notes set aside. A header that is a
+    period token on its own ("Q2 FY27", "FY2025-26", "30.09.2025") reads as parse_period /
+    parse_as_at read it. The period's raw text is the whole header."""
+    s = header_notes(label)[1]
+    if not s:
+        return None
+    p = parse_period(s) or parse_as_at(s)
+    if p is None and (m := _ENDED_IN.search(s)):
+        d = parse_date(m["date"])
+        if d and d.precision == "day":
+            p = Period(s, _WHAT[m["what"].lower()], None, None, d.iso)  # type: ignore[arg-type]
+    if p is None and (m := _AS_AT_IN.search(s)):
+        d = parse_date(m["date"])
+        if d and d.precision == "day":
+            p = Period(s, "as_at", None, None, d.iso)
+    return replace(p, raw=label) if p else None
 
 
 def is_change_header(label: str) -> str | None:

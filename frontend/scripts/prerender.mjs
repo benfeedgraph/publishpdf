@@ -16,8 +16,8 @@ const landing = shell
   .replace('<div id="root"></div>', `<div id="root">${render("/")}</div>`)
   .replace('<meta name="robots" content="noindex, nofollow" />', '<meta name="robots" content="index, follow" />')
   .replace("<title>PublishPDF</title>",
-    `<title>PublishPDF — report PDFs, rebuilt for the web</title>\n    <meta name="description" content="${description}" />` +
-    `\n    <meta property="og:title" content="PublishPDF — report PDFs, rebuilt for the web" />\n    <meta property="og:description" content="${description}" />`);
+    `<title>PublishPDF: report PDFs, rebuilt for the web</title>\n    <meta name="description" content="${description}" />` +
+    `\n    <meta property="og:title" content="PublishPDF: report PDFs, rebuilt for the web" />\n    <meta property="og:description" content="${description}" />`);
 if (!landing.includes('class="lp"')) throw new Error("prerender produced no landing markup");
 writeFileSync(join(dist, "index.html"), landing);
 rmSync(join(root, "dist-ssr"), { recursive: true, force: true });

@@ -1,12 +1,13 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { NavigateFunction } from "react-router-dom";
 import { api, type Me } from "./api";
+import { workspacePath as reportsPath } from "./paths";
 
 /** Where a signed-in person should land. The public homepage stays at `/`. */
 export function workspacePath(me: Me): string {
   if (!me.fully_authenticated) return "/mfa";
   const first = me.tenants[0];
-  if (first) return `/t/${first.id}`;
+  if (first) return reportsPath(first.slug);
   if (me.user.is_platform_admin) return "/admin/tenants";
   return "/";
 }

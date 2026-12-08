@@ -78,6 +78,17 @@ def title_element(els: list, body: float, page_height: float, top_share: float =
     if not cands:
         return None
     big = max(e.size for e in cands)
+    # the page's top row of title-sized type (a slide's title bar) holds its title even when a
+    # panel's name lower down is set a little larger ("ESG KEY FOCUS AREAS" at 23 pt over column
+    # heads "Environment", "Social", "Governance" at 24 pt); only a line set clearly larger (by
+    # the step that makes a title, TITLE_SIZE) names the page instead — as for a title printed on
+    # a picture (title_on_picture). One line alone is its own top row.
+    first = min(e.bbox[1] for e in cands)
+    row = [e for e in cands if e.bbox[1] <= first + statistics.median(w.h for w in e.words)]
+    top = max(e.size for e in row)
+    if big < TITLE_SIZE * top:
+        big = top
+        cands = row
     return on_top(min((e for e in cands if e.size >= big - 0.5), key=lambda e: (e.bbox[1], e.bbox[0])), els)
 
 
@@ -102,10 +113,17 @@ def on_top(title: TextEl, els: list) -> TextEl:
 
 
 def _candidates(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> list[TextEl]:
-    """The text elements that could be the page's title (see `title_element`)."""
+    """The text elements that could be the page's title (see `title_element`). Not a line set in
+    the type the page's own running text is set in — its paragraphs of more than one line — on a
+    page with more of it than a title holds (the first line of a page of notes in a statement
+    whose tables are set much smaller): that is the page's text, not its title."""
     if not body:
         return []
+    sizes = [w.size for e in els if isinstance(e, TextEl) and e.kind == "paragraph" and len(e.lines) > 1
+             for w in e.words if w.size]
+    page_text = statistics.median(sizes) if len(sizes) > MAX_WORDS else None
     return [e for e in els if isinstance(e, TextEl) and e.lines and not any(w.turned for w in e.words)
+            and not (page_text is not None and abs(e.size - page_text) <= 0.5)
             and e.size >= body * TITLE_SIZE and e.bbox[1] < top_share * page_height
             and len(e.lines) <= MAX_LINES and len(e.words) <= MAX_WORDS
             and is_wordy(" ".join(w.text for w in e.words), e.words)
@@ -139,8 +157,11 @@ def _stacked(first: list, lines: list) -> list:
         same_col = min(w.bbox[0] for w in ln) < max(w.bbox[2] for w in last) and \
             max(w.bbox[2] for w in ln) > min(w.bbox[0] for w in last)
         # the next line of the same title: same type size, under it with no more than a
-        # line's gap (more is a separate line: a caption, a figure under a divider's name)
-        if same_col and abs(max(w.size for w in ln) - size) <= 0.5 and 0 <= top - bottom <= h:
+        # line's gap (more is a separate line: a caption, a figure under a divider's name).
+        # Large type set with tight leading has boxes that overlap the line under them a little
+        # (a quarter of a line at most, as `title_lead` allows): still the next line
+        # ("Shaping" / "the future" on a cover)
+        if same_col and abs(max(w.size for w in ln) - size) <= 0.5 and -0.25 * h <= top - bottom <= h:
             out.append(ln)
             last = ln
     return [w for ln in out for w in sorted(ln, key=lambda w: w.bbox[0])]
@@ -159,8 +180,23 @@ def title_on_picture(els: list, body: float, page_height: float, top_share: floa
     in_slot = [t for t in cands if slot and _slot_of(t) == slot]
     if in_slot:
         return in_slot[0]
-    big = max(max(w.size for w in t) for t in cands)
-    return min((t for t in cands if max(w.size for w in t) >= big - 0.5), key=lambda t: min(w.bbox[1] for w in t))
+    size = lambda t: max(w.size for w in t)          # noqa: E731
+    top = lambda t: min(w.bbox[1] for w in t)        # noqa: E731
+    # the page's top row of title-sized type (a slide's title bar): its title is set there even
+    # when a heading lower down, a panel's name, is set a little larger. A line set clearly larger
+    # than that row (by the step that makes a title, TITLE_SIZE) anywhere on the page names the
+    # page instead: an infographic's name in large type lower down, under a row of small labels.
+    first = min(top(t) for t in cands)
+    row = [t for t in cands if top(t) <= first + statistics.median(w.h for w in t)]
+    big = max(size(t) for t in row)
+    anywhere = cands if top_share >= 1.0 else \
+        [t for t in _picture_candidates(els, body, page_height, 1.0) if _placed(t) not in running]
+    # (a phrase: a lone word set large in a diagram's hub, "LSTC", names the hub, not the page)
+    anywhere = [t for t in anywhere if sum(1 for w in t if sum(c.isalpha() for c in w.text) >= 2) >= 2]
+    most = max((size(t) for t in anywhere), default=0.0)
+    if most >= TITLE_SIZE * big:
+        return min((t for t in anywhere if size(t) >= most - 0.5), key=top)
+    return min((t for t in row if size(t) >= big - 0.5), key=lambda t: (top(t), min(w.bbox[0] for w in t)))
 
 
 def _picture_candidates(els: list, body: float, page_height: float, top_share: float = TOP_SHARE) -> list[list]:
@@ -282,9 +318,65 @@ def picture_titles(per_page: dict[int, tuple[list, float, float]], text_titles: 
     # picture, its name halfway down a side panel) by its most prominent line anywhere
     slot = title_slot(text_titles)
     running = running_lines(per_page)
-    return {n: t for n, (els, body, h) in per_page.items() if n not in text_titles
-            for t in [title_on_picture(els, body, h, slot=slot, running=running)
-                      or (None if has_heading(els) else title_on_picture(els, body, h, 1.0, running=running))] if t}
+    out = {n: t for n, (els, body, h) in per_page.items() if n not in text_titles
+           for t in [title_on_picture(els, body, h, slot=slot, running=running)
+                     or (None if has_heading(els) else title_on_picture(els, body, h, 1.0, running=running))] if t}
+    # a page with no title at all, in a report set in large type, whose own text is set smaller
+    # than the report's (an awards slide: its captions at 14 pt in a deck of 18 pt slides): its
+    # title is judged against its own text, by the same step (TITLE_SIZE) — the banner's
+    # "AWARDS & ACCOLADES" over the captions. (A page whose only text is its title has no own
+    # text to judge it by, and stays as it is.)
+    for n, (els, body, h) in per_page.items():
+        if n in text_titles or n in out:
+            continue
+        own = [w.size for e in els if isinstance(e, TextEl) for w in e.words if w.size]
+        if len(own) > MAX_WORDS and statistics.median(own) < body:
+            t = title_on_picture(els, statistics.median(own), h, slot=slot, running=running)
+            if t:
+                out[n] = t
+    return out
+
+
+def picture_title_beside(els: list, body: float, page_height: float, title: TextEl,
+                         running: set | frozenset = frozenset()) -> list | None:
+    """A title bar drawn as a picture, its title printed on it, with the page's text title set
+    beside it (level with it, not in its columns) in smaller type: the line on the picture is the
+    page's title and the text is the bar's tagline ("Consistently Strong Cash Flow Generation" on
+    the bar's picture, "Strong Zero debt Balance Sheet" in yellow text at its right). The same
+    test as `taglines`, with the two kinds of text the other way round; the report's running
+    titles (`running_lines`) left out. The picture's line, or None."""
+    tx0, ty0, tx1, ty1 = title.bbox
+    tsize = max(w.size for w in title.words)
+    for t in _picture_candidates(els, body, page_height):
+        if _placed(t) in running:
+            continue
+        x0, y0 = min(w.bbox[0] for w in t), min(w.bbox[1] for w in t)
+        x1, y1 = max(w.bbox[2] for w in t), max(w.bbox[3] for w in t)
+        if (x0 >= tx1 or x1 <= tx0) and y0 < ty1 and y1 > ty0 and max(w.size for w in t) > tsize + 0.5:
+            return t
+    return None
+
+
+def picture_title_above(els: list, body: float, page_height: float, title: TextEl,
+                        running: set | frozenset = frozenset()) -> list | None:
+    """A title bar drawn as a picture, its title printed on it, set in a row above the page's text
+    title, which is not set clearly larger than it (by TITLE_SIZE): the line on the picture is the
+    page's title and the text one a panel's name under it ("ESG KEY FOCUS AREAS" on the bar's
+    picture at 23 pt over the column heads "Environment", "Social", "Governance" set as text at
+    24 pt) — the top-row rule of `title_element` and `title_on_picture`, across the two kinds of
+    line. The report's running titles left out. The picture's line, or None."""
+    ty0 = title.bbox[1]
+    tsize = max(w.size for w in title.words)
+    th = statistics.median(w.h for w in title.words)
+    best = None
+    for t in _picture_candidates(els, body, page_height):
+        if _placed(t) in running:
+            continue
+        y0 = min(w.bbox[1] for w in t)
+        size = max(w.size for w in t)
+        if y0 < ty0 - th and tsize < TITLE_SIZE * size and (best is None or y0 < min(w.bbox[1] for w in best)):
+            best = t
+    return best
 
 
 def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
@@ -298,6 +390,7 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
     beside it names the page however large it is set: `is_the_company`)."""
     tx0, ty0, tx1, ty1 = title.bbox
     tsize = max(w.size for w in title.words)
+    th = statistics.median(w.h for w in title.words)
     out: list[TextEl] = []
     for e in sorted((e for e in els if isinstance(e, TextEl) and e is not title and e.lines),
                     key=lambda e: e.bbox[1]):
@@ -305,6 +398,9 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
         over = e.kind == "heading" and y1 <= ty0 + 1
         # a phrase printed over or under the title (`on_top`): its own run, whatever its size
         printed = printed_over(e, title)
+        if not out and second_line(e, title, tsize, th):
+            out.append(e)
+            continue
         if not over and not printed and not (x0 >= tx1 or x1 <= tx0):
             continue                                  # under the title: not beside it
         level = over or printed or (y0 < ty1 and y1 > ty0)
@@ -316,6 +412,26 @@ def taglines(els: list, title: TextEl, as_large: bool = False) -> list[TextEl]:
                 and len(e.words) <= MAX_WORDS and is_wordy(" ".join(w.text for w in e.words), e.words):
             out.append(e)
     return out
+
+
+def _ink(words: list) -> int:
+    """The colour most of the words are set in."""
+    return Counter(w.style[2] for w in words).most_common(1)[0][0]
+
+
+def second_line(e: TextEl, title: TextEl, tsize: float, th: float) -> bool:
+    """`e` is the title bar's second line: one line set right under the title (no more than half
+    a line of its type below it, in its columns), in the title's type size and weight but in a
+    colour of its own ("ITC Today : Contributing to all sectors of the economy" over a yellow
+    "Agriculture, Manufacturing & Services"). A line in the title's colour carries the title on
+    (`title_continuation`); one in other type is the page's text."""
+    x0, y0, x1, _y1 = e.bbox
+    tx0, _ty0, tx1, ty1 = title.bbox
+    bold = sum(w.bold for w in title.words) * 2 >= len(title.words)
+    return len(e.lines) == 1 and x0 < tx1 and x1 > tx0 and 0 <= y0 - ty1 <= 0.5 * th \
+        and abs(max(w.size for w in e.words) - tsize) <= 0.5 and (sum(w.bold for w in e.words) * 2 >= len(e.words)) == bold \
+        and _ink(e.words) != _ink(title.words) and e.list_level is None and len(e.words) <= MAX_WORDS \
+        and not any(w.turned for w in e.words) and is_wordy(" ".join(w.text for w in e.words), e.words)
 
 
 def is_the_company(text: str, company: str | None) -> bool:
@@ -429,8 +545,11 @@ def title_lead(els: list, title: TextEl) -> list[TextEl]:
                 continue
             x0, y0, x1, y1 = e.bbox
             text = " ".join(w.text for w in e.words)
+            # (in the title's weight; or in another, when the line stops mid-phrase — "Announcing
+            # Strategic Acquisition of" over the bold name it announces: it can only go on into
+            # the line under it)
             same_type = abs(max(w.size for w in e.words) - size) <= 0.5 and \
-                (sum(w.bold for w in e.words) * 2 >= len(e.words)) == bold
+                ((sum(w.bold for w in e.words) * 2 >= len(e.words)) == bold or unfinished(text))
             stacked = y1 <= fy0 + 0.25 * size and fy0 - y1 <= size
             aligned = abs(x0 - fx0) <= 0.5 * size or abs((x0 + x1) / 2 - (fx0 + fx1) / 2) <= 0.5 * size
             if same_type and stacked and aligned and not any(w.turned for w in e.words) and \

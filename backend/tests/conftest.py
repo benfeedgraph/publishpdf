@@ -35,6 +35,9 @@ os.environ.update({
     "DISCLAIMER_DEFAULT_TEXT": "Test disclaimer: the PDF filing is the official document.",
     "INTERNAL_API_TOKEN": "test-internal-token", "ANTHROPIC_API_KEY": "", "COOKIE_SECURE": "false",
     "MAX_UPLOAD_MB": "100", "MFA_REQUIRED_FOR_ADMINS": "true", "ALLOW_SELF_SIGNUP": "true", "MAX_PAGES": "600", "OCR_CONFIDENCE_THRESHOLD": "0.95",
+    "PLAN_PRICE_INR_STARTER": "", "PLAN_PRICE_INR_PRO": "",
+    "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "", "RAZORPAY_WEBHOOK_SECRET": "", "RAZORPAY_ALLOW_LIVE": "false",
+    "RAZORPAY_API_URL": "https://api.razorpay.com/v1", "CREDIT_PACKS": "",
 })
 
 import pyotp  # noqa: E402
@@ -98,6 +101,23 @@ def last_link(to: str, path: str) -> str:
             if m and urlparse(m.group(0)).path == path:
                 return parse_qs(urlparse(m.group(0)).query)["token"][0]
     raise AssertionError(f"no {path} email to {to}")
+
+
+@pytest.fixture(autouse=True)
+def _never_the_real_razorpay(monkeypatch):
+    """No test reaches Razorpay itself: a call to razorpay.com that the test's own stand-in
+    didn't take over fails the test instead of going out."""
+    import httpx
+
+    for name in ("get", "post", "delete"):
+        real = getattr(httpx, name)
+
+        def guard(url, *a, _real=real, **kw):
+            if "razorpay.com" in str(url):
+                raise AssertionError(f"a test tried to reach Razorpay itself: {url}")
+            return _real(url, *a, **kw)
+
+        monkeypatch.setattr(httpx, name, guard)
 
 
 @pytest.fixture

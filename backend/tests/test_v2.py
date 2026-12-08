@@ -214,6 +214,163 @@ def test_cross_table_inconsistency_is_reported():
     assert any(i.check == "cross_table" and i.actual == "1,243.56" for i in issues)
 
 
+def _twins(schema, f, *values):
+    """Copies of figure `f` in other tables ("bX0", "bX1" …), one per (raw, value)."""
+    for k, (raw, value) in enumerate(values):
+        twin = deepcopy(f)
+        twin.update(id=f"p9f{k}", table_id=f"bX{k}", raw=raw, value=value)
+        schema["figures"][twin["id"]] = twin
+
+
+def test_an_amount_shown_as_a_deduction_in_another_table_is_the_same_amount():
+    """A cash flow's "Share of (profit) / loss of associates" (182.87) is the results' 182.87."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    f["row_label"] = "Share of (profit) / loss of associates"       # (a name of its own: just these figures)
+    _twins(schema, f, ("(1,234.56)", "-1234.56"))
+    assert not [i for i in validation.check_cross_tables(schema) if i.fid == "p9f0"]
+    _twins(schema, f, ("(1,243.56)", "-1243.56"))
+    assert any(i.fid == "p9f0" and i.actual == "(1,243.56)" for i in validation.check_cross_tables(schema))
+
+
+def test_a_row_name_that_recurs_with_a_different_amount_in_every_table_is_not_one_line_item():
+    """A running total carried from page to page ("Carried over") holds a new amount on every page:
+    with no two tables agreeing there is no one value to hold them to. When two agree, the odd one
+    out is still reported."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    f["row_label"] = "Carried over"
+    _twins(schema, f, ("2,000.00", "2000.00"), ("3,000.00", "3000.00"))
+    assert not [i for i in validation.check_cross_tables(schema) if i.fid in (f["id"], "p9f0", "p9f1")]
+    _twins(schema, f, ("1,234.56", "1234.56"), ("3,000.00", "3000.00"))
+    assert [i.fid for i in validation.check_cross_tables(schema) if i.fid in (f["id"], "p9f0", "p9f1")] == ["p9f1"]
+
+
+def _table(schema, bid, cols, rows):
+    """Add a table to the document: its column names and row names (a name, or its words and a
+    note mark set raised: ("3C. Investment Property ", "3"))."""
+    out = []
+    for r in rows:
+        if isinstance(r, tuple):
+            words, mark = r
+            fid = f"{bid}-sup{len(out)}"
+            schema["figures"][fid] = {"id": fid, "kind": "identifier", "raw": mark, "role": "row_label", "sup": True,
+                                      "status": "active", "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+            out.append({"label_text": f"{words}{mark}", "label": [{"t": words}, {"f": fid}], "cells": []})
+        else:
+            out.append({"label_text": r, "cells": []})
+    schema["sections"][0]["blocks"].append({"id": bid, "type": "table", "columns": [{"label": c} for c in cols],
+                                            "rows": out})
+
+
+def _put(schema, f, fid, name, raw, bid):
+    """A copy of figure `f` named `name`, reading `raw`, in table `bid`."""
+    twin = deepcopy(f)
+    twin.update(id=fid, table_id=bid, raw=raw, value=raw.replace(",", ""), row_label=name, status="active")
+    schema["figures"][fid] = twin
+    return twin
+
+
+HOLDINGS = ["Face Value ₹", "As at 31st March, 2026 Number", "As at 31st March, 2026 (₹ in Crores)"]
+SUMMARY = ["Q1 FY27", "Q1 FY26", "GOLY"]
+
+
+def _only(schema, *fids):
+    """The document's figures cut down to these (the rest set aside)."""
+    for f in schema["figures"].values():
+        if f["id"] not in fids:
+            f["status"] = "not_a_figure"
+
+
+def _flagged(schema):
+    return sorted(i.fid for i in validation.check_cross_tables(schema))
+
+
+def test_an_item_of_a_list_continued_in_another_table_is_not_a_line_item_stated_twice():
+    """Holdings listed in two tables with the same columns, mostly different items (a bond held as
+    a non-current and as a current investment): each has its own amount. Two summaries with the
+    same columns and mostly the same rows (standalone and consolidated) are still compared."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    _table(schema, "bNonCurrent", HOLDINGS, ["7.34% - Series 86A - 19-Feb-2028", "Bond B", "Bond C"])
+    _table(schema, "bCurrent", HOLDINGS, ["7.34% - Series 86A - 19-Feb-2028", "Bond D", "Bond E"])
+    _put(schema, f, "p9a", "7.34% - Series 86A - 19-Feb-2028", "70.07", "bNonCurrent")
+    _put(schema, f, "p9b", "7.34% - Series 86A - 19-Feb-2028", "10.26", "bCurrent")
+    _only(schema, "p9a", "p9b")
+    assert _flagged(schema) == []
+    _table(schema, "bStandalone", SUMMARY, ["Gross Revenue", "EBITDA", "PAT"])
+    _table(schema, "bConsolidated", SUMMARY, ["Gross Revenue", "EBITDA", "PBT", "PAT"])
+    _put(schema, f, "p9c", "EBITDA", "6,212.40", "bStandalone")
+    _put(schema, f, "p9d", "EBITDA", "6,437.75", "bConsolidated")
+    _only(schema, "p9a", "p9b", "p9c", "p9d")
+    assert _flagged(schema) == ["p9d"]
+
+
+def test_a_tables_columns_carried_over_to_the_next_page_are_not_compared_with_it():
+    """A fixed-asset note's gross block on one page and its net book value on the next: the same
+    rows, other columns, both "As at 31st March, 2026"."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    rows = ["Land", "Buildings", "TOTAL"]
+    _table(schema, "bGross", ["Gross Block As at 31st March, 2026"], rows)
+    _table(schema, "bNet", ["Net Book Value As at 31st March, 2026"], rows)
+    _put(schema, f, "p9a", "Land", "334.32", "bGross")
+    _put(schema, f, "p9b", "Land", "303.97", "bNet")
+    _only(schema, "p9a", "p9b")
+    assert _flagged(schema) == []
+
+
+def test_a_name_on_several_rows_of_one_table_is_not_one_line_item():
+    """A fund house over each of its schemes: "DSP Mutual Fund" twice in one table names two
+    holdings, neither of them the "DSP Mutual Fund" of another table."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    _table(schema, "bFunds", ["Units", "Amount"], ["DSP Mutual Fund", "DSP Mutual Fund", "Total"])
+    _table(schema, "bOther", ["Q2 FY26"], ["DSP Mutual Fund", "Others"])
+    _put(schema, f, "p9a", "DSP Mutual Fund", "355.48", "bFunds")
+    _put(schema, f, "p9b", "DSP Mutual Fund", "501.95", "bFunds")
+    _put(schema, f, "p9c", "DSP Mutual Fund", "32.45", "bOther")
+    _only(schema, "p9a", "p9b", "p9c")
+    assert _flagged(schema) == []
+
+
+def test_a_note_table_is_held_to_the_statement_line_it_details():
+    """The balance sheet's "(c) Investment Property" 378.03 is the note's "3C. Investment Property"
+    (a raised note mark "3") net book value 378.03: both confirmed. The note's gross block 496.64,
+    the same rows on the page before (a part of the same note table), is another column of it,
+    not a mismatch with the balance sheet."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    note = [("3C. Investment Property ", "3"), ("3D. Goodwill ", "4")]
+    _table(schema, "bSheet", ["As at 31st March, 2026"], ["(c) Investment Property", "(d) Goodwill", "Total"])
+    _table(schema, "bGross", ["Gross Block As at 31st March, 2026"], note)
+    _table(schema, "bNet", ["Net Book Value As at 31st March, 2026"], note)
+    _put(schema, f, "p9a", "(c) Investment Property", "378.03", "bSheet")
+    _put(schema, f, "p9b", "3C. Investment Property 3", "496.64", "bGross")
+    _put(schema, f, "p9c", "3C. Investment Property 3", "378.03", "bNet")
+    _only(schema, "p9a", "p9b", "p9c")
+    confirmed: set[str] = set()
+    assert validation.check_cross_tables(schema, confirmed) == []
+    assert confirmed == {"p9a", "p9c"}
+
+
+def test_digits_are_part_of_a_row_name_but_a_bracket_of_sums_is_not():
+    """"Zero Coupon Government Stock - 15-Jun-2027" and "… 22-Aug-2027" are two stocks; "Total
+    income (1+2)" is the "Total income" of another table."""
+    _, schema, _ = clean()
+    f = fig_by_raw(schema, "1,234.56")
+    _table(schema, "bA", ["As at 31st March, 2026"], ["Zero Coupon Government Stock - 15-Jun-2027", "TOTAL INCOME (1+2)"])
+    _table(schema, "bB", ["Q2 FY26 (₹ crore)"], ["Zero Coupon Government Stock - 22-Aug-2027", "Total income"])
+    _put(schema, f, "p9a", "Zero Coupon Government Stock - 15-Jun-2027", "9.47", "bA")
+    _put(schema, f, "p9b", "Zero Coupon Government Stock - 22-Aug-2027", "27.01", "bB")
+    _only(schema, "p9a", "p9b")
+    assert _flagged(schema) == []
+    _put(schema, f, "p9c", "TOTAL INCOME (1+2)", "31,085.76", "bA")
+    _put(schema, f, "p9d", "Total income", "31,058.76", "bB")
+    _only(schema, "p9a", "p9b", "p9c", "p9d")
+    assert _flagged(schema) == ["p9d"]
+
+
 def test_consensus_counts_independent_confirmations():
     data, schema, artifact = clean()
     _, summary = validation.run_all(schema, data, artifact, None, threshold=0.95)
@@ -298,11 +455,16 @@ def test_results_report_is_one_page_with_every_table_and_passes_the_web_page_che
     assert cells and all(re.search(rf'data-fig="{f["id"]}"[^>]*>{re.escape(f["raw"])}<', html) for f in cells)
 
 
-def test_long_tables_collapse_without_javascript():
+def test_long_tables_show_every_row_without_javascript():
+    # a table is shown whole, as in the PDF: no row is folded away behind a "Show all rows" switch
     _, schema, _ = clean()
     files = site.render_report(schema, theme=theming.validate({}), disclaimer="d")
-    html = files["fy2026/q2/results/index.html"].decode()
-    assert 'class="rows-toggle"' in html and 'class="extra"' in html and "<script" not in html.split("</head>")[1]
+    pages = [d.decode() for k, d in files.items() if k.endswith("index.html")]
+    html = " ".join(pages)
+    assert 'class="rows-toggle"' not in html and 'class="extra"' not in html
+    assert all("<script" not in p.split("</head>")[1].replace('<script type="application/ld+json">', "") for p in pages)
+    rows = sum(len(b.get("rows") or []) for s in schema["sections"] for b in s["blocks"] if b["type"] == "table")
+    assert rows and html.count("<tr") >= rows
 
 
 # ------------------------------------------------------------------ real-report edge cases (regression)

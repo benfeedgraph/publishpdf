@@ -13,11 +13,18 @@ Rules (zero tolerance — anything not matching exactly is NOT a number):
 - Currency prefixes    ₹ Rs Rs. INR $ US$ USD € £   (kept in the raw string, reported as `currency_symbol`)
 
 Values are `Decimal`, never float, and keep the source's decimal places.
+
+A document that prints a comma as its decimal mark and a point between thousands ("1.234,5",
+"-3,2 %") is read so inside `decimal_comma()`; `decimal_mark()` tells that style from the
+document's own numbers. The raw string is always kept exactly as printed.
 """
 
 from __future__ import annotations
 
+import contextvars
 import re
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
@@ -82,8 +89,63 @@ def grouping_of(digits: str) -> Grouping | None:
     return None
 
 
+_COMMA_DECIMAL: contextvars.ContextVar[bool] = contextvars.ContextVar("comma_decimal", default=False)
+_SEPARATOR = re.compile(r"(?<=\d)[.,](?=\d)")
+
+
+@contextmanager
+def decimal_comma(on: bool = True) -> Iterator[None]:
+    """Numbers parsed inside this block print a comma as their decimal mark and a point between
+    groups of thousands ("1.234,5"): the document's own style (see decimal_mark)."""
+    token = _COMMA_DECIMAL.set(on)
+    try:
+        yield
+    finally:
+        _COMMA_DECIMAL.reset(token)
+
+
+def _swapped(s: str) -> str:
+    return _SEPARATOR.sub(lambda m: "," if m.group() == "." else ".", s)
+
+
+_NUMERIC = re.compile(r"\d[\d.,]*\d|\d")
+
+
+def decimal_mark(texts: Iterable[str]) -> str:
+    """"," when a document's own numbers print a comma as the decimal mark, else ".". Each number
+    with a separator votes for the style it reads in: one that reads only one way ("3,2" and
+    "1.234,5" only with a decimal comma; "3.2", "1,234.5" and "1,23,456" only with a point) votes
+    for that; one that reads both ways (a single separator before three digits: "1,234",
+    "1.234") votes for its separator being the one between thousands, unless the part before it
+    is 0 ("0,125" is a decimal). The comma needs more votes than the point, and more than one: a
+    single odd number is no document's style."""
+    comma = point = 0
+    for text in texts:
+        for m in _NUMERIC.finditer(text or ""):
+            t = m.group()
+            if "." not in t and "," not in t:
+                continue
+            as_point = try_parse_number(t) is not None
+            with decimal_comma():
+                as_comma = try_parse_number(t) is not None
+            if as_point and not as_comma:
+                point += 1
+            elif as_comma and not as_point:
+                comma += 1
+            elif as_point and as_comma:
+                head, sep, tail = re.split(r"([.,])", t, maxsplit=1)
+                grouping = len(tail) == 3 and head != "0"
+                if (sep == ",") == grouping:
+                    point += 1
+                else:
+                    comma += 1
+    return "," if comma > point and comma > 1 else "."
+
+
 def parse_number(raw: str) -> ParsedNumber:
     s = raw.strip()
+    if _COMMA_DECIMAL.get():
+        s = _swapped(s)
     if s in NIL_TOKENS:
         return ParsedNumber(raw, "nil", None, "none", None, False)
     m = _FULL.match(s)

@@ -1,0 +1,26 @@
+{
+ "page": 4,
+ "page_title": null,
+ "title_ids": [],
+ "page_role": "content",
+ "blocks": [
+  {
+   "type": "footnote",
+   "ids": [
+    "p4-t1"
+   ]
+  },
+  {
+   "type": "paragraph",
+   "ids": [
+    "p4-t2"
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p4-t3"
+   ]
+  }
+ ]
+}

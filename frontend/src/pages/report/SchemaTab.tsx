@@ -83,9 +83,9 @@ export default function SchemaTab({ tenantId, report, version }: { tenantId: str
               {pm.map((e) => (
                 <tr key={e.page}>
                   <td>{e.page}</td>
-                  <td>{e.title ?? <span className="muted">—</span>}</td>
+                  <td>{e.title ?? <span className="muted">–</span>}</td>
                   <td>{pageStatus(e)}</td>
-                  <td>{e.chapter ?? e.heading ?? <span className="muted">—</span>}</td>
+                  <td>{e.chapter ?? e.heading ?? <span className="muted">–</span>}</td>
                 </tr>
               ))}
             </tbody>
@@ -139,11 +139,11 @@ export default function SchemaTab({ tenantId, report, version }: { tenantId: str
               <div className="toolbar"><h2>About this figure</h2><button className="link" onClick={() => setSel(null)}>Close</button></div>
               <dl className="kv">
                 <dt>As printed</dt><dd><code>{sel.raw}</code></dd>
-                <dt>Read as</dt><dd>{sel.value ?? sel.iso ?? "—"}</dd>
+                <dt>Read as</dt><dd>{sel.value ?? sel.iso ?? "–"}</dd>
                 <dt>Type</dt><dd>{sel.kind}{sel.status !== "active" && " (marked not a figure)"}</dd>
-                <dt>Unit / currency</dt><dd>{sel.unit ?? "—"} / {sel.currency ?? "—"}</dd>
+                <dt>Unit / currency</dt><dd>{sel.unit ?? "–"} / {sel.currency ?? "–"}</dd>
                 <dt>Period</dt><dd>{sel.period?.raw ?? "not stated"}</dd>
-                <dt>Row / column</dt><dd>{sel.row_label ?? "—"} / {sel.col_label ?? "—"}</dd>
+                <dt>Row / column</dt><dd>{sel.row_label ?? "–"} / {sel.col_label ?? "–"}</dd>
                 <dt>Where in the PDF</dt><dd>Page {sel.source.page}</dd>
                 <dt>How it was read</dt><dd>{sel.method === "ocr" ? "From an image of the page" : "From the PDF's text"} · {(sel.confidence * 100).toFixed(0)}% sure</dd>
                 {sel.edited && <><dt>Edited</dt><dd>was <code>{sel.edited.original_raw}</code></dd></>}
@@ -159,7 +159,7 @@ export default function SchemaTab({ tenantId, report, version }: { tenantId: str
           <a className="button secondary" href="/api/schema/report.schema.json" target="_blank" rel="noreferrer">JSON Schema definition</a>
         </div>
         {sel && <p className="muted small">Selected figure: <code>{sel.id}</code> · page {sel.source.page}, box [{sel.source.bbox.map((n) => n.toFixed(1)).join(", ")}]</p>}
-        {techOpen && <pre className="json" tabIndex={0}>{raw.length > 400000 ? raw.slice(0, 400000) + "\n… (truncated in the viewer — download for the full file)" : raw}</pre>}
+        {techOpen && <pre className="json" tabIndex={0}>{raw.length > 400000 ? raw.slice(0, 400000) + "\n… (truncated in the viewer; download for the full file)" : raw}</pre>}
       </details>
     </div>
   );

@@ -88,8 +88,29 @@ def test_a_label_and_its_value_in_one_line_of_text():
     assert picked(els) == [("+78%", "Gross Revenue")]
 
 
+def test_a_figure_inside_a_running_sentence_is_no_key_figure():
+    """"…over 1.2 million acres of land, equivalent to" / "3X ITC's Net Water Consumption": the
+    figure is the sentence's next word, and the words beside it name only the sentence's end — no
+    key figure. The same figure under a label of its own still is one."""
+    figs = {**FIGS, "f9": {"id": "f9", "kind": "multiple", "raw": "3X", "value": 3}}
+    three = '<data value="3" data-fig="f9">3X</data>'
+    run_on = [text("t1", (20, 70, 200, 97), "over acres of land, equivalent to", 12),
+              text("t2", (20, 110, 60, 140), "3X", 24, three),
+              text("t3", (66, 110, 200, 140), "ITC's Net Water Consumption", 12)]
+    run_on[0].lines = 2
+    got = [(re.sub(r"<[^>]+>", "", k["value"]), re.sub(r"<[^>]+>", "", k["label"]))
+           for k in site._page_key_figures(run_on, figs, BODY, [], 2)]
+    assert got == []
+    titled = [text("t1", (20, 70, 200, 97), "Water Productivity", 12),
+              text("t2", (20, 110, 60, 140), "3X", 24, three),
+              text("t3", (66, 110, 200, 140), "ITC's Net Water Consumption", 12)]
+    got = [(re.sub(r"<[^>]+>", "", k["value"]), re.sub(r"<[^>]+>", "", k["label"]))
+           for k in site._page_key_figures(titled, figs, BODY, [], 2)]
+    assert got and got[0][0].startswith("3X")
+
+
 def test_a_direction_mark_stays_with_its_number():
-    h = '<data value="3016" data-fig="f1">3016</data> cr. <span class="dir" style="color:#00b050">▲</span> <strong>35.9%</strong>'
+    h = '<data value="3016" data-fig="f1">3016</data> cr. <span class="dir" data-pc="#00b050">▲</span> <strong>35.9%</strong>'
     assert site._mark_with_number(h).endswith('▲</span>&nbsp;<strong>35.9%</strong>')
 
 
@@ -146,7 +167,7 @@ def test_the_strip_shows_the_pdfs_own_value_and_label_linking_to_its_page():
     assert href.endswith("#p2") and 'id="p2"' in "".join(v.decode() for k, v in files.items() if k.endswith(".html"))
     fid = re.search(r'data-fig="([^"]+)"', value).group(1)
     assert schema["figures"][fid]["raw"] == "4452" and re.sub(r"<[^>]+>", "", value).strip() == "4452 cr."
-    assert label == "Segment Revenue"
+    assert label == "<strong>Segment Revenue</strong>"           # set bold in the PDF (Helvetica-Bold): bold
     assert "Agri Business" in s                                   # the page's own title says whose figure
     # the strip comes under the cover band, before the report's first section
     assert home.index('class="web-hero"') < home.index('class="web-keyfigs"') < home.index('class="doc-sec')

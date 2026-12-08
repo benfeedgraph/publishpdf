@@ -106,3 +106,63 @@ def test_each_caption_reads_right_after_its_picture_in_a_row():
     cb = layout.TextEl("paragraph", [[w("Increasing", 420, 273, 490, 287), w("affluence", 494, 273, 560, 287)]], 12)
     order = layout._order([cb, b, ca, a])
     assert [id(e) for e in order] == [id(a), id(ca), id(b), id(cb)]
+
+
+def _w(t, x0, y0, x1, y1, size=12.0):
+    return pdf.Word(t, (x0, y0, x1, y1), 1.0, size=size)
+
+
+def test_photos_laid_round_a_title_are_judged_one_by_one():
+    # two overlapping photos whose merged box spans the gap where the cover's title is set:
+    # the title stays the page's heading, the photos stay pictures of their own
+    doc = pymupdf.open()
+    page = doc.new_page(width=960, height=540)
+    page.insert_image(pymupdf.Rect(20, 20, 450, 200), pixmap=_pixmap(60, 30, 120))
+    page.insert_image(pymupdf.Rect(300, 20, 600, 360), pixmap=_pixmap(40, 50, 160))
+    page.insert_text((40, 300), "Investor Presentation", fontsize=30)
+    page.insert_text((40, 330), "Quarterly results for the period", fontsize=14)
+    p = pdf.read_pages(doc, [0])[0]
+    els = layout.analyse_page(p, set(), 12.0)
+    pictures = [e for e in els if isinstance(e, layout.ChartEl)]
+    assert len(pictures) == 2, [e.bbox for e in pictures]
+    heads = [" ".join(w.text for w in e.words) for e in els if isinstance(e, layout.TextEl) and e.kind == "heading"]
+    assert "Investor Presentation" in heads, heads
+
+
+def test_a_numeral_set_large_in_a_region_is_no_word_of_the_label_beside_it():
+    # a step's "2" set large inside a drawn circle, its name "Connectivity of" just outside it
+    words = [_w("2", 784, 197, 800, 233, size=30), _w("Connectivity", 812, 204, 868, 218, size=9),
+             _w("of", 870, 204, 879, 218, size=9)]
+    region = (767, 173, 815, 369)
+    _r, inside = layout._whole_lines(region, words, False, 14.0)
+    assert [w.text for w in inside] == ["2"]          # the numeral stays the drawing's
+
+
+def test_a_large_numeral_at_a_lines_head_lets_the_name_wrap_under_it():
+    line = [_w("1", 29, 130, 45, 161, size=28), _w("AI", 66, 126, 84, 146, size=18), _w("Strategy", 89, 126, 161, 146, size=18)]
+    assert layout._text_x(line) == 66
+    # a number in the line's own type is the line's text
+    assert layout._text_x([_w("1", 29, 126, 38, 146, size=18), _w("AI", 44, 126, 62, 146, size=18)]) == 29
+
+
+def test_running_text_beside_a_drawing_under_the_page_names_no_bar():
+    # a passage set left of a drawing that runs under the page: each line runs on into the
+    # drawing in words, so none of it is a bar's name
+    region = (210, 0, 1191, 842)
+    words = []
+    for k, (left, right) in enumerate((("profit along with lower", "capital spend of 2025"),
+                                       ("In India, the first", "International Debt 10"))):
+        y = 100 + 16 * k
+        x = 51
+        for t in left.split():
+            words.append(_w(t, x, y, x + 6 * len(t), y + 12))
+            x += 6 * len(t) + 4
+        x = 214
+        for t in right.split():
+            words.append(_w(t, x, y, x + 6 * len(t), y + 12))
+            x += 6 * len(t) + 4
+    assert layout._names_beside(region, words, 26.0) == region
+    # names set left of the bars, each on its value's line, still widen the chart
+    bars = [_w("Facewash", 150, 300, 200, 312), _w("24", 214, 300, 226, 312),
+            _w("Soap", 170, 320, 200, 332), _w("31", 214, 320, 226, 332)]
+    assert layout._names_beside(region, bars, 26.0)[0] < 160

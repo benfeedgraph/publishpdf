@@ -201,3 +201,20 @@ def test_a_pages_title_shown_as_a_picture_still_says_its_words():
     secs = site.title_first([P("t1"), P("t2")], els, "Revenue (₹ crores)")
     html = ai_layout.render(secs, els, crop_url=lambda e: f"/c/{e.id}.webp", W=600, H=800)
     assert re.search(r'<h2[^>]*><span class="ai-pic ai-textcrop"[^>]*><img [^>]*alt="Revenue \(₹ crores\)"', html)
+
+
+def test_a_smaller_line_stacked_under_a_heading_with_nothing_under_either_is_its_text():
+    """A label bar's title over a line of explanation in smaller bold type, neither with anything
+    under it, is a heading and its text, never two headings stacked with nothing in them. A line
+    on a bar of its own, a line in the same type, and a smaller heading over its own text are
+    headings still; and a page of such labels (LABELS_MIN) keeps them all as text, as before."""
+    els = [el("t1", "Field Services", size=18, bg="#002060"), el("t2", "Training on demand", y=30),
+           el("t3", "Market Access", y=60, size=18, bg="#002060"), el("t4", "Advisory", y=90, bg="#026837"),
+           el("t5", "Outlook", y=120, size=18), el("t6", "Demand", y=150), el("t7", TEXT, y=180)]
+    assert web_layout.checked_headings([P("t7"), H(3, "t1"), H(3, "t2")], els) == [P("t7"), H(3, "t1"), P("t2")]
+    on_bar = [P("t7"), H(3, "t3"), H(3, "t4")]                       # a bar of its own: a heading
+    assert web_layout.checked_headings(on_bar, els) == on_bar
+    sub = [H(3, "t5"), H(3, "t6"), P("t7")]                           # it has its own text: a heading
+    assert web_layout.checked_headings(sub, els) == sub
+    labels = [H(3, "t1"), H(3, "t2"), H(3, "t5"), H(3, "t6")]         # four with nothing under them
+    assert web_layout.checked_headings(labels, els) == [P("t1"), P("t2"), P("t5"), P("t6")]

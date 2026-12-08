@@ -1,0 +1,2567 @@
+{
+ "schema_version": "2.0",
+ "metadata": {
+  "company": "Demo Company Limited",
+  "currency": "INR",
+  "reporting_unit": "₹ crore",
+  "report_type": "annual_report",
+  "fiscal_year": 2026,
+  "period": "fy",
+  "period_label": "FY2026",
+  "version": 1,
+  "source_pdf": {
+   "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+   "page_count": 8,
+   "filename": "demo.pdf"
+  },
+  "reporting_unit_canonical": "crore",
+  "extraction": {
+   "timestamp": "2026-12-06T20:16:13+00:00",
+   "pipeline_version": "v2-assemble-1",
+   "methods": {
+    "1": "text_layer",
+    "2": "text_layer",
+    "3": "text_layer",
+    "4": "text_layer",
+    "5": "text_layer",
+    "6": "text_layer",
+    "7": "text_layer",
+    "8": "text_layer"
+   },
+   "llm_assist": true
+  }
+ },
+ "pages": [
+  {
+   "page": 1,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": "Annual Results",
+   "title_ids": [
+    "p1-t1"
+   ],
+   "model_title": "Annual Results",
+   "page_role": "content",
+   "section_ids": [
+    "s1"
+   ],
+   "join": "first",
+   "header_footer_ids": [
+    "p1-t4"
+   ],
+   "decoration_ids": [
+    "p1-d1"
+   ],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "1",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p1-t4"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 2,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": null,
+   "title_ids": [],
+   "model_title": null,
+   "page_role": "content",
+   "section_ids": [
+    "s1"
+   ],
+   "join": "no_title",
+   "header_footer_ids": [
+    "p2-t6"
+   ],
+   "decoration_ids": [],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "2",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p2-t6"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 3,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": "Annual Results (contd.)",
+   "title_ids": [
+    "p3-t1"
+   ],
+   "model_title": "Annual Results (contd.)",
+   "page_role": "content",
+   "section_ids": [
+    "s1"
+   ],
+   "join": "same_title",
+   "header_footer_ids": [
+    "p3-t8"
+   ],
+   "decoration_ids": [],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "3",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p3-t8"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 4,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": null,
+   "title_ids": [],
+   "model_title": null,
+   "page_role": "content",
+   "section_ids": [
+    "s1"
+   ],
+   "join": "no_title",
+   "header_footer_ids": [
+    "p4-t3"
+   ],
+   "decoration_ids": [],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "4",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p4-t3"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 5,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": "Note 9 Investments",
+   "title_ids": [
+    "p5-t1"
+   ],
+   "model_title": "Note 9 Investments",
+   "page_role": "statement",
+   "section_ids": [
+    "s2"
+   ],
+   "join": "new_title",
+   "header_footer_ids": [
+    "p5-t12"
+   ],
+   "decoration_ids": [],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "5",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p5-t12"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 6,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": null,
+   "title_ids": [],
+   "model_title": null,
+   "page_role": "statement",
+   "section_ids": [
+    "s2"
+   ],
+   "join": "no_title",
+   "header_footer_ids": [
+    "p6-t7"
+   ],
+   "decoration_ids": [],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "6",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p6-t7"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 7,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": null,
+   "title_ids": [],
+   "model_title": null,
+   "page_role": "statement",
+   "section_ids": [
+    "s2"
+   ],
+   "join": "no_title",
+   "header_footer_ids": [
+    "p7-t8"
+   ],
+   "decoration_ids": [],
+   "dropped": [],
+   "excluded_header_footer": [
+    {
+     "text": "7",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p7-t8"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": []
+  },
+  {
+   "page": 8,
+   "width": 600.0,
+   "height": 800.0,
+   "method": "text_layer",
+   "title": "Outlook",
+   "title_ids": [
+    "p8-t2"
+   ],
+   "model_title": "Outlook",
+   "page_role": "content",
+   "section_ids": [
+    "s2",
+    "s3"
+   ],
+   "join": "split",
+   "header_footer_ids": [
+    "p8-t11"
+   ],
+   "decoration_ids": [],
+   "dropped": [
+    {
+     "ids": [
+      "p8-i2"
+     ],
+     "reason": "picture_of_text",
+     "bbox": [
+      320.0,
+      150.0,
+      560.0,
+      200.0
+     ]
+    }
+   ],
+   "excluded_header_footer": [
+    {
+     "text": "8",
+     "bbox": [
+      295.0,
+      770.0,
+      300.0,
+      782.0
+     ],
+     "ids": [
+      "p8-t11"
+     ],
+     "reason": "header_footer"
+    }
+   ],
+   "label_problems": {
+    "doubled": [],
+    "unknown": [],
+    "missing": [],
+    "unlabelled_page": false
+   },
+   "moves": [
+    "p8-t4: text on a photo, made its caption"
+   ]
+  }
+ ],
+ "sections": [
+  {
+   "id": "s1",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Annual Results",
+     "b": true
+    }
+   ],
+   "heading_ids": [
+    "p1-t1"
+   ],
+   "heading_text": "Annual Results",
+   "order": 1,
+   "slug": "annual-results",
+   "pages": [
+    1,
+    2,
+    3,
+    4
+   ],
+   "source": {
+    "page": 1,
+    "bbox": [
+     50.0,
+     40.0,
+     190.0,
+     64.0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s1b1",
+     "type": "page_marker",
+     "page": 1,
+     "ids": [],
+     "source": {
+      "page": 1,
+      "bbox": [
+       0.0,
+       0.0,
+       600.0,
+       800.0
+      ]
+     }
+    },
+    {
+     "id": "s1b2",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "Revenue for the year rose "
+      },
+      {
+       "f": "p1f1"
+      },
+      {
+       "t": " to "
+      },
+      {
+       "f": "p1f2"
+      },
+      {
+       "t": " crore as demand recovered across all segments and the margin expanded in the"
+      },
+      {
+       "t": " "
+      },
+      {
+       "t": "second half, ending the year at "
+      },
+      {
+       "f": "p2f1"
+      },
+      {
+       "t": "."
+      }
+     ],
+     "ids": [
+      "p1-t2",
+      "p1-t3",
+      "p2-t1"
+     ],
+     "source": {
+      "page": 1,
+      "bbox": [
+       50.0,
+       100.0,
+       550.0,
+       124.0
+      ]
+     },
+     "role": "paragraph",
+     "breaks": [
+      {
+       "at": 6,
+       "page": 2
+      }
+     ],
+     "parts": [
+      {
+       "page": 1,
+       "bbox": [
+        50.0,
+        100.0,
+        550.0,
+        124.0
+       ]
+      },
+      {
+       "page": 2,
+       "bbox": [
+        50.0,
+        60.0,
+        240.0,
+        72.0
+       ]
+      }
+     ]
+    },
+    {
+     "id": "s1b4",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "Priorities for the year:",
+       "b": true
+      }
+     ],
+     "ids": [
+      "p2-t2"
+     ],
+     "source": {
+      "page": 2,
+      "bbox": [
+       50.0,
+       90.0,
+       170.0,
+       102.0
+      ]
+     },
+     "role": "paragraph"
+    },
+    {
+     "id": "s1b5",
+     "type": "list",
+     "ordered": true,
+     "start": 1,
+     "items": [
+      {
+       "level": 1,
+       "page": 2,
+       "marker": [
+        {
+         "f": "p2f2"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Grow the core business"
+        }
+       ],
+       "ids": [
+        "p2-t3"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 2,
+       "marker": [
+        {
+         "f": "p2f3"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Expand margins"
+        }
+       ],
+       "ids": [
+        "p2-t4"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 2,
+       "marker": [
+        {
+         "f": "p2f4"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Invest in new capacity"
+        }
+       ],
+       "ids": [
+        "p2-t5"
+       ]
+      },
+      {
+       "page_start": {
+        "page": 3,
+        "title": {
+         "runs": [
+          {
+           "t": "Annual Results (contd.)",
+           "b": true
+          }
+         ],
+         "ids": [
+          "p3-t1"
+         ]
+        }
+       },
+       "level": 1,
+       "page": 3,
+       "marker": [
+        {
+         "f": "p3f1"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Keep costs flat"
+        }
+       ],
+       "ids": [
+        "p3-t2"
+       ]
+      },
+      {
+       "level": 1,
+       "page": 3,
+       "marker": [
+        {
+         "f": "p3f2"
+        },
+        {
+         "t": "."
+        }
+       ],
+       "runs": [
+        {
+         "t": "Return cash to shareholders"
+        }
+       ],
+       "ids": [
+        "p3-t3"
+       ]
+      }
+     ],
+     "ids": [
+      "p2-t3",
+      "p2-t4",
+      "p2-t5",
+      "p3-t2",
+      "p3-t3",
+      "p3-t1"
+     ],
+     "source": {
+      "page": 2,
+      "bbox": [
+       60.0,
+       110.0,
+       185.0,
+       152.0
+      ]
+     }
+    },
+    {
+     "id": "s1b7",
+     "type": "chart",
+     "chart_kind": "bar_vertical",
+     "title": {
+      "runs": [
+       {
+        "t": "Revenue by quarter (₹ crore)",
+        "b": true
+       }
+      ],
+      "ids": [
+       "p3-t4"
+      ]
+     },
+     "unit": "₹ crore",
+     "categories": [
+      {
+       "name": "Q1",
+       "runs": [
+        {
+         "f": "p3f3"
+        }
+       ],
+       "ids": [
+        "p3-t5"
+       ]
+      },
+      {
+       "name": "Q2",
+       "runs": [
+        {
+         "f": "p3f4"
+        }
+       ],
+       "ids": [
+        "p3-t6"
+       ]
+      }
+     ],
+     "series": [],
+     "points": [
+      {
+       "category": 0,
+       "series": null,
+       "value": "300",
+       "figure": "p3f5",
+       "source": "text_layer",
+       "value_id": "p3-t7",
+       "runs": [
+        {
+         "f": "p3f5"
+        }
+       ],
+       "ids": [
+        "p3-t7"
+       ]
+      },
+      {
+       "category": 1,
+       "series": null,
+       "value": "345",
+       "figure": "p3f6",
+       "source": "picture",
+       "value_id": null,
+       "model_runs": [
+        {
+         "f": "p3f6"
+        }
+       ]
+      }
+     ],
+     "decor_ids": [
+      "p3-d1",
+      "p3-d2",
+      "p3-d3"
+     ],
+     "ids": [
+      "p3-t4",
+      "p3-t5",
+      "p3-t6",
+      "p3-t7",
+      "p3-d1",
+      "p3-d2",
+      "p3-d3",
+      "p4-t1"
+     ],
+     "source": {
+      "page": 3,
+      "bbox": [
+       100.0,
+       300.0,
+       500.0,
+       500.0
+      ]
+     },
+     "notes": [
+      {
+       "page_start": {
+        "page": 4
+       },
+       "id": "s1b8",
+       "type": "paragraph",
+       "runs": [
+        {
+         "t": "Source: company filings, ",
+         "i": true
+        },
+        {
+         "f": "p4f1",
+         "i": true
+        },
+        {
+         "t": ".",
+         "i": true
+        }
+       ],
+       "ids": [
+        "p4-t1"
+       ],
+       "source": {
+        "page": 4,
+        "bbox": [
+         50.0,
+         60.0,
+         178.0,
+         69.6
+        ]
+       },
+       "role": "footnote"
+      }
+     ]
+    },
+    {
+     "id": "s1b9",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "Cash flow stayed strong through the year."
+      }
+     ],
+     "ids": [
+      "p4-t2"
+     ],
+     "source": {
+      "page": 4,
+      "bbox": [
+       50.0,
+       100.0,
+       255.0,
+       112.0
+      ]
+     },
+     "role": "paragraph"
+    }
+   ]
+  },
+  {
+   "id": "s2",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Note ",
+     "b": true
+    },
+    {
+     "f": "p5f1",
+     "b": true
+    },
+    {
+     "t": " Investments",
+     "b": true
+    }
+   ],
+   "heading_ids": [
+    "p5-t1"
+   ],
+   "heading_text": "Note 9 Investments",
+   "order": 2,
+   "slug": "note-9-investments",
+   "pages": [
+    5,
+    6,
+    7,
+    8
+   ],
+   "source": {
+    "page": 5,
+    "bbox": [
+     50.0,
+     40.0,
+     212.0,
+     61.6
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s2b10",
+     "type": "page_marker",
+     "page": 5,
+     "ids": [],
+     "source": {
+      "page": 5,
+      "bbox": [
+       0.0,
+       0.0,
+       600.0,
+       800.0
+      ]
+     }
+    },
+    {
+     "id": "s2b11",
+     "type": "table",
+     "columns": 3,
+     "col_labels": [
+      "Particulars",
+      "2026",
+      "2025"
+     ],
+     "unit": "crore",
+     "unit_source": "caption",
+     "currency": "INR",
+     "periods": [
+      null,
+      {
+       "raw": "2026",
+       "type": "year",
+       "fiscal_year": 2026,
+       "number": null,
+       "end_date": null,
+       "key": "year:FY2026"
+      },
+      {
+       "raw": "2025",
+       "type": "year",
+       "fiscal_year": 2025,
+       "number": null,
+       "end_date": null,
+       "key": "year:FY2025"
+      }
+     ],
+     "changes": [
+      null,
+      null,
+      null
+     ],
+     "page_groups": [
+      {
+       "page": 5,
+       "caption": {
+        "runs": [
+         {
+          "t": "(₹ in crore)"
+         }
+        ],
+        "ids": [
+         "p5-t2"
+        ]
+       },
+       "decor_ids": [
+        "p5-d1"
+       ],
+       "header_rows": [
+        [
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "Particulars",
+            "b": true
+           }
+          ],
+          "ids": [
+           "p5-t3"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "f": "p5f2",
+            "b": true
+           }
+          ],
+          "ids": [
+           "p5-t4"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "f": "p5f3",
+            "b": true
+           }
+          ],
+          "ids": [
+           "p5-t5"
+          ]
+         }
+        ]
+       ],
+       "rows": [
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Quoted equity"
+            }
+           ],
+           "ids": [
+            "p5-t6"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p5f4"
+            }
+           ],
+           "ids": [
+            "p5-t7"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p5f5"
+            }
+           ],
+           "ids": [
+            "p5-t8"
+           ]
+          }
+         ],
+         "label_text": "Quoted equity"
+        },
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Mutual funds"
+            }
+           ],
+           "ids": [
+            "p5-t9"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p5f6"
+            }
+           ],
+           "ids": [
+            "p5-t10"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p5f7"
+            }
+           ],
+           "ids": [
+            "p5-t11"
+           ]
+          }
+         ],
+         "label_text": "Mutual funds"
+        }
+       ],
+       "source": {
+        "page": 5,
+        "bbox": [
+         45.0,
+         80.0,
+         560.0,
+         155.0
+        ]
+       }
+      },
+      {
+       "page": 6,
+       "page_start": {
+        "page": 6
+       },
+       "decor_ids": [
+        "p6-d1"
+       ],
+       "header_rows": [
+        [
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "t": "Particulars",
+            "b": true
+           }
+          ],
+          "ids": [
+           "p6-t1"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "f": "p6f1",
+            "b": true
+           }
+          ],
+          "ids": [
+           "p6-t2"
+          ]
+         },
+         {
+          "colspan": 1,
+          "runs": [
+           {
+            "f": "p6f2",
+            "b": true
+           }
+          ],
+          "ids": [
+           "p6-t3"
+          ]
+         }
+        ]
+       ],
+       "rows": [
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Bonds"
+            }
+           ],
+           "ids": [
+            "p6-t4"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p6f3"
+            }
+           ],
+           "ids": [
+            "p6-t5"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p6f4"
+            }
+           ],
+           "ids": [
+            "p6-t6"
+           ]
+          }
+         ],
+         "label_text": "Bonds"
+        }
+       ],
+       "source": {
+        "page": 6,
+        "bbox": [
+         45.0,
+         40.0,
+         560.0,
+         79.0
+        ]
+       }
+      },
+      {
+       "page": 7,
+       "page_start": {
+        "page": 7
+       },
+       "decor_ids": [
+        "p7-d1"
+       ],
+       "header_rows": [],
+       "rows": [
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Debentures"
+            }
+           ],
+           "ids": [
+            "p7-t1"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p7f1"
+            }
+           ],
+           "ids": [
+            "p7-t2"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p7f2"
+            }
+           ],
+           "ids": [
+            "p7-t3"
+           ]
+          }
+         ],
+         "label_text": "Debentures"
+        },
+        {
+         "cells": [
+          {
+           "runs": [
+            {
+             "t": "Total investments"
+            }
+           ],
+           "ids": [
+            "p7-t4"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p7f3"
+            }
+           ],
+           "ids": [
+            "p7-t5"
+           ]
+          },
+          {
+           "runs": [
+            {
+             "f": "p7f4"
+            }
+           ],
+           "ids": [
+            "p7-t6"
+           ]
+          }
+         ],
+         "label_text": "Total investments"
+        }
+       ],
+       "source": {
+        "page": 7,
+        "bbox": [
+         45.0,
+         40.0,
+         560.0,
+         75.0
+        ]
+       },
+       "repeat_header": true
+      }
+     ],
+     "ids": [
+      "p5-t2",
+      "p5-t3",
+      "p5-t4",
+      "p5-t5",
+      "p5-t6",
+      "p5-t7",
+      "p5-t8",
+      "p5-t9",
+      "p5-t10",
+      "p5-t11",
+      "p5-d1",
+      "p6-t1",
+      "p6-t2",
+      "p6-t3",
+      "p6-t4",
+      "p6-t5",
+      "p6-t6",
+      "p6-d1",
+      "p7-t1",
+      "p7-t2",
+      "p7-t3",
+      "p7-t4",
+      "p7-t5",
+      "p7-t6",
+      "p7-d1"
+     ],
+     "source": {
+      "page": 5,
+      "bbox": [
+       45.0,
+       80.0,
+       560.0,
+       155.0
+      ]
+     }
+    },
+    {
+     "id": "s2b12",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "Investments are carried at fair value."
+      }
+     ],
+     "ids": [
+      "p7-t7"
+     ],
+     "source": {
+      "page": 7,
+      "bbox": [
+       50.0,
+       102.0,
+       202.0,
+       111.6
+      ]
+     },
+     "role": "footnote"
+    },
+    {
+     "id": "s2b13",
+     "type": "page_marker",
+     "page": 8,
+     "ids": [],
+     "source": {
+      "page": 8,
+      "bbox": [
+       0.0,
+       0.0,
+       600.0,
+       800.0
+      ]
+     }
+    },
+    {
+     "id": "s2b14",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "The custodian confirmed these balances."
+      }
+     ],
+     "ids": [
+      "p8-t1"
+     ],
+     "source": {
+      "page": 8,
+      "bbox": [
+       50.0,
+       40.0,
+       245.0,
+       52.0
+      ]
+     },
+     "role": "paragraph"
+    }
+   ]
+  },
+  {
+   "id": "s3",
+   "type": "other",
+   "heading": [
+    {
+     "t": "Outlook",
+     "b": true
+    }
+   ],
+   "heading_ids": [
+    "p8-t2"
+   ],
+   "heading_text": "Outlook",
+   "order": 3,
+   "slug": "outlook",
+   "pages": [
+    8
+   ],
+   "source": {
+    "page": 8,
+    "bbox": [
+     50.0,
+     80.0,
+     120.0,
+     104.0
+    ]
+   },
+   "blocks": [
+    {
+     "id": "s3b15",
+     "type": "page_marker",
+     "page": 8,
+     "again": true,
+     "ids": [],
+     "source": {
+      "page": 8,
+      "bbox": [
+       0.0,
+       0.0,
+       600.0,
+       800.0
+      ]
+     }
+    },
+    {
+     "id": "s3b16",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "We expect growth of "
+      },
+      {
+       "f": "p8f1"
+      },
+      {
+       "t": " next year."
+      }
+     ],
+     "ids": [
+      "p8-t3"
+     ],
+     "source": {
+      "page": 8,
+      "bbox": [
+       50.0,
+       120.0,
+       215.0,
+       132.0
+      ]
+     },
+     "role": "paragraph"
+    },
+    {
+     "id": "s3b17",
+     "type": "image",
+     "image_kind": "photo",
+     "images": [
+      {
+       "id": "p8-i1",
+       "file": "p8-i1.png",
+       "xref": 11,
+       "bbox": [
+        50.0,
+        150.0,
+        300.0,
+        300.0
+       ]
+      }
+     ],
+     "caption": {
+      "runs": [
+       {
+        "t": "Our new plant",
+        "b": true
+       }
+      ],
+      "ids": [
+       "p8-t4"
+      ]
+     },
+     "alt": "Our new plant",
+     "ids": [
+      "p8-i1",
+      "p8-t4"
+     ],
+     "source": {
+      "page": 8,
+      "bbox": [
+       50.0,
+       150.0,
+       300.0,
+       300.0
+      ]
+     }
+    },
+    {
+     "id": "s3b19",
+     "type": "paragraph",
+     "runs": [
+      {
+       "t": "Built to last for decades"
+      }
+     ],
+     "ids": [
+      "p8-t5",
+      "p8-t6"
+     ],
+     "source": {
+      "page": 8,
+      "bbox": [
+       325.0,
+       152.0,
+       555.0,
+       196.8
+      ]
+     },
+     "role": "paragraph"
+    },
+    {
+     "id": "s3b20",
+     "type": "kpi_tiles",
+     "tiles": [
+      {
+       "value": {
+        "runs": [
+         {
+          "t": "₹ "
+         },
+         {
+          "f": "p8f2",
+          "b": true
+         },
+         {
+          "t": " crore",
+          "b": true
+         }
+        ],
+        "ids": [
+         "p8-t7"
+        ]
+       },
+       "label": {
+        "runs": [
+         {
+          "t": "Capex planned"
+         }
+        ],
+        "ids": [
+         "p8-t8"
+        ]
+       }
+      },
+      {
+       "value": {
+        "runs": [
+         {
+          "f": "p8f3",
+          "b": true
+         }
+        ],
+        "ids": [
+         "p8-t9"
+        ]
+       },
+       "label": {
+        "runs": [
+         {
+          "t": "New stores"
+         }
+        ],
+        "ids": [
+         "p8-t10"
+        ]
+       }
+      }
+     ],
+     "ids": [
+      "p8-t7",
+      "p8-t8",
+      "p8-t9",
+      "p8-t10"
+     ],
+     "source": {
+      "page": 8,
+      "bbox": [
+       60.0,
+       330.0,
+       350.0,
+       364.0
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "figures": {
+  "p1f1": {
+   "id": "p1f1",
+   "kind": "percent",
+   "raw": "12%",
+   "value": "12",
+   "iso": null,
+   "unit": "percent",
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 1,
+    "bbox": [
+     282.14,
+     100.0,
+     308.93,
+     112.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p1f2": {
+   "id": "p1f2",
+   "kind": "number",
+   "raw": "₹ 1,234",
+   "value": "1234",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 1,
+    "bbox": [
+     344.64,
+     100.0,
+     407.14,
+     112.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "both"
+  },
+  "p2f1": {
+   "id": "p2f1",
+   "kind": "percent",
+   "raw": "18.5%",
+   "value": "18.5",
+   "iso": null,
+   "unit": "percent",
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 2,
+    "bbox": [
+     210.0,
+     60.0,
+     240.0,
+     72.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p2f2": {
+   "id": "p2f2",
+   "kind": "number",
+   "raw": "1",
+   "value": "1",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 2,
+    "bbox": [
+     60.0,
+     110.0,
+     70.0,
+     122.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p2f3": {
+   "id": "p2f3",
+   "kind": "number",
+   "raw": "2",
+   "value": "2",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 2,
+    "bbox": [
+     60.0,
+     125.0,
+     70.0,
+     137.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p2f4": {
+   "id": "p2f4",
+   "kind": "number",
+   "raw": "3",
+   "value": "3",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 2,
+    "bbox": [
+     60.0,
+     140.0,
+     70.0,
+     152.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p3f1": {
+   "id": "p3f1",
+   "kind": "number",
+   "raw": "4",
+   "value": "4",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 3,
+    "bbox": [
+     60.0,
+     90.0,
+     70.0,
+     102.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p3f2": {
+   "id": "p3f2",
+   "kind": "number",
+   "raw": "5",
+   "value": "5",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 3,
+    "bbox": [
+     60.0,
+     105.0,
+     70.0,
+     117.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p3f3": {
+   "id": "p3f3",
+   "kind": "identifier",
+   "raw": "Q1",
+   "value": null,
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": "s1b7",
+   "section_id": "s1",
+   "role": "chart_axis",
+   "source": {
+    "page": 3,
+    "bbox": [
+     175.0,
+     505.0,
+     185.0,
+     517.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null
+  },
+  "p3f4": {
+   "id": "p3f4",
+   "kind": "identifier",
+   "raw": "Q2",
+   "value": null,
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": "s1b7",
+   "section_id": "s1",
+   "role": "chart_axis",
+   "source": {
+    "page": 3,
+    "bbox": [
+     325.0,
+     505.0,
+     335.0,
+     517.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null
+  },
+  "p3f5": {
+   "id": "p3f5",
+   "kind": "number",
+   "raw": "300",
+   "value": "300",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": "Q1",
+   "col_label": null,
+   "table_id": "s1b7",
+   "section_id": "s1",
+   "role": "chart_label",
+   "source": {
+    "page": 3,
+    "bbox": [
+     170.0,
+     365.0,
+     185.0,
+     377.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p3f6": {
+   "id": "p3f6",
+   "kind": "number",
+   "raw": "345",
+   "value": "345",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": "Q2",
+   "col_label": null,
+   "table_id": "s1b7",
+   "section_id": "s1",
+   "role": "chart_label",
+   "source": {
+    "page": 3,
+    "bbox": [
+     100.0,
+     300.0,
+     500.0,
+     500.0
+    ]
+   },
+   "method": "picture",
+   "confidence": 0.5,
+   "status": "active",
+   "review": {
+    "reason": "read_from_picture"
+   },
+   "negative": false,
+   "grouping": "none"
+  },
+  "p4f1": {
+   "id": "p4f1",
+   "kind": "period",
+   "raw": "FY2026",
+   "value": null,
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": {
+    "raw": "FY2026",
+    "type": "year",
+    "fiscal_year": 2026,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2026"
+   },
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s1",
+   "role": "text",
+   "source": {
+    "page": 4,
+    "bbox": [
+     150.0,
+     60.0,
+     178.0,
+     69.6
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null
+  },
+  "p5f1": {
+   "id": "p5f1",
+   "kind": "number",
+   "raw": "9",
+   "value": "9",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s2",
+   "role": "heading",
+   "source": {
+    "page": 5,
+    "bbox": [
+     95.0,
+     40.0,
+     104.0,
+     61.6
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p5f2": {
+   "id": "p5f2",
+   "kind": "number",
+   "raw": "2026",
+   "value": "2026",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "header",
+   "source": {
+    "page": 5,
+    "bbox": [
+     330.0,
+     100.0,
+     350.0,
+     112.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p5f3": {
+   "id": "p5f3",
+   "kind": "number",
+   "raw": "2025",
+   "value": "2025",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "header",
+   "source": {
+    "page": 5,
+    "bbox": [
+     450.0,
+     100.0,
+     470.0,
+     112.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p5f4": {
+   "id": "p5f4",
+   "kind": "number",
+   "raw": "1,200",
+   "value": "1200",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2026",
+    "type": "year",
+    "fiscal_year": 2026,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2026"
+   },
+   "row_label": "Quoted equity",
+   "col_label": "2026",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 5,
+    "bbox": [
+     330.0,
+     120.0,
+     355.0,
+     132.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "both"
+  },
+  "p5f5": {
+   "id": "p5f5",
+   "kind": "number",
+   "raw": "1,100",
+   "value": "1100",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2025",
+    "type": "year",
+    "fiscal_year": 2025,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2025"
+   },
+   "row_label": "Quoted equity",
+   "col_label": "2025",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 5,
+    "bbox": [
+     450.0,
+     120.0,
+     475.0,
+     132.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "both"
+  },
+  "p5f6": {
+   "id": "p5f6",
+   "kind": "number",
+   "raw": "800",
+   "value": "800",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2026",
+    "type": "year",
+    "fiscal_year": 2026,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2026"
+   },
+   "row_label": "Mutual funds",
+   "col_label": "2026",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 5,
+    "bbox": [
+     330.0,
+     136.0,
+     345.0,
+     148.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p5f7": {
+   "id": "p5f7",
+   "kind": "number",
+   "raw": "650",
+   "value": "650",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2025",
+    "type": "year",
+    "fiscal_year": 2025,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2025"
+   },
+   "row_label": "Mutual funds",
+   "col_label": "2025",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 5,
+    "bbox": [
+     450.0,
+     136.0,
+     465.0,
+     148.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p6f1": {
+   "id": "p6f1",
+   "kind": "number",
+   "raw": "2026",
+   "value": "2026",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "header",
+   "source": {
+    "page": 6,
+    "bbox": [
+     330.0,
+     40.0,
+     350.0,
+     52.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p6f2": {
+   "id": "p6f2",
+   "kind": "number",
+   "raw": "2025",
+   "value": "2025",
+   "iso": null,
+   "unit": null,
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "header",
+   "source": {
+    "page": 6,
+    "bbox": [
+     450.0,
+     40.0,
+     470.0,
+     52.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p6f3": {
+   "id": "p6f3",
+   "kind": "number",
+   "raw": "300",
+   "value": "300",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2026",
+    "type": "year",
+    "fiscal_year": 2026,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2026"
+   },
+   "row_label": "Bonds",
+   "col_label": "2026",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 6,
+    "bbox": [
+     330.0,
+     60.0,
+     345.0,
+     72.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p6f4": {
+   "id": "p6f4",
+   "kind": "number",
+   "raw": "280",
+   "value": "280",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2025",
+    "type": "year",
+    "fiscal_year": 2025,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2025"
+   },
+   "row_label": "Bonds",
+   "col_label": "2025",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 6,
+    "bbox": [
+     450.0,
+     60.0,
+     465.0,
+     72.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p7f1": {
+   "id": "p7f1",
+   "kind": "number",
+   "raw": "100",
+   "value": "100",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2026",
+    "type": "year",
+    "fiscal_year": 2026,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2026"
+   },
+   "row_label": "Debentures",
+   "col_label": "2026",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 7,
+    "bbox": [
+     330.0,
+     40.0,
+     345.0,
+     52.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p7f2": {
+   "id": "p7f2",
+   "kind": "number",
+   "raw": "70",
+   "value": "70",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2025",
+    "type": "year",
+    "fiscal_year": 2025,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2025"
+   },
+   "row_label": "Debentures",
+   "col_label": "2025",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 7,
+    "bbox": [
+     450.0,
+     40.0,
+     460.0,
+     52.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p7f3": {
+   "id": "p7f3",
+   "kind": "number",
+   "raw": "2,400",
+   "value": "2400",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2026",
+    "type": "year",
+    "fiscal_year": 2026,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2026"
+   },
+   "row_label": "Total investments",
+   "col_label": "2026",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 7,
+    "bbox": [
+     330.0,
+     56.0,
+     355.0,
+     68.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "both"
+  },
+  "p7f4": {
+   "id": "p7f4",
+   "kind": "number",
+   "raw": "2,100",
+   "value": "2100",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": {
+    "raw": "2025",
+    "type": "year",
+    "fiscal_year": 2025,
+    "number": null,
+    "end_date": null,
+    "key": "year:FY2025"
+   },
+   "row_label": "Total investments",
+   "col_label": "2025",
+   "table_id": "s2b11",
+   "section_id": "s2",
+   "role": "cell",
+   "source": {
+    "page": 7,
+    "bbox": [
+     450.0,
+     56.0,
+     475.0,
+     68.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "both"
+  },
+  "p8f1": {
+   "id": "p8f1",
+   "kind": "percent",
+   "raw": "9%",
+   "value": "9",
+   "iso": null,
+   "unit": "percent",
+   "currency": null,
+   "period": null,
+   "row_label": null,
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s3",
+   "role": "text",
+   "source": {
+    "page": 8,
+    "bbox": [
+     150.0,
+     120.0,
+     160.0,
+     132.0
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p8f2": {
+   "id": "p8f2",
+   "kind": "number",
+   "raw": "450",
+   "value": "450",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": null,
+   "row_label": "Capex planned",
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s3",
+   "role": "text",
+   "source": {
+    "page": 8,
+    "bbox": [
+     76.0,
+     330.0,
+     100.0,
+     349.2
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  },
+  "p8f3": {
+   "id": "p8f3",
+   "kind": "number",
+   "raw": "12",
+   "value": "12",
+   "iso": null,
+   "unit": "crore",
+   "currency": "INR",
+   "period": null,
+   "row_label": "New stores",
+   "col_label": null,
+   "table_id": null,
+   "section_id": "s3",
+   "role": "text",
+   "source": {
+    "page": 8,
+    "bbox": [
+     300.0,
+     330.0,
+     316.0,
+     349.2
+    ]
+   },
+   "method": "text_layer",
+   "confidence": 1.0,
+   "status": "active",
+   "review": null,
+   "negative": false,
+   "grouping": "none"
+  }
+ },
+ "units_mentioned": [
+  "crore"
+ ]
+}

@@ -200,7 +200,7 @@ def _drawn_as(font_program: bytes, chars: set[str], level=None) -> dict[str, str
     return out
 
 
-def _key(font_name: str) -> str:
+def font_key(font_name: str) -> str:
     """A font's name without its subset tag, spaces or hyphens: the text layer reports the font
     program's own name ("Arimo-Regular") where the page's font list has the PDF's ("ABCDEF+Arimo Regular")."""
     return "".join(c for c in font_name.split("+", 1)[-1].lower() if c.isalnum())
@@ -210,6 +210,19 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
     """{font name as the text layer reports it: {character: symbol drawn}} for a page, given the
     characters each font is used for there. A name several embedded fonts share (two subsets of
     one face) is re-read only where all of them that have the glyph draw the same symbol."""
+    out = {}
+    for name, reads in page_reads(page, used).items():
+        signs = {c: s for c, s in reads.items() if s != c}
+        if signs:
+            out[name] = signs
+    return out
+
+
+def page_reads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
+    """{font name: {character: what its glyph draws}} for the characters of a page worth a look
+    (candidate) that could be read either way: the character itself, or the symbol drawn on its
+    key (page_rereads). A character left out could not be read: its font has no glyph for it the
+    site face can be compared with, or nothing on the page calibrates the comparison."""
     want = {f: {c for c in cs if candidate(c)} for f, cs in used.items()}
     want = {f: cs for f, cs in want.items() if cs}
     if not want:
@@ -221,7 +234,7 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
         return {}
     by_name: dict[str, list[int]] = {}
     for f in fonts:
-        by_name.setdefault(_key(str(f[3])), []).append(f[0])
+        by_name.setdefault(font_key(str(f[3])), []).append(f[0])
     programs: dict[int, bytes] = {}
 
     def program_of(xref: int) -> bytes:
@@ -236,22 +249,22 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
 
     def page_level() -> float | None:
         if not level:
-            level.append(agreement([(pr, used.get(n, set())) for n in used for x in by_name.get(_key(n), [])
+            level.append(agreement([(pr, used.get(n, set())) for n in used for x in by_name.get(font_key(n), [])
                                     if (pr := program_of(x))]))
         return level[0]
 
     out: dict[str, dict[str, str]] = {}
     for name, chars in want.items():
         reads: list[dict[str, str]] = []
-        for xref in by_name.get(_key(name), []):
+        for xref in by_name.get(font_key(name), []):
             program = program_of(xref)
             if program:
                 reads.append(drawn_as(program, chars, page_level))
         agreed = {}
         for c in chars:
             seen = {r[c] for r in reads if c in r}
-            if len(seen) == 1 and (s := seen.pop()) != c:
-                agreed[c] = s
+            if len(seen) == 1:
+                agreed[c] = seen.pop()
         if agreed:
             out[name] = agreed
     return out
