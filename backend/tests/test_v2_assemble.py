@@ -1455,3 +1455,53 @@ def test_breakdown_names_set_over_their_items_head_their_items_and_values():
     assert [(_text(doc, c["runs"]).strip(), c.get("colspan", 1)) for c in g["header_rows"][0] if _text(doc, c["runs"]).strip()] == \
         [("*1 内訳", 2), ("*2 内訳", 2)]
     assert _check(verify(doc, pieces2, labels2), "tables")["pass"]
+
+
+def test_a_continued_pages_lines_go_in_the_tables_own_columns_where_they_print():
+    # (the annual report's changes in equity continued on p4: the labels read two of the table's
+    # columns as one there; each line goes to the column it prints in, as on the first page)
+    pages = [_note_page(1, "9. Current Investments", ["Bond A", "Bond B"], title="Notes to the Accounts"),
+             _note_page(2, "9. Current Investments (Contd.)", ["Bond C", "Bond D"])]
+    tb2 = pages[1][1]["blocks"][-1]
+    for r in tb2["header_rows"] + tb2["rows"]:
+        r[1] = r[1] + r[2]                               # (the two amounts' columns read as one)
+        del r[2]
+    pieces, labels, doc = _doc(pages)
+    (t,) = _blocks(doc, "table")
+    assert [g["page"] for g in t["page_groups"]] == [1, 2]
+    g2 = t["page_groups"][1]
+    assert [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g2["rows"]] == [["Bond C", "10", "9"], ["Bond D", "11", "10"]]
+    assert [_text(doc, c["runs"]).strip() for c in g2["header_rows"][0]] == ["Particulars", "As at 2026", "As at 2025"]
+    report = verify(doc, pieces, labels)
+    assert _check(report, "tables")["pass"] and _check(report, "ids")["pass"]
+
+
+def test_a_continued_page_set_further_right_still_goes_in_the_tables_own_columns():
+    # (the annual report's cash flow statement continued on p6, a facing page set 17pt right of p5,
+    # amounts set right-aligned: the "–" of the first amounts' column prints inside where the second
+    # column stands on p5; the table's columns move with the page's edges, so it stays in its own)
+    pages = [_note_page(1, "9. Current Investments", ["Bond A", "Bond B"], title="Notes to the Accounts"),
+             _note_page(2, "9. Current Investments (Contd.)", ["Bond C", "Bond D"])]
+    cols = {1: (200, 260), 2: (270, 330)}
+    texts = {1: [("2000.00", "(15694.23)"), ("–", "–")], 2: [("–", "9.02"), ("41.52", "8.09")]}
+    for n, (pcs, lab) in enumerate(pages, 1):
+        by = {pc["id"]: pc for pc in pcs["pieces"]}
+        tb = lab["blocks"][-1]
+        dx = 0 if n == 1 else 17
+        for c, ids in enumerate(tb["header_rows"][0][1:], 1):
+            by[ids[0]]["bbox"] = [cols[c][0], by[ids[0]]["bbox"][1], cols[c][1], by[ids[0]]["bbox"][3]]
+        for r, row in enumerate(tb["rows"]):
+            for c, ids in enumerate(row[1:], 1):
+                t = texts[n][r][c - 1]
+                by[ids[0]].update(text=t, bbox=[cols[c][1] - 6 * len(t), by[ids[0]]["bbox"][1], cols[c][1], by[ids[0]]["bbox"][3]])
+        for pc in pcs["pieces"]:
+            pc["bbox"] = [pc["bbox"][0] + dx, pc["bbox"][1], pc["bbox"][2] + dx, pc["bbox"][3]]
+    tb2 = pages[1][1]["blocks"][-1]
+    for r in tb2["header_rows"] + tb2["rows"]:
+        r[1] = r[1] + r[2]                               # (the two amounts' columns read as one)
+        del r[2]
+    pieces, labels, doc = _doc(pages)
+    (t,) = _blocks(doc, "table")
+    g2 = t["page_groups"][1]
+    assert [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g2["rows"]] == [["Bond C", "–", "9.02"], ["Bond D", "41.52", "8.09"]]
+    assert [_text(doc, c["runs"]).strip() for c in g2["header_rows"][0]] == ["Particulars", "As at 2026", "As at 2025"]
