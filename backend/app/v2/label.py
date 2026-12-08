@@ -1996,7 +1996,8 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
     pictures (CAPTION_SIDE_PAGE of them, CAPTION_SIDE_SHARE of all): the picture over it).
     `stranded`: only a unit that sits by none of its own block's pictures moves (one the labels
     gave to a picture away from it), and only to a picture with no caption of its own; a unit by
-    its own block stays, wherever another stands.
+    its own block stays, wherever another stands, unless it sits only over its own picture and
+    under a picture with no caption, on a page whose captions sit under their pictures (by_side).
     Returns (the ambiguous units, for the caption call; the lines code paired)."""
     blocks = labelled["blocks"]
     box = _boxes(page)
@@ -2010,18 +2011,22 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
     # (stranded: a unit goes only to a picture with no caption of its own)
     taken = {k for k in pics if blocks[k].get("caption_ids")} if stranded else set()
     want: dict[str, int] = {}
-    unclear, sides = [], []
+    unclear, sides, overs, reach = [], [], [], []
     for unit in caption_units(page, lines):
         ways: dict[int, str] = {}
         got = caption_candidates(page, unit, pictures, ways)
         if not got:
             continue
         stays = stranded and any(k == home.get(unit[0]) for _g, k in got)
+        if stays and ways.get(home.get(unit[0])) == "over":
+            overs.append((unit, got, ways))       # (by its own picture only from above it)
         if len(got) == 1 or got[0][0] < CLEAR * got[1][0]:
             if not stays and got[0][1] not in taken:
                 for i in unit:
                     want[i] = got[0][1]
             sides.append(ways[got[0][1]])
+            if ways[got[0][1]] == "under":
+                reach.append(got[0][0])           # (how far under their pictures the page sets captions)
         elif not stays:
             unclear.append((unit, got, ways))
     # (a caption about as near a picture over it as one under it, on a page whose captions clearly
@@ -2038,6 +2043,18 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
         else:
             left.append(unit)
     unclear = left
+    # (on such a page, a caption set over its own picture and under a picture with no caption of
+    # its own is that picture's: "Inaugural UNDP-ICC Award" under its plaque, over the next row's globe)
+    if by_side and under >= CAPTION_SIDE_PAGE and under >= CAPTION_SIDE_SHARE * len(sides):
+        far = 2 * max(reach, default=0.0)       # (as far as twice the page's own captions sit under theirs)
+        for unit, _got, _ways in overs:
+            u = _union([box[i] for i in unit])
+            over = sorted((u.y0 - r.y1, k) for k, r in pictures.values()
+                          if k not in taken and _overlap(u.x0, u.x1, r.x0, r.x1) >= 0.5 * min(u.width, r.width)
+                          and r.y1 - u.height / 2 <= u.y0 <= r.y1 + far)
+            if over:
+                for i in unit:
+                    want[i] = over[0][1]
     moves = {i: k for i, k in want.items() if home.get(i) != k}
     if moves:
         for k in pics:

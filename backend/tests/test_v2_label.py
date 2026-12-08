@@ -2432,3 +2432,25 @@ def test_a_table_set_across_both_columns_under_them_stays_where_the_labels_read_
     lb.blocks_in_their_regions(page, labelled)
     order = [(b["type"], (b.get("ids") or [None])[0]) for b in labelled["blocks"]]
     assert order[-1] == ("table", "p22-d1") and order.index(("paragraph", "p22-t9")) < order.index(("table", "p22-d1"))
+
+
+def test_a_caption_over_its_own_picture_and_under_an_uncaptioned_one_goes_to_that_one():
+    # (the ESG deck's p13 awards: every caption printed under its picture; "Inaugural UNDP-ICC
+    # Award" under the e-Choupal plaque (no caption of its own) and over the next row's globe, given
+    # to the globe with its own caption: it is the plaque's)
+    T, I = _T, _I
+    page = {"page": 13, "width": 960, "height": 540, "drawings": [],
+            "text": [T(13, 1, "World Business & Development Award", [64, 269, 289, 283]),
+                     T(13, 2, "Sustainability Leadership Award, Zurich", [648, 279, 877, 293]),
+                     T(13, 3, "Inaugural UNDP-ICC Award", [385, 280, 542, 294]),
+                     T(13, 4, "Porter Prize 2017", [87, 479, 287, 493]),
+                     T(13, 5, "The Stockholm Challenge Award", [388, 492, 575, 506]),
+                     T(13, 6, "Development Gateway Award", [678, 490, 852, 504])],
+            "images": [I(13, 24, [150, 116, 202, 259]), I(13, 5, [379, 136, 547, 248]), I(13, 17, [718, 133, 812, 254]),
+                       I(13, 28, [106, 340, 268, 454]), I(13, 13, [422, 308, 559, 474]), I(13, 9, [691, 315, 853, 464])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "photo", "ids": [f"p13-i{k}"], "caption_ids": [f"p13-t{c}" for c in caps]}  # noqa: E731
+    labelled = {"page": 13, "title_ids": [], "blocks": [im(24, [1]), im(5, []), im(17, [2]), im(28, [4]), im(13, [3, 5]), im(9, [6])]}
+    assert lb.captions_paired_again(page, labelled) == 1
+    assert {b["ids"][0]: b["caption_ids"] for b in labelled["blocks"]} == {
+        "p13-i24": ["p13-t1"], "p13-i5": ["p13-t3"], "p13-i17": ["p13-t2"], "p13-i28": ["p13-t4"],
+        "p13-i13": ["p13-t5"], "p13-i9": ["p13-t6"]}
