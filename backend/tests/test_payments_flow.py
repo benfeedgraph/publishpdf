@@ -196,9 +196,13 @@ def test_5_reconciliation_settles_orders_whose_webhook_never_came(client, rzp, m
     rzp.pay(fresh, "pay_StandInRecon06")
     for o in (missed, failed, nobody, paying, closed):
         _age(o, 20)
-    out = payments.reconcile()
-    assert out["outcomes"] == {missed["order_id"]: "paid", failed["order_id"]: "failed", nobody["order_id"]: "void",
-                               closed["order_id"]: "paid"}
+    # The worker's run (reconcile_due -> reconcile()) covers every workspace's pending orders, so
+    # orders other tests left behind are in it too: this test looks at its own orders only, and the
+    # run is given room for all of them (no batch limit in the way).
+    out = payments.reconcile(limit=10_000)
+    mine = {o["order_id"] for o in (missed, failed, nobody, paying, closed, fresh)}
+    assert {k: v for k, v in out["outcomes"].items() if k in mine} == {
+        missed["order_id"]: "paid", failed["order_id"]: "failed", nobody["order_id"]: "void", closed["order_id"]: "paid"}
     assert [_status(o) for o in (missed, failed, nobody, paying, closed, fresh)] == \
         ["paid", "failed", "void", "created", "paid", "created"]
     assert _balance(t) == 200
