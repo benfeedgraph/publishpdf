@@ -82,7 +82,7 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 | `GMI_MODEL` | `google/gemini-3.5-flash-lite` | |
 | `GMI_PRICE_IN_PER_M`, `GMI_PRICE_OUT_PER_M` | the `GEMINI_PRICE_*` rates | AI credits for GMI calls |
 | `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; mount a volume there if `PIPELINE_V2` is on, or they are lost on every rebuild (and re-paid) |
-| `GEMINI_MODEL` (**changed default**) | `gemini-3.5-flash-lite` (was `gemini-2.5-flash`) | the AI double-check uses this model unless production sets `GEMINI_MODEL`; check the `GEMINI_PRICE_*` rates match it |
+| `GEMINI_MODEL` (**changed default**) | `gemini-3.5-flash-lite` (was `gemini-2.5-flash`) | **production must set `GEMINI_MODEL=gemini-3.5-flash-lite` explicitly** (the model stays gemini-3.5-flash-lite); the AI double-check and v2's Gemini reading use it; check the `GEMINI_PRICE_*` rates match it |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | none | payments off: plans and prices are shown, Pay says payments aren't set up |
 | `RAZORPAY_ALLOW_LIVE` | `false` | an `rzp_live_` key is refused and payments stay off; `rzp_test_` keys work |
 | `RAZORPAY_WEBHOOK_SECRET` | none | `POST /api/payments/razorpay/webhook` answers 404 "aren't set up" and changes nothing; with a secret, a missing or wrong `X-Razorpay-Signature` is refused (400) and only counted |
@@ -105,15 +105,22 @@ unchanged; the only CSRF exemption is the signed Razorpay webhook.
 Both need migrations 0014/0015: start the worker only after `migrate`. One-off:
 `python -m app.cli reconcile-payments [--minutes N]`.
 
-## 5. Known issue (in production today, not new)
+## 5. Platform admins inside a workspace (fixed in this release)
 
-A **platform admin** working inside a workspace gets a context in which row-level security shows
-every workspace's rows (`app.platform_admin = on`), and some tenant pages query without a tenant
-filter: publishing then fails with `500 StorageError: not found` (`rebuild_site` lists every
-workspace's live reports), and an upload can add a version to another workspace's report of the
-same year, period and type (`create_version`). Same code on origin/main. Workspace admins who are
-not platform admins are not affected. Until it is fixed, platform admins should publish from a
-normal workspace account.
+On origin/main a **platform admin** working inside a workspace got a database context in which
+row-level security showed every workspace's rows (`app.platform_admin = on`), and some workspace
+queries have no tenant filter of their own: the report list listed every workspace's reports,
+publishing failed with `500 StorageError: not found` (`rebuild_site` took every workspace's live
+reports), and an upload of a year/period/type another workspace has became a version of **that
+workspace's** report. Now the admin bypass applies only to platform-wide contexts (`/api/admin/...`,
+no workspace); inside a workspace a platform admin is scoped to it exactly as its own admins are.
+Nothing in row-level security was loosened. If a workspace already has such a foreign version,
+this lists them:
+```sql
+SET app.system = 'on';
+SELECT v.id, v.tenant_id AS version_workspace, r.tenant_id AS report_workspace, r.id AS report_id
+FROM report_versions v JOIN reports r ON r.id = v.report_id WHERE v.tenant_id <> r.tenant_id;
+```
 
 ## 6. Report web addresses (crawlability)
 
