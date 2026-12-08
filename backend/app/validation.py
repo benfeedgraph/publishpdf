@@ -400,17 +400,40 @@ def _reread_disagrees(f: dict, rs: list[str]) -> Issue:
 
 def tiebreak_crop(doc: pymupdf.Document, f: dict) -> bytes | None:
     """The printed figure alone, as a PNG for one more reading: its box with a margin of half its
-    line's height (a thin first or last glyph stays whole), at the OCR's crop resolution. None
-    for a figure printed in parts (wrapped over lines)."""
-    if f["source"].get("parts") and len(f["source"]["parts"]) > 1:
-        return None
+    line's height (a thin first or last glyph stays whole), at the OCR's crop resolution; a figure
+    printed in parts (wrapped over lines) as its parts side by side, in reading order, as the OCR
+    reads it."""
     page = doc[f["source"]["page"] - 1]
-    x0, y0, x1, y1 = f["source"]["bbox"]
-    m = 0.5 * (y1 - y0)
-    clip = pymupdf.Rect(x0 - m, y0 - m / 2, x1 + m, y1 + m / 2) & page.rect
-    if clip.is_empty:
-        return None
-    return page.get_pixmap(dpi=ocr.CROP_DPI, clip=clip).tobytes("png")
+    pixes = []
+    for x0, y0, x1, y1 in f["source"].get("parts") or [f["source"]["bbox"]]:
+        m = 0.5 * (y1 - y0)
+        clip = pymupdf.Rect(x0 - m, y0 - m / 2, x1 + m, y1 + m / 2) & page.rect
+        if clip.is_empty:
+            return None
+        pixes.append(page.get_pixmap(dpi=ocr.CROP_DPI, clip=clip))
+    if len(pixes) == 1:
+        return pixes[0].tobytes("png")
+    from PIL import Image
+    ims = [Image.frombytes("RGB", (p.width, p.height), p.samples) for p in pixes]
+    sheet = Image.new("RGB", (sum(i.width for i in ims) + 40 * (len(ims) - 1), max(i.height for i in ims)), "white")
+    x = 0
+    for i in ims:
+        sheet.paste(i, (x, 0))
+        x += i.width + 40
+    return ocr._png(sheet)
+
+
+def _tie_matches(f: dict, read: str) -> bool:
+    """The tie-break's reading gives the figure's value, compared in the figure's own kind: a date
+    as the extractor reads dates (parse_date: "1st July 2017" and "01-07-2017" are one date), a
+    note's number without its brackets, any other value as the re-read compares it (digits, sign
+    and kind: a percentage keeps its %)."""
+    if f["kind"] == "date":
+        from app.extraction.dates import parse_date
+        a, b = parse_date(f["raw"]), parse_date(read)
+        if a and b:
+            return a.iso == b.iso
+    return reextraction_matches(f["raw"], _unbracketed(read) if f.get("note_number") else read, f["kind"])
 
 
 def _tiebroken(outvoted: list[tuple[dict, list[str]]], doc: pymupdf.Document | None, tiebreak) -> list[Issue]:
@@ -430,7 +453,7 @@ def _tiebroken(outvoted: list[tuple[dict, list[str]]], doc: pymupdf.Document | N
     out = []
     for f, rs in outvoted:
         read = (got.get(f["id"]) or "").strip()
-        if read and reextraction_matches(f["raw"], read, f["kind"]):
+        if read and _tie_matches(f, read):
             out.append(_fig_issue("re_extraction", "warning", f,
                                   "OCR misreads this value: most of its readings show other digits, but the PDF's "
                                   "text layer, a second PDF parser and a separate reading of the printed figure "

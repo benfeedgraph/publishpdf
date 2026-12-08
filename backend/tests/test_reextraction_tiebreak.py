@@ -148,3 +148,50 @@ def test_the_figure_reading_sends_the_picture_only_and_keeps_its_answer_by_the_c
     other = _printed([("2,576", [100.0, 100.0, 130.0, 112.0])])[0].get_pixmap(dpi=144).tobytes("png")
     none, stats3 = lb.read_figures([(f, other)], sha="ab" * 32, provider=provider, cache_dir=str(tmp_path), call=fails)
     assert none == {"p7f145": None} and stats3["failed"] == 1
+
+
+def test_a_date_ocr_outvotes_is_read_and_compared_as_a_date():
+    # (Ten Years at a Glance p1: "1st July 2017", most OCR readings with other digits; read as a
+    # number it was "1")
+    box = [283.0, 369.7, 322.4, 378.8]
+    f = _fig("p1f143", "1st July 2017", box)
+    f["kind"] = "date"
+    schema = {"figures": {"p1f143": f}}
+    reads = {"p1f143": ["7 1s 2011", "1 Jly 2011", "11 2011"]}
+    for answer, severity in (("1st July 2017", "warning"), ("01-07-2017", "warning"), ("1 July 2017", "warning"),
+                             ("1", "blocking"), ("1st June 2017", "blocking"), ("", "blocking")):
+        (i,) = _check(schema, _printed([("1st July 2017", box)]), reads, {"p1f143"}, lambda crops, a=answer: {"p1f143": a})
+        assert i.severity == severity, answer
+
+
+def test_a_date_is_asked_for_as_a_date_and_a_number_as_a_number(tmp_path):
+    from app.v2 import label as lb
+    sent = []
+
+    def call(parts, schema, *, provider):
+        sent.append(parts[0]["text"])
+        return {"candidates": [{"content": {"parts": [{"text": '{"value": "x"}'}]}}]}
+    provider = lb.Provider("gmi", "google/" + lb.DEFAULT_MODEL, "k", "https://example.test", 2)
+    png = _printed([("1st July 2017", [100.0, 100.0, 160.0, 112.0])])[0].get_pixmap(dpi=144).tobytes("png")
+    day = _fig("p1f1", "1st July 2017", [100.0, 100.0, 160.0, 112.0])
+    day["kind"] = "date"
+    lb.read_figures([(day, png)], sha="cd" * 32, provider=provider, cache_dir=str(tmp_path), call=call)
+    lb.read_figures([(_fig("p1f2", "5,951", [100.0, 100.0, 160.0, 112.0]), png)], sha="cd" * 32, provider=provider,
+                    cache_dir=str(tmp_path), call=call)
+    assert sent == [lb.FIGURE_DATE_PROMPT, lb.FIGURE_PROMPT] and "date" in sent[0] and "1st July 2017" not in sent[0]
+
+
+def test_a_value_printed_over_two_lines_is_read_from_its_parts():
+    # (the financial statements' p16: "31st March, / 2026" wrapped under a column head; the crop
+    # holds both parts side by side, as the OCR reads it)
+    doc = _printed([("31st March,", [100.0, 100.0, 150.0, 112.0]), ("2026", [100.0, 114.0, 125.0, 126.0])])
+    f = _fig("p1f3", "31st March, 2026", [100.0, 100.0, 150.0, 126.0])
+    f["kind"] = "date"
+    f["source"]["parts"] = [[100.0, 100.0, 150.0, 112.0], [100.0, 114.0, 125.0, 126.0]]
+    png = validation.tiebreak_crop(doc, f)
+    im = Image.open(io.BytesIO(png))
+    assert png[:8] == b"\x89PNG\r\n\x1a\n" and im.width > im.height * 3
+    asked = []
+    (i,) = _check({"figures": {"p1f3": f}}, doc, {"p1f3": ["3s, 2026", "3s, 2026", "ss, 2005"]}, {"p1f3"},
+                  lambda crops: asked.extend(crops) or {"p1f3": "31st March, 2026"})
+    assert i.severity == "warning" and len(asked) == 1
