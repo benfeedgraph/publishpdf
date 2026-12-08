@@ -142,6 +142,9 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    # payments is under FORCE ROW LEVEL SECURITY, the owner included: without the system context
+    # the DELETE below sees no row, and a credit pack's NULL plan then stops SET NOT NULL
+    op.execute("SELECT set_config('app.system', 'on', true)")
     op.execute("""
         DROP TABLE IF EXISTS razorpay_events;
         DROP TABLE IF EXISTS payment_methods;

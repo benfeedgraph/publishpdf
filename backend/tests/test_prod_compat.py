@@ -185,3 +185,48 @@ def test_the_old_dashboards_plan_cards_never_show_a_wrong_price(admin_client):  
     assert all(plans[k]["price_usd_month"] is None for k in ("starter", "pro", "enterprise"))
     assert "price_inr_month" in plans["starter"]
 
+
+
+# ------------------------------------------------------------------ settings left unset or blank
+
+
+def test_every_new_setting_blank_or_unset_keeps_production_as_it_is(monkeypatch):
+    from app.config import Settings
+    from app.v2.build import provider_from_settings
+    for k in ("GEMINI_API_KEY", "GEMINI_KEY", "GMI_API_KEY", "PIPELINE_V2", "RAZORPAY_ALLOW_LIVE"):
+        monkeypatch.delenv(k, raising=False)
+    for k in ("V2_PROVIDER", "GMI_BASE_URL", "GMI_MODEL", "GMI_PRICE_IN_PER_M", "GMI_PRICE_OUT_PER_M", "V2_CACHE_DIR",
+              "RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET", "PLAN_PRICE_INR_STARTER",
+              "PLAN_PRICE_INR_PRO", "CREDIT_PACKS"):
+        monkeypatch.setenv(k, "")                 # a template's blank lines
+    s = Settings()  # type: ignore[call-arg]
+    assert s.pipeline_v2 is False and provider_from_settings(s) is None
+    assert s.gmi_price_in_per_m is None and s.gmi_price_out_per_m is None
+    assert s.razorpay_allow_live is False and not s.razorpay_webhook_secret
+    assert s.plan_price_inr_starter is None and s.credit_pack_prices == []
+    assert s.razorpay_api_url == "https://api.razorpay.com/v1" and s.razorpay_reconcile_after_minutes == 15
+
+
+def test_downgrading_billing_with_credit_pack_payments_removes_them_and_keeps_plan_payments():
+    # (0013's downgrade deleted the credit-pack rows without the system context: RLS hid them,
+    # so the DELETE removed nothing and SET NOT NULL on payments.plan failed)
+    from alembic import command
+    cfg = _alembic()
+    owner = create_engine(os.environ["DATABASE_OWNER_URL"])
+    tag = uuid.uuid4().hex[:8]
+    with owner.begin() as c:
+        c.execute(text("SELECT set_config('app.system', 'on', true)"))
+        t = c.execute(text("INSERT INTO tenants (slug, name) VALUES (:s, :s) RETURNING id"), {"s": f"pay-{tag}"}).scalar()
+        for kind, plan, n in (("plan", "starter", 1), ("credits", None, 2)):
+            c.execute(text("""INSERT INTO payments (tenant_id, kind, plan, amount_paise, credits, receipt, razorpay_order_id, status)
+                              VALUES (:t, :k, :p, 100, 5, :r, :o, 'paid')"""),
+                      {"t": t, "k": kind, "p": plan, "r": f"r-{tag}-{n}", "o": f"o-{tag}-{n}"})
+    try:
+        command.downgrade(cfg, "0012")
+        with owner.begin() as c:
+            c.execute(text("SELECT set_config('app.system', 'on', true)"))
+            left = c.execute(text("SELECT plan FROM payments WHERE tenant_id = :t"), {"t": t}).scalars().all()
+        assert left == ["starter"]
+    finally:
+        command.upgrade(cfg, "head")
+    owner.dispose()
