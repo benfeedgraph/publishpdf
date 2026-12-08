@@ -2454,3 +2454,20 @@ def test_a_caption_over_its_own_picture_and_under_an_uncaptioned_one_goes_to_tha
     assert {b["ids"][0]: b["caption_ids"] for b in labelled["blocks"]} == {
         "p13-i24": ["p13-t1"], "p13-i5": ["p13-t3"], "p13-i17": ["p13-t2"], "p13-i28": ["p13-t4"],
         "p13-i13": ["p13-t5"], "p13-i9": ["p13-t6"]}
+
+
+def test_two_pictures_side_by_side_read_as_one_are_cut_each_with_its_captions():
+    # (the Morgan deck's p12: Nimyle and Nimwash read as one picture under one scrambled caption)
+    T, I = _T, _I
+    page = {"page": 12, "width": 960, "height": 540, "drawings": [],
+            "text": [T(12, 1, "Nimwash", [209, 469, 263, 483]), T(12, 2, "Nimyle", [60, 485, 107, 501]),
+                     T(12, 3, "Fruits & Veggie Cleaner;", [168, 486, 304, 500]), T(12, 4, "Nimeasy Dish Wash Gel", [168, 503, 303, 517]),
+                     T(12, 5, "Floor Cleaner", [45, 504, 121, 518])],
+            "images": [I(12, 2, [19, 328, 104, 469]), I(12, 3, [101, 340, 148, 463]), I(12, 4, [243, 333, 301, 458]),
+                       I(12, 5, [177, 329, 236, 458])]}
+    labelled = {"page": 12, "title_ids": [], "blocks": [
+        {"type": "image", "image_kind": "product_photo", "ids": ["p12-i2", "p12-i3", "p12-i4", "p12-i5"],
+         "caption_ids": ["p12-t1", "p12-t2", "p12-t3", "p12-t4", "p12-t5"]}]}
+    assert lb.pictures_cut_side_by_side(page, labelled) == 1
+    assert [(b["ids"], b["caption_ids"]) for b in labelled["blocks"]] == [
+        (["p12-i2", "p12-i3"], ["p12-t2", "p12-t5"]), (["p12-i4", "p12-i5"], ["p12-t1", "p12-t3", "p12-t4"])]

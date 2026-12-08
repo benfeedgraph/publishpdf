@@ -1560,6 +1560,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
             "one_caption_under_two_pictures": caption_under_two(page, labelled),
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
+            "pictures_cut_side_by_side": pictures_cut_side_by_side(page, labelled),
             "captions_paired_again": captions_paired_again(page, labelled),
             "pictures_in_page_order": pictures_in_page_order(page, labelled)}
     if any(tidy.values()):
@@ -4155,6 +4156,60 @@ def pictures_cut_at_captions(page: dict, labelled: dict) -> int:
                 second["caption_ids"] = list(nxt["ids"])
                 del blocks[k + 2]
         k += 2
+    return made
+
+
+def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
+    """A picture block whose pictures stand in groups side by side, parted by a gap wider than its
+    caption lines' height, every caption of it printed under one group (its middle within the
+    group's width): one picture per group, each with its own caption lines in reading order
+    (Nimyle and Nimwash with "Nimyle / Floor Cleaner" and "Nimwash / Fruits & Veggie Cleaner",
+    read as one picture under one scrambled caption). A caption between two groups, or a group with
+    no caption, leaves the block as it is. Returns how many blocks were cut."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    made, k = 0, 0
+    while k < len(blocks):
+        b = blocks[k]
+        pics = sorted((i for i in b.get("ids") or () if i in box and not _is_text(i)), key=lambda i: box[i][0])
+        caps = [i for i in _caps(b) if i in box]
+        if b["type"] != "image" or b.get("source") == "picture" or len(pics) < 2 or not caps:
+            k += 1
+            continue
+        gap = max(box[i][3] - box[i][1] for i in caps)
+        groups: list[list[str]] = []
+        for i in pics:
+            if groups and box[i][0] <= max(box[j][2] for j in groups[-1]) + gap:
+                groups[-1].append(i)
+            else:
+                groups.append([i])
+        if len(groups) < 2:
+            k += 1
+            continue
+        spans = [(min(box[i][0] for i in g), max(box[i][2] for i in g), max(box[i][3] for i in g)) for g in groups]
+        home: dict[str, int] = {}
+        for u in caption_units(page, caps):
+            r = _union([box[i] for i in u])
+            mid = (r.x0 + r.x1) / 2
+            at = [n for n, (x0, x1, y1) in enumerate(spans) if x0 <= mid <= x1 and r.y0 >= y1 - 0.5 * r.height]
+            if len(at) != 1:
+                home = {}
+                break
+            home.update({i: at[0] for i in u})
+        if not home or len(set(home.values())) < len(groups) or len(home) < len(caps):
+            k += 1
+            continue
+        parts = []
+        for n, g in enumerate(groups):
+            part = {x: v for x, v in b.items() if x not in ("ids", "caption_ids", "description")}
+            part["ids"] = [i for i in b["ids"] if i in g or (n == 0 and i not in pics)]
+            part["caption_ids"] = sorted((i for i in caps if home[i] == n), key=lambda i: (box[i][1], box[i][0]))
+            parts.append(part)
+        if b.get("description"):
+            parts[0]["description"] = b["description"]
+        blocks[k:k + 1] = parts
+        made += 1
+        k += len(parts)
     return made
 
 
