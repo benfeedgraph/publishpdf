@@ -579,6 +579,23 @@ def report_slugs(s: Session, report_ids: list[uuid.UUID]) -> dict[uuid.UUID, str
     return {r[0]: r[1] for r in rows if r[1]}
 
 
+def site_paths(s: Session, report_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """The web address each report's live version (else its newest) keeps in its document
+    (metadata.site_path: a v2 build's, from what the PDF prints), for the reports that have one.
+    One query reading only that field, never the documents themselves (a list of reports must
+    not load every report's whole document)."""
+    from sqlalchemy import bindparam
+    if not report_ids:
+        return {}
+    rows = s.execute(text("""
+        SELECT DISTINCT ON (v.report_id) v.report_id, v.schema_json -> 'metadata' ->> 'site_path'
+        FROM report_versions v JOIN reports r ON r.id = v.report_id
+        WHERE v.report_id IN :ids AND v.schema_json IS NOT NULL
+        ORDER BY v.report_id, (v.id = r.live_version_id) IS TRUE DESC, v.version_no DESC
+    """).bindparams(bindparam("ids", expanding=True)), {"ids": list(report_ids)}).all()
+    return {r[0]: r[1] for r in rows if r[1]}
+
+
 def assign_report_slug(s: Session, report: Report, fy_label: str | None) -> None:
     """Give a new report its slug, from its title, unique among the workspace's reports ('-2'
     on a clash). Kept from then on, whatever the title becomes. Skipped, not a failure, while
@@ -1075,6 +1092,9 @@ def unique_site_path(s: Session, report: Report, path: str) -> str:
     them apart, both "/report/", or two of one title), the first of `path` numbered "-2", "-3", …
     ("/report-2/") that no other report has. A report keeps the address it was given on every
     later build while no other report has it (a "-2" stays "-2" when the first report goes).
+    A published report keeps its live address whatever the new build reads (a report published
+    before v2 at "/fy2026/q2/results/", or a corrected PDF printing another title): its public
+    page, links to it and search engines' copies stay where they are.
     One build at a time per workspace decides (the lock lasts until the version is stored)."""
     s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"site_path:{report.tenant_id}"})
     rows = s.execute(
@@ -1097,6 +1117,9 @@ def unique_site_path(s: Session, report: Report, path: str) -> str:
                 mine.append((vid != live, a))
             else:
                 taken.add(a)
+    live_address = next((a for draft, a in mine if not draft), None)
+    if live_address and live_address not in taken:
+        return live_address
     stem = path.rstrip("/")
     numbered = re.compile(re.escape(stem) + r"-([2-9]|[1-9]\d+)/")
     kept = [a for _, a in sorted(mine) if (a == path or numbered.fullmatch(a)) and a not in taken]
