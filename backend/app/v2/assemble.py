@@ -1917,6 +1917,8 @@ class Assembler:
         notes = [c for c in b.get("note_columns") or () if isinstance(c, int) and 0 < c < out["columns"]]
         if notes:
             out["note_columns"] = notes                  # (a reference to the notes: no values)
+        if group.get("_part_columns"):
+            out["part_columns"] = group.pop("_part_columns")   # (cut from the column on their left)
         out["_head0"] = group.pop("_head0", Counter())
         out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
                     "cut": group.get("cut", True),
@@ -1938,6 +1940,15 @@ class Assembler:
     def _table_group(self, b: dict, n: int, sec_id: str, bid: str, inherit: dict | None, marker: dict | None) -> dict:
         hdr = self._cells(b.get("header_rows"))
         body = self._cells(b.get("rows"))
+        given = {(as_int(x[0], -1), as_int(x[1], -1)): max(1, as_int(x[2], 1))
+                 for x in b.get("header_spans") or [] if isinstance(x, (list, tuple)) and len(x) >= 3}
+        # (a column whose cells hold things set apart, one with a figure: the columns printed there,
+        # a text line printed over two of them cut at the word gap: word_parts)
+        word_parts: dict[tuple[int, int], tuple[str, int, int]] = {}
+        cut: list[int] = []
+        split = None if inherit else self._word_columns(hdr, body, n, given, set(b.get("note_columns") or ()))
+        if split is not None:
+            hdr, body, word_parts, given, cut = split
         ncols = max([len(r) for r in body] + [sum(s or 1 for _, s in r) for r in hdr] + [0])
         regridded = False
         if inherit and any(len(r) != inherit["columns"] for r in body):
@@ -1949,13 +1960,16 @@ class Assembler:
             ncols = max(ncols, inherit["columns"])
         # each column's extent across the body rows
         xr: list[tuple | None] = [None] * ncols
-        for r in body:
+        for ri, r in enumerate(body):
             for c, (ids, _) in enumerate(r):
                 box = union([p.bbox for p in self._texts_of(ids, n)])
+                if (ri, c) in word_parts:
+                    pid, a, z = word_parts[(ri, c)]
+                    box = union([w.bbox for w in self.pieces[pid].words[a:z]])
                 if box:
                     xr[c] = union([xr[c], box])
-        given = {} if regridded else {(as_int(x[0], -1), as_int(x[1], -1)): max(1, as_int(x[2], 1))
-                                      for x in b.get("header_spans") or [] if isinstance(x, (list, tuple)) and len(x) >= 3}
+        if regridded:
+            given = {}
         spans = [self._given_spans(r, k, given, ncols) if any(key[0] == k for key in given) else self._spans(r, xr, ncols, n)
                  for k, r in enumerate(hdr)]
         own_labels = [""] * ncols
@@ -1993,6 +2007,8 @@ class Assembler:
         ids_all: list[str] = []
         pieces: list[Piece] = []
         group: dict = {"page": n}
+        if cut:
+            group["_part_columns"] = cut
         if marker is not None:
             group["page_start"] = marker
         if cap_ids:
@@ -2030,11 +2046,36 @@ class Assembler:
                 row.append(cell)
             header_rows.append(row)
         rows = []
-        for r in body:
+        part_taken: dict[str, bool] = {}
+        for ri, r in enumerate(body):
             label_text = collapse(self._text(r[0][0], n)) if r else ""
             row_unit, row_cur = _row_unit(label_text, unit, currency or "")
             cells = []
             for c, (ids, _) in enumerate(r):
+                if (ri, c) in word_parts:
+                    # (a part of a text line printed over two columns: its words in this column)
+                    pid, a, z = word_parts[(ri, c)]
+                    p = self.pieces[pid]
+                    if pid not in part_taken:
+                        part_taken[pid] = self.take(pid, n, bid) is not None
+                        if part_taken[pid]:
+                            ids_all.append(pid)
+                            pieces.append(p)
+                    if not part_taken[pid]:
+                        cells.append({"runs": [], "ids": []})        # (the line went elsewhere already)
+                        continue
+                    period = periods[c] if c < len(periods) else None
+                    col_label = (labels[c] if c < len(labels) else "") or None
+                    cell = {**self.runs_of_words(p, p.words[a:z], n, sec_id, role="cell", emphasis=False, colour=True,
+                                                 tok={"table_cell": True}, table_id=bid, row_label=label_text or None,
+                                                 col_label=col_label, period=period, unit=row_unit,
+                                                 currency=row_cur or None), "part": [a, z]}
+                    if c < len(changes) and changes[c]:
+                        for x in cell["runs"]:
+                            if "f" in x:
+                                self.b.figures[x["f"]]["change"] = changes[c]
+                    cells.append(cell)
+                    continue
                 texts, others = self.take_all(ids, n, bid)
                 if not texts:
                     cell = {"runs": [], "ids": []}
@@ -2104,6 +2145,156 @@ class Assembler:
             if p.bbox[3] <= top + 0.5:
                 out.append(i)
         return out
+
+    def _word_columns(self, hdr: list, body: list, n: int, given: dict, notes: set = frozenset()) -> tuple | None:
+        """The columns a table prints where the labels' column holds things set apart: in a body
+        column after the first, the words of its rows (in rows of two filled cells or more, as
+        tables.py reads columns) stand in bands parted by a gap wider than half the table's median
+        type size (wider than any space between two words of a line), and a cell holds words of two
+        of those bands or more, one of them a figure (an item and its subtotal printed as one text
+        line, "324.21 19736.95"; a value and the next breakdown's label, "+1,550 台数・構成"; two
+        lines of two columns in one cell). Each such column becomes its bands' columns: a line
+        wholly in one band goes to it, a line over several is cut at its word gaps, each part in its
+        band (`parts`: (row, column) -> (piece, first word, end word)); the header lines over the
+        column go each to the band they stand over when they stand side by side over them, else
+        span its new columns. Real word boxes only (words cut from a line's box are evenly
+        spaced); a Note column (`notes`) is never cut. (header rows, body rows, parts, header spans,
+        the columns cut from the one on their left) or None when nothing is cut."""
+        ncols = max((len(r) for r in body), default=0)
+        sizes = [p.size for r in body for ids, _ in r for p in self._texts_of(ids, n) if p.size]
+        if ncols < 2 or not sizes:
+            return None
+        gap = 0.5 * statistics.median(sizes)
+
+        def real(p: Piece) -> bool:
+            given_words = p.data.get("words") if isinstance(p.data, dict) else None
+            return bool(given_words) and squash("".join(w.text for w in p.words)) == squash(p.text)
+
+        def band_of(w, bands) -> int:
+            hit = [j for j, (a, z) in enumerate(bands) if w.bbox[0] < z and w.bbox[2] > a]
+            if hit:
+                return hit[0]
+            cx = (w.bbox[0] + w.bbox[2]) / 2
+            return min(range(len(bands)), key=lambda j: min(abs(cx - bands[j][0]), abs(cx - bands[j][1])))
+        plan: dict[int, list[tuple[float, float]]] = {}
+        for c in range(1, ncols):
+            if c in notes:
+                continue
+            cells = [self._texts_of(r[c][0], n) if c < len(r) else [] for r in body]
+            if any(not real(p) for texts in cells for p in texts):
+                continue
+            spans = sorted((w.bbox[0], w.bbox[2]) for r, texts in zip(body, cells)
+                           if sum(1 for ids, _ in r if self._texts_of(ids, n)) >= 2 for p in texts for w in p.words)
+            if not spans:
+                continue
+            bands = [list(spans[0])]
+            for x0, x1 in spans[1:]:
+                if x0 - bands[-1][1] > gap:
+                    bands.append([x0, x1])
+                else:
+                    bands[-1][1] = max(bands[-1][1], x1)
+            if len(bands) < 2:
+                continue
+            bands = [(a, z) for a, z in bands]
+            for texts in cells:
+                per: dict[int, list[str]] = {}
+                for p in texts:
+                    for w in p.words:
+                        per.setdefault(band_of(w, bands), []).append(w.text)
+                if len(per) >= 2 and any(has_digit(" ".join(v)) for v in per.values()):
+                    plan[c] = bands
+                    break
+        if not plan:
+            return None
+        start, at = [], 0
+        for c in range(ncols):
+            start.append(at)
+            at += len(plan.get(c, [None]))
+        width = [len(plan.get(c, [None])) for c in range(ncols)]
+        new_body, parts = [], {}
+        for ri, r in enumerate(body):
+            row: list = [([], None) for _ in range(at)]
+            for c, (ids, span) in enumerate(r):
+                if c not in plan:
+                    row[start[c]] = (ids, span)
+                    continue
+                bands = plan[c]
+                cell_ids: list[list[str]] = [[] for _ in bands]
+                for i in ids:
+                    p = self.pieces.get(i)
+                    if p is None or p.page != n or not p.is_text:
+                        cell_ids[0].append(i)                 # (not a text line: in the first part)
+                        continue
+                    where = [band_of(w, bands) for w in p.words]
+                    if len(set(where)) == 1:
+                        cell_ids[where[0]].append(i)
+                        continue
+                    if where != sorted(where):
+                        return None                           # (a line read out of its columns' order)
+                    for j in sorted(set(where)):
+                        a, z = where.index(j), len(where) - where[::-1].index(j)
+                        if cell_ids[j] or (ri, start[c] + j) in parts:
+                            return None                       # (a part shares its column with another line)
+                        parts[(ri, start[c] + j)] = (i, a, z)
+                for j, got in enumerate(cell_ids):
+                    if got and (ri, start[c] + j) in parts:
+                        return None
+                    row[start[c] + j] = (got, None)
+            new_body.append(row)
+        def placed(k: int, r: list):
+            """A header row's cells as (cell, first column, columns it covers), or None for a row
+            placed by its lines' x (the new columns place it)."""
+            if not any(s for _, s in r) and len(r) < ncols and not any(key[0] == k for key in given):
+                return None
+            out, c = [], 0
+            for ids, span in r:
+                if c >= ncols:
+                    break
+                out.append((ids, c, given.get((k, c), span or 1)))
+                c += max(1, span or 1) if (k, c) not in given else 1
+            return out
+
+        def band_each(ids: list[str], bands) -> list[int] | None:
+            """The band each header line stands over; None when one stands over two of them."""
+            out = []
+            for i in ids:
+                p = self.pieces.get(i)
+                if p is None or p.page != n or not p.is_text:
+                    return None
+                hit = [j for j, (a, z) in enumerate(bands) if p.bbox[0] < z and p.bbox[2] > a]
+                if len(hit) > 1:
+                    return None
+                out.append(hit[0] if hit else band_of(p, bands))
+            return out
+        # a cut column's own header lines (cells over it alone) set side by side over its bands, each
+        # over one ("General Reserve" "Subsidy Reserve" "Retained Earnings"): each line goes to its
+        # band; else (a line over two bands: one header over them all) the header spans them all
+        rows = [placed(k, r) for k, r in enumerate(hdr)]
+        apart: dict[tuple[int, int], list[int]] = {}
+        for c, bands in plan.items():
+            own = {(k, c): band_each(ids, bands) for k, cells in enumerate(rows) if cells
+                   for ids, c0, cover in cells if c0 == c and cover == 1 and ids}
+            if own and all(v is not None for v in own.values()) and len({j for v in own.values() for j in v}) >= 2:
+                apart.update(own)
+        new_hdr, new_given = [], {}
+        for k, (r, cells) in enumerate(zip(hdr, rows)):
+            if cells is None:
+                new_hdr.append(r)
+                continue
+            row = [([], None) for _ in range(at)]
+            for ids, c, cover in cells:
+                if (k, c) in apart:
+                    for i, j in zip(ids, apart[(k, c)]):
+                        row[start[c] + j] = (row[start[c] + j][0] + [i], None)
+                    continue
+                row[start[c]] = (ids, None)
+                total = sum(width[c:c + cover])
+                if total > 1 and ids:
+                    new_given[(k, start[c])] = total
+            new_hdr.append(row)
+        # (the columns cut from the one on their left: parts of one column the labels read)
+        cut = sorted(start[c] + j for c, bands in plan.items() for j in range(1, len(bands)))
+        return new_hdr, new_body, parts, new_given, cut
 
     @staticmethod
     def _header_parts(texts: list[Piece], others: list, start: int, span: int, xr: list) -> list[tuple[int, int]] | None:
