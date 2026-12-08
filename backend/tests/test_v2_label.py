@@ -553,9 +553,12 @@ def test_a_caption_must_lie_by_its_own_picture():
         {"type": "image", "image_kind": "photo", "description": "", "ids": ["p1-i2"], "caption_ids": []},
         {"type": "header_footer", "ids": ["p1-t4"]},
         {"type": "decoration", "ids": ["p1-d1"]}]}), page=page)
+    assert lb.caption_check(page, labelled["blocks"][2], labelled["blocks"]) == {"ok": False, "misplaced": ["p1-t3"]}
     lb.finish(labelled, page)
-    assert labelled["blocks"][2]["caption_check"] == {"ok": False, "misplaced": ["p1-t3"]}
-    assert labelled["meta"]["figures"]["captions_misplaced"] == 1
+    # (finish pairs it again with the picture it clearly sits under: captions_paired_again)
+    assert {b["ids"][0]: b.get("caption_ids") or [] for b in labelled["blocks"] if b["type"] == "image"} == \
+        {"p1-i1": [], "p1-i2": ["p1-t3"]}
+    assert labelled["meta"]["figures"]["captions_misplaced"] == 0
 
 
 def test_a_footer_line_found_on_no_other_page_goes_back_for_relabelling(tmp_path):
@@ -2448,3 +2451,50 @@ def test_centred_lines_read_as_one_paragraph_are_split_when_the_call_reads_separ
     flush = {"page": 26, "width": 595, "height": 842, "images": [], "drawings": [],
              "text": [_T(26, k, "a line of running text", [50, 100 + 14 * k, 300 + 20 * (k % 2), 112 + 14 * k], 9) for k in range(1, 6)]}
     assert lb.centred_lines(flush, {"type": "paragraph", "ids": [f"p26-t{k}" for k in range(1, 6)]}) is None
+
+
+def test_a_caption_as_near_the_picture_under_it_goes_with_the_picture_over_it_when_the_page_captions_under():
+    # a grid of products, each captioned under its picture; one caption sits just as near the
+    # picture of the next row as its own picture over it, and was given to a picture far away
+    T, I = _T, _I
+    page = {"page": 25, "width": 960, "height": 540, "drawings": [],
+            "text": [T(25, 1, "Dark Fantasy", [54, 235, 190, 249]), T(25, 2, "Wonderz", [435, 256, 541, 270]),
+                     T(25, 3, "B Natural", [613, 254, 705, 268]), T(25, 4, "YiPPee! noodles", [258, 245, 398, 259]),
+                     T(25, 5, "round shape", [258, 262, 398, 276]), T(25, 6, "Bounce Minis", [773, 239, 908, 253]),
+                     T(25, 7, "Bingo! No Rulz", [210, 442, 295, 456])],
+            "images": [I(25, 1, [44, 107, 228, 221]), I(25, 2, [445, 142, 536, 240]), I(25, 3, [588, 124, 720, 237]),
+                       I(25, 4, [245, 127, 399, 229]), I(25, 5, [803, 99, 899, 238]), I(25, 6, [211, 292, 317, 430])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "photo", "ids": [f"p25-i{k}"], "caption_ids": [f"p25-t{c}" for c in caps]}  # noqa: E731
+    labelled = {"page": 25, "title_ids": [], "blocks": [im(1, [1]), im(2, [2]), im(3, [3]), im(4, []), im(5, [4, 5, 6]), im(6, [7])]}
+    assert lb.captions_paired_again(page, labelled) == 2
+    caps = [b["caption_ids"] for b in labelled["blocks"]]
+    assert caps[3] == ["p25-t4", "p25-t5"] and caps[4] == ["p25-t6"]
+    # (without the page's habit the unit stays where the labels put it)
+    labelled = {"page": 25, "title_ids": [], "blocks": [im(4, []), im(5, [4, 5, 6]), im(6, [7])]}
+    lb.captions_paired_again(page, labelled)
+    assert labelled["blocks"][1]["caption_ids"] == ["p25-t4", "p25-t5", "p25-t6"]
+
+
+def test_a_caption_by_its_own_picture_stays_though_another_picture_is_nearer():
+    # (the annual report's product pages: a caption under its own picture, the next picture closer
+    # under it; the labels' pairing stands: only a caption stranded away from its block moves)
+    page = {"page": 21, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(21, 1, "Right Shift: Jaggery cookies", [40, 210, 200, 220])],
+            "images": [_I(21, 1, [40, 100, 200, 200]), _I(21, 2, [40, 224, 200, 320])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "photo", "ids": [f"p21-i{k}"], "caption_ids": caps}  # noqa: E731
+    labelled = {"page": 21, "title_ids": [], "blocks": [im(1, ["p21-t1"]), im(2, [])]}
+    assert lb.captions_paired_again(page, labelled) == 0
+    assert [b["caption_ids"] for b in labelled["blocks"]] == [["p21-t1"], []]
+
+
+def test_a_stranded_caption_never_goes_to_a_picture_with_a_caption_of_its_own():
+    # (narr p21: "Right Shift"'s pack is in no picture block; its caption, given to a picture across
+    # the page, is nearest Dermafique's photo, which has its own caption: it stays as the labels set it)
+    page = {"page": 21, "width": 595, "height": 842, "drawings": [],
+            "text": [_T(21, 1, "Right Shift: Jaggery cookies", [69, 489, 166, 501]),
+                     _T(21, 2, "Dermafique: Science-backed", [70, 590, 174, 600])],
+            "images": [_I(21, 1, [459, 423, 488, 486]), _I(21, 2, [60, 511, 189, 587])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "photo", "ids": [f"p21-i{k}"], "caption_ids": caps}  # noqa: E731
+    labelled = {"page": 21, "title_ids": [], "blocks": [im(1, ["p21-t1"]), im(2, ["p21-t2"])]}
+    assert lb.captions_paired_again(page, labelled) == 0
+    assert [b["caption_ids"] for b in labelled["blocks"]] == [["p21-t1"], ["p21-t2"]]
