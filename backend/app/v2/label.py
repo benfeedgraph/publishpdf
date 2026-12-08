@@ -2012,7 +2012,7 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
     # (stranded: a unit goes only to a picture with no caption of its own)
     taken = {k for k in pics if blocks[k].get("caption_ids")} if stranded else set()
     want: dict[str, int] = {}
-    unclear, sides, overs, reach = [], [], [], []
+    unclear, sides, overs, reach, merge = [], [], [], [], []
     for unit in caption_units(page, lines):
         ways: dict[int, str] = {}
         got = caption_candidates(page, unit, pictures, ways)
@@ -2041,6 +2041,13 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
                 all(ways.get(k) == "over" for k in near if k not in ups) and ups[0] not in taken:
             for i in unit:
                 want[i] = ups[0]
+        elif stranded and by_side and under >= CAPTION_SIDE_PAGE and under >= CAPTION_SIDE_SHARE * len(sides) \
+                and len(ups) >= 2 and all(ways.get(k) == "over" for k in near if k not in ups) \
+                and not set(ups) & taken and _side_by_side(blocks, ups, box):
+            # (a caption under pictures set touching side by side, none captioned: one picture, its own)
+            for i in unit:
+                want[i] = min(ups)
+            merge.append(sorted(ups))
         else:
             left.append(unit)
     unclear = left
@@ -2064,8 +2071,25 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
             blocks[k].setdefault("caption_ids", []).append(i)
         for k in pics:
             blocks[k]["caption_ids"] = sorted(blocks[k]["caption_ids"], key=lambda i: (box[i][1], box[i][0]) if i in box else (0, 0))
+    gone = []
+    for ks in merge:
+        for k in ks[1:]:
+            blocks[ks[0]]["ids"] = list(blocks[ks[0]].get("ids") or ()) + list(blocks[k].get("ids") or ())
+            gone.append(id(blocks[k]))
+    if gone:
+        blocks[:] = [b for b in blocks if id(b) not in gone]
     return unclear, set(want)
 
+
+def _side_by_side(blocks: list[dict], ks: list[int], box: dict) -> bool:
+    """Picture blocks set touching side by side on one row: each the next one's neighbour, their
+    heights overlapping by half the smaller, no gap between them wider than a tenth of the narrower."""
+    rs = sorted((r for r in (_union([box[i] for i in blocks[k].get("ids") or () if i in box and not _is_text(i)])
+                             for k in ks) if r is not None), key=lambda r: r.x0)
+    if len(rs) != len(ks):
+        return False
+    return all(_overlap(a.y0, a.y1, b.y0, b.y1) >= 0.5 * min(a.height, b.height)
+               and b.x0 - a.x1 <= 0.1 * min(a.width, b.width) for a, b in zip(rs, rs[1:]))
 
 
 def captions_paired_again(page: dict, labelled: dict) -> int:

@@ -2471,3 +2471,22 @@ def test_two_pictures_side_by_side_read_as_one_are_cut_each_with_its_captions():
     assert lb.pictures_cut_side_by_side(page, labelled) == 1
     assert [(b["ids"], b["caption_ids"]) for b in labelled["blocks"]] == [
         (["p12-i2", "p12-i3"], ["p12-t2", "p12-t5"]), (["p12-i4", "p12-i5"], ["p12-t1", "p12-t3", "p12-t4"])]
+
+
+def test_a_caption_under_two_uncaptioned_pictures_touching_side_by_side_makes_them_one_picture():
+    # (the Morgan deck's p12: "Aashirvaad Nature's Super Food" under its products, read as two
+    # pictures, given to the panel's banner far above: one picture, its caption)
+    T, I = _T, _I
+    page = {"page": 12, "width": 960, "height": 540, "drawings": [],
+            "text": [T(12, 1, "Aashirvaad Nature's Super Food", [374, 225, 586, 241]), T(12, 2, "Organic Atta & Dals", [425, 244, 535, 257]),
+                     T(12, 3, "Sunfeast", [541, 306, 598, 322]), T(12, 4, "Aashirvaad", [362, 487, 436, 503]),
+                     T(12, 5, "B Natural", [515, 486, 577, 502]), T(12, 6, "Sunbean", [849, 480, 907, 496])],
+            "images": [I(12, 34, [368, 86, 584, 127]), I(12, 43, [332, 131, 442, 213]), I(12, 42, [440, 136, 622, 208]),
+                       I(12, 35, [335, 268, 516, 300]), I(12, 32, [339, 385, 458, 480]), I(12, 40, [534, 383, 631, 482]),
+                       I(12, 30, [837, 387, 921, 478])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "product_photo", "ids": [f"p12-i{k}"], "caption_ids": [f"p12-t{c}" for c in caps]}  # noqa: E731
+    labelled = {"page": 12, "title_ids": [], "blocks": [im(34, [1, 2]), im(43, []), im(42, []), im(35, [3]), im(32, [4]),
+                                                        im(40, [5]), im(30, [6])]}
+    lb.captions_paired_again(page, labelled)
+    got = {tuple(b["ids"]): b["caption_ids"] for b in labelled["blocks"]}
+    assert got[("p12-i43", "p12-i42")] == ["p12-t1", "p12-t2"] and got[("p12-i34",)] == []
