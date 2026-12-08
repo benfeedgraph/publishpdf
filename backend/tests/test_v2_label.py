@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import urllib.error
+from pathlib import Path
 
 import pymupdf
 
@@ -2475,6 +2476,41 @@ def test_a_caption_as_near_the_picture_under_it_goes_with_the_picture_over_it_wh
     assert labelled["blocks"][1]["caption_ids"] == ["p25-t4", "p25-t5", "p25-t6"]
 
 
+def test_a_table_under_a_section_heading_set_across_the_columns_is_that_headings():
+    # a board page: "Non-Executive Directors" heads the right column's names; "Board Committees"
+    # under it heads the committee tables set across the columns; the labels read the tables
+    # after the names: they go to Board Committees
+    page = {"page": 27, "width": 595, "height": 842, "drawings": [], "images": [],
+            "text": [_T(27, 1, "Executive Directors", [50, 138, 158, 153], 12, True), _T(27, 2, "Non-Executive Directors", [273, 113, 407, 128], 12, True),
+                     _T(27, 3, "Navin Agarwal", [272, 133, 400, 143]), _T(27, 4, "Sumant Bhargavan", [50, 158, 163, 168]),
+                     _T(27, 5, "Board Committees", [50, 218, 187, 237], 12, True), _T(27, 6, "Audit Committee", [50, 243, 139, 258]),
+                     _T(27, 7, "CSR Committee", [224, 257, 284, 271]), _T(27, 8, "S Puri", [224, 277, 284, 287]),
+                     _T(27, 9, "Chairman", [300, 277, 340, 287]),
+                     _T(27, 10, "Corporate Management Committee", [51, 564, 226, 604], 12, True),
+                     _T(27, 11, "Company Secretary", [302, 566, 527, 578], 12, True)]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p27-t{k}"]}               # noqa: E731
+    tb = {"type": "table", "title_ids": ["p27-t7"], "header_rows": [], "rows": [[["p27-t8"], ["p27-t9"]]]}
+    labelled = {"page": 27, "title_ids": [], "blocks": [
+        h(1), {"type": "paragraph", "ids": ["p27-t4"]}, h(5), {"type": "paragraph", "ids": ["p27-t6"]},
+        h(2), {"type": "paragraph", "ids": ["p27-t3"]}, tb, h(10), h(11)]}
+    lb.blocks_in_their_regions(page, labelled)
+    types = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    assert types.index(("table", "p27-t7")) < types.index(("heading", "p27-t2"))
+
+
+def test_a_table_captioned_from_below_stays_with_its_caption():
+    # panels captioned under them: a table set right over its own caption heading stays there
+    page = {"page": 13, "width": 960, "height": 540, "drawings": [], "images": [],
+            "text": [_T(13, 1, "Increasing affluence", [427, 273, 544, 287], 12, True),
+                     _T(13, 2, "Low penetration", [582, 495, 800, 509], 12, True),
+                     _T(13, 3, "Facewash", [480, 346, 540, 356]), _T(13, 4, "24", [600, 346, 639, 356]),
+                     _T(13, 5, "Handwash", [480, 461, 540, 471]), _T(13, 6, "21", [600, 461, 639, 471])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p13-t{k}"]}               # noqa: E731
+    tb = {"type": "table", "title_ids": [], "header_rows": [], "rows": [[["p13-t3"], ["p13-t4"]], [["p13-t5"], ["p13-t6"]]]}
+    labelled = {"page": 13, "title_ids": [], "blocks": [h(1), h(2), tb]}
+    assert lb.blocks_in_their_regions(page, labelled) == 0
+
+
 def test_a_caption_by_its_own_picture_stays_though_another_picture_is_nearer():
     # (the annual report's product pages: a caption under its own picture, the next picture closer
     # under it; the labels' pairing stands: only a caption stranded away from its block moves)
@@ -2498,3 +2534,47 @@ def test_a_stranded_caption_never_goes_to_a_picture_with_a_caption_of_its_own():
     labelled = {"page": 21, "title_ids": [], "blocks": [im(1, ["p21-t1"]), im(2, ["p21-t2"])]}
     assert lb.captions_paired_again(page, labelled) == 0
     assert [b["caption_ids"] for b in labelled["blocks"]] == [["p21-t1"], ["p21-t2"]]
+
+
+def test_a_table_over_a_heading_that_heads_lines_of_its_own_is_not_captioned_by_it():
+    # (narr p27, as printed: the committee tables at the foot of "Board Committees" stand just over
+    # "Executive Vice President & Company Secretary", which heads its own name right under it: they
+    # are Board Committees', not that heading's, and leave "Non-Executive Directors")
+    T = _T
+    page = {"page": 27, "width": 595, "height": 842, "drawings": [], "images": [],
+            "text": [T(27, 1, "Executive Directors", [50, 138, 158, 153], 12, True), T(27, 2, "Non-Executive Directors", [273, 113, 407, 128], 12, True),
+                     T(27, 3, "Navin Agarwal", [273, 134, 331, 145]), T(27, 4, "Sumant Bhargavan", [50, 159, 127, 169]),
+                     T(27, 5, "Board Committees", [50, 218, 187, 237], 12, True),
+                     T(27, 6, "Audit Committee", [50, 243, 139, 258]), T(27, 7, "H Bhargava", [51, 264, 98, 275]), T(27, 8, "Chairman", [150, 264, 189, 275]),
+                     T(27, 9, "CSR Committee", [224, 244, 353, 258]), T(27, 10, "S Puri", [224, 277, 248, 288]), T(27, 11, "Chairman", [323, 277, 362, 288]),
+                     T(27, 12, "Nomination Committee", [407, 244, 552, 259]), T(27, 13, "A Nayak", [407, 278, 441, 288]), T(27, 14, "Chairman", [506, 278, 545, 288]),
+                     T(27, 15, "Securityholders Committee", [224, 414, 358, 428]), T(27, 16, "A K Seth", [224, 447, 259, 458]),
+                     T(27, 17, "Chairman", [323, 447, 362, 458]), T(27, 18, "R K Singhi", [224, 488, 266, 499]), T(27, 19, "Secretary", [323, 488, 362, 499]),
+                     T(27, 20, "Independent Directors Committee", [407, 414, 531, 428]), T(27, 21, "H Bhargava", [407, 447, 454, 458]),
+                     T(27, 22, "Member", [506, 447, 539, 458]), T(27, 23, "P Subrahmanyam", [407, 543, 479, 553]), T(27, 24, "Member", [506, 543, 539, 553]),
+                     T(27, 25, "Corporate Management Committee", [51, 564, 226, 584], 12, True),
+                     T(27, 26, "Executive Vice President & Company Secretary", [302, 566, 527, 578], 12, True),
+                     T(27, 27, "Rajendra Kumar Singhi", [302, 578, 395, 588])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p27-t{k}"]}               # noqa: E731
+    tb = lambda title, rows: {"type": "table", "title_ids": [f"p27-t{title}"], "header_rows": [],      # noqa: E731
+                              "rows": [[[f"p27-t{a}"], [f"p27-t{b}"]] for a, b in rows]}
+    labelled = {"page": 27, "title_ids": [], "blocks": [
+        h(1), {"type": "paragraph", "ids": ["p27-t4"]}, h(5), tb(6, [(7, 8)]), tb(9, [(10, 11)]), tb(12, [(13, 14)]), h(25),
+        h(2), {"type": "paragraph", "ids": ["p27-t3"]}, tb(15, [(16, 17), (18, 19)]), tb(20, [(21, 22), (23, 24)]),
+        h(26), {"type": "paragraph", "ids": ["p27-t27"]}]}
+    lb.blocks_in_their_regions(page, labelled)
+    types = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    assert types.index(("table", "p27-t15")) < types.index(("heading", "p27-t2"))
+    assert types.index(("table", "p27-t20")) < types.index(("heading", "p27-t2"))
+
+
+def test_a_table_of_pictures_only_stays_where_the_labels_read_it():
+    # (CMD p13 as labelled: a grid of panels, each captioned by a heading under it; the top panel's
+    # picture (a "table" of pictures only) and the bottom right panel's bar table, captioned by
+    # "Low penetration ..." with only the page number under that, stay where the labels read them)
+    data = json.loads((Path(__file__).parent / "fixtures" / "v2" / "cmd_p13_page.json").read_text())
+    page, labelled = data["page"], data["labelled"]
+    lb.blocks_in_their_regions(page, labelled)
+    order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    assert order.index(("table", "p13-i5")) < order.index(("heading", "p13-t26"))
+    assert order.index(("table", "p13-d12")) > order.index(("heading", "p13-t28"))
