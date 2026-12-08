@@ -1320,3 +1320,114 @@ def test_a_tables_note_column_is_carried_to_the_view_the_checks_read():
     view = v1_view(doc, {})
     vt = next(b for s in view["sections"] for b in s["blocks"] if b["type"] == "table")
     assert vt["columns"][0].get("role") == "note" and "role" not in vt["columns"][1]
+
+
+def _fused_table(rows: list[list[tuple[str, list[float], list[tuple[str, list[float]]] | None]]], head: list[str]) -> tuple[dict, dict]:
+    """A one-table page: each cell a text line (text, box, its words with their boxes or None)."""
+    pieces, labels = _page(1, "Balance Sheet", [])
+    ps, k, hdr = pieces["pieces"], 50, []
+    for c, txt in enumerate(head):
+        k += 1
+        ps.append({"id": f"p1-t{k}", "text": txt, "bbox": [50 + 230 * c, 70, 140 + 230 * c, 80], "size": 8})
+        hdr.append([f"p1-t{k}"])
+    body = []
+    for r in rows:
+        cells = []
+        for cell in r:
+            ids = []
+            for txt, box, words in cell:
+                k += 1
+                d = {"id": f"p1-t{k}", "text": txt, "bbox": box, "size": 8}
+                if words:
+                    d["words"] = [{"text": w, "bbox": [b[0], box[1], b[1], box[3]]} for w, b in words]
+                ps.append(d)
+                ids.append(f"p1-t{k}")
+            cells.append(ids)
+        body.append(cells)
+    labels["blocks"].append({"type": "table", "header_rows": [hdr], "rows": body})
+    return pieces, labels
+
+
+def test_a_text_line_holding_an_item_and_its_subtotal_is_cut_into_their_columns():
+    def line(txt, x0, x1, y):
+        return (txt, [x0, y, x1, y + 9], [(txt, (x0, x1))])
+    pieces, labels = _fused_table([
+        [[line("(i) Investments", 62, 124, 100)], [line("19409.05", 268, 305, 100)]],
+        [[line("(iii) Others", 62, 103, 112)], [("324.21 19736.95", [278, 112, 351, 121],
+                                                 [("324.21", (278, 305)), ("19736.95", (314, 351))])]],
+        [[line("Total", 48, 80, 124)], [line("42772.47", 314, 351, 124)]]], ["Particulars", "31st March, 2026"])
+    pieces2, labels2, doc = _doc([(pieces, labels)])
+    t = _blocks(doc, "table")[0]
+    g = t["page_groups"][0]
+    cells = [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g["rows"]]
+    assert cells == [["(i) Investments", "19409.05", ""], ["(iii) Others", "324.21", "19736.95"], ["Total", "", "42772.47"]]
+    assert [c.get("colspan", 1) for c in g["header_rows"][0] if _text(doc, c["runs"]).strip()] == [1, 2]
+    report = verify(doc, pieces2, labels2)
+    assert _check(report, "tables")["pass"] and _check(report, "ids")["pass"] and _check(report, "words")["pass"]
+
+
+def test_a_value_glued_to_the_next_breakdowns_label_goes_to_its_own_column():
+    def line(txt, x0, x1, y):
+        return (txt, [x0, y, x1, y + 9], [(txt, (x0, x1))])
+    pieces, labels = _fused_table([
+        [[line("Exports", 111, 166, 100)], [("+1,550 Volume", [206, 100, 254, 109], [("+1,550", (206, 225)), ("Volume", (232, 254))])]],
+        [[line("US dollar", 117, 137, 110)], [("+450 Value chain", [211, 110, 271, 119], [("+450", (211, 224)), ("Value", (232, 250)), ("chain", (252, 271))])]],
+        [[line("Euro", 117, 137, 120)], [line("+800", 211, 224, 120), line("Finance", 232, 258, 120)]]], ["*1", "*2"])
+    pieces2, labels2, doc = _doc([(pieces, labels)])
+    g = _blocks(doc, "table")[0]["page_groups"][0]
+    cells = [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g["rows"]]
+    assert cells == [["Exports", "+1,550", "Volume"], ["US dollar", "+450", "Value chain"], ["Euro", "+800", "Finance"]]
+    assert _blocks(doc, "table")[0]["part_columns"] == [2]          # (cut from the column on its left)
+    assert _check(verify(doc, pieces2, labels2), "tables")["pass"]
+
+
+def test_a_column_of_one_figure_per_cell_is_not_cut():
+    def line(txt, x0, x1, y):
+        return (txt, [x0, y, x1, y + 9], [(txt, (x0, x1))])
+    pieces, labels = _fused_table([
+        [[line("Sales", 62, 124, 100)], [line("19409.05", 268, 305, 100)]],
+        [[line("Total", 48, 80, 124)], [line("42772.47", 314, 351, 124)]]], ["Particulars", "2026"])
+    _p, _l, doc = _doc([(pieces, labels)])
+    g = _blocks(doc, "table")[0]["page_groups"][0]
+    assert [len(r["cells"]) for r in g["rows"]] == [2, 2]
+
+
+def test_a_header_line_placed_by_its_x_spans_the_columns_cut_under_it():
+    def line(txt, x0, x1, y):
+        return (txt, [x0, y, x1, y + 9], [(txt, (x0, x1))])
+    pieces, labels = _fused_table([
+        [[line("(i) Investments", 62, 124, 100)], [line("19409.05", 268, 305, 100)]],
+        [[line("(iii) Others", 62, 103, 112)], [("324.21 19736.95", [278, 112, 351, 121],
+                                                 [("324.21", (278, 305)), ("19736.95", (314, 351))])]],
+        [[line("Total", 48, 80, 124)], [line("42772.47", 314, 351, 124)]]], ["31st March, 2026"])
+    head = labels["blocks"][-1]["header_rows"][0][0][0]
+    next(p for p in pieces["pieces"] if p["id"] == head)["bbox"] = [262, 70, 352, 80]
+    _p, _l, doc = _doc([(pieces, labels)])
+    g = _blocks(doc, "table")[0]["page_groups"][0]
+    assert [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g["rows"]][1] == ["(iii) Others", "324.21", "19736.95"]
+    assert [(_text(doc, c["runs"]).strip(), c.get("colspan", 1)) for c in g["header_rows"][0]] == [("", 1), ("31st March, 2026", 2)]
+
+
+def test_a_cut_columns_header_lines_set_side_by_side_go_each_over_its_own_column():
+    # (the annual report's changes in equity: three reserves' columns read as one, their header
+    # lines set side by side over them)
+    def line(txt, x0, x1, y):
+        return (txt, [x0, y, x1, y + 9], [(txt, (x0, x1))])
+    pieces, labels = _fused_table([
+        [[line("Balance at the start", 62, 150, 100)],
+         [line("–", 300, 304, 100), line("0.14", 340, 356, 100), line("47729.22", 390, 425, 100)]],
+        [[line("Profit for the year", 62, 140, 112)],
+         [line("–", 300, 304, 112), line("–", 352, 356, 112), line("20286.42", 390, 425, 112)]]],
+        ["Particulars", "General Reserve"])
+    cell = labels["blocks"][-1]["header_rows"][0][1]
+    next(p for p in pieces["pieces"] if p["id"] == cell[0])["bbox"] = [280, 70, 306, 80]
+    for k, (txt, box) in enumerate((("Subsidy Reserve", [332, 70, 358, 80]), ("Retained Earnings", [388, 70, 426, 80]))):
+        pieces["pieces"].append({"id": f"p1-t9{k}", "text": txt, "bbox": box, "size": 8})
+        cell.append(f"p1-t9{k}")
+    pieces2, labels2, doc = _doc([(pieces, labels)])
+    g = _blocks(doc, "table")[0]["page_groups"][0]
+    assert [(_text(doc, c["runs"]).strip(), c.get("colspan", 1)) for c in g["header_rows"][0]] == \
+        [("Particulars", 1), ("General Reserve", 1), ("Subsidy Reserve", 1), ("Retained Earnings", 1)]
+    assert [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g["rows"]] == \
+        [["Balance at the start", "–", "0.14", "47729.22"], ["Profit for the year", "–", "–", "20286.42"]]
+    assert _check(verify(doc, pieces2, labels2), "tables")["pass"]

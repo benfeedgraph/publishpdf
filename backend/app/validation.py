@@ -895,9 +895,9 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                     continue                     # (a column of note references holds no values: no period)
                 if in_rows:
                     continue                     # (its periods are its rows: "Balance as at 1st April, 2025")
-                if c and col.get("label") and col.get("label") == blk["columns"][c - 1].get("label") \
+                if c and (col.get("part") or col.get("label") and col.get("label") == blk["columns"][c - 1].get("label")) \
                         and not blk["columns"][c - 1].get("period"):
-                    continue                     # (one header over several columns: one finding, at its first)
+                    continue                     # (one header, or one column the labels read, over several: one finding, at its first)
                 if any(c < len(r["cells"]) and r["cells"][c]["runs"] for r in blk["rows"]):
                     issues.append(Issue("period_unit", "warning",
                                         f"Column {c + 1} (“{col['label'] or 'no header'}”) has no identifiable period.",

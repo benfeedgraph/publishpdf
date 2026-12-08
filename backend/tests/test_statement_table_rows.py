@@ -886,3 +886,13 @@ def test_one_header_over_two_columns_with_no_period_is_one_finding():
         (["Sales"], ["10,400", "", "101.0%"]), (["Electrified"], ["5,123", "[49.3%]", "100.2%"])])
     assert [i.message for i in validation.check_period_unit(schema) if "no identifiable period" in i.message] == \
         [f"Column 1 (“{head}”) has no identifiable period.", "Column 3 (“前回比”) has no identifiable period."]
+
+
+def test_a_column_cut_from_the_one_on_its_left_is_one_finding_with_it():
+    # (a value's share in brackets set apart from it: one column the labels read, no header over it)
+    from app import validation
+    schema = _v1([{"label": "", "period": None}, {"label": "", "period": None, "part": True}, {"label": "", "period": None}], [
+        (["Sales"], ["5,029", "", "104.7%"]), (["Electrified"], ["2,226", "[44.3%]", "110.5%"])])
+    assert [i.message for i in validation.check_period_unit(schema) if "no identifiable period" in i.message] == \
+        ["Column 1 (“no header”) has no identifiable period.", "Column 3 (“no header”) has no identifiable period."]
+
