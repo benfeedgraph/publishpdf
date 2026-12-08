@@ -827,3 +827,62 @@ def test_a_note_column_holds_no_values_to_check():
     assert any("no identifiable period" in i.message for i in validation.check_period_unit(schema))
     blk["columns"][0]["role"] = "note"
     assert not any("no identifiable period" in i.message for i in validation.check_period_unit(schema))
+
+
+def _v1(columns: list[dict], rows: list[tuple[list, list[str]]]) -> dict:
+    """A one-table v1 document: rows of (label runs, cell raws) — "–" a nil, "(x)" a negative."""
+    figures, out, k = {}, [], 0
+    def fig(raw: str, kind: str = "number") -> str:
+        nonlocal k
+        k += 1
+        neg = raw.startswith("(")
+        figures[f"f{k}"] = {"id": f"f{k}", "kind": "nil" if raw == "–" else kind, "raw": raw, "status": "active",
+                            "value": None if raw == "–" or kind == "date" else ("-" if neg else "") + raw.strip("()"),
+                            "source": {"page": 1, "bbox": [0, 0, 1, 1]}}
+        return f"f{k}"
+    for label, cells in rows:
+        runs = [{"f": fig(x[1:], "date")} if x.startswith("@") else {"t": x} for x in label]
+        out.append({"label": runs, "label_text": "".join(r.get("t") or figures[r["f"]]["raw"] for r in runs),
+                    "cells": [{"runs": [{"f": fig(c)}] if c else []} for c in cells]})
+    blk = {"type": "table", "unit": "crore", "unit_source": "caption", "source": {"page": 1, "bbox": [0, 0, 1, 1]},
+           "columns": columns, "rows": out}
+    return {"metadata": {"reporting_unit": "₹ crore", "reporting_unit_canonical": "crore"},
+            "sections": [{"id": "s1", "blocks": [blk]}], "figures": figures, "units_mentioned": ["crore"]}
+
+
+def test_an_equity_statements_periods_are_its_rows_and_its_total_adds_the_years_movements():
+    # (a statement of changes in equity: its columns the reserves, its periods in its rows; the
+    # year's total comprehensive income is its profit and other income, not the opening balance)
+    from app import validation
+    schema = _v1([{"label": "Retained Earnings", "period": None}, {"label": "Hedging Reserve", "period": None}], [
+        (["Balance as at ", "@1st April, 2025"], ["100.00", "–"]),
+        (["Profit for the year"], ["20.00", "–"]),
+        (["Other Comprehensive Income"], ["(5.00)", "3.00"]),
+        (["Total Comprehensive Income for the year"], ["15.00", "3.00"]),
+        (["Balance as at ", "@31st March, 2026"], ["115.00", "3.00"])])
+    assert not [i for i in validation.check_period_unit(schema) if "no identifiable period" in i.message]
+    assert not validation.check_arithmetic(schema)
+    schema["figures"][next(k for k, f in schema["figures"].items() if f["raw"] == "15.00")].update({"raw": "16.00", "value": "16.00"})
+    assert [(i.actual, i.expected) for i in validation.check_arithmetic(schema)] == [("16.00", "15.00")]   # (a wrong total is still found)
+
+
+def test_a_table_with_period_columns_and_dates_in_its_row_names_is_checked_as_before():
+    # (an investments note: maturity dates in the bonds' names, its periods in its columns)
+    from app import validation
+    p = {"raw": "As at 31st March, 2026", "key": "year:FY2026"}
+    schema = _v1([{"label": "Face Value", "period": None}, {"label": "As at 31st March, 2026", "period": p}], [
+        (["Bond A ", "@03-Sep-2026"], ["10", "100.00"]),
+        (["Bond B ", "@05-Mar-2027"], ["10", "50.00"]),
+        (["Total"], ["", "150.00"])])
+    assert [i.message for i in validation.check_period_unit(schema) if "no identifiable period" in i.message] == \
+        ["Column 1 (“Face Value”) has no identifiable period."]
+    assert not validation.check_arithmetic(schema)
+
+
+def test_one_header_over_two_columns_with_no_period_is_one_finding():
+    from app import validation
+    head = "前回見通し 2025.4-2026.3"
+    schema = _v1([{"label": head, "period": None}, {"label": head, "period": None}, {"label": "前回比", "period": None}], [
+        (["Sales"], ["10,400", "", "101.0%"]), (["Electrified"], ["5,123", "[49.3%]", "100.2%"])])
+    assert [i.message for i in validation.check_period_unit(schema) if "no identifiable period" in i.message] == \
+        [f"Column 1 (“{head}”) has no identifiable period.", "Column 3 (“前回比”) has no identifiable period."]

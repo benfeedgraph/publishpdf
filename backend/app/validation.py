@@ -661,9 +661,27 @@ _ASSETS = re.compile(r"^total assets$", re.I)
 _EQ_LIAB = re.compile(r"^total (equity and liabilities|liabilities and (shareholders'? )?equity|equity & liabilities)$", re.I)
 
 
+def _periods_in_rows(schema: dict, blk: dict) -> bool:
+    """The table's periods are its rows', not its columns': none of its columns names a period and
+    its row names carry two dates or more (a statement of changes in equity: "Balance as at 1st
+    April, 2025" … "Balance as at 31st March, 2026", its columns the reserves)."""
+    if any(col.get("period") for col in blk["columns"]):
+        return False
+    dates = {schema["figures"][x["f"]]["raw"] for r in blk["rows"] for x in r.get("label") or []
+             if "f" in x and schema["figures"][x["f"]]["kind"] == "date"}
+    return len(dates) >= 2
+
+
+def _dated_row(schema: dict, row: dict) -> bool:
+    return any("f" in x and schema["figures"][x["f"]]["kind"] == "date" for x in row.get("label") or [])
+
+
 def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure that took part in a comparison: a total and the rows it
-    adds up, both sides of a balance sheet, a stated % change and the two values behind it."""
+    adds up, both sides of a balance sheet, a stated % change and the two values behind it.
+    A total in a table whose periods are its rows (_periods_in_rows) may add up what moved after a
+    balance at a date (the year's profit and other comprehensive income after the opening
+    balance): of the two readings, that one is checked unless the plain one adds up in more columns."""
     issues: list[Issue] = []
     for sec in schema["sections"]:
         for blk in sec["blocks"]:
@@ -675,6 +693,19 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
                        for c in range(ncols)] for r in rows]
             numeric_cols = [c for c in range(ncols) if not blk["columns"][c].get("change")
                             and blk["columns"][c].get("role") != "note"]          # (note references add up nothing)
+            in_rows = _periods_in_rows(schema, blk)
+
+            def added(i: int, cands: list[int]) -> list[tuple]:
+                results = []
+                for c in numeric_cols:
+                    total, tf = matrix[i][c]
+                    parts = [matrix[k][c][0] for k in cands]
+                    if total is None or any(p is None for p in parts):
+                        continue
+                    s = sum(parts, Decimal(0))
+                    tol = Decimal(5) * Decimal(10) ** (-_dp(tf["raw"]) - 1) * len(parts)
+                    results.append((c, abs(s - total) <= tol, s, total, tf))
+                return results
             # --- totals = sum of the rows since the previous total
             start = 0
             for i, r in enumerate(rows):
@@ -685,15 +716,13 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
                 start = i + 1
                 if len(cands) < 2:
                     continue
-                results = []
-                for c in numeric_cols:
-                    total, tf = matrix[i][c]
-                    parts = [matrix[k][c][0] for k in cands]
-                    if total is None or any(p is None for p in parts):
-                        continue
-                    s = sum(parts, Decimal(0))
-                    tol = Decimal(5) * Decimal(10) ** (-_dp(tf["raw"]) - 1) * len(parts)
-                    results.append((c, abs(s - total) <= tol, s, total, tf))
+                results = added(i, cands)
+                dated = [k for k in cands if _dated_row(schema, rows[k])] if in_rows else []
+                moved = [k for k in cands if dated and k > dated[-1]]
+                if len(moved) >= 2:
+                    other = added(i, moved)
+                    if any(x[1] for x in other) and sum(1 for x in other if x[1]) >= sum(1 for x in results if x[1]):
+                        cands, results = moved, other     # (what moved after the balance at a date)
                 ok = [x for x in results if x[1]]
                 bad = [x for x in results if not x[1]]
                 if checked is not None and ok:      # no column adds up: not a sum, so nothing was checked
@@ -860,9 +889,15 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                                     f"This table is in {blk['unit']}, but the report unit is {meta['reporting_unit']}.",
                                     None, src["page"], sec["id"], src["bbox"],
                                     expected=meta["reporting_unit"], actual=blk["unit"]))
+            in_rows = _periods_in_rows(schema, blk)
             for c, col in enumerate(blk["columns"]):
                 if col.get("period") or col.get("change") or col.get("role") == "note" or _numbers_rows(schema, blk, c):
                     continue                     # (a column of note references holds no values: no period)
+                if in_rows:
+                    continue                     # (its periods are its rows: "Balance as at 1st April, 2025")
+                if c and col.get("label") and col.get("label") == blk["columns"][c - 1].get("label") \
+                        and not blk["columns"][c - 1].get("period"):
+                    continue                     # (one header over several columns: one finding, at its first)
                 if any(c < len(r["cells"]) and r["cells"][c]["runs"] for r in blk["rows"]):
                     issues.append(Issue("period_unit", "warning",
                                         f"Column {c + 1} (“{col['label'] or 'no header'}”) has no identifiable period.",
