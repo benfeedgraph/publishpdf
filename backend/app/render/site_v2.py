@@ -1466,6 +1466,16 @@ V2_CSS = """
    does), and soft shadows at the box's edges show there is more to see */
 .v2-sec .table-wrap.v2-wide{width:min(1040px,calc(100vw - 32px));max-width:none;margin-left:calc(50% - min(520px,50vw - 16px))}
 .v2-wide table tbody th{min-width:12em}
+/* a table of twelve columns or more (a column per reserve, per year) is set tighter still, so it fits
+   the wide width at 1440px instead of scrolling: smaller type, narrow cell sides, a cell's figures free
+   to wrap at a space, its column names a little smaller and hyphenated (never broken mid-word), the cells
+   of its repeated header rows no wider than their words; its row names keep 11em. Only what can't fit even so scrolls, inside its box. */
+.table-wrap.v2-table table:has(tr>:nth-child(12)){font-size:.74em}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) :is(th,td){padding-left:4px;padding-right:4px}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) :is(thead th,tbody tr.v2-rep-head>th){hyphens:auto;-webkit-hyphens:auto;font-size:.8em}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) tbody tr.v2-rep-head>th:not(:first-child){min-width:0;overflow-wrap:normal}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) td{white-space:normal}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) tbody th[scope=row]{min-width:11em}
 .table-wrap.v2-table{background:linear-gradient(to right,var(--c-background) 30%,rgba(255,255,255,0)) left center/32px 100% no-repeat local,linear-gradient(to left,var(--c-background) 30%,rgba(255,255,255,0)) right center/32px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.18),rgba(0,0,0,0)) left center/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.18),rgba(0,0,0,0)) right center/12px 100% no-repeat scroll;background-color:var(--c-background)}
 /* charts: drawn from the data, in the theme's colours */
 .v2-chart{margin:1.6em 0 1.9em;display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"cap" "legend" "plot" "notes" "data"}
