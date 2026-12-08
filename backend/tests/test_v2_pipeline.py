@@ -712,3 +712,26 @@ def test_a_heading_and_the_caption_after_it_are_no_doubled_element():
     # (shown a second time, the line doubles it and the heading in it: both are found)
     assert found and all(i.severity == "blocking" for i in found)
     assert any("(₹ in Crores)" in i.message and "2 times" in i.message for i in found)
+
+
+def test_a_title_a_picture_prints_again_in_its_text_layer_is_no_doubled_element():
+    # (the Morgan deck's p24/p25: the section's title, then p25's picture printing "ITC: A Global
+    # Exemplar in Sustainability" in its own text layer: printed twice, shown twice, no double)
+    doc = {"schema_version": "2.0", "figures": {},
+           "metadata": {"company": "Acme", "report_type": "quarterly_results", "fiscal_year": 2027, "period": "q2",
+                        "source_pdf": {"page_count": 2}},
+           "pages": [{"page": 24}, {"page": 25}],
+           "sections": [{"id": "s1", "pages": [24, 25], "heading": [{"t": "ITC – a Global exemplar in Sustainability"}],
+                         "heading_ids": ["p24-t1"], "heading_text": "ITC – a Global exemplar in Sustainability", "blocks": [
+                             {"id": "b1", "type": "paragraph", "runs": [{"t": "Reduce, recycle, restore across the value chain"}],
+                              "ids": ["p24-t2"], "source": {"page": 24, "bbox": [0, 0, 1, 1]}}]}]}
+    base = "fy2027/q2/results/index.html"
+    page = ("<html><body><article><h1>ITC – a Global exemplar in Sustainability</h1>"
+            "<p>Reduce, recycle, restore across the value chain</p>"
+            "<figure><svg><title>ITC – a Global exemplar in Sustainability</title><g class='v2-text-layer'>"
+            "<text>ITC: A Global Exemplar in Sustainability</text></g></svg></figure></article></body></html>")
+    assert v2build.page_text_check(doc, {base: page.encode()}) == []
+    twice = page.replace("</article>", "<p>ITC – a Global exemplar in Sustainability</p></article>")
+    found = v2build.page_text_check(doc, {base: twice.encode()})
+    # (shown once more as text, it is doubled: 3 times on the page, 2 printed)
+    assert any("Sustainability" in i.message and "3 times" in i.message and i.severity == "blocking" for i in found)
