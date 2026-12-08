@@ -1576,6 +1576,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "marked_lines_made_a_list": marked_lines_to_list(page, labelled),
             "lists_nested_by_indent": lists_nested_by_indent(page, labelled),
             "list_heads_out": list_heads_out(page, labelled),
+            "numbered_notes_apart": numbered_notes(page, labelled),
             "tagline_after_the_title": tagline_after_title(page, labelled),
             "kicker_over_the_title": kicker_over_title(page, labelled),
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
@@ -3961,6 +3962,183 @@ def list_heads_out(page: dict, labelled: dict) -> int:
     return made
 
 
+NOTE_TYPES = ("paragraph", "footnote", "note")
+_NOTE_MARK = re.compile(r"^[(\[]?(\d{1,3}|[A-Za-z]|[ivxlcdm]{1,6}|[IVXLCDM]{1,6})[.)\]]$")
+_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _mark_counts(marks: list[str]) -> bool:
+    """Lone marks ("(1)", "b.", "(iii)") counting up by one, read as numbers, letters or roman numerals."""
+    got = [_NOTE_MARK.match(m.strip()).group(1) for m in marks]
+
+    def roman(s: str) -> int | None:
+        v = [_ROMAN.get(c) for c in s.lower()]
+        if None in v:
+            return None
+        return sum(-x if k + 1 < len(v) and x < v[k + 1] else x for k, x in enumerate(v))
+    reads = [[int(g) if g.isdigit() else None for g in got],
+             [ord(g.lower()) - 96 if len(g) == 1 and g.isalpha() else None for g in got],
+             [roman(g) if g.isalpha() else None for g in got]]
+    return any(None not in r and all(b == a + 1 for a, b in zip(r, r[1:])) for r in reads)
+
+
+def numbered_notes(page: dict, labelled: dict) -> int:
+    """A text block holding two or more lone number marks ("(1)", "2.", "(b)") set one under the
+    other at one indent, each with text on its row to its right, counting up by one, is a run of
+    numbered notes read as one block: each mark starts a block of the block's type (the mark, its
+    row and the lines under it, up to the next mark's row); lines above the first mark (a lead-in
+    such as "Notes:") stay a block of their own. Returns how many blocks were added."""
+    text = {t["id"]: t for t in page["text"]}
+    out: list[dict] = []
+    made = 0
+    for b in labelled["blocks"]:
+        ids = list(b.get("ids") or ())
+        if b["type"] not in NOTE_TYPES or len(ids) < 4 or any(i not in text for i in ids):
+            out.append(b)
+            continue
+
+        def row_of(m: str, i: str) -> bool:
+            a, c = text[m]["bbox"], text[i]["bbox"]
+            return _overlap(a[1], a[3], c[1], c[3]) > 0.5 * min(a[3] - a[1], c[3] - c[1])
+        marks = sorted((m for m in ids if _NOTE_MARK.match(text[m]["text"].strip())
+                        and any(i != m and text[i]["bbox"][0] >= text[m]["bbox"][2] and row_of(m, i) for i in ids)),
+                       key=lambda m: text[m]["bbox"][1])
+        size = max((float(text[m]["size"] or 0) for m in marks), default=0.0)
+        if len(marks) < 2 or not _mark_counts([text[m]["text"] for m in marks]) \
+                or max(text[m]["bbox"][0] for m in marks) - min(text[m]["bbox"][0] for m in marks) > size:
+            out.append(b)
+            continue
+        tops = [text[m]["bbox"][1] - 0.5 * (text[m]["bbox"][3] - text[m]["bbox"][1]) for m in marks]
+        groups: list[list[str]] = [[] for _ in range(len(marks) + 1)]
+        for i in ids:
+            if i not in marks:
+                groups[sum(1 for t in tops if text[i]["bbox"][1] >= t)].append(i)
+        keep = {k: v for k, v in b.items() if k not in ("ids", "continues_previous")}
+        parts = []
+        for g, gids in enumerate(groups):
+            gids = ([marks[g - 1]] if g else []) + gids
+            if gids:
+                parts.append({**keep, "ids": gids, **({"continues_previous": True} if b.get("continues_previous") and not parts else {})})
+        out += parts
+        made += len(parts) - 1
+    labelled["blocks"] = out
+    return made
+
+
+GRID_TYPES = NOTE_TYPES
+GRID_GAP = 1.5              # a gap this many type sizes wide between two lines on a row sets them in separate columns
+GRID_ROWS = 3               # rows with lines in two columns or more, at least this many, make a grid...
+GRID_COLUMNS = 3            # ...set at this many column starts or more, each shared by two of those rows or more
+GRID_SCHEMA = _obj({"kind": _one_of(["table", "columns"])})
+GRID_PROMPT = """You labelled ONE page of a PDF. The lines listed below were read as ONE text block, but they are set in aligned columns. Look at the page picture and say what they are, BY HOW THEY READ: "table" when they form a table, each row read across (an item and its parts side by side on one row, such as a name, a separator and its description, its wrapped lines staying in their own column); "columns" when they are running text set in columns side by side, each column read top to bottom on its own (sentences that carry on down a column)."""
+
+
+def _grid_rows(ts: list[dict]) -> list[list[dict]]:
+    """Lines in rows (their boxes overlapping on half the smaller height), top to bottom, each left to right."""
+    rows: list[tuple[list[float], list[dict]]] = []
+    for t in sorted(ts, key=lambda t: (t["bbox"][1], t["bbox"][0])):
+        b = t["bbox"]
+        for box, row in rows:
+            if _overlap(b[1], b[3], box[1], box[3]) > 0.5 * min(b[3] - b[1], box[3] - box[1]):
+                row.append(t)
+                box[1], box[3] = min(box[1], b[1]), max(box[3], b[3])
+                break
+        else:
+            rows.append(([b[0], b[1], b[2], b[3]], [t]))
+    return [sorted(row, key=lambda t: t["bbox"][0]) for _box, row in rows]
+
+
+def _grid_cells(row: list[dict]) -> list[list[dict]]:
+    cells: list[list[dict]] = []
+    for t in row:
+        size = float(t["size"] or (t["bbox"][3] - t["bbox"][1]))
+        if cells and t["bbox"][0] - cells[-1][-1]["bbox"][2] < GRID_GAP * size:
+            cells[-1].append(t)
+        else:
+            cells.append([t])
+    return cells
+
+
+def text_grid(page: dict, block: dict) -> dict | None:
+    """A text block's lines set in aligned columns (lone note marks aside): GRID_ROWS rows or more
+    with lines in two columns or more (GRID_GAP apart), at GRID_COLUMNS column starts or more, each
+    start shared by two such rows. Returns the grid as rows of cells by column, from its first such
+    row to its last, with the rows under it that only carry on a column's text, or None."""
+    text = {t["id"]: t for t in page["text"]}
+    ts = [text[i] for i in block.get("ids") or () if i in text and not _NOTE_MARK.match(text[i]["text"].strip())]
+    if len(ts) < 2 * GRID_ROWS:
+        return None
+    size = statistics.median(float(t["size"] or (t["bbox"][3] - t["bbox"][1])) for t in ts)
+    rows = [_grid_cells(r) for r in _grid_rows(ts)]
+    starts: list[list] = []
+    for k, cells in enumerate(rows):
+        if len(cells) < 2:
+            continue
+        for c in cells:
+            x = c[0]["bbox"][0]
+            hit = next((s for s in starts if abs(s[0] - x) <= size), None)
+            if hit is None:
+                starts.append([x, {k}])
+            else:
+                hit[1].add(k)
+    cols = sorted(s[0] for s in starts if len(s[1]) >= 2)
+    if len(cols) < GRID_COLUMNS:
+        return None
+    at = lambda c: max((j for j, x in enumerate(cols) if x <= c[0]["bbox"][0] + size), default=0)
+    anchors = [k for k, cells in enumerate(rows) if len(cells) >= 2
+               and all(any(abs(c[0]["bbox"][0] - x) <= size for x in cols) for c in cells)]
+    if len(anchors) < GRID_ROWS:
+        return None
+    out: list[list[list[str]]] = []
+    for k in range(anchors[0], len(rows)):
+        cells = rows[k]
+        carry = out and all(at(c) > 0 for c in cells) and (k > anchors[-1] or len(cells) == 1)
+        if k > anchors[-1] and not carry:
+            break
+        if carry:                                 # (a column's text carried onto the next line)
+            for c in cells:
+                out[-1][at(c)] += [t["id"] for t in c]
+            continue
+        row: list[list[str]] = [[] for _ in cols]
+        for c in cells:
+            row[at(c)] += [t["id"] for t in c]
+        out.append(row)
+    return {"rows": out, "ids": [i for r in out for c in r for i in c]}
+
+
+def grid_job(page: dict, block: dict) -> str:
+    text = {t["id"]: t for t in page["text"]}
+    w, h = page["width"], page["height"]
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+            "LINES (id | box | type size | style | text):"]
+    for i in block.get("ids") or ():
+        if i in text:
+            t = text[i]
+            style = " ".join(x for x in ("bold" if t["bold"] else "", t["colour"]) if x)
+            rows.append(f"{i} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+    return "\n".join(rows)
+
+
+def apply_grid(page: dict, labelled: dict, k: int, grid: dict) -> bool:
+    """The grid of block k as a table block in its place: the block's lines above the grid stay a
+    block of its type before the table, its other lines one after it. Returns True when made."""
+    b = labelled["blocks"][k]
+    text = {t["id"]: t for t in page["text"]}
+    held = set(grid["ids"])
+    top = min(text[i]["bbox"][1] for i in held)
+    ids = list(b.get("ids") or ())
+    above = [i for i in ids if i not in held and (i not in text or text[i]["bbox"][1] < top)]
+    below = [i for i in ids if i not in held and i not in above]
+    keep = {x: v for x, v in b.items() if x not in ("ids", "continues_previous")}
+    table = {"type": "table", "title_ids": [], "header_rows": [], "rows": grid["rows"], "note_ids": [], "ids": [],
+             "from_text_grid": True}
+    table["column_check"] = tables.columns(table, page)
+    parts = ([{**keep, "ids": above, **({"continues_previous": True} if b.get("continues_previous") else {})}] if above else []) + \
+        [table] + ([{**keep, "ids": below}] if below else [])
+    labelled["blocks"][k:k + 1] = parts
+    return True
+
+
 def tagline_after_title(page: dict, labelled: dict) -> int:
     """A heading printed on the page title's own row (a tagline in the title bar) reads right after
     the title, wherever the labels put it. Returns 1 when one moved."""
@@ -5310,6 +5488,34 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 lp["meta"].setdefault("second_read", {"charts": 0, "points": 0, "confirmed": 0, "review": 0,
                                                       "errors": 0})["unread"] = unread
             finish(lp, pieces[k])
+    # a text block whose lines are set in aligned columns (text_grid): one targeted call per such block,
+    # asking whether it is a table (each row read across) or text in columns; a table becomes a table block
+    grid_found = {(k, j): g for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+                  for j, b in enumerate(lp["blocks"]) if b["type"] in GRID_TYPES for g in [text_grid(pieces[k], b)] if g}
+
+    def ask_grid(key: tuple[int, int]):
+        k, j = key
+        text = grid_job(pieces[k], pages[k]["blocks"][j])
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "grid", GRID_PROMPT + text),
+                                             [{"text": GRID_PROMPT}, {"text": text}, img], GRID_SCHEMA,
+                                             provider=provider, call=call)
+            return key, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return key, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        got = list(ex.map(ask_grid, sorted(grid_found)))
+    for (k, j), answer, usage, cached, by in sorted(got, key=lambda x: (x[0][0], -x[0][1])):   # (later blocks first)
+        meta = pages[k]["meta"]
+        kind = (answer or {}).get("kind")
+        made = kind == "table" and apply_grid(pieces[k], pages[k], j, grid_found[(k, j)])
+        meta.setdefault("text_grids", []).append({"block": j, "kind": kind, "table": bool(made), "cached": cached, "by": by})
+        if answer is None:
+            meta.setdefault("review", []).append("lines set in columns could not be checked as a table")
+        for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+            meta[key] += usage[u]
     # items read, after every post-step, under the heading of another column than their own
     # (off_column): one targeted repair call per page that has them, each item put under the
     # heading the call says it is printed under; other pages make no call
