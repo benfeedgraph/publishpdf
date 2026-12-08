@@ -1927,6 +1927,36 @@ def test_text_scattered_over_panels_goes_to_one_repair_call_and_comes_back_by_pa
     assert lb.apply_panels(page, {"page": 26, "title_ids": [], "blocks": [dict(heads)]}, {"blocks": []}, [0], lines, pics)["applied"] is False
 
 
+def test_running_lines_and_page_numbers_on_facing_pages_are_running_lines_on_all():
+    # facing pages set the running header and the page number on the outer side (left on odd pages,
+    # right on even ones): each place holds half the pages, one place and its mirror hold them all.
+    # Two pages read the header's line and the page number as paragraphs: they are running lines too;
+    # a bare number printed the same on every page (no page number: it doesn't count with the pages)
+    # stays where it was read
+    roman = ["XXV", "XXVI", "XXVII", "XXVIII", "XXIX", "XXX", "XXXI", "XXXII"]
+    pieces, pages = [], []
+    for n in range(1, 9):
+        left = n % 2 == 1
+        hx = [50, 173] if left else [422, 545]
+        px = [53, 78] if left else [517, 543]
+        text = [_T(n, 1, "REPORT AND ACCOUNTS 2026", [hx[0], 41, hx[1], 53], 9), _T(n, 2, f"Topic {n}", [50, 90, 300, 110], 14, True),
+                _T(n, 3, "Body text of the page.", [50, 130, 500, 142], 10), _T(n, 4, roman[n - 1], [px[0], 802, px[1], 815], 10),
+                _T(n, 5, "100", [280, 700, 300, 712], 10)]
+        pieces.append({"page": n, "width": 595, "height": 842, "text": text, "images": [], "drawings": []})
+        odd = n in (4, 6)
+        blocks = [{"type": "paragraph" if odd else "header_footer", "ids": [f"p{n}-t1"]},
+                  {"type": "heading", "level": 1, "ids": [f"p{n}-t2"]}, {"type": "paragraph", "ids": [f"p{n}-t3"]},
+                  {"type": "label", "ids": [f"p{n}-t5"]}, {"type": "paragraph" if odd else "header_footer", "ids": [f"p{n}-t4"]}]
+        pages.append({"page": n, "page_title": f"Topic {n}", "title_ids": [f"p{n}-t2"], "meta": {}, "blocks": blocks})
+    assert lb.running_headers_everywhere(pages, pieces) == 4
+    for lp in pages:
+        n = lp["page"]
+        hf = [i for b in lp["blocks"] if b["type"] == "header_footer" for i in b["ids"]]
+        assert sorted(hf) == [f"p{n}-t1", f"p{n}-t4"]
+        assert any(b["type"] == "label" and b["ids"] == [f"p{n}-t5"] for b in lp["blocks"])
+    assert [lb._page_number(x) for x in ("XLVIII", "- 12 -", "iv", "41.3%", "MIX", "")] == [48, 12, 4, None, 1009, None]
+
+
 def test_a_running_line_set_sideways_at_the_page_edge_is_furniture_wherever_it_was_read():
     pieces, pages = [], []
     for n in range(1, 6):
