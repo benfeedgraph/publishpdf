@@ -128,6 +128,9 @@ description: "" unless the kind is other_chart, other_diagram or other_image.
 Also give page_title (the page's own title as printed, "" if none) and page_role: {", ".join(PAGE_ROLES)}."""
 
 SECOND_SCHEMA = _obj({"points": _arr(_obj({"n": _INT, "label": _STR, "series": _STR, "value": _STR}))})
+FIGURE_PROMPT = """You read ONE number printed in a picture cut from a page of a PDF: the number the picture is cut around (other print may show at its edges). Give it exactly as printed: every digit, the thousands separators and the decimal point as printed, a sign or brackets, and a % or unit mark printed with it. Never correct, round or complete it. If you can't read it with certainty, give ""."""
+FIGURE_DATE_PROMPT = """You read ONE date printed in a picture cut from a page of a PDF: the date the picture is cut around (other print may show at its edges). Give it exactly as printed: the day (with its st, nd, rd or th if printed), the month as printed (a name or a number) and the year, with the separators as printed. Never correct, complete or reformat it. If you can't read it with certainty, give ""."""
+FIGURE_SCHEMA = _obj({"value": _STR})
 SECOND_PROMPT = """You check the values of ONE chart, cut from a page of a PDF. Below is the list of its slots, each with a number n, its category label and its series. For EACH listed slot, read the data label the chart prints for it (the number on or next to that bar, marker, slice or segment), exactly as printed (sign, decimals, % or unit mark as printed). If the chart prints no value for that slot, give "". Read only what is printed: never estimate a value from a bar's length or a line's height, and never use an axis tick. Answer every listed slot once, with its n, label and series as listed."""
 
 PROMPT = f"""You label the pieces of ONE page of a PDF. You get the page as a picture and the list of every piece our code read from that page: its text lines (ids ending -t#), its images (-i#) and its drawn shapes (-d#), each with its box. Boxes are x0,y0,x1,y1 on a 0-1000 scale of the page's width and height, from the top-left corner, so you can find each piece on the picture.
@@ -1288,6 +1291,43 @@ def second_reading(page: dict, first: dict, text: str, img: dict, *, sha: str, p
     choice = "B" if got.get("choice") == "B" else "A"
     return (other if choice == "B" else first), {"agree": False, "tiebreak": choice, "differ": differ, "read_twice": True,
                                                  "reason": (got.get("reason") or "")[:200]}, usage
+
+
+def read_figures(crops: list[tuple[dict, bytes]], *, sha: str, provider: Provider, cache_dir: str | None,
+                 call=call_model) -> tuple[dict[str, str | None], dict]:
+    """One reading of each printed figure from its crop (the checks' tie-break for a value its
+    OCR readings outvote), in its own kind (FIGURE_PROMPT; a date: FIGURE_DATE_PROMPT), with the
+    picture only, never the value it is checked against, through the provider chain
+    (_call_chain: the provider, once more, then the fallback) and the cache (by the crop's own
+    bytes). Returns ({fid: what it read, or None when no call answered}, {asked, calls, cached,
+    failed, usage})."""
+    stats = {"asked": len(crops), "calls": 0, "cached": 0, "failed": 0, "usage": dict(_NO_USE)}
+    lock = threading.Lock()
+
+    def one(item: tuple[dict, bytes]) -> tuple[str, str | None]:
+        f, png = item
+        img = {"inline_data": {"mime_type": "image/png", "data": base64.b64encode(png).decode()}}
+        prompt = FIGURE_DATE_PROMPT if f.get("kind") == "date" else FIGURE_PROMPT    # (read in its own kind)
+        key = prompt + "\n" + hashlib.sha256(png).hexdigest()
+        try:
+            resp, cached, _p = _call_chain(cache_dir, (sha, f["source"]["page"], "figure", key),
+                                           [{"text": prompt}, img], FIGURE_SCHEMA, provider=provider, call=call)
+            value = str(_answer(resp).get("value") or "")
+        except LabelError:
+            with lock:
+                stats["failed"] += 1
+            return f["id"], None
+        with lock:
+            stats["cached" if cached else "calls"] += 1
+            if not cached:
+                u = _usage(resp)
+                stats["usage"] = {k: stats["usage"][k] + u.get(k, 0) for k in stats["usage"]}
+        return f["id"], value
+    if not crops:
+        return {}, stats
+    with cf.ThreadPoolExecutor(max_workers=max(1, min(provider.in_flight, len(crops)))) as ex:
+        got = dict(ex.map(one, crops))
+    return got, stats
 
 
 def repair_clusters(page: dict, labelled: dict, img: dict, kind: str, *, sha: str, provider: Provider,
