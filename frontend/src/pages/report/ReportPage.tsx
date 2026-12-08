@@ -12,7 +12,6 @@ import VersionsTab from "./VersionsTab";
 import { IconCheck } from "../../components/Icons";
 import { Button, Loading, Spinner } from "../../components/Spinner";
 import WizardFooter from "./WizardFooter";
-import { StatusChip, type Tone } from "../../components/ui";
 import { STEP, STEPS, type StepKey as Step } from "../../steps";
 import { reportPath, workspacePath } from "../../paths";
 import { NotFound, useTenantId, useWorkspaceSlug } from "../../workspace";
@@ -134,22 +133,11 @@ export default function ReportPage() {
 
   return (
     <>
-      <nav className="folio-crumbs" aria-label="Breadcrumb"><Link to={workspacePath(ws)}>Reports</Link><span>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</span></nav>
-      <div className="page-head report-head">
-        <div className="report-head-main">
-          <div className="report-cover" aria-hidden>
-            {v?.schema_sha256 && <img alt="" src={`/api/tenants/${tenantId}/reports/${r.id}/versions/${v.id}/thumb.webp`} onError={(e) => { e.currentTarget.style.display = "none"; }} />}
-          </div>
-          <div>
-            <h1>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</h1>
-            <p className="meta-chips">
-              <span className="mchip strong">{r.company_name}</span>
-              <span className="mchip">{r.currency}</span>
-              <span className="mchip">{r.reporting_unit}</span>
-              {v?.page_count ? <span className="mchip">{v.page_count} pages</span> : null}
-              {v && <VersionChip v={v} />}
-            </p>
-          </div>
+      <p className="crumbs"><Link to={workspacePath(ws)}>Reports</Link> / {r.period_label}</p>
+      <div className="page-head">
+        <div>
+          <h1>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</h1>
+          <p className="muted small">{r.company_name} · {r.currency} · {r.reporting_unit}{v?.page_count ? ` · ${v.page_count} pages` : ""}</p>
         </div>
         <div className="btn-row">
           {isAdmin && (
@@ -165,12 +153,12 @@ export default function ReportPage() {
       </div>
       {deleteError && <p className="error" role="alert">{deleteError}</p>}
 
-      <nav className="stepper folio-stepper" aria-label="Steps" data-tour="stepper">
+      <nav className="stepper" aria-label="Steps">
         {steps.map((s, i) => {
           const current = step === s.key;
           const said = current ? "current step" : s.state === "done" ? "done" : s.state === "blocked" ? "needs attention" : "not started";
           return (
-            <button key={s.key} className={`step tone-${s.key} ${current ? "active" : ""} ${s.state}`} onClick={() => go(s.key)} aria-current={current ? "step" : undefined}>
+            <button key={s.key} className={`step ${current ? "active" : ""} ${s.state}`} onClick={() => go(s.key)} aria-current={current ? "step" : undefined}>
               <span className={`step-n ${!current && !s.state && i > at ? "upcoming" : ""}`} aria-hidden>
                 {s.state === "done" ? <IconCheck size={14} /> : s.state === "blocked" ? "!" : i + 1}
               </span>
@@ -188,25 +176,12 @@ export default function ReportPage() {
       )}
       {!v && version.isError && <p className="error">{version.error.message}</p>}
       {!v && !version.isError && <Loading label="Loading this version" />}
-      <div data-tour="step-body">
       {v && step === "verify" && <VerifyStep tenantId={tenantId!} report={r} version={v} onContinue={() => go("design")} />}
       {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} versionId={v.id} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
       {v && step === "review" && <ReviewStep tenantId={tenantId!} report={r} version={v} back={back} onContinue={() => go("publish")} />}
       {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} onGo={go} />}
-      </div>
     </>
   );
-}
-
-/** Where this version is, as one status chip (a dot, never a spinner). */
-function VersionChip({ v }: { v: VersionDetail }) {
-  const [tone, text]: [Tone, string] = v.is_live ? ["publish", "Live"]
-    : v.status === "processing" ? ["processing", "Checking figures"]
-    : v.status === "failed" ? ["issue", "Failed"]
-    : v.status === "validation_issues" ? ["issue", "Needs your decision"]
-    : v.published_at ? ["neutral", "Replaced by a newer version"]
-    : ["review", "Ready for review"];
-  return <StatusChip tone={tone} pulse={v.status === "processing"}>{text}</StatusChip>;
 }
 
 // The furthest step opened for each version, in this browser only (a fresh open of a report

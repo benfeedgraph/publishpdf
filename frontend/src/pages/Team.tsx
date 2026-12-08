@@ -75,7 +75,7 @@ export default function Team() {
       )}
       {members.isPending && <SkeletonRows label="Loading the team" />}
       {members.data && (
-        <div className="table-wrap"><table>
+        <table>
           <thead>
             <tr>
               <th scope="col">Email</th>
@@ -134,7 +134,7 @@ export default function Team() {
               </tr>
             ))}
           </tbody>
-        </table></div>
+        </table>
       )}
     </>
   );

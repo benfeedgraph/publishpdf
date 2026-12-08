@@ -1,5 +1,4 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { PageHeader } from "../components/ui";
 import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { api, post, put, useTenantRole } from "../api";
@@ -38,7 +37,7 @@ export default function Settings() {
   function submit(e: FormEvent) { e.preventDefault(); save.mutate(); }
   return (
     <>
-      <PageHeader title="Settings" subtitle="How your published pages read, who can crawl them, and how this workspace signs in." />
+      <h1>Settings</h1>
       <form className="stack" onSubmit={submit}>
         <div className="card">
           <h2>Disclaimer</h2>
