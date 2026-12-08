@@ -2664,3 +2664,53 @@ def test_a_caption_under_two_uncaptioned_pictures_touching_side_by_side_makes_th
     lb.captions_paired_again(page, labelled)
     got = {tuple(b["ids"]): b["caption_ids"] for b in labelled["blocks"]}
     assert got[("p12-i43", "p12-i42")] == ["p12-t1", "p12-t2"] and got[("p12-i34",)] == []
+
+
+def test_a_section_printed_above_a_heading_over_its_column_reads_before_it():
+    # (narr p27, as printed: "Non-Executive Directors" and its names at the top of the right column,
+    # read after "Board Committees" (set over all the columns under it): they come before it; the
+    # committees' tables stay under Board Committees)
+    T = _T
+    page = {"page": 27, "width": 595, "height": 842, "drawings": [], "images": [],
+            "text": [T(27, 1, "Executive Directors", [50, 138, 158, 153], 12, True), T(27, 2, "Non-Executive Directors", [273, 113, 407, 128], 12, True),
+                     T(27, 3, "Navin Agarwal", [273, 134, 331, 145]), T(27, 4, "Sumant Bhargavan", [50, 159, 127, 169]),
+                     T(27, 5, "Board Committees", [50, 218, 187, 237], 12, True),
+                     T(27, 6, "Audit Committee", [50, 243, 139, 258]), T(27, 7, "H Bhargava", [51, 264, 98, 275]), T(27, 8, "Chairman", [150, 264, 189, 275]),
+                     T(27, 9, "CSR Committee", [224, 244, 353, 258]), T(27, 10, "S Puri", [224, 277, 248, 288]), T(27, 11, "Chairman", [323, 277, 362, 288]),
+                     T(27, 12, "Nomination Committee", [407, 244, 552, 259]), T(27, 13, "A Nayak", [407, 278, 441, 288]), T(27, 14, "Chairman", [506, 278, 545, 288]),
+                     T(27, 25, "Corporate Management Committee", [51, 564, 226, 584], 12, True),
+                     T(27, 26, "Executive Vice President & Company Secretary", [302, 566, 527, 578], 12, True),
+                     T(27, 27, "Rajendra Kumar Singhi", [302, 578, 400, 588])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p27-t{k}"]}               # noqa: E731
+    tb = lambda title, rows: {"type": "table", "title_ids": [f"p27-t{title}"], "header_rows": [],      # noqa: E731
+                              "rows": [[[f"p27-t{a}"], [f"p27-t{b}"]] for a, b in rows]}
+    labelled = {"page": 27, "title_ids": [], "blocks": [
+        h(1), {"type": "paragraph", "ids": ["p27-t4"]}, h(5), tb(6, [(7, 8)]), tb(9, [(10, 11)]), tb(12, [(13, 14)]), h(25),
+        h(2), {"type": "paragraph", "ids": ["p27-t3"]}, h(26), {"type": "paragraph", "ids": ["p27-t27"]}]}
+    lb.blocks_in_their_regions(page, labelled)
+    assert lb.sections_in_print_order(page, labelled) == 1
+    order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    assert order[:4] == [("heading", "p27-t1"), ("paragraph", "p27-t4"), ("heading", "p27-t2"), ("paragraph", "p27-t3")]
+    assert order[4:8] == [("heading", "p27-t5"), ("table", "p27-t6"), ("table", "p27-t9"), ("table", "p27-t12")]
+
+
+def test_a_section_beside_a_heading_in_another_column_stays_where_it_is_read():
+    # (the sustainability report's contents, p2: "Social Stewardship" set at the top of the right
+    # column, read after "Environmental Stewardship" low in the left one, whose table stays in its
+    # own column; a picture the labels read after it but printed above it, under "Social
+    # Stewardship", is no sign of its panel reaching there: the left column is read first)
+    T, I = _T, _I
+    page = {"page": 2, "width": 1190, "height": 842, "drawings": [],
+            "text": [T(2, 1, "Environmental Stewardship", [311, 606, 507, 624], 12, True),
+                     T(2, 2, "Environmental Management", [311, 635, 450, 647]), T(2, 3, "69", [520, 635, 539, 647]),
+                     T(2, 4, "Social Stewardship", [646, 126, 878, 144], 12, True),
+                     T(2, 5, "Sustainable Supply Chain", [646, 170, 800, 182]), T(2, 6, "137", [855, 170, 875, 182])],
+            "images": [I(2, 1, [650, 400, 870, 500])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p2-t{k}"]}               # noqa: E731
+    labelled = {"page": 2, "title_ids": [], "blocks": [
+        h(1), {"type": "table", "header_rows": [], "rows": [[["p2-t2"], ["p2-t3"]]]},
+        {"type": "image", "ids": ["p2-i1"]},
+        h(4), {"type": "table", "header_rows": [], "rows": [[["p2-t5"], ["p2-t6"]]]}]}
+    before = [dict(b) for b in labelled["blocks"]]
+    assert lb.sections_in_print_order(page, labelled) == 0
+    assert labelled["blocks"] == before
