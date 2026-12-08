@@ -2324,6 +2324,36 @@ def test_a_columns_title_read_as_its_lists_first_item_heads_the_list():
     assert lb.list_heads_out(page, labelled) == 0          # (repeats safely)
 
 
+def test_an_untitled_page_of_a_titled_document_takes_the_title_it_is_asked_for():
+    # slides with their own titles; one slide's title is a boxed line read as a paragraph, another
+    # prints none: both are asked (not the first page, not one carrying on the page before); the
+    # answer's title becomes the page's title and top heading, or the page carries on the one before
+    def slide(n: int, title: str | None, body: str, cont: bool = False) -> tuple[dict, dict]:
+        text = [_T(n, 2, body, [100, 300, 400, 320], 12)]
+        blocks = [{"type": "paragraph", "ids": [f"p{n}-t2"]}]
+        if title:
+            text.insert(0, _T(n, 1, title, [100, 40, 400, 70], 24, True))
+            blocks.insert(0, {"type": "heading", "level": 1, "ids": [f"p{n}-t1"]})
+        return ({"page": n, "width": 960, "height": 540, "text": text, "images": [], "drawings": []},
+                {"page": n, "page_title": title or "", "title_ids": [f"p{n}-t1"] if title else [], "page_role": "content",
+                 "continues_previous": cont, "blocks": blocks, "meta": {}})
+    pairs = [slide(1, "Cover", "x"), slide(2, "Biodiversity", "y"), slide(3, None, "PIONEERING GREEN BUILDINGS"),
+             slide(4, None, "41.3% of energy is renewable"), slide(5, None, "more of the same", True)] + \
+        [slide(n, f"Topic {n}", "z") for n in range(6, 14)]
+    pieces, pages = [p for p, _ in pairs], [lp for _, lp in pairs]
+    assert lb.untitled_pages(pages, pieces) == [2, 3]
+    got = lb.apply_no_title(pages[2], pieces[2], {"title_ids": ["p3-t2"], "continues_previous": False}, set())
+    assert got == {"title": "PIONEERING GREEN BUILDINGS", "continues_previous": False}
+    assert pages[2]["title_ids"] == ["p3-t2"] and pages[2]["blocks"][0] == {"type": "heading", "level": 1, "ids": ["p3-t2"]}
+    got = lb.apply_no_title(pages[3], pieces[3], {"title_ids": [], "continues_previous": True}, set())
+    assert got == {"title": "", "continues_previous": True} and pages[3]["title_ids"] == []
+    assert pages[3]["blocks"][0].get("continues_previous") is True
+    # (a document whose pages mostly carry no title asks nothing)
+    for lp in pages[1:]:
+        lp["title_ids"] = []
+    assert lb.untitled_pages(pages, pieces) == []
+
+
 def _notes_page() -> dict:
     # a results page's notes: "Notes:", (1) with two lines, (2) with its lead line and a grid of business
     # groups (name, ":" sub-name, "-", a description wrapped onto a second line), (3) one line

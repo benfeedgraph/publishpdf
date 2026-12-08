@@ -4878,6 +4878,31 @@ OWN_TITLE_PROMPT = """You labelled ONE page of a PDF whose pages carry a running
 - continues_previous: true when no new topic starts on this page (it only carries on the topic of the page before: a table, list or text continued, or a heading marked continued); false when a new topic starts on it."""
 
 
+NO_TITLE_SCHEMA = _obj({"title_ids": _IDS, "continues_previous": _BOOL})
+NO_TITLE_PROMPT = """You labelled ONE page of a PDF whose other pages each print their own title, but found no title on this page. The title of the page before it is given below. Look at the page picture and give:
+- title_ids: the lines printed as this page's own title: the heading that names the page's topic, set apart as its name (larger, bolder, in a box or band of its own), from the listed lines, in reading order. Never a running header or footer, a logo's words, a chart's or tile's own title, labels or values, a photo's caption, or a list item. [] if the page prints no title of its own.
+- continues_previous: true when the page only carries on the topic of the page before (more of the same subject); false when it starts a topic of its own, with or without a printed title."""
+
+
+def untitled_pages(pages: list[dict], pieces: list[dict]) -> list[int]:
+    """In a document whose pages carry their own titles (TITLED_SHARE of them), the pages given no
+    title that the labels say carry nothing on from the page before (a content page, read from its
+    text, not the first one): each is asked for its own title."""
+    ok = [k for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")]
+    if not ok or sum(1 for k in ok if pages[k].get("title_ids")) < TITLED_SHARE * len(ok):
+        return []
+    return [k for k in ok if k > 0 and pieces[k]["text"] and not pages[k].get("title_ids")
+            and pages[k].get("continues_previous") is False and pages[k].get("page_role") == "content"]
+
+
+def apply_no_title(labelled: dict, page: dict, answer: dict, running: set[str]) -> dict:
+    """An untitled page's answer: its own title as the answer names it (apply_own_title: the page's
+    title and top heading, so it starts its own section), or none: a page with no printed title of
+    its own carries on the topic before it (continues_previous as the answer says). Returns what was set."""
+    return apply_own_title(labelled, page, {"title_ids": answer.get("title_ids") or [],
+                                            "continues_previous": bool(answer.get("continues_previous"))}, running)
+
+
 def header_lines(labelled: dict, running: set[str]) -> set[str]:
     """The page's running header and footer lines: lines of its header_footer blocks that repeat at
     the same place on other pages."""
@@ -5290,6 +5315,38 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             elif t:
                 seen.append(t)
         heading_titles(pages, pieces)
+        # a page still without a title in a document whose pages carry their own, that carries nothing
+        # on from the page before: its own title asked for, one call per such page, in page order (each
+        # request names the page before's title as it stands once that page's own answer is in)
+        for k in untitled_pages(pages, pieces):
+            page = pieces[k]
+            w, h = page["width"], page["height"]
+            hf = header_lines(pages[k], running)
+            before = pages[k - 1].get("page_title") if pieces[k - 1]["page"] == page["page"] - 1 else None
+            rows = [f"PAGE {page['page']} of {n} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.",
+                    f"TITLE OF THE PAGE BEFORE: {before or '(none)'}", "",
+                    "LINES (id | box | type size | style | text):"]
+            for t in page["text"]:
+                if t["id"] in hf:
+                    continue
+                style = " ".join(x for x in ("bold" if t["bold"] else "", t["colour"]) if x)
+                rows.append(f"{t['id']} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+            body = "\n".join(rows)
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            meta = pages[k]["meta"]
+            try:
+                resp, cached, prov = _call_chain(cache_dir, (sha, page["page"], "no-title", NO_TITLE_PROMPT + body),
+                                                 [{"text": NO_TITLE_PROMPT}, {"text": body}, img], NO_TITLE_SCHEMA,
+                                                 provider=provider, call=call)
+                answer, usage, by = _answer(resp), _usage(resp), prov.name
+            except LabelError:
+                answer, usage, cached, by = None, dict(_NO_USE), False, None
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
+            if answer is None:
+                meta.setdefault("review", []).append("a page with no title could not be asked for its own")
+                continue
+            meta["no_title"] = {**apply_no_title(pages[k], page, answer, hf), "cached": cached, "by": by}
     finally:
         doc.close()
 
