@@ -5083,15 +5083,28 @@ def apply_own_title(labelled: dict, page: dict, answer: dict, running: set[str])
     return {"title": labelled["page_title"], "continues_previous": cont}
 
 
+def pages_printing(page: dict, ids: list[str], all_pages: list[dict]) -> int:
+    """On how many pages every one of these lines of `page` is printed (any page number aside): a title
+    of two lines is repeated where both its lines are."""
+    keys = {_line_key(t) for t in page["text"] if t["id"] in ids}
+    return sum(1 for pg in all_pages if keys and keys <= {_line_key(t) for t in pg["text"]})
+
+
 def in_top_band(page: dict, ids: list[str]) -> bool:
-    """Lines printed in the page's top band: starting on the row of its topmost text line (within
-    that line's height of its top), where a running header sits."""
+    """Lines printed in the page's top band, where a running header sits: starting on the rows set
+    together at the page's top — the row of its topmost text line, grown down over each line that
+    starts within the rows so far (a header's second line, a header element set beside it)."""
     box = _boxes(page)
     got = [box[i] for i in ids if i in box]
     if not got or not page["text"]:
         return False
-    top = min(page["text"], key=lambda t: (t["bbox"][1], t["bbox"][0]))["bbox"]
-    return _union(got).y0 <= top[1] + (top[3] - top[1])
+    lines = sorted((t["bbox"] for t in page["text"]), key=lambda b: (b[1], b[0]))
+    foot = lines[0][3]
+    for b in lines[1:]:
+        if b[1] > foot:
+            break
+        foot = max(foot, b[3])
+    return _union(got).y0 <= foot
 
 
 def same_size_everywhere(all_pages: list[dict], page: dict, ids: list[str], near: float = CHART_MARGIN) -> bool:
@@ -5378,9 +5391,7 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 return []
             # (a topic's title carried over a few slides or pages is that topic's title: a running
             # header is printed on RUNNING_PAGES pages or more, and on at least half the document's)
-            text = {t["id"]: t["text"] for t in pieces[k]["text"]}
-            key = _line_key({"text": " ".join(text[i] for i in ids)})
-            on = sum(1 for pg in (all_pieces or pieces) if any(_line_key(t) == key for t in pg["text"]))
+            on = pages_printing(pieces[k], ids, all_pieces or pieces)
             return ids if on >= RUNNING_PAGES and on >= HEADER_SHARE * n else []
         retitle = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                    for got in [run_title(k)] if got}
