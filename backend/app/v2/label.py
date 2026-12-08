@@ -4114,6 +4114,59 @@ def text_grid(page: dict, block: dict) -> dict | None:
     return {"rows": out, "ids": [i for r in out for c in r for i in c]}
 
 
+CENTRED_ROWS = 4            # a paragraph of this many rows or more, each set centred, may be separate statements
+CENTRED_SCHEMA = _obj({"kind": _one_of(["paragraph", "items"]), "groups": _arr(_obj({"ids": _IDS}))})
+CENTRED_PROMPT = """You labelled ONE page of a PDF. The lines listed below were read as ONE paragraph; they are set centred, one under another. Look at the page picture and say how they read: "paragraph" when they are one running text (its sentences carry on from line to line); "items" when they are separate statements set one under another (awards, facts, figures, names), each of one line or more. For items, give groups: each statement's line ids, in reading order, every listed line in exactly one group."""
+
+
+def centred_lines(page: dict, block: dict) -> list[list[str]] | None:
+    """A paragraph's lines set centred one under another (CENTRED_ROWS rows or more, their centres
+    within a type size of one another, their left edges spread over three type sizes or more): its
+    rows of line ids, top to bottom, or None."""
+    text = {t["id"]: t for t in page["text"]}
+    ts = [text[i] for i in block.get("ids") or () if i in text]
+    if block.get("type") != "paragraph" or len(ts) < CENTRED_ROWS:
+        return None
+    rows = _grid_rows(ts)
+    if len(rows) < CENTRED_ROWS:
+        return None
+    size = statistics.median(float(t["size"] or (t["bbox"][3] - t["bbox"][1])) for t in ts)
+    boxes = [(min(t["bbox"][0] for t in r), max(t["bbox"][2] for t in r)) for r in rows]
+    centres = [(a + b) / 2 for a, b in boxes]
+    if max(centres) - min(centres) > size or max(a for a, _b in boxes) - min(a for a, _b in boxes) < 3 * size:
+        return None
+    return [[t["id"] for t in r] for r in rows]
+
+
+def centred_job(page: dict, block: dict) -> str:
+    return grid_job(page, block)
+
+
+def apply_centred(labelled: dict, k: int, rows: list[list[str]], answer: dict | None) -> int:
+    """The model's statements as blocks of the paragraph's type, one each, in reading order, when it
+    reads the lines as items and its groups hold every line once, each a run of consecutive rows.
+    Returns how many blocks were added."""
+    if not answer or answer.get("kind") != "items":
+        return 0
+    order = [i for r in rows for i in r]
+    row_of = {i: n for n, r in enumerate(rows) for i in r}
+    groups = [[i for i in g.get("ids") or () if i in row_of] for g in answer.get("groups") or ()]
+    groups = [g for g in groups if g]
+    if len(groups) < 2 or sorted(i for g in groups for i in g) != sorted(order):
+        return 0
+    groups.sort(key=lambda g: min(row_of[i] for i in g))
+    spans = [sorted({row_of[i] for i in g}) for g in groups]
+    if any(s != list(range(s[0], s[-1] + 1)) for s in spans) or any(a[-1] >= b[0] for a, b in zip(spans, spans[1:])):
+        return 0
+    b = labelled["blocks"][k]
+    rest = [i for i in b.get("ids") or () if i not in row_of]       # (a picture or shape in it stays with the first)
+    keep = {x: v for x, v in b.items() if x not in ("ids", "continues_previous")}
+    parts = [{**keep, "ids": sorted(g, key=order.index) + (rest if n == 0 else []),
+              **({"continues_previous": True} if b.get("continues_previous") and n == 0 else {})} for n, g in enumerate(groups)]
+    labelled["blocks"][k:k + 1] = parts
+    return len(parts) - 1
+
+
 def grid_job(page: dict, block: dict) -> str:
     text = {t["id"]: t for t in page["text"]}
     w, h = page["width"], page["height"]
@@ -5579,6 +5632,34 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
         meta.setdefault("text_grids", []).append({"block": j, "kind": kind, "table": bool(made), "cached": cached, "by": by})
         if answer is None:
             meta.setdefault("review", []).append("lines set in columns could not be checked as a table")
+        for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+            meta[key] += usage[u]
+    # a paragraph whose lines are set centred one under another (centred_lines): one targeted call per such
+    # paragraph, asking whether it is one running text or separate statements; statements become blocks of their own
+    cen = {(k, j): rows for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+           for j, b in enumerate(lp["blocks"]) for rows in [centred_lines(pieces[k], b)] if rows}
+
+    def ask_centred(key: tuple[int, int]):
+        k, j = key
+        text = centred_job(pieces[k], pages[k]["blocks"][j])
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "centred", CENTRED_PROMPT + text),
+                                             [{"text": CENTRED_PROMPT}, {"text": text}, img], CENTRED_SCHEMA,
+                                             provider=provider, call=call)
+            return key, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return key, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        got = list(ex.map(ask_centred, sorted(cen)))
+    for (k, j), answer, usage, cached, by in sorted(got, key=lambda x: (x[0][0], -x[0][1])):   # (later blocks first)
+        meta = pages[k]["meta"]
+        made = apply_centred(pages[k], j, cen[(k, j)], answer)
+        meta.setdefault("centred_lines", []).append({"block": j, "kind": (answer or {}).get("kind"), "added": made,
+                                                     "cached": cached, "by": by})
+        if answer is None:
+            meta.setdefault("review", []).append("centred lines could not be checked as separate statements")
         for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
             meta[key] += usage[u]
     # items read, after every post-step, under the heading of another column than their own

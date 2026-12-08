@@ -2422,3 +2422,29 @@ def test_a_grid_of_lines_inside_a_note_is_found_and_made_a_table():
     assert sorted(held) == sorted(f"p4-t{k}" for k in range(7, 23)) and table["header_rows"] == []
     # (running text in one column, or two lines side by side, is no grid)
     assert lb.text_grid(page, {"type": "paragraph", "ids": ["p4-t2", "p4-t3", "p4-t4", "p4-t23", "p4-t24"]}) is None
+
+
+def test_centred_lines_read_as_one_paragraph_are_split_when_the_call_reads_separate_statements():
+    # an award panel: lines set centred one under another; the call says they are three statements
+    t = lambda k, s, x0, y0, x1: _T(26, k, s, [x0, y0, x1, y0 + 12], 9)
+    page = {"page": 26, "width": 595, "height": 842, "images": [], "drawings": [], "text": [
+        t(14, "Awarded", 384, 679, 420), t(15, "'World's Leading Sustainable Organisation'", 302, 690, 502),
+        t(16, "at World Sustainable Travel & Hospitality Awards 2025", 275, 702, 529),
+        t(17, "World's First 12 LEED Zero Carbon Certified Hotels", 287, 721, 507),
+        t(18, "Leading Hotel Chain globally with", 323, 737, 473), t(19, "12 LEED Zero Water Certified Hotels", 318, 749, 478)]}
+    ids = [f"p26-t{k}" for k in range(14, 20)]
+    labelled = {"page": 26, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids}]}
+    rows = lb.centred_lines(page, labelled["blocks"][0])
+    assert rows == [[i] for i in ids]
+    answer = {"kind": "items", "groups": [{"ids": ids[:3]}, {"ids": ids[3:4]}, {"ids": ids[4:]}]}
+    assert lb.apply_centred(labelled, 0, rows, answer) == 2
+    assert [b["ids"] for b in labelled["blocks"]] == [ids[:3], ids[3:4], ids[4:]]
+    # ("paragraph", a group that skips a row, or a line left out: nothing changes)
+    for bad in ({"kind": "paragraph", "groups": []}, {"kind": "items", "groups": [{"ids": [ids[0], ids[2]]}, {"ids": [ids[1]] + ids[3:]}]},
+                {"kind": "items", "groups": [{"ids": ids[:2]}, {"ids": ids[2:5]}]}):
+        lab = {"page": 26, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids}]}
+        assert lb.apply_centred(lab, 0, rows, bad) == 0 and lab["blocks"] == [{"type": "paragraph", "ids": ids}]
+    # (lines set flush left are no centred lines)
+    flush = {"page": 26, "width": 595, "height": 842, "images": [], "drawings": [],
+             "text": [_T(26, k, "a line of running text", [50, 100 + 14 * k, 300 + 20 * (k % 2), 112 + 14 * k], 9) for k in range(1, 6)]}
+    assert lb.centred_lines(flush, {"type": "paragraph", "ids": [f"p26-t{k}" for k in range(1, 6)]}) is None
