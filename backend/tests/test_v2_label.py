@@ -2428,6 +2428,27 @@ def test_a_grid_of_lines_inside_a_note_is_found_and_made_a_table():
     assert lb.text_grid(page, {"type": "paragraph", "ids": ["p4-t2", "p4-t3", "p4-t4", "p4-t23", "p4-t24"]}) is None
 
 
+def test_a_grid_keeps_its_columns_when_a_group_name_spans_two_of_them():
+    # "Paperboards, Paper & Packaging" printed from the group column across the sub-name column: the
+    # table's column bands would join the two (FMCG : Cigarettes in one cell); the grid's own stand
+    page = _notes_page()
+    t = page["text"]
+    t.append({**t[16], "id": "p4-t25", "text": "Paperboards, Paper & Packaging", "bbox": [77, 203, 182, 211]})
+    t.append({**t[17], "id": "p4-t26", "bbox": [227, 203, 229, 211]})
+    t.append({**t[18], "id": "p4-t27", "text": "Paperboards, Paper including Specialty Paper", "bbox": [281, 203, 530, 211]})
+    note = {"type": "paragraph", "ids": [f"p4-t{k}" for k in range(5, 23)] + ["p4-t25", "p4-t26", "p4-t27"]}
+    grid = lb.text_grid(page, note)
+    labelled = {"page": 4, "title_ids": [], "blocks": [note]}
+    assert lb.apply_grid(page, labelled, 0, grid)
+    table = labelled["blocks"][-1]
+    words = {x["id"]: x["text"] for x in t}
+    rows = [[" ".join(words[i] for i in c) for c in r] for r in table["rows"]]
+    assert rows[0] == ["FMCG", ":", "Cigarettes", "-", "Cigarettes, Cigars etc."]
+    assert rows[1][:3] == ["", ":", "Others"]
+    assert ["Paperboards, Paper & Packaging", "", "", "-", "Paperboards, Paper including Specialty Paper"] in rows
+    assert table["column_check"]["grid_columns_kept"] == 5
+
+
 def test_centred_lines_read_as_one_paragraph_are_split_when_the_call_reads_separate_statements():
     # an award panel: lines set centred one under another; the call says they are three statements
     t = lambda k, s, x0, y0, x1: _T(26, k, s, [x0, y0, x1, y0 + 12], 9)
