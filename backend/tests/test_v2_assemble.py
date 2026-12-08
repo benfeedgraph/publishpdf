@@ -1431,3 +1431,27 @@ def test_a_cut_columns_header_lines_set_side_by_side_go_each_over_its_own_column
     assert [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g["rows"]] == \
         [["Balance at the start", "–", "0.14", "47729.22"], ["Profit for the year", "–", "–", "20286.42"]]
     assert _check(verify(doc, pieces2, labels2), "tables")["pass"]
+
+
+def test_breakdown_names_set_over_their_items_head_their_items_and_values():
+    # (Toyota p20/p21: "*1 内訳" over its items, each item's value then the next breakdown's items:
+    # the labels read "value + next items" as one column; cut apart, each name heads its own items
+    # and their values, not the next breakdown's)
+    def line(txt, x0, x1, y):
+        return (txt, [x0, y, x1, y + 6], [(txt, (x0, x1))])
+    pieces, labels = _fused_table([
+        [[line("Exports", 111, 166, 100)], [("+1,550 Volume", [206, 100, 254, 106], [("+1,550", (206, 225)), ("Volume", (232, 254))])],
+         [line("+100", 352, 366, 100)]],
+        [[line("US dollar", 117, 150, 110)], [("+450 Value chain", [211, 110, 271, 116], [("+450", (211, 224)), ("Value", (232, 250)), ("chain", (252, 271))])],
+         [line("+300", 352, 366, 110)]]], ["*1 内訳", "*2 内訳", "x"])
+    heads = labels["blocks"][-1]["header_rows"][0]
+    heads[2] = []                                       # (no header over the last values, as printed)
+    for cell, box in zip(heads, ([111, 58, 130, 64], [227, 58, 245, 64])):
+        next(p for p in pieces["pieces"] if p["id"] == cell[0])["bbox"] = box
+    pieces2, labels2, doc = _doc([(pieces, labels)])
+    g = _blocks(doc, "table")[0]["page_groups"][0]
+    assert [[_text(doc, c["runs"]).strip() for c in r["cells"]] for r in g["rows"]] == \
+        [["Exports", "+1,550", "Volume", "+100"], ["US dollar", "+450", "Value chain", "+300"]]
+    assert [(_text(doc, c["runs"]).strip(), c.get("colspan", 1)) for c in g["header_rows"][0] if _text(doc, c["runs"]).strip()] == \
+        [("*1 内訳", 2), ("*2 内訳", 2)]
+    assert _check(verify(doc, pieces2, labels2), "tables")["pass"]

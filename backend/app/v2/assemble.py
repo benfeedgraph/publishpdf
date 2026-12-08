@@ -2276,12 +2276,69 @@ class Assembler:
                    for ids, c0, cover in cells if c0 == c and cover == 1 and ids}
             if own and all(v is not None for v in own.values()) and len({j for v in own.values() for j in v}) >= 2:
                 apart.update(own)
+        # each new column's extent and whether it holds words (not figures)
+        ext: list = [None] * at
+        said: list[list[str]] = [[] for _ in range(at)]
+        for ri, r in enumerate(new_body):
+            for j, (ids, _s) in enumerate(r):
+                if (ri, j) in parts:
+                    pid, a, z = parts[(ri, j)]
+                    ws = self.pieces[pid].words[a:z]
+                    bx, words = union([w.bbox for w in ws]), " ".join(w.text for w in ws)
+                else:
+                    ps = self._texts_of(ids, n)
+                    bx, words = union([p.bbox for p in ps]), " ".join(p.text for p in ps)
+                if bx:
+                    ext[j] = union([ext[j], bx])
+                    said[j].append(words)
+        # (a column of words: most of its filled cells hold letters and no figure; a dash is no word)
+        worded = [bool(t) and 2 * sum(1 for x in t if not has_digit(x) and any(ch.isalpha() for ch in x)) > len(t)
+                  for t in said]
+
+        def groups(cells: list) -> list[tuple[list[str], int, int]] | None:
+            """A header row whose every header stands over a column of words (a breakdown's name
+            over its items, "*2 内訳"): each header heads that column and the columns of figures
+            after it, up to the next header (its items' values), as printed; else None."""
+            heads = []
+            for ids, _c, _cover in cells:
+                texts = self._texts_of(ids, n) if ids else []
+                if not texts:
+                    continue
+                hb = union([p.bbox for p in texts])
+                cx = (hb[0] + hb[2]) / 2
+                inside = [j for j in range(at) if ext[j] and ext[j][0] <= cx <= ext[j][2]]
+                j = inside[0] if inside else min((j for j in range(at) if ext[j]), default=None,
+                                                 key=lambda j: min(abs(cx - ext[j][0]), abs(cx - ext[j][2])))
+                if j is None or not worded[j]:
+                    return None
+                heads.append((ids, j))
+            if len(heads) < 2 or len({j for _ids, j in heads}) < len(heads):
+                return None
+            heads.sort(key=lambda h: h[1])
+            out = []
+            for m, (ids, j) in enumerate(heads):
+                end = heads[m + 1][1] if m + 1 < len(heads) else at
+                span = 1
+                while j + span < end and ext[j + span] and not worded[j + span]:
+                    span += 1
+                out.append((ids, j, span))
+            return out
+
         new_hdr, new_given = [], {}
         for k, (r, cells) in enumerate(zip(hdr, rows)):
             if cells is None:
                 new_hdr.append(r)
                 continue
             row = [([], None) for _ in range(at)]
+            heads = None if any((k, c) in apart for _ids, c, _cv in cells) else groups(cells)
+            if heads is not None:
+                # (a breakdown's names over its items: each over its items and their values)
+                for ids, j, span in heads:
+                    row[j] = (ids, None)
+                    if span > 1:
+                        new_given[(k, j)] = span
+                new_hdr.append(row)
+                continue
             for ids, c, cover in cells:
                 if (k, c) in apart:
                     for i, j in zip(ids, apart[(k, c)]):
