@@ -1560,6 +1560,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
             "one_caption_under_two_pictures": caption_under_two(page, labelled),
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
+            "captions_paired_again": captions_paired_again(page, labelled),
             "pictures_in_page_order": pictures_in_page_order(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
@@ -1929,6 +1930,8 @@ def apply_captions(labelled: dict, answer: dict | None, pics: list[int], caps: s
 # captions paired with their pictures by position (code); only the ambiguous ones go to the model
 
 CLEAR = 0.5                 # a picture is clearly a caption's own when it is nearer than this share of the next one's gap
+CAPTION_SIDE_PAGE = 3       # a page sets its captions under its pictures when this many of its clear captions do...
+CAPTION_SIDE_SHARE = 0.8    # ...and they are at least this share of its clear captions
 
 
 def _overlap(a0: float, a1: float, b0: float, b1: float) -> float:
@@ -1955,10 +1958,11 @@ def caption_units(page: dict, lines: list[str]) -> list[list[str]]:
     return units
 
 
-def caption_candidates(page: dict, unit: list[str], pictures: dict) -> list[tuple[float, int]]:
+def caption_candidates(page: dict, unit: list[str], pictures: dict, ways: dict | None = None) -> list[tuple[float, int]]:
     """(gap, picture block) for each picture block a caption unit sits directly under, over, beside or
     on (any one of its pictures), in the same column or row, within the chart crop's margin; nearest
-    first. `pictures`: {piece id or block: (block, box)}."""
+    first. `pictures`: {piece id or block: (block, box)}. `ways`, when given, gets each block's
+    side: "under" (the caption under the picture), "over", "beside" or "on"."""
     box = _boxes(page)
     u = _union([box[i] for i in unit])
     m = CHART_MARGIN * min(page["width"], page["height"])
@@ -1967,25 +1971,33 @@ def caption_candidates(page: dict, unit: list[str], pictures: dict) -> list[tupl
         across = _overlap(u.x0, u.x1, r.x0, r.x1) >= 0.5 * min(u.width, r.width)
         down = _overlap(u.y0, u.y1, r.y0, r.y1) >= 0.5 * min(u.height, r.height)
         if _inside(list(u), r):
-            gap = 0.0
+            gap, way = 0.0, "on"
         elif across and u.y0 >= r.y1 - u.height / 2:
-            gap = max(0.0, u.y0 - r.y1)                    # under it
+            gap, way = max(0.0, u.y0 - r.y1), "under"      # under it
         elif across and u.y1 <= r.y0 + u.height / 2:
-            gap = max(0.0, r.y0 - u.y1)                    # over it
+            gap, way = max(0.0, r.y0 - u.y1), "over"       # over it
         elif down:
-            gap = max(0.0, u.x0 - r.x1, r.x0 - u.x1)       # beside it
+            gap, way = max(0.0, u.x0 - r.x1, r.x0 - u.x1), "beside"   # beside it
         else:
             continue
         if gap <= m and gap < best.get(k, float("inf")):
             best[k] = gap
+            if ways is not None:
+                ways[k] = way
     return sorted((g, k) for k, g in best.items())
 
 
-def pair_captions(page: dict, labelled: dict) -> tuple[list[list[str]], set[str]]:
+def pair_captions(page: dict, labelled: dict, by_side: bool = False,
+                  stranded: bool = False) -> tuple[list[list[str]], set[str]]:
     """Give every caption line of the page's picture blocks to the picture it sits by (caption_candidates):
     when one picture is clearly nearest, code pairs them; when none is, the line stays where the
-    labels put it; when two stand about as near, the unit is ambiguous. Returns (the ambiguous
-    units, for the caption call; the lines code paired)."""
+    labels put it; when two stand about as near, the unit is ambiguous (by_side: unless it stands
+    as near the picture over it as one under it, on a page whose clear captions sit under their
+    pictures (CAPTION_SIDE_PAGE of them, CAPTION_SIDE_SHARE of all): the picture over it).
+    `stranded`: only a unit that sits by none of its own block's pictures moves (one the labels
+    gave to a picture away from it), and only to a picture with no caption of its own; a unit by
+    its own block stays, wherever another stands.
+    Returns (the ambiguous units, for the caption call; the lines code paired)."""
     blocks = labelled["blocks"]
     box = _boxes(page)
     pics = [k for k, b in enumerate(blocks) if b["type"] == "image" and b.get("source") != "picture"]
@@ -1995,17 +2007,37 @@ def pair_captions(page: dict, labelled: dict) -> tuple[list[list[str]], set[str]
     if not lines or len({k for k, _r in pictures.values()}) < 2:
         return [], set()
     home = {i: k for k in pics for i in blocks[k].get("caption_ids") or ()}
+    # (stranded: a unit goes only to a picture with no caption of its own)
+    taken = {k for k in pics if blocks[k].get("caption_ids")} if stranded else set()
     want: dict[str, int] = {}
-    unclear = []
+    unclear, sides = [], []
     for unit in caption_units(page, lines):
-        got = caption_candidates(page, unit, pictures)
+        ways: dict[int, str] = {}
+        got = caption_candidates(page, unit, pictures, ways)
         if not got:
             continue
+        stays = stranded and any(k == home.get(unit[0]) for _g, k in got)
         if len(got) == 1 or got[0][0] < CLEAR * got[1][0]:
+            if not stays and got[0][1] not in taken:
+                for i in unit:
+                    want[i] = got[0][1]
+            sides.append(ways[got[0][1]])
+        elif not stays:
+            unclear.append((unit, got, ways))
+    # (a caption about as near a picture over it as one under it, on a page whose captions clearly
+    # sit under their pictures: the picture over it, as the page sets its captions)
+    under = sum(1 for w in sides if w == "under")
+    left = []
+    for unit, got, ways in unclear:
+        near = [k for g, k in got if g < got[0][0] / CLEAR] if got[0][0] > 0 else [got[0][1]]
+        ups = [k for k in near if ways.get(k) == "under"]
+        if by_side and under >= CAPTION_SIDE_PAGE and under >= CAPTION_SIDE_SHARE * len(sides) and len(ups) == 1 and \
+                all(ways.get(k) == "over" for k in near if k not in ups) and ups[0] not in taken:
             for i in unit:
-                want[i] = got[0][1]
+                want[i] = ups[0]
         else:
-            unclear.append(unit)
+            left.append(unit)
+    unclear = left
     moves = {i: k for i, k in want.items() if home.get(i) != k}
     if moves:
         for k in pics:
@@ -2016,6 +2048,18 @@ def pair_captions(page: dict, labelled: dict) -> tuple[list[list[str]], set[str]
             blocks[k]["caption_ids"] = sorted(blocks[k]["caption_ids"], key=lambda i: (box[i][1], box[i][0]) if i in box else (0, 0))
     return unclear, set(want)
 
+
+
+def captions_paired_again(page: dict, labelled: dict) -> int:
+    """After the post-steps that make, cut or move picture blocks (a panel's photos out of the
+    decoration, pictures cut at their captions), each caption line that sits by none of its own
+    block's pictures goes again to the picture it clearly sits by, when that picture has no
+    caption of its own (pair_captions, stranded: code only, the nearest picture clearly nearer
+    than any other); any other line stays where it is. Returns how many lines moved."""
+    before = {i: k for k, b in enumerate(labelled["blocks"]) if b["type"] == "image" for i in b.get("caption_ids") or ()}
+    pair_captions(page, labelled, by_side=True, stranded=True)
+    after = {i: k for k, b in enumerate(labelled["blocks"]) if b["type"] == "image" for i in b.get("caption_ids") or ()}
+    return sum(1 for i, k in after.items() if before.get(i) != k)
 
 
 def apply_title(labelled: dict, page: dict, answer: dict, running: list[str]) -> None:
