@@ -352,6 +352,22 @@ def analyze_website(body: UrlIn, ctx: Context = Depends(require("theme.manage"))
         raise HTTPException(400, str(e)) from e
 
 
+@router.post("/theme/analyze-references", include_in_schema=False)
+async def analyze_references_legacy(images: list[UploadFile] = File(default=[]),
+                                    ctx: Context = Depends(require("theme.manage"))) -> dict:
+    """Only for the dashboard released before the design step's "PDF or images" choice was taken
+    out, while it is still the one served (the API is deployed before it; see DEPLOY.md): a PDF
+    is read as design/from-pdf reads one, anything else is refused with what to use instead.
+    Remove once the new dashboard is live."""
+    first = await images[0].read(20 * 1024 * 1024) if images else b""
+    if not first.startswith(b"%PDF-"):
+        raise HTTPException(400, "Choose a PDF, or take the design from a website or a colour palette.")
+    try:
+        return await run_in_threadpool(analyze.analyze_pdf, first)
+    except analyze.FetchError as e:
+        raise HTTPException(400, str(e)) from e
+
+
 class PaletteIn(BaseModel):
     colors: list[str] = Field(min_length=1, max_length=8)
 

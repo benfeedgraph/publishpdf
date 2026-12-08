@@ -74,6 +74,8 @@ def resolve_host(host: str) -> Site | None:
                 live = s.scalars(select(Domain).where(Domain.tenant_id == t.id, Domain.status == "live")).first()
                 origin = f"{cfg.public_scheme}://{host}{cfg.public_port_suffix}"
                 site = Site(t.id, t.slug, origin, True, f"https://{live.hostname}" if live else None)
+            elif t is None:
+                site = _renamed_site(s, m.group(1))
         else:
             d = s.scalars(select(Domain).where(Domain.hostname == host,
                                                Domain.status.in_(("verified", "ssl_issuing", "live")))).first()
@@ -214,8 +216,31 @@ def site_by_slug(slug: str) -> Site | None:
             live = s.scalars(select(Domain).where(Domain.tenant_id == t.id, Domain.status == "live")).first()
             site = Site(t.id, t.slug, get_settings().preview_origin(t.slug), True,
                         f"https://{live.hostname}" if live else None)
+        elif t is None:
+            site = _renamed_site(s, slug.lower())
     _HOST_CACHE[key] = (time.monotonic(), site)
     return site
+
+
+def _renamed_site(s, old_slug: str) -> Site | None:
+    """The site of a workspace that had `old_slug` before it was renamed (migration 0017 gave a
+    workspace named by an id or a dashboard page name a readable one): every page answers with a
+    301 to the same page of its site now (its custom domain once live, else its preview under the
+    new name), so a preview link shared before the rename still opens. None: no such workspace.
+    The target is made from the workspace's own slug or domain only, never from the request."""
+    from sqlalchemy import text
+    from sqlalchemy.exc import DBAPIError
+    try:
+        with s.begin_nested():
+            tid = s.scalar(text("SELECT tenant_id FROM tenant_slug_aliases WHERE slug = :s"), {"s": old_slug})
+    except DBAPIError:                            # (migration 0017 not applied yet)
+        return None
+    t = s.get(Tenant, tid) if tid else None
+    if t is None or t.status != "active":
+        return None
+    live = s.scalars(select(Domain).where(Domain.tenant_id == t.id, Domain.status == "live")).first()
+    to = f"https://{live.hostname}" if live else get_settings().preview_origin(t.slug)
+    return Site(t.id, t.slug, to, True, to)
 
 
 def serve_by_path(slug: str, path: str, request: Request) -> Response:

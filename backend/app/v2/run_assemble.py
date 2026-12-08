@@ -23,7 +23,7 @@ import time
 
 log = logging.getLogger(__name__)
 
-V2_ROOT = os.environ.get("V2_ROOT", "/Users/diyavirmani/Desktop/pp/v2")
+V2_ROOT = os.environ.get("V2_ROOT", "v2-work")          # (a developer tool: V2_ROOT is its working folder)
 
 
 def load_labelled(folder: str) -> tuple[list[dict], list[dict]]:

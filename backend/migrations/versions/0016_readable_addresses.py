@@ -1,8 +1,8 @@
 """Readable dashboard addresses: /{workspace}/reports/{report}/{step}?version=3&item=12.
 
-tenants.slug: already the workspace's name in addresses (unique). A workspace whose slug is
-empty, an id (a uuid), not address-shaped or a word the dashboard uses for its own pages
-("admin", "login", ...) gets one made from its name ('-2' on a clash).
+tenants.slug: already the workspace's name in addresses (unique). A workspace whose slug can't
+be one (an id, a page name of the dashboard, ...) gets a new one in 0017, which also keeps the
+old one working for the preview site it names.
 
 reports.slug: the report's name in dashboard addresses, made from its title ("Q2 FY2026
 Quarterly results" -> 'q2-fy2026-quarterly-results') when it is created, unique among the
@@ -34,15 +34,6 @@ def upgrade() -> None:
     conn = op.get_bind()
     # every table here is under FORCE ROW LEVEL SECURITY, the owner included
     conn.execute(text("SELECT set_config('app.system', 'on', true)"))
-
-    tenants = conn.execute(text("SELECT id, slug, name FROM tenants ORDER BY created_at, id")).all()
-    taken = {t.slug for t in tenants if slugs.workspace_slug_ok(t.slug)}
-    for t in tenants:
-        if slugs.workspace_slug_ok(t.slug):
-            continue
-        slug = slugs.workspace_slug(t.name, taken.__contains__)
-        taken.add(slug)
-        conn.execute(text("UPDATE tenants SET slug = :slug WHERE id = :id"), {"slug": slug, "id": t.id})
 
     op.execute("""
         ALTER TABLE reports ADD COLUMN slug text

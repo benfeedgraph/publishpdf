@@ -57,6 +57,7 @@ from app.reports import (
     publish,
     report_slugs,
     report_status,
+    site_paths,
     rollback,
     settings_for,
     site_nav,
@@ -122,17 +123,11 @@ def version_json(v: ReportVersion, *, live_id: uuid.UUID | None = None) -> dict:
                                       and v.validated_bundle_sha256 == v.bundle_sha256)}
 
 
-def _shown_meta(r: Report, versions: list[ReportVersion]) -> dict | None:
-    """The document metadata of the report's live version (else its latest) when it keeps its
-    own web address (site_path), else None."""
-    v = next((x for x in versions if x.id == r.live_version_id), versions[0] if versions else None)
-    m = ((v.schema_json or {}).get("metadata") or {}) if v is not None else {}
-    return m if m.get("site_path") else None
-
-
-def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None = None, slug: str | None = None) -> dict:
+def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None = None, slug: str | None = None,
+                site_path: str | None = None) -> dict:
     """`fy_label`: how the company writes the year (reports.fiscal_year_labels), if known.
-    `slug`: its dashboard address name (reports.report_slugs), if it has one yet."""
+    `slug`: its dashboard address name (reports.report_slugs), if it has one yet.
+    `site_path`: the web address its live (else newest) version's document keeps (reports.site_paths)."""
     latest = versions[0] if versions else None
     from app.render.site import report_base_path
     return {"id": str(r.id), "slug": slug, "company_name": r.company_name, "report_type": r.report_type,
@@ -143,8 +138,8 @@ def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None =
             "latest_version": version_json(latest, live_id=r.live_version_id) if latest else None,
             # the address its pages are built at: the one its (live, else latest) version's document
             # keeps (v2: from what the PDF prints), else the one its confirmed values give
-            "path": report_base_path(_shown_meta(r, versions)
-                                     or {"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
+            "path": report_base_path({"site_path": site_path} if site_path
+                                     else {"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
             "theme_override": r.theme_override, "created_at": _iso(r.created_at),
             "updated_at": _iso(latest.created_at if latest else r.created_at)}
 
@@ -338,8 +333,9 @@ def list_reports(ctx: Context = Depends(require("report.view"))) -> dict:
         latest = latest_versions(s)
         labels = fiscal_year_labels(s, [r.id for r in reports])
         names = report_slugs(s, [r.id for r in reports])
-        return {"reports": [report_json(r, [latest[r.id]] if r.id in latest else [], labels.get(r.id), names.get(r.id))
-                            for r in reports]}
+        paths = site_paths(s, [r.id for r in reports])
+        return {"reports": [report_json(r, [latest[r.id]] if r.id in latest else [], labels.get(r.id), names.get(r.id),
+                                        paths.get(r.id)) for r in reports]}
 
 
 @router.get("/fiscal-year")
@@ -402,7 +398,8 @@ def get_report(report_id: uuid.UUID, ctx: Context = Depends(require("report.view
 
 def _report_detail(s, ctx: Context, r: Report) -> dict:
     versions = versions_for(s, r.id)
-    out = report_json(r, versions, fiscal_year_labels(s, [r.id]).get(r.id), report_slugs(s, [r.id]).get(r.id))
+    out = report_json(r, versions, fiscal_year_labels(s, [r.id]).get(r.id), report_slugs(s, [r.id]).get(r.id),
+                      site_paths(s, [r.id]).get(r.id))
     out["versions"] = [version_json(v, live_id=r.live_version_id) for v in versions]
     out["design_source"] = design_source(ctx, r, versions[0].source_sha256 if versions else None)
     return out
