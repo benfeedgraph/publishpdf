@@ -212,6 +212,13 @@ class Settings(BaseSettings):
     # GMI's prices, USD per million tokens. Unset: priced at the Gemini rates above.
     gmi_price_in_per_m: float | None = Field(default=None, alias="GMI_PRICE_IN_PER_M")
     gmi_price_out_per_m: float | None = Field(default=None, alias="GMI_PRICE_OUT_PER_M")
+
+    @field_validator("gmi_price_in_per_m", "gmi_price_out_per_m", mode="before")
+    @classmethod
+    def _empty_price(cls, v: object) -> object:
+        """An empty GMI_PRICE_* (a template's blank line) means not set, not a settings error."""
+        return None if isinstance(v, str) and not v.strip() else v
+
     # Where v2 keeps every model answer on disk (keyed by the PDF, page, provider, model and prompt),
     # so building the same PDF again costs nothing. Unset: "v2-cache" next to STORAGE_LOCAL_ROOT.
     v2_cache_dir: str = Field(default="", alias="V2_CACHE_DIR")
