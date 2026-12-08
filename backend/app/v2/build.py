@@ -835,8 +835,9 @@ _EDGE = ",.;:()[]{}\"'*_`“”‘’"
 
 
 def _known_numbers(schema: dict) -> tuple[set[str], list[str]]:
-    """Every figure's printed text (and its words), the report labels and headings with digits;
-    and the printed texts longest first (to find one inside a longer token)."""
+    """Every figure's printed text (and its words), the report labels and headings with digits, the
+    page a section with no printed title is named by; and the printed texts longest first (to find
+    one inside a longer token)."""
     from app.extraction.numbers import has_digit
     raws = {str(f.get("raw") or "") for f in (schema.get("figures") or {}).values()}
     known = {r for r in raws if r} | {p for r in raws for p in r.split()}
@@ -845,6 +846,9 @@ def _known_numbers(schema: dict) -> tuple[set[str], list[str]]:
             known |= {t.strip(_EDGE) for t in str(v).split()}
     for s in schema.get("sections") or []:
         known |= {t.strip(_EDGE) for t in (s.get("heading_text") or "").split()}
+        first = (s.get("source") or {}).get("page") or (s.get("pages") or [None])[0]
+        if not (s.get("heading_text") or "").strip() and first:
+            known.add(str(first))           # (a section with no printed title is named by its page: "Page 27")
     return {k for k in known if has_digit(k)}, sorted((r for r in raws if has_digit(r)), key=len, reverse=True)
 
 

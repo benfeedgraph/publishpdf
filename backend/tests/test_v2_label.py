@@ -2366,9 +2366,16 @@ def test_an_untitled_page_of_a_titled_document_takes_the_title_it_is_asked_for()
     got = lb.apply_no_title(pages[2], pieces[2], {"title_ids": ["p3-t2"], "continues_previous": False}, set())
     assert got == {"title": "PIONEERING GREEN BUILDINGS", "continues_previous": False}
     assert pages[2]["title_ids"] == ["p3-t2"] and pages[2]["blocks"][0] == {"type": "heading", "level": 1, "ids": ["p3-t2"]}
+    # (no title printed, the first read saying a new topic: a section of its own, "Page N", whatever the
+    # answer says of continuing — the user's rule, 2026-12-08)
     got = lb.apply_no_title(pages[3], pieces[3], {"title_ids": [], "continues_previous": True}, set())
-    assert got == {"title": "", "continues_previous": True} and pages[3]["title_ids"] == []
-    assert pages[3]["blocks"][0].get("continues_previous") is True
+    assert got == {"title": "", "continues_previous": False} and pages[3]["title_ids"] == []
+    assert not pages[3]["blocks"][0].get("continues_previous") and pages[3]["new_topic"] is True
+    assert "new_topic" not in pages[2]                     # (a page given its title is a section by its title)
+    # (a page the first read gave no topic signal follows the answer)
+    pages[4].pop("continues_previous", None)
+    got = lb.apply_no_title(pages[4], pieces[4], {"title_ids": [], "continues_previous": True}, set())
+    assert got == {"title": "", "continues_previous": True} and "new_topic" not in pages[4]
     # (a document whose pages mostly carry no title asks nothing)
     for lp in pages[1:]:
         lp["title_ids"] = []

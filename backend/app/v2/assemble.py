@@ -1003,6 +1003,8 @@ class Assembler:
                 cur.parts.append((plan, plan.content, "continues"))      # (the label says the page carries on)
                 if plan.title_text:
                     cur.titles.append(plan.title_text)
+            elif not t and (self.labels.get(plan.n) or {}).get("new_topic") is True:
+                new(plan, plan.content, "new_topic")     # (no title printed, a topic of its own: its own section)
             elif not t:
                 cur.parts.append((plan, plan.content, "no_title"))
             elif any(same_title(plan.title_text, x) for x in cur.titles):

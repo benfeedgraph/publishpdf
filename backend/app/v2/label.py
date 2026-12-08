@@ -5043,10 +5043,18 @@ def untitled_pages(pages: list[dict], pieces: list[dict]) -> list[int]:
 
 def apply_no_title(labelled: dict, page: dict, answer: dict, running: set[str]) -> dict:
     """An untitled page's answer: its own title as the answer names it (apply_own_title: the page's
-    title and top heading, so it starts its own section), or none: a page with no printed title of
-    its own carries on the topic before it (continues_previous as the answer says). Returns what was set."""
-    return apply_own_title(labelled, page, {"title_ids": answer.get("title_ids") or [],
-                                            "continues_previous": bool(answer.get("continues_previous"))}, running)
+    title and top heading, so it starts its own section), or none. A page with no printed title that
+    the first read says starts a new topic (continues_previous false: why it was asked) is a topic of
+    its own (new_topic: assemble gives it a section of its own, named by its page number), whatever the
+    answer says of continuing; the answer's continues_previous decides only when the first read gave
+    no topic signal. Returns what was set."""
+    cont = bool(answer.get("continues_previous")) and labelled.get("continues_previous") is not False
+    got = apply_own_title(labelled, page, {"title_ids": answer.get("title_ids") or [],
+                                           "continues_previous": cont}, running)
+    labelled.pop("new_topic", None)
+    if not got["title"] and not cont:
+        labelled["new_topic"] = True
+    return got
 
 
 def header_lines(labelled: dict, running: set[str]) -> set[str]:

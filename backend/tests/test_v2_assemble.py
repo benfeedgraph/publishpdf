@@ -89,6 +89,19 @@ def test_a_new_title_starts_a_section_and_an_untitled_page_joins():
     assert [s["heading_text"] for s in doc["sections"]] == ["Overview", "Strategy"]
 
 
+def test_an_untitled_page_the_labels_call_a_topic_of_its_own_is_its_own_section():
+    # (label.apply_no_title: no title printed, the first read saying a new topic starts) a section of its
+    # own with no heading (the site names it by its page); an untitled page without that note still joins
+    p3 = _page(3, None, ["Four."])
+    p3[1]["new_topic"] = True
+    pieces, labels, doc = _doc([_page(1, "Overview", ["One."]), _page(2, None, ["Two."]), p3, _page(4, "Strategy", ["Five."])])
+    assert [(s["pages"], s["heading_text"]) for s in doc["sections"]] == \
+        [([1, 2], "Overview"), ([3], ""), ([4], "Strategy")]
+    assert {p["page"]: p["join"] for p in doc["pages"]}[3] == "new_topic"
+    assert doc["sections"][1]["slug"] == "page-3"
+    assert verify(doc, pieces, labels)["pass"]
+
+
 def test_a_first_page_with_no_title_is_named_by_its_heading():
     p1 = _page(1, None, ["Dated today."])
     p1[0]["pieces"].append({"id": "p1-t9", "text": "Results", "bbox": [50, 10, 120, 30], "size": 20})
