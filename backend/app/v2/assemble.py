@@ -1921,6 +1921,7 @@ class Assembler:
             out["note_columns"] = notes                  # (a reference to the notes: no values)
         if group.get("_part_columns"):
             out["part_columns"] = group.pop("_part_columns")   # (cut from the column on their left)
+        out["_xr"] = group.pop("_xr", None)
         out["_head0"] = group.pop("_head0", Counter())
         out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
                     "cut": group.get("cut", True),
@@ -1953,7 +1954,13 @@ class Assembler:
             hdr, body, word_parts, given, cut = split
         ncols = max([len(r) for r in body] + [sum(s or 1 for _, s in r) for r in hdr] + [0])
         regridded = False
-        if inherit and any(len(r) != inherit["columns"] for r in body):
+        placed = None
+        if inherit and any(len(r) != inherit["columns"] for r in body) and len(inherit.get("_xr") or ()) == inherit["columns"]:
+            placed = self._place_in_columns(hdr, body, n, inherit["_xr"])
+            if placed is not None:
+                hdr, body, word_parts, given = placed
+                ncols = inherit["columns"]
+        if placed is None and inherit and any(len(r) != inherit["columns"] for r in body):
             regrid = self._regrid(body, hdr, n, inherit["columns"])
             if regrid is not None:
                 body, ncols, regridded = regrid, inherit["columns"], True
@@ -2011,6 +2018,8 @@ class Assembler:
         group: dict = {"page": n}
         if cut:
             group["_part_columns"] = cut
+        if not inherit:
+            group["_xr"] = list(xr)                      # (where its columns print: a continued page's lines go by them)
         if marker is not None:
             group["page_start"] = marker
         if cap_ids:
@@ -2429,6 +2438,103 @@ class Assembler:
             out.append((ids, c, span))
             c += span
         return out
+
+    def _place_in_columns(self, hdr: list, body: list, n: int, xr: list) -> tuple | None:
+        """A continued page's lines set in the table's own columns by where they print, when the
+        labels cut its cells otherwise (two of the table's columns read as one): the table's columns
+        as its first page sets them out (`xr`, each column's extent), each line in the column under
+        its middle, a line printed over two of them cut at its word gaps (real word boxes, as
+        _word_columns cuts them), its header lines each over the columns under it (a line over
+        several spans them). A row's name stays in the names' column. (header rows, body rows, word
+        parts, header spans), or None when the page's lines don't print where the table's columns
+        do (another layout: _regrid's own bands then)."""
+        ncols = len(xr)
+        sizes = [p.size or (p.bbox[3] - p.bbox[1]) for r in body for ids, _ in r for p in self._texts_of(ids, n)]
+        if ncols < 2 or not xr[0] or not sizes:
+            return None
+        slack = statistics.median(sizes)
+        # (a page set further left or right than the table's first page, as facing pages' margins
+        # are: the names' left edge and the last column's right edge move by the same amount, and
+        # the columns move with them; edges that move apart are another layout)
+        names = [p for r in body for ids, _ in r[:1] for p in self._texts_of(ids, n)]
+        rest = [p for r in body for ids, _ in r[1:] for p in self._texts_of(ids, n)]
+        last = max((c[2] for c in xr[1:] if c), default=None)
+        if not names or not rest or last is None:
+            return None
+        dl, dr = min(p.bbox[0] for p in names) - xr[0][0], max(p.bbox[2] for p in rest) - last
+        if abs(dl - dr) > slack:
+            return None
+        dx = (dl + dr) / 2
+        xr = [(c[0] + dx, c[1], c[2] + dx, c[3]) if c else c for c in xr]
+
+        def column(x0: float, x1: float) -> int | None:
+            mid = (x0 + x1) / 2
+            near = [(0.0 if c[0] <= mid <= c[2] else min(abs(mid - c[0]), abs(mid - c[2])), k)
+                    for k, c in enumerate(xr) if k and c]
+            k = min(near)[1] if near else None
+            return k if k is not None and min(near)[0] <= slack else None
+
+        def real(p: Piece) -> bool:
+            given_words = p.data.get("words") if isinstance(p.data, dict) else None
+            return bool(given_words) and squash("".join(w.text for w in p.words)) == squash(p.text)
+        new_body, parts = [], {}
+        for ri, r in enumerate(body):
+            cells: list[list[str]] = [[] for _ in range(ncols)]
+            for c, (ids, _s) in enumerate(r):
+                for i in ids:
+                    p = self.pieces.get(i)
+                    if c == 0 or p is None or p.page != n or not p.is_text:
+                        cells[0 if c == 0 else (column(p.bbox[0], p.bbox[2]) or 0) if p is not None else 0].append(i)
+                        continue
+                    where = [column(w.bbox[0], w.bbox[2]) for w in p.words] or [column(p.bbox[0], p.bbox[2])]
+                    if any(k is None for k in where):
+                        return None                       # (printed where the table has no column)
+                    if len(set(where)) == 1 or not real(p):
+                        k = where[0] if len(set(where)) == 1 else column(p.bbox[0], p.bbox[2])
+                        if k is None or (ri, k) in parts:
+                            return None
+                        cells[k].append(i)
+                        continue
+                    if where != sorted(where):
+                        return None
+                    for k in sorted(set(where)):
+                        a, z = where.index(k), len(where) - where[::-1].index(k)
+                        if cells[k] or (ri, k) in parts:
+                            return None                   # (a part shares its column with another line)
+                        parts[(ri, k)] = (i, a, z)
+            new_body.append([(ids, None) for ids in cells])
+        new_hdr, new_given = [], {}
+        for k, r in enumerate(hdr):
+            row = [([], None) for _ in range(ncols)]
+            cells: list[list] = []          # [first column, last column, ids]: lines over shared columns are one cell
+            for ids, _s in r:
+                for i in ids:
+                    p = self.pieces.get(i)
+                    if p is None or p.page != n or not p.is_text:
+                        continue
+                    under = [c for c in range(1, ncols) if xr[c] and p.bbox[0] - 2 <= (xr[c][0] + xr[c][2]) / 2 <= p.bbox[2] + 2]
+                    if not under:
+                        j = column(p.bbox[0], p.bbox[2])
+                        under = [j] if j is not None else [0]
+                    cells.append([min(under), max(under), [i]])
+            joined = True
+            while joined:                   # (a unit line stacked under its year over both its columns)
+                joined = False
+                for a in range(len(cells)):
+                    for b in range(a + 1, len(cells)):
+                        if cells[a][0] <= cells[b][1] and cells[b][0] <= cells[a][1]:
+                            cells[a] = [min(cells[a][0], cells[b][0]), max(cells[a][1], cells[b][1]), cells[a][2] + cells[b][2]]
+                            del cells[b]
+                            joined = True
+                            break
+                    if joined:
+                        break
+            for first, last, ids in cells:
+                row[first] = (row[first][0] + ids, None)
+                if last > first:
+                    new_given[(k, first)] = max(new_given.get((k, first), 1), last - first + 1)
+            new_hdr.append(row)
+        return new_hdr, new_body, parts, new_given
 
     def _regrid(self, body: list, hdr: list, n: int, ncols: int) -> list | None:
         """A continued page's rows set out in the table's columns when the label cut this page's
