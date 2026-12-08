@@ -3231,7 +3231,7 @@ def _heading_homes(page: dict, labelled: dict):
     return heads, hbox, home
 
 
-REGION_TYPES = ("paragraph", "list", "label", "caption", "quote", "image")   # (a page's notes and footnotes stay)
+REGION_TYPES = ("paragraph", "list", "label", "caption", "quote", "image", "table")   # (a page's notes and footnotes stay)
 
 
 def _with_notes(page: dict, labelled: dict, b: dict) -> bool:
@@ -3252,6 +3252,38 @@ def _with_notes(page: dict, labelled: dict, b: dict) -> bool:
         if max(r.y0 - u.y1, u.y0 - r.y1) <= 0.5 * line:
             return True
     return False
+
+
+def _text_cells(b: dict) -> bool:
+    """A table with words or figures in its cells (one of pictures or shapes only is a picture,
+    set where the labels read it)."""
+    return any(_is_text(i) for r in (b.get("header_rows") or []) + (b.get("rows") or []) for c in r
+               for i in (c if isinstance(c, list) else (c or {}).get("ids") or ()))
+
+
+def _captioned_below(page: dict, b: dict, h: dict, heads: list[dict], hbox: dict, home, furniture=frozenset()) -> bool:
+    """Is a block headed from below: a heading of its own column (a heading whose column holds
+    the block's middle) set under it nearer than the heading above it whose panel it stands in
+    (h), and heading no lines of its own under it? (A page whose headings are its panels'
+    captions, printed under them.)"""
+    box = _boxes(page)
+    u = _union([box[i] for i in block_ids(b) if i in box])
+    if u is None:
+        return False
+    cx = (u.x0 + u.x1) / 2
+    band = _heading_bands(page, heads, hbox)
+    under = [o for o in heads if hbox[id(o)].y0 >= u.y1 - 0.5 * hbox[id(o)].height and band[id(o)][0] <= cx <= band[id(o)][1]]
+    if not under:
+        return False
+    nxt = min(under, key=lambda o: hbox[id(o)].y0)
+    if hbox[id(nxt)].y0 - u.y1 >= u.y0 - hbox[id(h)].y1:
+        return False
+    # (a heading with lines of its own right under it heads them: it is no caption of the block over
+    # it; the page's furniture under it, its number, heads nothing)
+    n, (lo, hi) = hbox[id(nxt)], band[id(nxt)]
+    mine = set(block_ids(b)) | set(block_ids(nxt)) | set(furniture)
+    return not any(t["id"] not in mine and n.y1 - 0.5 * n.height <= t["bbox"][1] < n.y1 + n.height
+                   and lo <= (t["bbox"][0] + t["bbox"][2]) / 2 <= hi for t in page["text"])
 
 
 def _stays_read(page: dict, labelled: dict, b: dict, home, hbox: dict) -> bool:
@@ -3289,6 +3321,7 @@ def blocks_in_their_regions(page: dict, labelled: dict) -> int:
     blocks = labelled["blocks"]
     box = _boxes(page)
     heads, hbox, home = _heading_homes(page, labelled)
+    furniture = {i for x in blocks if x["type"] in STAY_PUT for i in block_ids(x)}
     if len(heads) < 2 or not any(_overlap(hbox[id(a)].y0, hbox[id(a)].y1, hbox[id(b)].y0, hbox[id(b)].y1) > 0
                                  for n, a in enumerate(heads) for b in heads[n + 1:]):
         return 0
@@ -3309,7 +3342,8 @@ def blocks_in_their_regions(page: dict, labelled: dict) -> int:
         if b["type"] != "image":
             a = anchor(b)
             h = home(a, rows=False) if a else None
-            if h is not None and h is not cur and not _stays_read(page, labelled, b, home, hbox):
+            if h is not None and h is not cur and not _stays_read(page, labelled, b, home, hbox) and \
+                    not (b["type"] == "table" and (not _text_cells(b) or _captioned_below(page, b, h, heads, hbox, home, furniture))):
                 plan[k] = [(b, h)]
             continue
         pics = [i for i in b.get("ids") or () if i in box and not _is_text(i)]
