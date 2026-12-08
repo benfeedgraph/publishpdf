@@ -27,6 +27,7 @@ import json
 import os
 import random
 import re
+import statistics
 import threading
 import time
 import unicodedata
@@ -1574,6 +1575,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "headings_kept_to_their_style": headings_by_style(page, labelled),
             "marked_lines_made_a_list": marked_lines_to_list(page, labelled),
             "lists_nested_by_indent": lists_nested_by_indent(page, labelled),
+            "list_heads_out": list_heads_out(page, labelled),
             "tagline_after_the_title": tagline_after_title(page, labelled),
             "kicker_over_the_title": kicker_over_title(page, labelled),
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
@@ -3920,6 +3922,50 @@ def lists_nested_by_indent(page: dict, labelled: dict) -> int:
             prev = r
         b["items"] = out
         made += sum(1 for it in out if (tuple(it.get("ids") or ()), int(it.get("level") or 1)) not in before)
+    return made
+
+
+LIST_HEAD_SIZE = 1.15       # an unmarked first line set this many times its marked items' type size heads the list
+
+
+def _list_marked(t: dict) -> bool:
+    """A line that starts with a list mark, or is a list mark alone (a dash, a symbol or a bullet)."""
+    s = str(t.get("text") or "").strip()
+    if _MARKED.match(s):
+        return True
+    return len(s) == 1 and (unicodedata.category(s) in ("Pd", "Sm", "So") or "BULLET" in unicodedata.name(s, ""))
+
+
+def list_heads_out(page: dict, labelled: dict) -> int:
+    """A list whose first item is a line with no list mark, set above the items after it in a larger
+    type (LIST_HEAD_SIZE times theirs), while those items start with list marks (two or more, and
+    most of them), is headed by that line: a column's or panel's title read as its first item. The
+    line becomes a heading block right before the list. Returns how many lists lost such a line."""
+    text = {t["id"]: t for t in page["text"]}
+    title = set(labelled.get("title_ids") or ())
+    out: list[dict] = []
+    made = 0
+    for b in labelled["blocks"]:
+        items = b.get("items") or []
+        out.append(b)
+        if b["type"] != "list" or len(items) < 3:
+            continue
+        first = [i for i in items[0].get("ids") or () if i in text]
+        rest = [r for it in items[1:] if (r := [i for i in it.get("ids") or () if i in text])]
+        if not first or set(first) & title or _list_marked(text[first[0]]) or not rest:
+            continue
+        marked = [r for r in rest if _list_marked(text[r[0]])]
+        if len(marked) < 2 or 2 * len(marked) < len(rest):
+            continue
+        size = statistics.median(float(text[r[0]]["size"] or 0) for r in marked)
+        if not size or min(float(text[i]["size"] or 0) for i in first) < LIST_HEAD_SIZE * size:
+            continue
+        if max(text[i]["bbox"][3] for i in first) > min(text[r[0]]["bbox"][1] for r in rest) + 1:
+            continue                              # (set above the items, not beside them)
+        out[-1:] = [{"type": "heading", "level": 2, "ids": list(items[0].get("ids") or ())},
+                    {**b, "items": items[1:]}]
+        made += 1
+    labelled["blocks"] = out
     return made
 
 
