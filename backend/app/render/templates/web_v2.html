@@ -42,7 +42,7 @@
       {%- set s = sections_by_id[sid] %}
       {%- if loop.first %}
       {%- if s.head_marker %}{{ v2_marker(s.head_marker.page, s.head_marker.anchor, s.head_marker.title) }}{% endif %}
-      <h1 class="web-sec-title" id="{{ s.slug }}-h">{% if s.heading %}{{ runs(s.heading, figures) }}{% else %}{{ current.title }}{% endif %}</h1>
+      <h1 class="web-sec-title" id="{{ s.slug }}-h"{% if not s.heading %} data-nocheck="page"{% endif %}>{% if s.heading %}{{ runs(s.heading, figures) }}{% else %}{{ current.title }}{% endif %}</h1>
       {{ v2_section(s, figures, 'h1', false, 1, false) }}
       {%- else %}
       {{ v2_section(s, figures, 'h2', true, 2) }}
