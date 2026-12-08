@@ -2404,3 +2404,31 @@ def test_a_table_of_pictures_only_stays_where_the_labels_read_it():
     order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
     assert order.index(("table", "p13-i5")) < order.index(("heading", "p13-t26"))
     assert order.index(("table", "p13-d12")) > order.index(("heading", "p13-t28"))
+
+
+def test_a_table_set_across_both_columns_under_them_stays_where_the_labels_read_it():
+    # (BRSR p22: two columns of questions, then the CSR beneficiaries table across the page under
+    # both; read after item 6 at the foot of the right column, it stays there, though its first line
+    # (and the column rule it holds) stands in the left column's region)
+    T = _T
+    page = {"page": 22, "width": 595, "height": 842, "images": [],
+            "drawings": [{"id": "p22-d1", "bbox": [298, 71, 298.5, 447], "fill": None, "stroke": "#000000", "paths": 1}],
+            "text": [T(22, 1, "3. a. Do you have a preferential procurement policy", [51, 68, 287, 80], 9, True),
+                     T(22, 2, "The Board-approved Policy", [51, 106, 287, 119]),
+                     T(22, 3, "4. Details of the benefits derived", [51, 381, 287, 393], 9, True), T(22, 4, "Nil", [51, 433, 63, 445]),
+                     T(22, 5, "5. Details of corrective actions", [309, 68, 544, 80], 9, True), T(22, 6, "Nil", [309, 109, 321, 121]),
+                     T(22, 7, "6. Details of beneficiaries of CSR Projects:", [309, 136, 492, 148], 9, True),
+                     T(22, 8, "In the social sector, the two most important", [309, 152, 545, 165]),
+                     *[T(22, 20 + j, "line of item 6 text", [309, 170 + 25 * j, 545, 182 + 25 * j]) for j in range(10)],
+                     T(22, 9, "marginalised groups.", [309, 420, 400, 432]),
+                     T(22, 10, "CSR Projects", [50, 465, 200, 475]), T(22, 11, "No. of Beneficiaries", [220, 465, 330, 475]),
+                     T(22, 12, "Natural Resources Management", [50, 490, 200, 500]), T(22, 13, "66,870", [220, 490, 330, 500])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p22-t{k}"]}               # noqa: E731
+    p = lambda k: {"type": "paragraph", "ids": [f"p22-t{k}"]}                         # noqa: E731
+    tb = {"type": "table", "title_ids": [], "ids": ["p22-d1"], "header_rows": [[["p22-t10"], ["p22-t11"]]],
+          "rows": [[["p22-t12"], ["p22-t13"]]]}
+    six = {"type": "paragraph", "ids": ["p22-t8"] + [f"p22-t{20 + j}" for j in range(10)]}
+    labelled = {"page": 22, "title_ids": [], "blocks": [h(1), p(2), h(3), p(4), h(5), p(6), h(7), six, p(9), tb]}
+    lb.blocks_in_their_regions(page, labelled)
+    order = [(b["type"], (b.get("ids") or [None])[0]) for b in labelled["blocks"]]
+    assert order[-1] == ("table", "p22-d1") and order.index(("paragraph", "p22-t9")) < order.index(("table", "p22-d1"))
