@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
 import { api, formatDateTime, post, ROLE_LABEL, type Role } from "../api";
 import { useMe } from "../App";
 import { Button, SkeletonRows, Spinner } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 interface Members {
   members: { user_id: string; email: string; name: string | null; role: Role; mfa_enrolled: boolean }[];
@@ -11,7 +11,7 @@ interface Members {
 }
 
 export default function Team() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data!;
   const canManage =
     me.user.is_platform_admin || me.tenants.find((t) => t.id === tenantId)?.role === "client_admin";
@@ -75,7 +75,7 @@ export default function Team() {
       )}
       {members.isPending && <SkeletonRows label="Loading the team" />}
       {members.data && (
-        <table>
+        <div className="table-wrap"><table>
           <thead>
             <tr>
               <th scope="col">Email</th>
@@ -134,7 +134,7 @@ export default function Team() {
               </tr>
             ))}
           </tbody>
-        </table>
+        </table></div>
       )}
     </>
   );

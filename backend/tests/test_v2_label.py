@@ -405,6 +405,35 @@ def test_a_bad_answer_is_never_cached_and_goes_on_to_the_fallback_provider(tmp_p
     assert len(cached) == 1 and "gemini-" in cached[0]                       # only the good answer was kept
 
 
+def test_an_answer_the_fallback_already_gave_is_used_before_any_new_call(tmp_path, monkeypatch):
+    # GMI ran out of credit, the fallback read the page, then GMI came back: the page is not read again.
+    gmi = lb.Provider("gmi", "google/gemini-x", "secret-key", "https://example.invalid/v1", 2)
+    monkeypatch.setenv("GEMINI_API_KEY", "k2")
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-x")
+    tried = []
+
+    def call(parts, schema, *, provider):
+        tried.append(provider.name)
+        if provider.name == "gmi":
+            raise lb.LabelError("HTTP 402: no credit")
+        return _resp(GOOD)
+    first = lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call)
+    assert tried == ["gmi", "gmi", "gemini"] and first["meta"]["provider"] == "gemini"
+
+    tried.clear()
+
+    def call_ok(parts, schema, *, provider):
+        tried.append(provider.name)
+        return _resp(GOOD)
+    again = lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call_ok)
+    assert tried == [] and again["blocks"] == first["blocks"]
+
+    # an answer from another model is never taken for this one
+    monkeypatch.setenv("GEMINI_MODEL", "gemini-y")
+    lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call_ok)
+    assert tried == ["gmi"]
+
+
 def test_a_page_every_provider_fails_is_flagged_never_dropped(monkeypatch):
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     doc = pymupdf.open()
@@ -2278,6 +2307,172 @@ def test_marked_lines_under_an_items_lead_in_are_its_points_though_set_in_only_a
     assert lb.lists_nested_by_indent(page, labelled) == 3
     assert [(it["ids"], it["level"]) for it in labelled["blocks"][0]["items"]] == [
         (["p8-t1"], 1), (["p8-t2"], 2), (["p8-t3"], 2), (["p8-t4", "p8-t5"], 1)]
+
+
+def test_a_columns_title_read_as_its_lists_first_item_heads_the_list():
+    # three columns of bulleted items, each under its own title set larger above it with no bullet: the
+    # title read as the list's first item becomes a heading over the list; a list whose first line is
+    # marked, or set no larger than its items, stays as it is
+    page = {"page": 16, "width": 960, "height": 540, "images": [], "drawings": [],
+            "text": [_T(16, 1, "ESG KEY FOCUS AREAS", [355, 39, 604, 67], 23, True, "#ffffff"),
+                     _T(16, 2, "Environment", [94, 121, 237, 150], 24, True, "#ffffff"),
+                     _T(16, 3, "• Climate Resilience", [35, 186, 226, 208], 19.56, True),
+                     _T(16, 4, "• Water Security", [35, 221, 193, 244], 19.56, True),
+                     _T(16, 5, "Governance", [732, 125, 879, 154], 24, True, "#ffffff"),
+                     _T(16, 6, "•", [684, 179, 691, 201], 19.58),
+                     _T(16, 7, "3-tier Governance", [711, 179, 877, 201], 19.58, True),
+                     _T(16, 8, "• Ethics & Integrity", [684, 225, 869, 248], 19.56, True),
+                     _T(16, 9, "• Code of Conduct", [684, 249, 862, 271], 19.56, True),
+                     _T(16, 10, "Key points", [35, 300, 120, 320], 19.56, True),
+                     _T(16, 11, "• One", [35, 330, 120, 350], 19.56),
+                     _T(16, 12, "• Two", [35, 360, 120, 380], 19.56)]}
+    labelled = {"page": 16, "title_ids": ["p16-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p16-t1"]},
+        {"type": "list", "ordered": False, "start": 1, "ids": [], "items": [
+            {"ids": ["p16-t2"], "level": 1}, {"ids": ["p16-t3"], "level": 1}, {"ids": ["p16-t4"], "level": 1}]},
+        {"type": "list", "ordered": False, "start": 1, "ids": [], "items": [
+            {"ids": ["p16-t5"], "level": 1}, {"ids": ["p16-t6", "p16-t7"], "level": 1},
+            {"ids": ["p16-t8"], "level": 1}, {"ids": ["p16-t9"], "level": 1}]},
+        {"type": "list", "ordered": False, "start": 1, "ids": [], "items": [
+            {"ids": ["p16-t10"], "level": 1}, {"ids": ["p16-t11"], "level": 1}, {"ids": ["p16-t12"], "level": 1}]}]}
+    assert lb.list_heads_out(page, labelled) == 2
+    kinds = [(b["type"], b.get("ids") or [i for it in b["items"] for i in it["ids"]]) for b in labelled["blocks"]]
+    assert kinds == [("heading", ["p16-t1"]),
+                     ("heading", ["p16-t2"]), ("list", ["p16-t3", "p16-t4"]),
+                     ("heading", ["p16-t5"]), ("list", ["p16-t6", "p16-t7", "p16-t8", "p16-t9"]),
+                     ("list", ["p16-t10", "p16-t11", "p16-t12"])]
+    assert labelled["blocks"][1]["level"] == 2
+    assert lb.list_heads_out(page, labelled) == 0          # (repeats safely)
+
+
+def test_an_untitled_page_of_a_titled_document_takes_the_title_it_is_asked_for():
+    # slides with their own titles; one slide's title is a boxed line read as a paragraph, another
+    # prints none: both are asked (not the first page, not one carrying on the page before); the
+    # answer's title becomes the page's title and top heading, or the page carries on the one before
+    def slide(n: int, title: str | None, body: str, cont: bool = False) -> tuple[dict, dict]:
+        text = [_T(n, 2, body, [100, 300, 400, 320], 12)]
+        blocks = [{"type": "paragraph", "ids": [f"p{n}-t2"]}]
+        if title:
+            text.insert(0, _T(n, 1, title, [100, 40, 400, 70], 24, True))
+            blocks.insert(0, {"type": "heading", "level": 1, "ids": [f"p{n}-t1"]})
+        return ({"page": n, "width": 960, "height": 540, "text": text, "images": [], "drawings": []},
+                {"page": n, "page_title": title or "", "title_ids": [f"p{n}-t1"] if title else [], "page_role": "content",
+                 "continues_previous": cont, "blocks": blocks, "meta": {}})
+    pairs = [slide(1, "Cover", "x"), slide(2, "Biodiversity", "y"), slide(3, None, "PIONEERING GREEN BUILDINGS"),
+             slide(4, None, "41.3% of energy is renewable"), slide(5, None, "more of the same", True)] + \
+        [slide(n, f"Topic {n}", "z") for n in range(6, 14)]
+    pieces, pages = [p for p, _ in pairs], [lp for _, lp in pairs]
+    assert lb.untitled_pages(pages, pieces) == [2, 3]
+    got = lb.apply_no_title(pages[2], pieces[2], {"title_ids": ["p3-t2"], "continues_previous": False}, set())
+    assert got == {"title": "PIONEERING GREEN BUILDINGS", "continues_previous": False}
+    assert pages[2]["title_ids"] == ["p3-t2"] and pages[2]["blocks"][0] == {"type": "heading", "level": 1, "ids": ["p3-t2"]}
+    got = lb.apply_no_title(pages[3], pieces[3], {"title_ids": [], "continues_previous": True}, set())
+    assert got == {"title": "", "continues_previous": True} and pages[3]["title_ids"] == []
+    assert pages[3]["blocks"][0].get("continues_previous") is True
+    # (a document whose pages mostly carry no title asks nothing)
+    for lp in pages[1:]:
+        lp["title_ids"] = []
+    assert lb.untitled_pages(pages, pieces) == []
+
+
+def _notes_page() -> dict:
+    # a results page's notes: "Notes:", (1) with two lines, (2) with its lead line and a grid of business
+    # groups (name, ":" sub-name, "-", a description wrapped onto a second line), (3) one line
+    t = lambda k, s, x0, y0, x1: _T(4, k, s, [x0, y0, x1, y0 + 8], 7.08)
+    return {"page": 4, "width": 595, "height": 842, "images": [], "drawings": [], "text": [
+        t(1, "Notes:", 48, 43, 70), t(2, "(1)", 48, 57, 56), t(3, "The Group's corporate strategy aims at", 77, 57, 537),
+        t(4, "three business groups.", 77, 66, 300),
+        t(5, "(2)", 48, 132, 56), t(6, "The business groups comprise the following :", 77, 132, 219),
+        t(7, "FMCG", 77, 149, 98), t(8, ":", 112, 149, 114), t(9, "Cigarettes", 126, 149, 157), t(10, "-", 227, 149, 229),
+        t(11, "Cigarettes, Cigars etc.", 281, 149, 352),
+        t(12, ":", 112, 167, 114), t(13, "Others", 126, 167, 145), t(14, "-", 227, 167, 229),
+        t(15, "Branded Packaged Foods Businesses (Staples &", 281, 167, 537), t(16, "Meals; Snacks)", 281, 176, 360),
+        t(17, "Agri Business", 77, 221, 121), t(18, "-", 227, 221, 229), t(19, "Agri commodities such as wheat", 281, 221, 500),
+        t(20, "Others", 77, 248, 98), t(21, "-", 227, 248, 229), t(22, "Information Technology services", 281, 248, 470),
+        t(23, "(3)", 48, 275, 56), t(24, "Segment results of 'FMCG : Others' are after", 77, 275, 537)]}
+
+
+def test_numbered_notes_read_as_one_paragraph_are_a_block_each():
+    page = _notes_page()
+    ids = [f"p4-t{k}" for k in range(1, 25)]
+    labelled = {"page": 4, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids, "continues_previous": True}]}
+    assert lb.numbered_notes(page, labelled) == 3
+    got = [b["ids"] for b in labelled["blocks"]]
+    assert got == [["p4-t1"], ["p4-t2", "p4-t3", "p4-t4"], [f"p4-t{k}" for k in range(5, 23)], ["p4-t23", "p4-t24"]]
+    assert [b.get("continues_previous") for b in labelled["blocks"]] == [True, None, None, None]
+    # (marks that don't count up by one, or a mark with no text on its row, are no run of notes)
+    page2 = _notes_page()
+    page2["text"][22]["text"] = "(5)"
+    labelled = {"page": 4, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids}]}
+    assert lb.numbered_notes(page2, labelled) == 0 and len(labelled["blocks"]) == 1
+
+
+def test_a_grid_of_lines_inside_a_note_is_found_and_made_a_table():
+    page = _notes_page()
+    note = {"type": "paragraph", "ids": [f"p4-t{k}" for k in range(5, 23)]}
+    grid = lb.text_grid(page, note)
+    cells = lambda rows: [[" ".join(next(t["text"] for t in page["text"] if t["id"] == i) for i in c) for c in r] for r in rows]
+    assert cells(grid["rows"]) == [
+        ["FMCG", ":", "Cigarettes", "-", "Cigarettes, Cigars etc."],
+        ["", ":", "Others", "-", "Branded Packaged Foods Businesses (Staples & Meals; Snacks)"],
+        ["Agri Business", "", "", "-", "Agri commodities such as wheat"],
+        ["Others", "", "", "-", "Information Technology services"]]
+    labelled = {"page": 4, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ["p4-t1"]}, note]}
+    assert lb.apply_grid(page, labelled, 1, grid)
+    assert [b["type"] for b in labelled["blocks"]] == ["paragraph", "paragraph", "table"]
+    assert labelled["blocks"][1]["ids"] == ["p4-t5", "p4-t6"]
+    table = labelled["blocks"][2]
+    held = [i for r in table["rows"] for c in r for i in c]
+    assert sorted(held) == sorted(f"p4-t{k}" for k in range(7, 23)) and table["header_rows"] == []
+    # (running text in one column, or two lines side by side, is no grid)
+    assert lb.text_grid(page, {"type": "paragraph", "ids": ["p4-t2", "p4-t3", "p4-t4", "p4-t23", "p4-t24"]}) is None
+
+
+def test_a_grid_keeps_its_columns_when_a_group_name_spans_two_of_them():
+    # "Paperboards, Paper & Packaging" printed from the group column across the sub-name column: the
+    # table's column bands would join the two (FMCG : Cigarettes in one cell); the grid's own stand
+    page = _notes_page()
+    t = page["text"]
+    t.append({**t[16], "id": "p4-t25", "text": "Paperboards, Paper & Packaging", "bbox": [77, 203, 182, 211]})
+    t.append({**t[17], "id": "p4-t26", "bbox": [227, 203, 229, 211]})
+    t.append({**t[18], "id": "p4-t27", "text": "Paperboards, Paper including Specialty Paper", "bbox": [281, 203, 530, 211]})
+    note = {"type": "paragraph", "ids": [f"p4-t{k}" for k in range(5, 23)] + ["p4-t25", "p4-t26", "p4-t27"]}
+    grid = lb.text_grid(page, note)
+    labelled = {"page": 4, "title_ids": [], "blocks": [note]}
+    assert lb.apply_grid(page, labelled, 0, grid)
+    table = labelled["blocks"][-1]
+    words = {x["id"]: x["text"] for x in t}
+    rows = [[" ".join(words[i] for i in c) for c in r] for r in table["rows"]]
+    assert rows[0] == ["FMCG", ":", "Cigarettes", "-", "Cigarettes, Cigars etc."]
+    assert rows[1][:3] == ["", ":", "Others"]
+    assert ["Paperboards, Paper & Packaging", "", "", "-", "Paperboards, Paper including Specialty Paper"] in rows
+    assert table["column_check"]["grid_columns_kept"] == 5
+
+
+def test_centred_lines_read_as_one_paragraph_are_split_when_the_call_reads_separate_statements():
+    # an award panel: lines set centred one under another; the call says they are three statements
+    t = lambda k, s, x0, y0, x1: _T(26, k, s, [x0, y0, x1, y0 + 12], 9)
+    page = {"page": 26, "width": 595, "height": 842, "images": [], "drawings": [], "text": [
+        t(14, "Awarded", 384, 679, 420), t(15, "'World's Leading Sustainable Organisation'", 302, 690, 502),
+        t(16, "at World Sustainable Travel & Hospitality Awards 2025", 275, 702, 529),
+        t(17, "World's First 12 LEED Zero Carbon Certified Hotels", 287, 721, 507),
+        t(18, "Leading Hotel Chain globally with", 323, 737, 473), t(19, "12 LEED Zero Water Certified Hotels", 318, 749, 478)]}
+    ids = [f"p26-t{k}" for k in range(14, 20)]
+    labelled = {"page": 26, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids}]}
+    rows = lb.centred_lines(page, labelled["blocks"][0])
+    assert rows == [[i] for i in ids]
+    answer = {"kind": "items", "groups": [{"ids": ids[:3]}, {"ids": ids[3:4]}, {"ids": ids[4:]}]}
+    assert lb.apply_centred(labelled, 0, rows, answer) == 2
+    assert [b["ids"] for b in labelled["blocks"]] == [ids[:3], ids[3:4], ids[4:]]
+    # ("paragraph", a group that skips a row, or a line left out: nothing changes)
+    for bad in ({"kind": "paragraph", "groups": []}, {"kind": "items", "groups": [{"ids": [ids[0], ids[2]]}, {"ids": [ids[1]] + ids[3:]}]},
+                {"kind": "items", "groups": [{"ids": ids[:2]}, {"ids": ids[2:5]}]}):
+        lab = {"page": 26, "title_ids": [], "blocks": [{"type": "paragraph", "ids": ids}]}
+        assert lb.apply_centred(lab, 0, rows, bad) == 0 and lab["blocks"] == [{"type": "paragraph", "ids": ids}]
+    # (lines set flush left are no centred lines)
+    flush = {"page": 26, "width": 595, "height": 842, "images": [], "drawings": [],
+             "text": [_T(26, k, "a line of running text", [50, 100 + 14 * k, 300 + 20 * (k % 2), 112 + 14 * k], 9) for k in range(1, 6)]}
+    assert lb.centred_lines(flush, {"type": "paragraph", "ids": [f"p26-t{k}" for k in range(1, 6)]}) is None
 
 
 def test_a_caption_as_near_the_picture_under_it_goes_with_the_picture_over_it_when_the_page_captions_under():

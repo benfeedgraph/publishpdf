@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { ReportLink } from "../workspace";
 
 export interface AiUsageSummary {
   month_start: string;
@@ -58,7 +58,7 @@ export default function AiUsagePanel({ data, tenantId }: { data: AiUsageSummary;
                   <tr key={i}>
                     <td className="small">{new Date(r.at).toLocaleString()}</td>
                     <td>{r.label}{!r.ok && <span className="muted small"> (failed)</span>}</td>
-                    <td className="small">{r.report && r.report_id && tenantId ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : r.report ?? "—"}</td>
+                    <td className="small">{r.report && r.report_id && tenantId ? <ReportLink tenantId={tenantId} reportId={r.report_id}>{r.report}</ReportLink> : r.report ?? "–"}</td>
                     <td className="small muted">{r.model}</td>
                     <td className="num small">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                     <td className="num small">{fmtUsd(r.usd)}</td>

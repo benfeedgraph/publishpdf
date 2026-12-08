@@ -287,7 +287,9 @@
 {%- endmacro -%}
 
 {%- macro v2_kpis(b, figures) -%}
-<ul class="v2-kpis" id="{{ b.id }}">{% for t in b.tiles %}<li class="v2-kpi">{{ v2_pics(t.pics) }}{% if t.value %}<span class="v2-kpi-v">{{ runs(t.value, figures) }}</span>{% endif %}{% if t.label %} <span class="v2-kpi-l">{{ runs(t.label, figures) }}</span>{% endif %}{% if t.change %} <span class="v2-kpi-c">{{ runs(t.change, figures) }}</span>{% endif %}</li>{% endfor %}</ul>
+{#- (a space between a tile's value, label and change: in the page's text they are words apart, "~45 External",
+    never one word; the tile's flex layout ignores it) -#}
+<ul class="v2-kpis" id="{{ b.id }}">{% for t in b.tiles %}<li class="v2-kpi">{{ v2_pics(t.pics) }}{% if t.value %}<span class="v2-kpi-v">{{ runs(t.value, figures) }}</span> {% endif %}{% if t.label %}<span class="v2-kpi-l">{{ runs(t.label, figures) }}</span> {% endif %}{% if t.change %}<span class="v2-kpi-c">{{ runs(t.change, figures) }}</span>{% endif %}</li>{% endfor %}</ul>
 {%- endmacro -%}
 
 {#- `hbase`: the level of the section's own heading (1 on a section's own web page, 2 on a page of
@@ -327,7 +329,7 @@
 <div class="v2-gallery v2-g-{{ it.gallery[0].image_kind }}">{% for g in it.gallery %}{% if g.cutout %}{{ v2_unit(g, figures) }}{% elif not g.hide %}{{ v2_image(g, figures, true) }}{% endif %}{% endfor %}</div>
 {%- elif it.row %}
 <div class="v2-row">{% for g in it.row %}<div class="v2-row-cell" style="--w:{{ g.cutout.share or 100 }}">{{ v2_unit(g, figures) }}</div>{% endfor %}</div>
-{%- elif it.b %}
+{%- elif it.b and not it.b.in_hero %}
 {{ v2_block(it.b, figures, s, hbase) }}
 {%- endif %}
 {%- if it.scan %}<div class="sr-only v2-scan-text">{% for x in it.scan %}{{ v2_block(x, figures, s, hbase) }}{% endfor %}</div>{% endif %}

@@ -15,7 +15,7 @@ export interface BuildOption {
 export interface BuildOptions {
   default: BuildMode;
   options: BuildOption[];
-  allowance: { limit: number | null; used: number; remaining: number | null } | null;
+  allowance: { limit: number | null; used: number; remaining: number | null; balance?: number; available?: number | null } | null;
   credit_usd: number;
   /** The extractive "overview" landing page, offered only for long reports. */
   landing?: { available: boolean; min_pages: number };
@@ -46,7 +46,7 @@ export function LandingOption({ data, value, onChange }: {
         <span className="lo-body">
           <span className="lo-title">Add an overview page</span>
           <span className="bo-summary">A short landing page that pulls this report's own highlights, key figures and
-            contents onto one page, linking into the full report. Free — no AI, and every word and number is copied
+            contents onto one page, linking into the full report. It is free: no AI, and every word and number is copied
             unchanged from the report.</span>
           <span className="bo-best">Best for: long reports ({data.landing.min_pages}+ pages). The full report keeps its own address.</span>
         </span>
@@ -66,8 +66,8 @@ const SUMMARY: Record<BuildMode, string> = {
 };
 
 function points(o: BuildOption, checks: BuildOptions["checks"]): string[] {
-  if (o.mode === "layout") return ["Every page rebuilt as a web page: headings, cards, stat tiles, galleries", "AI never writes words or numbers — only arranges them",
-    `${checksText(checks)} — anything they flag waits for you to review`];
+  if (o.mode === "layout") return ["Every page rebuilt as a web page: headings, cards, stat tiles, galleries", "AI never writes words or numbers; it only arranges them",
+    `${checksText(checks)}. Anything they flag waits for you to review`];
   return [`Everything in “${BUILD_MODE_LABEL.layout}”, and:`, "AI double-checks flagged figures first, so fewer are left for you",
     ...(o.labels_available ? ["AI names sections our rules can't"] : [])];
 }
@@ -79,7 +79,7 @@ const BEST: Record<BuildMode, string> = {
 
 const rows = (checks: BuildOptions["checks"]): { label: string; cells: Record<BuildMode, string> }[] => [
   { label: "Words and numbers", cells: { layout: "Always from the PDF", full: "Always from the PDF" } },
-  { label: `Up to ${checks?.max_per_figure ?? 9} checks per figure`, cells: { layout: "Yes — flagged figures come to you", full: "Yes — AI re-reads flagged figures first" } },
+  { label: `Up to ${checks?.max_per_figure ?? 9} checks per figure`, cells: { layout: "Yes, flagged figures come to you", full: "Yes, AI re-reads flagged figures first" } },
   { label: "Every page", cells: { layout: "Rebuilt as a web page by AI", full: "Rebuilt as a web page by AI" } },
   { label: "Figures flagged by checks", cells: { layout: "You review every one", full: "AI double-checks first; you review what's left" } },
   { label: "Section labels", cells: { layout: "Rules", full: "Rules, then AI for the rest" } },
@@ -93,7 +93,9 @@ export default function BuildModePicker({ data, value, onChange, current }: {
 }) {
   const a = data.allowance;
   const chosen = data.options.find((o) => o.mode === value);
-  const short = !!chosen && !!a && a.remaining !== null && chosen.max_credits > a.remaining;
+  // What AI may still spend: the month's credits left plus any bought ones.
+  const left = a ? (a.available ?? a.remaining) : null;
+  const short = !!chosen && left !== null && chosen.max_credits > left;
   return (
     <fieldset className="build-picker">
       <legend>How should we build the web page?</legend>
@@ -132,11 +134,12 @@ export default function BuildModePicker({ data, value, onChange, current }: {
         Credits shown are the most an option can use. Most reports use far less: only design-heavy pages go to the AI, a layout
         already made for this PDF is reused for free, and the double-check only runs if figures are flagged.
         {a && (a.limit === null ? " Your workspace has no monthly limit." :
-          ` You have ${a.remaining!.toLocaleString()} of ${a.limit.toLocaleString()} credits left this month.`)}
+          ` You have ${a.remaining!.toLocaleString()} of ${a.limit.toLocaleString()} credits left this month` +
+          (a.balance ? `, plus ${a.balance.toLocaleString()} bought credits.` : "."))}
       </p>
       {short && (
         <p className="callout warn small" style={{ marginTop: 8 }}>
-          This could need more than the {a!.remaining} credits you have left. AI stops when they run out: the rest of the page
+          This could need more than the {left} credits you have left. AI stops when they run out: the rest of the page
           is built without AI, and nothing fails.
         </p>
       )}

@@ -1,9 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
-import { useParams } from "react-router-dom";
 import { api, del, formatDateTime, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button } from "../components/Spinner";
+import { useTenantId } from "../workspace";
 
 interface DomainT {
   id: string; hostname: string; status: string; failure_code: string | null; failure_reason: string | null;
@@ -23,7 +23,7 @@ function Copy({ text }: { text: string }) {
 }
 
 export default function Domain() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();
@@ -46,7 +46,7 @@ export default function Domain() {
   return (
     <>
       <h1>Custom domain</h1>
-      <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Until it's live, your site is at <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a> — a private preview address that search engines are told not to index.</p>
+      <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Until it's live, your site is at <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a>, a private preview address that search engines are told not to index.</p>
       {!d && isAdmin && (
         <form className="card inline-form" onSubmit={submit}>
           <input required value={host} onChange={(e) => setHost(e.target.value)} placeholder="investors.yourcompany.com" aria-label="Subdomain" />

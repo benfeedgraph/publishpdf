@@ -974,6 +974,58 @@ def _period(texts: list[str], text: str, cover: str, fy_start: int,
     return None, None, "low", None
 
 
+def stated(text: str, fy_start: int) -> dict:
+    """What these words — a document's own title words: its cover, first page and running lines —
+    state outright about its period, read in its fiscal calendar (`fy_start`, the month its year
+    starts) with the formats this module reads: {"periods": {(period, fiscal year)}, "years":
+    {fiscal year}, "spans": [(start, end, its periods, its years)] of the NFKC form of `text`,
+    each label or phrase that says them}. Only what is written: a period label ("Q2 FY27", "3Q25", "3. Quartal 2025",
+    "2026年3月期第2四半期"), a span ended on a date ("Quarter and Six Months ended 30th
+    September, 2026", "year ended 31st March, 2026"), an annual report's year ("Report and
+    Accounts 2026"), a fiscal year ("FY 2025-26", "FY26", "2026年3月期"). Never a quarter worked
+    out from the date a deck was presented, nor a bare year."""
+    t = unicodedata.normalize("NFKC", text or "")
+    spans: list[tuple[int, int, set[tuple[str, int]], set[int]]] = []
+
+    def took(a: int, b: int, periods: set[tuple[str, int]], years: set[int]) -> None:
+        spans.append((a, b, periods, years | {fy for _, fy in periods}))
+    for rx in (_PERIOD_TOKEN, _PERIOD_TOKEN_US, _PERIOD_TOKEN_DE, _PERIOD_TOKEN_JA):
+        for pm in rx.finditer(t):
+            got = {({"Q": f"q{num}", "H": f"h{num}", "9": "9m"}[kind], fy)
+                   for (kind, num, fy), _ in _period_tokens(pm.group(0))}
+            if got:
+                took(pm.start(), pm.end(), got, set())
+    for em in _ENDED.finditer(t):
+        d = parse_date(em.group(2))
+        if not (d and d.precision == "day"):
+            continue
+        fy, q = _fiscal(date.fromisoformat(d.iso), fy_start)
+        took(em.start(), em.end(), {("fy", fy) if s == "year" else
+                                    ("9m", fy) if "nine" in s else
+                                    (f"h{1 if q <= 2 else 2}", fy) if ("half" in s or "six" in s) else (f"q{q}", fy)
+                                    for s in (x.lower() for x in re.findall(_SPAN, t[em.start():em.start(2)], re.I))}, set())
+    for m in _ANNUAL_YEAR.finditer(t):
+        took(m.start(1), m.end(), {("fy", _end_year(m.group(1), m.group(2)))}, set())
+    for m in _FY_PHRASE.finditer(t):
+        a, b = next((m.group(x), m.group(y)) for x, y in (("a", "b"), ("c", "d"), ("e", "f")) if m.group(x))
+        took(m.start(), m.end(), set(), {_end_year(a, b)})
+    for m in _FY_LABEL.finditer(t):
+        try:
+            took(m.start(), m.end(), set(), {_fy_label(m.group(1))})
+        except (FiscalYearError, ValueError):
+            pass
+    for m in _FY_JA.finditer(t):
+        took(m.start(), m.end(), set(), {int(m.group(1))})
+    periods = {p for _, _, ps, _ in spans for p in ps}
+    years = {y for _, _, _, ys in spans for y in ys}
+    return {"periods": periods, "years": years, "spans": spans}
+
+
+def fiscal_start(text: str, currency: str | None) -> int:
+    """The month a report's fiscal year starts (_fy_start), for callers outside this module."""
+    return _fy_start(text, currency)
+
+
 # --- the whole thing -------------------------------------------------------------------------
 
 def detect_metadata(pdf_bytes: bytes, max_pages: int = 6, filename: str | None = None) -> dict:

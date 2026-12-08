@@ -267,8 +267,6 @@ def verify_email_code(email: str, code: str, ip: str | None, user_agent: str | N
 
 def complete_signup(signup_token: str, name: str, company: str, ip: str | None, user_agent: str | None) -> str:
     """Create the user and their own workspace (they become its admin); returns a session token."""
-    import re as _re
-
     from app.models import SignupToken
 
     name, company = name.strip()[:120], company.strip()[:200]
@@ -284,11 +282,8 @@ def complete_signup(signup_token: str, name: str, company: str, ip: str | None, 
             raise AuthError("An account already exists for this email. Sign in instead.")
         user = User(email=st, name=name)
         s.add(user)
-        base = _re.sub(r"[^a-z0-9]+", "-", company.lower()).strip("-")[:40] or "workspace"
-        slug, n = base, 1
-        while s.scalars(select(Tenant).where(Tenant.slug == slug)).first():
-            n += 1
-            slug = f"{base}-{n}"
+        from app import slugs
+        slug = slugs.workspace_slug(company, lambda x: s.scalars(select(Tenant).where(Tenant.slug == x)).first() is not None)
         from app import plans
         # New workspaces start on the Free plan and its monthly AI credit allowance.
         tenant = Tenant(slug=slug, name=company, plan=plans.DEFAULT_PLAN,

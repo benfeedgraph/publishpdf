@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { api, del, DESIGN_SOURCE_LABEL, designSourceOf, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { api, ApiError, del, DESIGN_SOURCE_LABEL, designSourceOf, put, REPORT_TYPE_LABEL, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
 import DesignPicker, { type DesignDraft, type ThemeT } from "../../components/DesignPicker";
 import PreviewTab, { PublishPanel } from "./PreviewTab";
@@ -12,7 +12,10 @@ import VersionsTab from "./VersionsTab";
 import { IconCheck } from "../../components/Icons";
 import { Button, Loading, Spinner } from "../../components/Spinner";
 import WizardFooter from "./WizardFooter";
+import { StatusChip, type Tone } from "../../components/ui";
 import { STEP, STEPS, type StepKey as Step } from "../../steps";
+import { reportPath, workspacePath } from "../../paths";
+import { NotFound, useTenantId, useWorkspaceSlug } from "../../workspace";
 
 // The steps' names, numbers and order come from one definition (backend/app/steps.py).
 const STEP_ORDER: Step[] = STEPS.map((s) => s.key);
@@ -21,27 +24,45 @@ export const STATUS_CLASS: Record<string, string> = {
 };
 
 export default function ReportPage() {
-  const { tenantId, reportId } = useParams();
-  const [params, setParams] = useSearchParams();
+  // /{workspace}/reports/{report}[/{step}][?version=3][&item=12]
+  const { report: reportRef = "", step: stepInPath } = useParams();
+  const tenantId = useTenantId();
+  const ws = useWorkspaceSlug();
+  const [params] = useSearchParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const qc = useQueryClient();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  // The report the address names: from the workspace's list when it's loaded, else asked by name.
+  const ref = useQuery({
+    queryKey: ["report-ref", tenantId, reportRef],
+    queryFn: async () => (await api<Report>(`/api/tenants/${tenantId}/reports/by-slug/${encodeURIComponent(reportRef)}`)).id,
+    initialData: () => qc.getQueryData<{ reports: Report[] }>(["reports", tenantId])?.reports.find((r) => (r.slug ?? r.id) === reportRef)?.id,
+    staleTime: Infinity,
+  });
+  const reportId = ref.data;
   const remove = useMutation({
     mutationFn: () => del(`/api/tenants/${tenantId}/reports/${reportId}`),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ["reports", tenantId] });
-      navigate(`/t/${tenantId}`);
+      navigate(workspacePath(ws));
     },
     onError: (e: Error) => setDeleteError(e.message),
   });
   const report = useQuery({
     queryKey: ["report", reportId],
     queryFn: () => api<Report>(`/api/tenants/${tenantId}/reports/${reportId}`),
+    enabled: !!reportId,
     refetchInterval: (q) => (q.state.data?.versions?.[0]?.status === "processing" ? 2500 : false),
   });
-  const versionId = params.get("v") ?? report.data?.versions?.[0]?.id;
+  // The newest version has no ?version in the address; an older one is ?version=<its number>.
+  const versions = report.data?.versions ?? [];
+  const asked = params.get("version");
+  const shown = (asked ? versions.find((x) => String(x.version_no) === asked) : undefined) ?? versions[0];
+  const versionId = shown?.id;
+  const older = shown && shown.id !== versions[0]?.id ? shown.version_no : undefined;
   const version = useQuery({
     queryKey: ["version", versionId],
     queryFn: async () => {
@@ -53,7 +74,7 @@ export default function ReportPage() {
         await qc.prefetchQuery(issuesQuery(tenantId!, reportId!, next));
       return next;
     },
-    enabled: !!versionId,
+    enabled: !!versionId && !!reportId,
     refetchInterval: (q) => (q.state.data?.status === "processing" ? 1500 : false),
   });
   const v = version.data;
@@ -61,20 +82,33 @@ export default function ReportPage() {
   // Opened fresh: Step 1 until it's done, then Design (Review only once you've been there).
   const defaultStep: Step = !v || v.status === "processing" || blocked ? "verify" : v.published_at ? "publish"
     : reachedStep(v.id) >= STEP_ORDER.indexOf("review") ? "review" : "design";
-  // An unknown ?step= (an old link, say) opens the step this version is at.
-  const asked = params.get("step") as Step | null;
-  const step: Step = asked && STEP_ORDER.includes(asked) ? asked : defaultStep;
-  const go = (s: Step, tab?: string) => { const n = new URLSearchParams(params); n.set("step", s); if (versionId) n.set("v", versionId); n.delete("tab"); if (tab) n.set("tab", tab); setParams(n); window.scrollTo(0, 0); };
+  // An unknown step (an old link, say) opens the step this version is at.
+  const askedStep = (stepInPath ?? null) as Step | null;
+  const step: Step = askedStep && STEP_ORDER.includes(askedStep) ? askedStep : defaultStep;
+  // Where a step is: this report's address with the step, the version when it's an older one,
+  // the item picked on the review list, and a tab when one is asked for.
+  const stepAddress = (s: Step, tab?: string) => {
+    const n = new URLSearchParams(params);
+    for (const k of ["version", "tab"]) n.delete(k);
+    if (older !== undefined) n.set("version", String(older));
+    if (tab) n.set("tab", tab);
+    const q = n.toString();
+    return { pathname: reportPath(ws, report.data ?? reportRef, s), search: q ? `?${q}` : "" };
+  };
+  const go = (s: Step, tab?: string) => { navigate(stepAddress(s, tab)); window.scrollTo(0, 0); };
   // Once a step is on screen it stays there: a re-check finishing (a status change) never
   // moves you to another step. The step goes into the address; you move on with the buttons.
-  const pinned = !!v && asked === step;
+  // An address naming the newest version, or none that exists, drops its ?version.
+  const pinned = !!v && askedStep === step && (asked ?? undefined) === (older === undefined ? undefined : String(older));
   useEffect(() => {
     if (!v || pinned) return;
-    const n = new URLSearchParams(params); n.set("step", step); if (versionId) n.set("v", versionId);
-    setParams(n, { replace: true });
-  }, [v, pinned, step, versionId, params, setParams]);
+    const to = stepAddress(step, params.get("tab") ?? undefined);
+    if (to.pathname !== location.pathname || to.search !== location.search) navigate(to, { replace: true });
+  });
   useEffect(() => { if (v) rememberStep(v.id, STEP_ORDER.indexOf(step)); }, [v, step]);
 
+  // a report this workspace doesn't have reads as an address that doesn't exist
+  if (ref.isError) return ref.error instanceof ApiError && ref.error.status === 404 ? <NotFound /> : <p className="error">{ref.error.message}</p>;
   if (report.isPending) return <><div className="sk sk-title" /><div className="sk sk-line" /><div className="sk sk-block" /></>;
   // A failed background refresh keeps the page as it was (the next poll retries); only a
   // report that never loaded shows the error.
@@ -100,11 +134,22 @@ export default function ReportPage() {
 
   return (
     <>
-      <p className="crumbs"><Link to={`/t/${tenantId}`}>Reports</Link> / {r.period_label}</p>
-      <div className="page-head">
-        <div>
-          <h1>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</h1>
-          <p className="muted small">{r.company_name} · {r.currency} · {r.reporting_unit}{v?.page_count ? ` · ${v.page_count} pages` : ""}</p>
+      <nav className="folio-crumbs" aria-label="Breadcrumb"><Link to={workspacePath(ws)}>Reports</Link><span>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</span></nav>
+      <div className="page-head report-head">
+        <div className="report-head-main">
+          <div className="report-cover" aria-hidden>
+            {v?.schema_sha256 && <img alt="" src={`/api/tenants/${tenantId}/reports/${r.id}/versions/${v.id}/thumb.webp`} onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+          </div>
+          <div>
+            <h1>{r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</h1>
+            <p className="meta-chips">
+              <span className="mchip strong">{r.company_name}</span>
+              <span className="mchip">{r.currency}</span>
+              <span className="mchip">{r.reporting_unit}</span>
+              {v?.page_count ? <span className="mchip">{v.page_count} pages</span> : null}
+              {v && <VersionChip v={v} />}
+            </p>
+          </div>
         </div>
         <div className="btn-row">
           {isAdmin && (
@@ -120,14 +165,14 @@ export default function ReportPage() {
       </div>
       {deleteError && <p className="error" role="alert">{deleteError}</p>}
 
-      <nav className="stepper" aria-label="Steps">
+      <nav className="stepper folio-stepper" aria-label="Steps" data-tour="stepper">
         {steps.map((s, i) => {
           const current = step === s.key;
           const said = current ? "current step" : s.state === "done" ? "done" : s.state === "blocked" ? "needs attention" : "not started";
           return (
-            <button key={s.key} className={`step ${current ? "active" : ""} ${s.state}`} onClick={() => go(s.key)} aria-current={current ? "step" : undefined}>
+            <button key={s.key} className={`step tone-${s.key} ${current ? "active" : ""} ${s.state}`} onClick={() => go(s.key)} aria-current={current ? "step" : undefined}>
               <span className={`step-n ${!current && !s.state && i > at ? "upcoming" : ""}`} aria-hidden>
-                {s.state === "done" ? <IconCheck size={14} /> : s.state === "blocked" ? "!" : current && v?.status === "processing" && s.key === "verify" ? <Spinner decorative size={12} /> : i + 1}
+                {s.state === "done" ? <IconCheck size={14} /> : s.state === "blocked" ? "!" : i + 1}
               </span>
               <span><span className="step-t">{STEP[s.key].title}</span><span className="sr-only"> ({said})</span><br /><span className="step-s">{s.sub}</span></span>
             </button>
@@ -135,20 +180,33 @@ export default function ReportPage() {
         })}
       </nav>
       <div className="step-eyebrow">
-        <p className="small"><span className="eyebrow">Step {STEP[step].number} of {STEPS.length}</span> <strong>{STEP[step].title}</strong> — <span className="muted">{STEP[step].help}</span></p>
+        <p className="small muted">{STEP[step].help}</p>
       </div>
 
       {(report.isError || version.isError) && (
-        <p className="callout warn small" role="status">Lost touch with the server for a moment — retrying automatically. Nothing you've done is lost.</p>
+        <p className="callout warn small" role="status">Lost touch with the server for a moment. Retrying automatically; nothing you've done is lost.</p>
       )}
       {!v && version.isError && <p className="error">{version.error.message}</p>}
       {!v && !version.isError && <Loading label="Loading this version" />}
+      <div data-tour="step-body">
       {v && step === "verify" && <VerifyStep tenantId={tenantId!} report={r} version={v} onContinue={() => go("design")} />}
       {v && step === "design" && <DesignStep tenantId={tenantId!} report={r} versionId={v.id} isAdmin={isAdmin} back={back} onDone={() => go("review")} />}
       {v && step === "review" && <ReviewStep tenantId={tenantId!} report={r} version={v} back={back} onContinue={() => go("publish")} />}
       {v && step === "publish" && <PublishStep tenantId={tenantId!} report={r} version={v} isAdmin={isAdmin} back={back} onGo={go} />}
+      </div>
     </>
   );
+}
+
+/** Where this version is, as one status chip (a dot, never a spinner). */
+function VersionChip({ v }: { v: VersionDetail }) {
+  const [tone, text]: [Tone, string] = v.is_live ? ["publish", "Live"]
+    : v.status === "processing" ? ["processing", "Checking figures"]
+    : v.status === "failed" ? ["issue", "Failed"]
+    : v.status === "validation_issues" ? ["issue", "Needs your decision"]
+    : v.published_at ? ["neutral", "Replaced by a newer version"]
+    : ["review", "Ready for review"];
+  return <StatusChip tone={tone} pulse={v.status === "processing"}>{text}</StatusChip>;
 }
 
 // The furthest step opened for each version, in this browser only (a fresh open of a report
@@ -166,6 +224,7 @@ type Back = { label: string; onClick: () => void } | undefined;
 function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { tenantId: string; report: Report; versionId: string; isAdmin: boolean; back: Back; onDone: () => void }) {
   const qc = useQueryClient();
   const navigate = useNavigate();
+  const ws = useWorkspaceSlug();
   const [err, setErr] = useState<string | null>(null);
   // What the picker currently shows; "dirty" means it differs from the design already applied.
   const [draft, setDraft] = useState<DesignDraft | null>(null);
@@ -178,7 +237,12 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
     },
     onSuccess: async (res) => {
       await Promise.all(["report", "version", "settings", "reports"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
-      if (res.version_id) navigate(`/t/${tenantId}/reports/${report.id}?v=${res.version_id}&step=review`);
+      if (res.version_id) {
+        // the version the design went into (a new one is the newest: no ?version)
+        const fresh = qc.getQueryData<Report>(["report", report.id])?.versions ?? [];
+        const built = fresh.find((x) => x.id === res.version_id);
+        navigate(reportPath(ws, report, "review", { version: built && built.id !== fresh[0]?.id ? built.version_no : undefined }));
+      }
       else onDone();
     },
     onError: (e: Error) => setErr(e.message),
@@ -204,7 +268,7 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
         keepOwnDesign={!!report.theme_override && report.design_source !== "pdf"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
         applyLabel="Use this design and rebuild the page" onApply={(theme, opts) => apply.mutate({ theme, ...opts })} />
       <WizardFooter back={back}
-        hint={changed ? "Your changes are applied when you continue — the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
+        hint={changed ? "Your changes are applied when you continue, and the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
         next={changed
           ? { label: "Apply design & review →", busy: apply.isPending, busyLabel: "Applying the design", onClick: () => draft && apply.mutate({ theme: draft.theme, makeDefault: draft.makeDefault, mode: draft.mode }) }
           : next} />
@@ -230,7 +294,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
           <button className={tab === "data" ? "active" : ""} onClick={() => setTab("data")}>Extracted data</button>
         </div>
       </div>
-      {rebuilding && <div className="callout info row" style={{ gap: 10 }}><Spinner label="Rebuilding" /> Rebuilding the page — this view updates when it's ready.</div>}
+      {rebuilding && <div className="callout info row" style={{ gap: 10 }}><Spinner label="Rebuilding" /> Rebuilding the page. This view updates when it's ready.</div>}
       {tab === "page" && <PreviewTab tenantId={tenantId} report={report} version={version} hidePublish />}
       {tab === "issues" && <ValidationTab tenantId={tenantId} report={report} version={version} />}
       {tab === "data" && <SchemaTab tenantId={tenantId} report={report} version={version} />}
@@ -239,7 +303,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
         next={{
           label: `Next: ${STEP.publish.title} →`, onClick: onContinue,
           disabled: rebuilding || open > 0, waiting: rebuilding,
-          reason: rebuilding ? "Rebuilding the page — this unlocks automatically when it's ready." : `Resolve ${open} blocking figure${open === 1 ? "" : "s"} first (Checks & issues).`,
+          reason: rebuilding ? undefined : `Resolve ${open} blocking figure${open === 1 ? "" : "s"} first (Checks & issues).`,
         }} />
     </div>
   );
@@ -247,6 +311,7 @@ function ReviewStep({ tenantId, report, version, back, onContinue }: { tenantId:
 
 function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenantId: string; report: Report; version: VersionDetail; isAdmin: boolean; back: Back; onGo: (s: Step, tab?: string) => void }) {
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ site_origin: string }>(`/api/tenants/${tenantId}/settings`) });
+  const ws = useWorkspaceSlug();
   const [copied, setCopied] = useState(false);
   const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.path}` : null;
   const overviewUrl = liveUrl && version.has_overview ? `${liveUrl}overview/` : null;
@@ -265,7 +330,7 @@ function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenan
       </div>
       {version.is_live ? (
         <WizardFooter back={back}
-          hint={<>Your page is live. <Link to={`/t/${tenantId}`}>Back to all reports</Link></>}
+          hint={<>Your page is live. <Link to={workspacePath(ws)}>Back to all reports</Link></>}
           extra={<>
             {overviewUrl && <a className="button secondary" href={overviewUrl} target="_blank" rel="noreferrer">View overview ↗</a>}
             {liveUrl && <button type="button" className="secondary" onClick={copy} aria-live="polite">{copied ? <><IconCheck size={14} /> Copied</> : "Copy link"}</button>}

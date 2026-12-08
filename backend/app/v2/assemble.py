@@ -91,6 +91,30 @@ HEADING_SIZE = 1.2            # a shown line this many times the page's usual ty
 OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
 
 
+# a title's joining mark at a line's end: the phrase goes on ("Paperboards, Paper &", "Growth -")
+_JOINING_END = re.compile(r"(?:^|\s)[&+/,(\-–—]$|[,(/]$")
+_LETTER_WORD = re.compile(r"[^\W\d_][\w'’.\-]*")
+
+
+def mid_phrase(text: str) -> bool:
+    """A title's text stops where its phrase can't end: on a joining mark ("Paper &", "Growth –",
+    "Paper,"), or, in a title written in title case (its other words capitalised, most of them),
+    on a word in lower case: title case capitalises a title's last word, so a lower-case word
+    there ("Announcing Strategic Acquisition of") is inside the title, never its end. A title in
+    sentence case or in capitals can't be told this way and is taken as it is."""
+    t = " ".join((text or "").split())
+    if not t:
+        return False
+    if _JOINING_END.search(t):
+        return True
+    words = _LETTER_WORD.findall(t)
+    if len(words) < 2 or not words[-1][0].islower() or t[-1] in _TERMINAL + _CLOSERS:
+        return False
+    before = words[:-1]
+    capital = sum(1 for w in before if w[0].isupper())
+    return capital > len(before) - capital and words[0][0].isupper()
+
+
 # ------------------------------------------------------------------ pieces
 
 
@@ -507,6 +531,12 @@ def title_over(t: tuple, size: float, g: tuple, others: list) -> float | None:
     return max(gap, 0.0)
 
 
+def title_within(t: tuple, g: tuple, slack: float = 1.0) -> bool:
+    """A title printed inside its chart's own graphic (a picture whose top band carries the chart's
+    name): it is on its graphic, as a title set over it is."""
+    return g[0] - slack <= t[0] and t[2] <= g[2] + slack and g[1] - slack <= t[1] and t[3] <= g[3] + slack
+
+
 def _cut_mid_sentence(text: str) -> bool:
     t = text.rstrip()
     if not t:
@@ -536,6 +566,7 @@ class _Plan:
     title_source: str = "model"
     model_title_ids: list[str] = field(default_factory=list)
     picture: str = ""                              # why the page was read from its picture, if it was
+    joined_ids: list[str] = field(default_factory=list)   # title lines set otherwise, joined so it isn't cut mid-phrase
 
 
 @dataclass
@@ -600,14 +631,27 @@ class Assembler:
     def _alike(self, title_ids: list[str]) -> list[str]:
         """A title is the pieces set like its first one (type size within TITLE_SIZE, the same
         weight): a line set apart from it — a tagline beside a slide's title — is a heading of its
-        own, kept in its block."""
+        own, kept in its block. A title is never cut mid-phrase, though: while the lines kept stop
+        where the phrase can't end (mid_phrase: "Announcing Strategic Acquisition of"), the next
+        line of the title as read is the title's too, however it is set ("Mother Sparsh Baby Care
+        Pvt. Ltd." in another type under it)."""
+        self._joined = []
         if len(title_ids) < 2:
             return title_ids
         first = self.pieces[title_ids[0]]
         size = first.size or (first.bbox[3] - first.bbox[1])
-        return [i for i in title_ids
+        kept = [i for i in title_ids
                 if abs((self.pieces[i].size or (self.pieces[i].bbox[3] - self.pieces[i].bbox[1])) - size) <= TITLE_SIZE * size
                 and self.pieces[i].bold == first.bold]
+        alike = set(kept)
+        for k, i in enumerate(title_ids):
+            if i in kept or title_ids[k - 1] not in kept:
+                continue
+            upto = [j for j in title_ids[:k] if j in kept]
+            if mid_phrase(" ".join(self.pieces[j].text for j in upto)):
+                kept = [j for j in title_ids if j in kept or j == i]
+        self._joined = [i for i in kept if i not in alike]
+        return kept
 
     def _top_title(self, n: int, title_ids: list[str]) -> list[str]:
         """The page's title as the document sets its titles: when the labelled title sits outside
@@ -733,6 +777,7 @@ class Assembler:
                     break
         model_ids = list(title_ids)
         title_ids = self._alike(title_ids)
+        joined = list(self._joined)
         title_ids = self._top_title(n, title_ids)
         # a page read from its picture (no usable text layer): its title and blocks are the model's
         # reading, shown and flagged as such
@@ -760,7 +805,8 @@ class Assembler:
                      str(lp.get("page_role") or "content"), content, hidden, title_at, problems, moves,
                      "model" if title_ids == model_ids else
                      "trimmed" if set(title_ids) < set(model_ids) else "top_line", model_ids,
-                     str(lp.get("read_from_picture") or "") if picture else "")
+                     str(lp.get("read_from_picture") or "") if picture else "",
+                     joined_ids=[i for i in joined if i in title_ids])
 
     def _unhide(self, n: int, blocks: list[dict], moves: list[str]) -> list[dict]:
         """Text labelled header_footer or decoration is shown nowhere only when it is a running line
@@ -859,7 +905,7 @@ class Assembler:
                            and (gap := title_over(box, size, graphic[id(c)], boxes)) is not None)
             text = collapse(" ".join(pp[i].text for i in tids))[:50]
             if not cands:
-                if graphic[id(b)]:
+                if graphic[id(b)] and not title_within(box, graphic[id(b)]):
                     problems.append(f"chart title {tids[0]} “{text}” has no chart graphic directly under it")
                 continue
             if len(cands) > 1 and cands[1][0] == cands[0][0]:
@@ -1117,6 +1163,8 @@ class Assembler:
                "heading_text": collapse(tp.title_text) if heading_source else
                collapse(" ".join(self.pieces[i].text for i in heading["ids"])),
                **({"heading_source": "picture"} if heading_source else {}),
+               # (its lines set otherwise than its first, joined so the title isn't cut mid-phrase)
+               **({"heading_joined_ids": joined} if tp is not None and (joined := [i for i in heading["ids"] if i in tp.joined_ids]) else {}),
                "order": int(s.id[1:]), "slug": "", "pages": [],
                "source": {"page": tp.n if tp is not None else first_page, "bbox": src_bbox}, "blocks": []}
         out["slug"] = _slug(out["heading_text"]) or f"page-{first_page}"
@@ -2795,5 +2843,19 @@ def assemble(pieces: Any, labelled_pages: list[dict], metadata: dict | None = No
     with decimal_comma(decimal_mark(texts) == ","):
         asm = Assembler(pieces, labelled_pages, metadata)
         doc = asm.build()
-    from app.v2 import records      # each figure's row, period, basis and unit as its page prints them
-    return records.attach(doc, {pid: p.bbox for pid, p in asm.pieces.items()})
+    from app.v2 import marks, records  # each figure's row, period, basis and unit as its page prints them
+    doc = records.attach(doc, {pid: p.bbox for pid, p in asm.pieces.items()})
+    # (a number printed by a down arrow or triangle is a fall: negative, whatever its digits say)
+    pages = pieces.get("pages") if isinstance(pieces, dict) else pieces
+    if isinstance(pages, list):
+        pages = [pg for pg in pages if isinstance(pg, dict) and pg.get("marks")]
+        words = {pg.get("page"): [tuple(w.bbox) for t in pg.get("text") or [] for w in t.get("words") or []
+                                  if hasattr(w, "bbox")] for pg in pages}
+        marks.signs(doc, pages, words)
+        # (each page's drawn marks, for the page to show them as printed with the words they stand by)
+        by_page = {pg.get("page"): [{"id": m["id"], "bbox": m["bbox"], "points": m["points"]}
+                                    for m in pg.get("marks") or [] if not m.get("glyph")] for pg in pages}
+        for dp in doc.get("pages") or []:
+            if by_page.get(dp.get("page")):
+                dp["marks"] = by_page[dp["page"]]
+    return doc

@@ -64,3 +64,17 @@ export const IconCalendar = ({ size = 16 }: { size?: number }) => svg(<>
   <Tint d="M3 9h18v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
   <rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 9h18M8 3v4M16 3v4" /></>, size);
 export const IconDownload = ({ size = 16 }: { size?: number }) => svg(<path d="M12 4v11M7 10l5 5 5-5M5 20h14" />, size);
+export const IconCard = ({ size = 18 }: { size?: number }) => svg(<>
+  <Tint d="M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  <rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 10h18M7 15h3" /></>, size);
+export const IconWallet = ({ size = 18 }: { size?: number }) => svg(<>
+  <Tint d="M4 7h15a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a1 1 0 0 1 1-1z" />
+  <path d="M19 7V5.5A1.5 1.5 0 0 0 17.2 4L4.6 6.3A2 2 0 0 0 3 8.3V18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2H4" />
+  <path d="M16 13.5h.01" strokeWidth={2.6} /></>, size);
+export const IconReceipt = ({ size = 18 }: { size?: number }) => svg(<>
+  <Tint d="M6 3h12v18l-3-2-3 2-3-2-3 2z" />
+  <path d="M6 3h12v18l-3-2-3 2-3-2-3 2z" /><path d="M9 8h6M9 12h6M9 16h3" /></>, size);
+export const IconChevronRight = ({ size = 16 }: { size?: number }) => svg(<path d="m9 6 6 6-6 6" strokeWidth={2} />, size);
+export const IconMore = ({ size = 18 }: { size?: number }) => svg(<>
+  <circle cx="5" cy="12" r="1.4" fill="currentColor" /><circle cx="12" cy="12" r="1.4" fill="currentColor" />
+  <circle cx="19" cy="12" r="1.4" fill="currentColor" /></>, size);

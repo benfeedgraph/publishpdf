@@ -13,6 +13,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Upload
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import defer
 
 from app import audit, db, storage
@@ -40,6 +41,7 @@ from app.reports import (
     disclaimer_problem,
     effective_theme,
     fiscal_year_labels,
+    item_numbers,
     landing_of,
     logo_src,
     store_source,
@@ -53,7 +55,9 @@ from app.reports import (
     open_blocking,
     preview_archive,
     publish,
+    report_slugs,
     report_status,
+    site_paths,
     rollback,
     settings_for,
     site_nav,
@@ -119,17 +123,23 @@ def version_json(v: ReportVersion, *, live_id: uuid.UUID | None = None) -> dict:
                                       and v.validated_bundle_sha256 == v.bundle_sha256)}
 
 
-def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None = None) -> dict:
-    """`fy_label`: how the company writes the year (reports.fiscal_year_labels), if known."""
+def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None = None, slug: str | None = None,
+                site_path: str | None = None) -> dict:
+    """`fy_label`: how the company writes the year (reports.fiscal_year_labels), if known.
+    `slug`: its dashboard address name (reports.report_slugs), if it has one yet.
+    `site_path`: the web address its live (else newest) version's document keeps (reports.site_paths)."""
     latest = versions[0] if versions else None
     from app.render.site import report_base_path
-    return {"id": str(r.id), "company_name": r.company_name, "report_type": r.report_type,
+    return {"id": str(r.id), "slug": slug, "company_name": r.company_name, "report_type": r.report_type,
             "fiscal_year": r.fiscal_year, "fiscal_year_label": fy_label,
             "period": r.period, "period_label": period_label(r.period, r.fiscal_year, fy_label),
             "currency": r.currency, "reporting_unit": r.reporting_unit, "status": report_status(r, latest),
             "live_version_id": str(r.live_version_id) if r.live_version_id else None,
             "latest_version": version_json(latest, live_id=r.live_version_id) if latest else None,
-            "path": report_base_path({"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
+            # the address its pages are built at: the one its (live, else latest) version's document
+            # keeps (v2: from what the PDF prints), else the one its confirmed values give
+            "path": report_base_path({"site_path": site_path} if site_path
+                                     else {"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
             "theme_override": r.theme_override, "created_at": _iso(r.created_at),
             "updated_at": _iso(latest.created_at if latest else r.created_at)}
 
@@ -152,7 +162,8 @@ async def upload(file: UploadFile = File(...), company_name: str = Form(...), re
                 "company_name": company_name, "report_type": report_type, "fiscal_year": fiscal_year,
                 "period": period, "currency": currency, "reporting_unit": reporting_unit,
                 "period_start": period_start, "period_end": period_end})
-            return {"report_id": str(v.report_id), "version": version_json(v)}
+            return {"report_id": str(v.report_id), "report_slug": report_slugs(s, [v.report_id]).get(v.report_id),
+                    "version": version_json(v)}
     except ReportError as e:
         raise _err(e) from e
 
@@ -298,7 +309,8 @@ def create_from_source(body: CreateIn, ctx: Context = Depends(require("report.up
             v = create_version(s, ctx, src,
                                body.model_dump(exclude={"source_file_id", "build_mode", "credits_shown", "landing"}),
                                build_mode=body.build_mode, landing=landing)
-            return {"report_id": str(v.report_id), "version": version_json(v)}
+            return {"report_id": str(v.report_id), "report_slug": report_slugs(s, [v.report_id]).get(v.report_id),
+                    "version": version_json(v)}
     except ReportError as e:
         raise _err(e) from e
 
@@ -320,7 +332,10 @@ def list_reports(ctx: Context = Depends(require("report.view"))) -> dict:
                             .order_by(Report.fiscal_year.desc(), Report.created_at.desc())).all()
         latest = latest_versions(s)
         labels = fiscal_year_labels(s, [r.id for r in reports])
-        return {"reports": [report_json(r, [latest[r.id]] if r.id in latest else [], labels.get(r.id)) for r in reports]}
+        names = report_slugs(s, [r.id for r in reports])
+        paths = site_paths(s, [r.id for r in reports])
+        return {"reports": [report_json(r, [latest[r.id]] if r.id in latest else [], labels.get(r.id), names.get(r.id),
+                                        paths.get(r.id)) for r in reports]}
 
 
 @router.get("/fiscal-year")
@@ -346,15 +361,48 @@ def report_archive(report_id: uuid.UUID, ctx: Context = Depends(require("report.
         return site_nav(s, ctx, _get_report(s, report_id))
 
 
+_SLUG = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,78}[a-z0-9])?")
+
+
+@router.get("/by-slug/{slug}")
+def get_report_by_slug(slug: str, ctx: Context = Depends(require("report.view"))) -> dict:
+    """The report at /{workspace}/reports/{slug} in the dashboard: the same answer as
+    GET /{report_id}. Only this workspace's reports are looked at (the membership check and
+    RLS, as for every report route); one that isn't here is "Report not found." whether or not
+    another workspace has that slug. A report with no slug yet (made before migration 0016)
+    is addressed by its id."""
+    with db.session(ctx) as s:
+        rid = None
+        if _SLUG.fullmatch(slug):
+            try:
+                with s.begin_nested():
+                    rid = s.scalar(text("SELECT id FROM reports WHERE tenant_id = :t AND slug = :slug AND deleted_at IS NULL"),
+                                   {"t": ctx.require_tenant(), "slug": slug})
+            except DBAPIError:                  # (migration 0016 not applied yet)
+                rid = None
+        if rid is None:
+            try:
+                rid = uuid.UUID(slug)
+            except ValueError:
+                raise HTTPException(404, "Report not found.") from None
+            if report_slugs(s, [rid]):            # it has a slug: that is its address
+                raise HTTPException(404, "Report not found.")
+        return _report_detail(s, ctx, _get_report(s, rid))
+
+
 @router.get("/{report_id}")
 def get_report(report_id: uuid.UUID, ctx: Context = Depends(require("report.view"))) -> dict:
     with db.session(ctx) as s:
-        r = _get_report(s, report_id)
-        versions = versions_for(s, r.id)
-        out = report_json(r, versions, fiscal_year_labels(s, [r.id]).get(r.id))
-        out["versions"] = [version_json(v, live_id=r.live_version_id) for v in versions]
-        out["design_source"] = design_source(ctx, r, versions[0].source_sha256 if versions else None)
-        return out
+        return _report_detail(s, ctx, _get_report(s, report_id))
+
+
+def _report_detail(s, ctx: Context, r: Report) -> dict:
+    versions = versions_for(s, r.id)
+    out = report_json(r, versions, fiscal_year_labels(s, [r.id]).get(r.id), report_slugs(s, [r.id]).get(r.id),
+                      site_paths(s, [r.id]).get(r.id))
+    out["versions"] = [version_json(v, live_id=r.live_version_id) for v in versions]
+    out["design_source"] = design_source(ctx, r, versions[0].source_sha256 if versions else None)
+    return out
 
 
 @router.delete("/{report_id}", status_code=204)
@@ -803,9 +851,10 @@ def change_build_mode(report_id: uuid.UUID, version_id: uuid.UUID, body: BuildMo
 # ------------------------------------------------------------------ validation issues
 
 
-def issue_json(i: ValidationIssue, figures: dict) -> dict:
+def issue_json(i: ValidationIssue, figures: dict, no: int | None = None) -> dict:
+    """`no`: the item's number in its version (reports.item_numbers), the dashboard's ?item=."""
     f = figures.get(i.fid) if i.fid else None
-    return {"id": str(i.id), "check": i.check_name, "severity": i.severity, "fid": i.fid, "page": i.page,
+    return {"id": str(i.id), "no": no, "check": i.check_name, "severity": i.severity, "fid": i.fid, "page": i.page,
             "section_id": i.section_id, "bbox": i.bbox, "message": i.message, "expected": i.expected,
             "actual": i.actual, "status": i.status, "resolution": i.resolution,
             "resolved_at": _iso(i.resolved_at),
@@ -829,8 +878,9 @@ def list_issues(report_id: uuid.UUID, version_id: uuid.UUID, page: int | None = 
         issues = s.scalars(q.order_by(ValidationIssue.severity, ValidationIssue.page, ValidationIssue.check_name)).all()
         schema = v.schema_json or {}
         figures = schema.get("figures", {})
+        numbers = item_numbers(s, list(issues))
         out = issue_filters.build(
-            [issue_json(i, figures) for i in issues],
+            [issue_json(i, figures, numbers.get(i.id)) for i in issues],
             {"severity": severity, "status": status, "check": check, "page": str(page) if page is not None else None,
              "section": section_id},
             figure_ids=fids_in_document(schema), sections=schema.get("sections", []), pages=schema.get("pages", []),
@@ -970,7 +1020,7 @@ def flag(report_id: uuid.UUID, version_id: uuid.UUID, body: FlagIn,
             i = flag_figure(s, ctx, v, body.fid, body.section_id, body.note)
         except ReportError as e:
             raise _err(e) from e
-        return issue_json(i, (v.schema_json or {}).get("figures", {}))
+        return issue_json(i, (v.schema_json or {}).get("figures", {}), item_numbers(s, [i]).get(i.id))
 
 
 @router.get("/{report_id}/versions/{version_id}/reviews")

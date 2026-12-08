@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
 import { api } from "../api";
 import type { PlanState } from "../pages/Credits";
 import { IconCalendar, IconDownload } from "./Icons";
 import { SkeletonRows } from "./Spinner";
+import { ReportLink } from "../workspace";
 
 interface Amounts { credits: number; credits_exact: number; usd: number; requests: number; tokens: number }
 interface Group extends Amounts { key: string; label: string; report_id: string | null }
@@ -321,7 +321,7 @@ function ByGroup({ u, metric, tenantId }: { u: UsageRange; metric: Metric; tenan
             return (
               <li key={g.key}>
                 <i style={{ background: colours[g.key] }} />
-                <span className="bg-label" title={g.label}>{g.report_id ? <Link to={`/t/${tenantId}/reports/${g.report_id}`}>{g.label}</Link> : g.label}</span>
+                <span className="bg-label" title={g.label}>{g.report_id ? <ReportLink tenantId={tenantId} reportId={g.report_id}>{g.label}</ReportLink> : g.label}</span>
                 <span className={`bg-n${metric === "usd" || metric === "tokens" ? " mono" : ""}`}>{total(metric, g)}</span>
                 <span className="bg-pct muted small">{Math.round(share)}%</span>
                 <span className="bg-bar"><span style={{ width: `${share}%`, background: colours[g.key] }} /></span>
@@ -385,7 +385,7 @@ function Activity({ tenantId, from, to }: { tenantId: string; from: string; to: 
                       <td className="nowrap">{reqTime(r.at)}</td>
                       <td>{r.label}{!r.ok && <> <span className="badge bad">Failed</span></>}</td>
                       <td className="hide-sm">{r.report && r.report_id
-                        ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}{r.version_no ? ` · v${r.version_no}` : ""}</Link> : "—"}</td>
+                        ? <ReportLink tenantId={tenantId} reportId={r.report_id}>{r.report}{r.version_no ? ` · v${r.version_no}` : ""}</ReportLink> : "–"}</td>
                       <td className="hide-sm"><code className="muted small">{r.model}</code></td>
                       <td className="num hide-sm">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                       <td className="num hide-sm">{usdFine(r.usd)}</td>

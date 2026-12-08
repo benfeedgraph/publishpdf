@@ -1,18 +1,24 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams } from "react-router-dom";
-import { api, del, post, put, upload, useTenantRole } from "../api";
+import { api, del, post, put, REPORT_TYPE_LABEL, upload, useTenantRole, type Report } from "../api";
 import { useMe } from "../App";
-import DesignPicker, { type ThemeT } from "../components/DesignPicker";
+import DesignPicker, { type PdfReport, type ThemeT } from "../components/DesignPicker";
 import { Button, Spinner } from "../components/Spinner";
 import { STEP } from "../steps";
+import { useTenantId } from "../workspace";
 
 export default function Theme() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ theme: ThemeT }>(`/api/tenants/${tenantId}/settings`) });
+  // The reports whose PDF "Match a report's PDF" can read, newest first.
+  const reports = useQuery({ queryKey: ["reports", tenantId], queryFn: () => api<{ reports: Report[] }>(`/api/tenants/${tenantId}/reports`) });
+  const pdfReports: PdfReport[] = (reports.data?.reports ?? [])
+    .filter((r) => r.latest_version)
+    .sort((a, b) => b.latest_version!.created_at.localeCompare(a.latest_version!.created_at))
+    .map((r) => ({ id: r.id, versionId: r.latest_version!.id, label: `${r.period_label} ${REPORT_TYPE_LABEL[r.report_type]} · ${r.company_name}` }));
   const [msg, setMsg] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: ({ theme, mode }: { theme: ThemeT; mode: string }) => put(`/api/tenants/${tenantId}/theme`, { mode, theme }),
@@ -25,7 +31,7 @@ export default function Theme() {
     onSuccess: (r) => setMsg(r.drafts_created.length ? `Created ${r.drafts_created.length} new draft(s) in this design. Review and publish them from Reports.` : "No published reports yet."),
   });
   if (settings.isError) return <p className="error">{settings.error.message}</p>;
-  if (!settings.data) return <><h1>Brand & design</h1><div className="sk sk-line" /><div className="sk sk-block" /></>;
+  if (!settings.data || reports.isPending) return <><h1>Brand & design</h1><div className="sk sk-line" /><div className="sk sk-block" /></>;
 
   return (
     <div className="stack">
@@ -39,7 +45,7 @@ export default function Theme() {
       {msg && <p className="callout info" role="status">{msg}</p>}
       <Logo tenantId={tenantId!} has={!!settings.data.theme.logo} disabled={!isAdmin} onChange={() => qc.invalidateQueries({ queryKey: ["settings", tenantId] })} />
       {isAdmin ? (
-        <DesignPicker tenantId={tenantId!} current={settings.data.theme} busy={save.isPending} applyLabel="Save as workspace design"
+        <DesignPicker tenantId={tenantId!} current={settings.data.theme} pdfReports={pdfReports} busy={save.isPending} applyLabel="Save as workspace design"
           onApply={(theme, { mode }) => save.mutate({ theme, mode })} />
       ) : <p className="muted">Only admins can change the design.</p>}
     </div>
@@ -53,8 +59,8 @@ function Logo({ tenantId, has, onChange, disabled }: { tenantId: string; has: bo
   return (
     <div className="card row" style={{ justifyContent: "space-between" }}>
       <div className="row">
-        {has ? <img className="logo-thumb" src={`/api/tenants/${tenantId}/theme/logo?v=${v}`} alt="Current logo" /> : <span className="muted small">No logo yet</span>}
-        <div><strong>Logo</strong><div className="muted small">Shown in the header of every page. PNG, JPEG or WebP.</div></div>
+        <strong>Logo</strong>
+        {has && <img className="logo-thumb" src={`/api/tenants/${tenantId}/theme/logo?v=${v}`} alt="Current logo" />}
       </div>
       {!disabled && (
         <div className="btn-row">

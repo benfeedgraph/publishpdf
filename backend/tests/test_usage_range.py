@@ -19,6 +19,22 @@ from tests.conftest import add_member, make_tenant, make_user, sign_in
 TODAY = datetime.now(timezone.utc).date()
 
 
+class _Clock(datetime):
+    """The routes' clock in these tests: today is TODAY (worked out once, when the tests are
+    loaded), whatever the real clock says by the time a test runs, so a run that crosses midnight
+    UTC can't put the test's dates and the route's "today" on two sides of it."""
+    @classmethod
+    def now(cls, tz=None):
+        noon = datetime(TODAY.year, TODAY.month, TODAY.day, 12, tzinfo=timezone.utc)
+        return noon if tz is None else noon.astimezone(tz)
+
+
+@pytest.fixture(autouse=True)
+def _pinned_today(monkeypatch):
+    from app.api import settings_routes
+    monkeypatch.setattr(settings_routes, "datetime", _Clock)
+
+
 def _at(d: date, hour: int = 10) -> datetime:
     return datetime(d.year, d.month, d.day, hour, tzinfo=timezone.utc)
 

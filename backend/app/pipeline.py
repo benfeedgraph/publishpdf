@@ -36,9 +36,11 @@ from app.reports import (
     extraction_key,
     fiscal_year_labels,
     latest_run_no,
+    number_items,
     logo_src,
     settings_for,
     source_key,
+    unique_site_path,
 )
 from app.tenancy import Context
 from app import ai_check, validation
@@ -161,6 +163,11 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     with db.session(ctx) as s:
         v = s.get(ReportVersion, vid)
         assert v is not None
+        m = schema.get("metadata") or {}
+        own = s.get(Report, v.report_id)
+        if m.get("site_path") and own is not None:
+            # (an address another report of the workspace has would put two reports on one page)
+            m["site_path"] = unique_site_path(s, own, m["site_path"])
         v.extraction_key = extraction_key(vid)
         v.schema_json = schema
         v.schema_sha256 = schema_sha256(schema)
@@ -593,7 +600,7 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         v = s.get(ReportVersion, vid)
         assert v is not None
         if v.schema_sha256 != sch_sha or v.bundle_sha256 != bsha:
-            return {"skipped": "stale — a newer edit is being processed"}
+            return {"skipped": "stale: a newer edit is being processed"}
         run = latest_run_no(s, vid) + 1
         # Reviewer flags stay open across runs until an admin resolves them.
         flags = s.scalars(select(ValidationIssue).where(ValidationIssue.version_id == vid,
@@ -608,6 +615,8 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                 expected=i.expected, actual=i.actual, status=i.status, resolution=i.resolution) for i in issues])
         for fl in flags:
             fl.run_no = run
+        number_items(s, vid, run)
+        for fl in flags:
             summary["blocking"] += 1
             summary.setdefault("by_check", {})["reviewer_flag"] = summary["by_check"].get("reviewer_flag", 0) + 1
         v.validation_summary = summary
@@ -675,8 +684,8 @@ def _maybe_auto_ai_check(s, ctx: Context, v: ReportVersion, issues: list, schema
         return
     try:
         allowance = ai_usage.allowance(ctx)
-        if allowance["remaining"] is not None:
-            cap = min(cap, allowance["remaining"])
+        if allowance["available"] is not None:          # the month's credits left plus bought ones
+            cap = min(cap, allowance["available"])
     except Exception:  # noqa: BLE001 - the stage re-checks the limit anyway
         pass
     n = ai_check.items_within(cap, len(fids))

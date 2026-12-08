@@ -212,6 +212,13 @@ class Settings(BaseSettings):
     # GMI's prices, USD per million tokens. Unset: priced at the Gemini rates above.
     gmi_price_in_per_m: float | None = Field(default=None, alias="GMI_PRICE_IN_PER_M")
     gmi_price_out_per_m: float | None = Field(default=None, alias="GMI_PRICE_OUT_PER_M")
+
+    @field_validator("gmi_price_in_per_m", "gmi_price_out_per_m", mode="before")
+    @classmethod
+    def _empty_price(cls, v: object) -> object:
+        """An empty GMI_PRICE_* (a template's blank line) means not set, not a settings error."""
+        return None if isinstance(v, str) and not v.strip() else v
+
     # Where v2 keeps every model answer on disk (keyed by the PDF, page, provider, model and prompt),
     # so building the same PDF again costs nothing. Unset: "v2-cache" next to STORAGE_LOCAL_ROOT.
     v2_cache_dir: str = Field(default="", alias="V2_CACHE_DIR")
@@ -221,11 +228,19 @@ class Settings(BaseSettings):
     # payments aren't set up. Prices are the PLAN_PRICE_INR_* settings below, never the browser's.
     razorpay_key_id: str | None = Field(default=None, alias="RAZORPAY_KEY_ID")
     razorpay_key_secret: str | None = Field(default=None, alias="RAZORPAY_KEY_SECRET")
-    # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed) pointed at
+    # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed, order.paid,
+    # refund.processed) pointed at
     # /api/payments/razorpay/webhook, so a payment still counts if the browser closes first.
     razorpay_webhook_secret: str | None = Field(default=None, alias="RAZORPAY_WEBHOOK_SECRET")
     # Razorpay's API. Only a local test stand-in changes this; production always uses Razorpay's.
     razorpay_api_url: str = Field(default="https://api.razorpay.com/v1", alias="RAZORPAY_API_URL")
+    # Live keys (rzp_live_...) take real money. They are refused (payments stay off) unless this is
+    # set to true on purpose; test keys (rzp_test_...) always work.
+    razorpay_allow_live: bool = Field(default=False, alias="RAZORPAY_ALLOW_LIVE")
+    # An order still waiting this many minutes after it was opened is checked with Razorpay's
+    # Orders API (the worker does it every few minutes), in case the browser and the webhook both
+    # missed the payment. A closed or failed order is checked once, after the same time.
+    razorpay_reconcile_after_minutes: int = Field(default=15, ge=0, alias="RAZORPAY_RECONCILE_AFTER_MINUTES")
     # What one month of Starter and of Pro costs, in whole rupees. No default: they are set with
     # the Razorpay keys. A plan whose price isn't set shows no price and can't be paid for yet.
     plan_price_inr_starter: int | None = Field(default=None, alias="PLAN_PRICE_INR_STARTER")
@@ -242,6 +257,37 @@ class Settings(BaseSettings):
         if isinstance(v, bool) or not (text.isascii() and text.isdigit()) or int(text) <= 0:
             raise ValueError("must be a whole number of rupees above 0, like 1500")
         return int(text)
+
+    # Credit packs a workspace admin buys on Usage ("Add more"), as credits:rupees pairs,
+    # comma-separated, e.g. "500:2000,2000:7000". No default: with none set, Add more says packs
+    # aren't on sale yet. Bought credits are added once Razorpay's signature (or webhook) is
+    # checked, never from the browser's word, and are used after the plan's monthly credits.
+    credit_packs: str = Field(default="", alias="CREDIT_PACKS")
+
+    @field_validator("credit_packs", mode="before")
+    @classmethod
+    def _packs(cls, v: object) -> str:
+        """Each pack is "<credits>:<whole rupees>", both whole numbers above 0, one pack per
+        number of credits. Anything else stops the settings from loading, like a plan price."""
+        if v is None or not str(v).strip():
+            return ""
+        seen: set[int] = set()
+        for part in str(v).split(","):
+            credits, sep, rupees = part.strip().partition(":")
+            if not (sep and credits.isascii() and credits.isdigit() and rupees.isascii() and rupees.isdigit()
+                    and int(credits) > 0 and int(rupees) > 0):
+                raise ValueError('must be credits:rupees pairs of whole numbers above 0, like "500:2000,2000:7000"')
+            if int(credits) in seen:
+                raise ValueError("lists the same number of credits twice")
+            seen.add(int(credits))
+        return str(v).strip()
+
+    @property
+    def credit_pack_prices(self) -> list[tuple[int, int]]:
+        """The packs on sale as (credits, whole rupees), fewest credits first."""
+        if not self.credit_packs:
+            return []
+        return sorted((int(c), int(r)) for c, _, r in (p.strip().partition(":") for p in self.credit_packs.split(",")))
 
     # --- Jobs -----------------------------------------------------------------
     job_max_attempts: int = Field(default=3, alias="JOB_MAX_ATTEMPTS")

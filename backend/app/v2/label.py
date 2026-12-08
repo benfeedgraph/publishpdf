@@ -27,6 +27,7 @@ import json
 import os
 import random
 import re
+import statistics
 import threading
 import time
 import unicodedata
@@ -428,19 +429,29 @@ def call_model(parts: list, schema: dict, *, provider: Provider, post=_post, sle
     raise LabelError(f"gave up after {k + 1} tries: {last}")
 
 
+def _cache_path(cache_dir: str | None, key_parts: tuple, provider: Provider) -> str | None:
+    """The file an answer is kept in, named by everything the answer depends on: the PDF (sha256),
+    the page, the provider and model, the prompt version and the request's text."""
+    if not cache_dir:
+        return None
+    sha, page, kind, text = key_parts
+    h = hashlib.sha256("\n".join((provider.name, provider.model, PROMPT_VERSION, text)).encode()).hexdigest()[:16]
+    return os.path.join(cache_dir, sha[:16], re.sub(r"[^\w.-]", "_", f"{provider.name}-{provider.model}"),
+                        PROMPT_VERSION, f"p{page:03d}-{kind}-{h}.json")
+
+
+def _same_model(a: Provider, b: Provider) -> bool:
+    """GMI names a model with its maker in front ("google/…"); Google's own API names it bare."""
+    return a.model.rsplit("/", 1)[-1] == b.model.rsplit("/", 1)[-1]
+
+
 def _cached_call(cache_dir: str | None, key_parts: tuple, parts: list, schema: dict, *, provider: Provider,
                  call=call_model) -> tuple[dict, bool]:
-    """(response, from cache). The cache file is named by everything the answer depends on: the
-    PDF (sha256), the page, the provider and model, the prompt version and the request's text."""
-    path = None
-    if cache_dir:
-        sha, page, kind, text = key_parts
-        h = hashlib.sha256("\n".join((provider.name, provider.model, PROMPT_VERSION, text)).encode()).hexdigest()[:16]
-        path = os.path.join(cache_dir, sha[:16], re.sub(r"[^\w.-]", "_", f"{provider.name}-{provider.model}"),
-                            PROMPT_VERSION, f"p{page:03d}-{kind}-{h}.json")
-        if os.path.exists(path):
-            with open(path) as f:
-                return json.load(f), True
+    """(response, from cache)."""
+    path = _cache_path(cache_dir, key_parts, provider)
+    if path and os.path.exists(path):
+        with open(path) as f:
+            return json.load(f), True
     resp = call(parts, schema, provider=provider)
     _answer(resp)                               # (an answer that isn't JSON is never kept: LabelError)
     if path:
@@ -460,10 +471,19 @@ def fallback_of(provider: Provider) -> Provider | None:
 
 
 def _call_chain(cache_dir, key_parts, parts, schema, *, provider: Provider, call=call_model) -> tuple[dict, bool, Provider]:
-    """(response, from cache, the provider that answered): the provider, once more, then the
-    fallback provider. A call that fails every way raises LabelError with each reason."""
+    """(response, from cache, the provider that answered). An answer already kept for this very
+    request is used first, whichever provider gave it, when it came from the same model: a page
+    read once is not read again (and so not read differently) because the provider it went to
+    changed. Otherwise: the provider, once more, then the fallback provider. A call that fails
+    every way raises LabelError with each reason."""
+    back = [p for p in [fallback_of(provider)] if p]
+    for prov in [provider] + [p for p in back if _same_model(p, provider)]:
+        path = _cache_path(cache_dir, key_parts, prov)
+        if path and os.path.exists(path):
+            with open(path) as f:
+                return json.load(f), True, prov
     errors = []
-    for prov in [provider, provider] + [p for p in [fallback_of(provider)] if p]:
+    for prov in [provider, provider] + back:
         try:
             resp, cached = _cached_call(cache_dir, key_parts, parts, schema, provider=prov, call=call)
             return resp, cached, prov
@@ -1593,6 +1613,8 @@ def finish(labelled: dict, page: dict) -> dict:
             "headings_kept_to_their_style": headings_by_style(page, labelled),
             "marked_lines_made_a_list": marked_lines_to_list(page, labelled),
             "lists_nested_by_indent": lists_nested_by_indent(page, labelled),
+            "list_heads_out": list_heads_out(page, labelled),
+            "numbered_notes_apart": numbered_notes(page, labelled),
             "tagline_after_the_title": tagline_after_title(page, labelled),
             "kicker_over_the_title": kicker_over_title(page, labelled),
             "sentences_carried_over_columns": carried_over_columns(page, labelled),
@@ -1600,7 +1622,10 @@ def finish(labelled: dict, page: dict) -> dict:
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
             "pictures_cut_side_by_side": pictures_cut_side_by_side(page, labelled),
             "captions_paired_again": captions_paired_again(page, labelled),
-            "pictures_in_page_order": pictures_in_page_order(page, labelled)}
+            "pictures_in_page_order": pictures_in_page_order(page, labelled),
+            # (fix3's two tidy steps after fixl3's: each repeats safely, finding nothing the other already did)
+            "marked_lines_made_lists": marked_lines(page, labelled),
+            "top_headings_first": top_heading_first(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
     again = settle(labelled, page)
@@ -3000,6 +3025,61 @@ def cards_to_diagram(page: dict, labelled: dict) -> int:
     return len(best)
 
 
+def marked_lines(page: dict, labelled: dict) -> int:
+    """A paragraph whose lines start with a list mark ("▪ Dairy, Snacks…", "▪ Atta performance…") is a
+    list, as the page prints it: an item per marked line, a line with no mark carrying on the item
+    above it. Never a paragraph whose first line has no mark (a mark inside running text). Returns
+    how many paragraphs became lists."""
+    from app.extraction.pdf import lead_list_mark
+    text = {t["id"]: str(t.get("text") or "") for t in page["text"]}
+    made = 0
+    for k, b in enumerate(labelled["blocks"]):
+        if b.get("type") != "paragraph":
+            continue
+        ids = block_ids(b)
+        if len(ids) < 2 or any(i not in text or not text[i].strip() for i in ids):
+            continue
+        marked = [bool(lead_list_mark(text[i])) for i in ids]
+        if not marked[0] or sum(marked) < 2:
+            continue
+        items: list[dict] = []
+        for i, m in zip(ids, marked):
+            if m or not items:
+                items.append({"ids": [i], "level": 1})
+            else:
+                items[-1]["ids"].append(i)
+        labelled["blocks"][k] = {"type": "list", "ordered": False, "start": 1, "items": items, "ids": []}
+        made += 1
+    return made
+
+
+def top_heading_first(page: dict, labelled: dict) -> int:
+    """A heading printed in the page's top band, above every other word of the page but its title (a
+    slide's tagline set beside its title), reads first: before the page's other blocks, wherever the
+    reading listed it. Returns how many moved."""
+    blocks = labelled["blocks"]
+    box = {t["id"]: t["bbox"] for t in page["text"] if str(t.get("text") or "").strip()}
+    title = set(labelled.get("title_ids") or [])
+    content = [b for b in blocks if b.get("type") not in ("header_footer", "decoration")]
+
+    def words(b: dict) -> list:
+        return [box[i] for i in block_ids(b) if i in box]
+    moved = 0
+    for b in list(content):
+        if b.get("type") != "heading" or title & set(block_ids(b)) or not words(b):
+            continue
+        foot = max(w[3] for w in words(b))
+        others = [o for o in content if o is not b and not (title & set(block_ids(o))) and words(o)]
+        if not others or any(min(w[1] for w in words(o)) < foot for o in others):
+            continue
+        first = next(k for k, o in enumerate(blocks) if any(o is x for x in others))
+        at = next(k for k, o in enumerate(blocks) if o is b)
+        if at > first:
+            blocks.insert(first, blocks.pop(at))
+            moved += 1
+    return moved
+
+
 def charts_in_rows(page: dict, labelled: dict) -> int:
     """A page's charts are read row by row: rows from the top (charts whose drawn areas share half
     the smaller one's height are one row), left to right in a row. The charts keep the places they
@@ -4076,6 +4156,287 @@ def lists_nested_by_indent(page: dict, labelled: dict) -> int:
     return made
 
 
+LIST_HEAD_SIZE = 1.15       # an unmarked first line set this many times its marked items' type size heads the list
+
+
+def _list_marked(t: dict) -> bool:
+    """A line that starts with a list mark, or is a list mark alone (a dash, a symbol or a bullet)."""
+    s = str(t.get("text") or "").strip()
+    if _MARKED.match(s):
+        return True
+    return len(s) == 1 and (unicodedata.category(s) in ("Pd", "Sm", "So") or "BULLET" in unicodedata.name(s, ""))
+
+
+def list_heads_out(page: dict, labelled: dict) -> int:
+    """A list whose first item is a line with no list mark, set above the items after it in a larger
+    type (LIST_HEAD_SIZE times theirs), while those items start with list marks (two or more, and
+    most of them), is headed by that line: a column's or panel's title read as its first item. The
+    line becomes a heading block right before the list. Returns how many lists lost such a line."""
+    text = {t["id"]: t for t in page["text"]}
+    title = set(labelled.get("title_ids") or ())
+    out: list[dict] = []
+    made = 0
+    for b in labelled["blocks"]:
+        items = b.get("items") or []
+        out.append(b)
+        if b["type"] != "list" or len(items) < 3:
+            continue
+        first = [i for i in items[0].get("ids") or () if i in text]
+        rest = [r for it in items[1:] if (r := [i for i in it.get("ids") or () if i in text])]
+        if not first or set(first) & title or _list_marked(text[first[0]]) or not rest:
+            continue
+        marked = [r for r in rest if _list_marked(text[r[0]])]
+        if len(marked) < 2 or 2 * len(marked) < len(rest):
+            continue
+        size = statistics.median(float(text[r[0]]["size"] or 0) for r in marked)
+        if not size or min(float(text[i]["size"] or 0) for i in first) < LIST_HEAD_SIZE * size:
+            continue
+        if max(text[i]["bbox"][3] for i in first) > min(text[r[0]]["bbox"][1] for r in rest) + 1:
+            continue                              # (set above the items, not beside them)
+        out[-1:] = [{"type": "heading", "level": 2, "ids": list(items[0].get("ids") or ())},
+                    {**b, "items": items[1:]}]
+        made += 1
+    labelled["blocks"] = out
+    return made
+
+
+NOTE_TYPES = ("paragraph", "footnote", "note")
+_NOTE_MARK = re.compile(r"^[(\[]?(\d{1,3}|[A-Za-z]|[ivxlcdm]{1,6}|[IVXLCDM]{1,6})[.)\]]$")
+_ROMAN = {"i": 1, "v": 5, "x": 10, "l": 50, "c": 100, "d": 500, "m": 1000}
+
+
+def _mark_counts(marks: list[str]) -> bool:
+    """Lone marks ("(1)", "b.", "(iii)") counting up by one, read as numbers, letters or roman numerals."""
+    got = [_NOTE_MARK.match(m.strip()).group(1) for m in marks]
+
+    def roman(s: str) -> int | None:
+        v = [_ROMAN.get(c) for c in s.lower()]
+        if None in v:
+            return None
+        return sum(-x if k + 1 < len(v) and x < v[k + 1] else x for k, x in enumerate(v))
+    reads = [[int(g) if g.isdigit() else None for g in got],
+             [ord(g.lower()) - 96 if len(g) == 1 and g.isalpha() else None for g in got],
+             [roman(g) if g.isalpha() else None for g in got]]
+    return any(None not in r and all(b == a + 1 for a, b in zip(r, r[1:])) for r in reads)
+
+
+def numbered_notes(page: dict, labelled: dict) -> int:
+    """A text block holding two or more lone number marks ("(1)", "2.", "(b)") set one under the
+    other at one indent, each with text on its row to its right, counting up by one, is a run of
+    numbered notes read as one block: each mark starts a block of the block's type (the mark, its
+    row and the lines under it, up to the next mark's row); lines above the first mark (a lead-in
+    such as "Notes:") stay a block of their own. Returns how many blocks were added."""
+    text = {t["id"]: t for t in page["text"]}
+    out: list[dict] = []
+    made = 0
+    for b in labelled["blocks"]:
+        ids = list(b.get("ids") or ())
+        if b["type"] not in NOTE_TYPES or len(ids) < 4 or any(i not in text for i in ids):
+            out.append(b)
+            continue
+
+        def row_of(m: str, i: str) -> bool:
+            a, c = text[m]["bbox"], text[i]["bbox"]
+            return _overlap(a[1], a[3], c[1], c[3]) > 0.5 * min(a[3] - a[1], c[3] - c[1])
+        marks = sorted((m for m in ids if _NOTE_MARK.match(text[m]["text"].strip())
+                        and any(i != m and text[i]["bbox"][0] >= text[m]["bbox"][2] and row_of(m, i) for i in ids)),
+                       key=lambda m: text[m]["bbox"][1])
+        size = max((float(text[m]["size"] or 0) for m in marks), default=0.0)
+        if len(marks) < 2 or not _mark_counts([text[m]["text"] for m in marks]) \
+                or max(text[m]["bbox"][0] for m in marks) - min(text[m]["bbox"][0] for m in marks) > size:
+            out.append(b)
+            continue
+        tops = [text[m]["bbox"][1] - 0.5 * (text[m]["bbox"][3] - text[m]["bbox"][1]) for m in marks]
+        groups: list[list[str]] = [[] for _ in range(len(marks) + 1)]
+        for i in ids:
+            if i not in marks:
+                groups[sum(1 for t in tops if text[i]["bbox"][1] >= t)].append(i)
+        keep = {k: v for k, v in b.items() if k not in ("ids", "continues_previous")}
+        parts = []
+        for g, gids in enumerate(groups):
+            gids = ([marks[g - 1]] if g else []) + gids
+            if gids:
+                parts.append({**keep, "ids": gids, **({"continues_previous": True} if b.get("continues_previous") and not parts else {})})
+        out += parts
+        made += len(parts) - 1
+    labelled["blocks"] = out
+    return made
+
+
+GRID_TYPES = NOTE_TYPES
+GRID_GAP = 1.5              # a gap this many type sizes wide between two lines on a row sets them in separate columns
+GRID_ROWS = 3               # rows with lines in two columns or more, at least this many, make a grid...
+GRID_COLUMNS = 3            # ...set at this many column starts or more, each shared by two of those rows or more
+GRID_SCHEMA = _obj({"kind": _one_of(["table", "columns"])})
+GRID_PROMPT = """You labelled ONE page of a PDF. The lines listed below were read as ONE text block, but they are set in aligned columns. Look at the page picture and say what they are, BY HOW THEY READ: "table" when they form a table, each row read across (an item and its parts side by side on one row, such as a name, a separator and its description, its wrapped lines staying in their own column); "columns" when they are running text set in columns side by side, each column read top to bottom on its own (sentences that carry on down a column)."""
+
+
+def _grid_rows(ts: list[dict]) -> list[list[dict]]:
+    """Lines in rows (their boxes overlapping on half the smaller height), top to bottom, each left to right."""
+    rows: list[tuple[list[float], list[dict]]] = []
+    for t in sorted(ts, key=lambda t: (t["bbox"][1], t["bbox"][0])):
+        b = t["bbox"]
+        for box, row in rows:
+            if _overlap(b[1], b[3], box[1], box[3]) > 0.5 * min(b[3] - b[1], box[3] - box[1]):
+                row.append(t)
+                box[1], box[3] = min(box[1], b[1]), max(box[3], b[3])
+                break
+        else:
+            rows.append(([b[0], b[1], b[2], b[3]], [t]))
+    return [sorted(row, key=lambda t: t["bbox"][0]) for _box, row in rows]
+
+
+def _grid_cells(row: list[dict]) -> list[list[dict]]:
+    cells: list[list[dict]] = []
+    for t in row:
+        size = float(t["size"] or (t["bbox"][3] - t["bbox"][1]))
+        if cells and t["bbox"][0] - cells[-1][-1]["bbox"][2] < GRID_GAP * size:
+            cells[-1].append(t)
+        else:
+            cells.append([t])
+    return cells
+
+
+def text_grid(page: dict, block: dict) -> dict | None:
+    """A text block's lines set in aligned columns (lone note marks aside): GRID_ROWS rows or more
+    with lines in two columns or more (GRID_GAP apart), at GRID_COLUMNS column starts or more, each
+    start shared by two such rows. Returns the grid as rows of cells by column, from its first such
+    row to its last, with the rows under it that only carry on a column's text, or None."""
+    text = {t["id"]: t for t in page["text"]}
+    ts = [text[i] for i in block.get("ids") or () if i in text and not _NOTE_MARK.match(text[i]["text"].strip())]
+    if len(ts) < 2 * GRID_ROWS:
+        return None
+    size = statistics.median(float(t["size"] or (t["bbox"][3] - t["bbox"][1])) for t in ts)
+    rows = [_grid_cells(r) for r in _grid_rows(ts)]
+    starts: list[list] = []
+    for k, cells in enumerate(rows):
+        if len(cells) < 2:
+            continue
+        for c in cells:
+            x = c[0]["bbox"][0]
+            hit = next((s for s in starts if abs(s[0] - x) <= size), None)
+            if hit is None:
+                starts.append([x, {k}])
+            else:
+                hit[1].add(k)
+    cols = sorted(s[0] for s in starts if len(s[1]) >= 2)
+    if len(cols) < GRID_COLUMNS:
+        return None
+    at = lambda c: max((j for j, x in enumerate(cols) if x <= c[0]["bbox"][0] + size), default=0)
+    anchors = [k for k, cells in enumerate(rows) if len(cells) >= 2
+               and all(any(abs(c[0]["bbox"][0] - x) <= size for x in cols) for c in cells)]
+    if len(anchors) < GRID_ROWS:
+        return None
+    out: list[list[list[str]]] = []
+    for k in range(anchors[0], len(rows)):
+        cells = rows[k]
+        carry = out and all(at(c) > 0 for c in cells) and (k > anchors[-1] or len(cells) == 1)
+        if k > anchors[-1] and not carry:
+            break
+        if carry:                                 # (a column's text carried onto the next line)
+            for c in cells:
+                out[-1][at(c)] += [t["id"] for t in c]
+            continue
+        row: list[list[str]] = [[] for _ in cols]
+        for c in cells:
+            row[at(c)] += [t["id"] for t in c]
+        out.append(row)
+    return {"rows": out, "ids": [i for r in out for c in r for i in c]}
+
+
+CENTRED_ROWS = 4            # a paragraph of this many rows or more, each set centred, may be separate statements
+CENTRED_SCHEMA = _obj({"kind": _one_of(["paragraph", "items"]), "groups": _arr(_obj({"ids": _IDS}))})
+CENTRED_PROMPT = """You labelled ONE page of a PDF. The lines listed below were read as ONE paragraph; they are set centred, one under another. Look at the page picture and say how they read: "paragraph" when they are one running text (its sentences carry on from line to line); "items" when they are separate statements set one under another (awards, facts, figures, names), each of one line or more. For items, give groups: each statement's line ids, in reading order, every listed line in exactly one group."""
+
+
+def centred_lines(page: dict, block: dict) -> list[list[str]] | None:
+    """A paragraph's lines set centred one under another (CENTRED_ROWS rows or more, their centres
+    within a type size of one another, their left edges spread over three type sizes or more): its
+    rows of line ids, top to bottom, or None."""
+    text = {t["id"]: t for t in page["text"]}
+    ts = [text[i] for i in block.get("ids") or () if i in text]
+    if block.get("type") != "paragraph" or len(ts) < CENTRED_ROWS:
+        return None
+    rows = _grid_rows(ts)
+    if len(rows) < CENTRED_ROWS:
+        return None
+    size = statistics.median(float(t["size"] or (t["bbox"][3] - t["bbox"][1])) for t in ts)
+    boxes = [(min(t["bbox"][0] for t in r), max(t["bbox"][2] for t in r)) for r in rows]
+    centres = [(a + b) / 2 for a, b in boxes]
+    if max(centres) - min(centres) > size or max(a for a, _b in boxes) - min(a for a, _b in boxes) < 3 * size:
+        return None
+    return [[t["id"] for t in r] for r in rows]
+
+
+def centred_job(page: dict, block: dict) -> str:
+    return grid_job(page, block)
+
+
+def apply_centred(labelled: dict, k: int, rows: list[list[str]], answer: dict | None) -> int:
+    """The model's statements as blocks of the paragraph's type, one each, in reading order, when it
+    reads the lines as items and its groups hold every line once, each a run of consecutive rows.
+    Returns how many blocks were added."""
+    if not answer or answer.get("kind") != "items":
+        return 0
+    order = [i for r in rows for i in r]
+    row_of = {i: n for n, r in enumerate(rows) for i in r}
+    groups = [[i for i in g.get("ids") or () if i in row_of] for g in answer.get("groups") or ()]
+    groups = [g for g in groups if g]
+    if len(groups) < 2 or sorted(i for g in groups for i in g) != sorted(order):
+        return 0
+    groups.sort(key=lambda g: min(row_of[i] for i in g))
+    spans = [sorted({row_of[i] for i in g}) for g in groups]
+    if any(s != list(range(s[0], s[-1] + 1)) for s in spans) or any(a[-1] >= b[0] for a, b in zip(spans, spans[1:])):
+        return 0
+    b = labelled["blocks"][k]
+    rest = [i for i in b.get("ids") or () if i not in row_of]       # (a picture or shape in it stays with the first)
+    keep = {x: v for x, v in b.items() if x not in ("ids", "continues_previous")}
+    parts = [{**keep, "ids": sorted(g, key=order.index) + (rest if n == 0 else []),
+              **({"continues_previous": True} if b.get("continues_previous") and n == 0 else {})} for n, g in enumerate(groups)]
+    labelled["blocks"][k:k + 1] = parts
+    return len(parts) - 1
+
+
+def grid_job(page: dict, block: dict) -> str:
+    text = {t["id"]: t for t in page["text"]}
+    w, h = page["width"], page["height"]
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.", "",
+            "LINES (id | box | type size | style | text):"]
+    for i in block.get("ids") or ():
+        if i in text:
+            t = text[i]
+            style = " ".join(x for x in ("bold" if t["bold"] else "", t["colour"]) if x)
+            rows.append(f"{i} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+    return "\n".join(rows)
+
+
+def apply_grid(page: dict, labelled: dict, k: int, grid: dict) -> bool:
+    """The grid of block k as a table block in its place: the block's lines above the grid stay a
+    block of its type before the table, its other lines one after it. Returns True when made."""
+    b = labelled["blocks"][k]
+    text = {t["id"]: t for t in page["text"]}
+    held = set(grid["ids"])
+    top = min(text[i]["bbox"][1] for i in held)
+    ids = list(b.get("ids") or ())
+    above = [i for i in ids if i not in held and (i not in text or text[i]["bbox"][1] < top)]
+    below = [i for i in ids if i not in held and i not in above]
+    keep = {x: v for x, v in b.items() if x not in ("ids", "continues_previous")}
+    table = {"type": "table", "title_ids": [], "header_rows": [], "rows": grid["rows"], "note_ids": [], "ids": [],
+             "from_text_grid": True}
+    cols = max((len(r) for r in grid["rows"]), default=0)
+    table["column_check"] = tables.columns(table, page)
+    if table["column_check"].get("bands", cols) < cols:
+        # (the grid's columns are where its lines start on their rows; the bands of tables.columns join
+        # every line's span, so a line set across two of them — a group's name over its sub-items' column —
+        # folds them into one: the grid's own cells stand)
+        table["rows"] = [[list(c) for c in r] for r in grid["rows"]]
+        table["column_check"] = {**table["column_check"], "grid_columns_kept": cols}
+    parts = ([{**keep, "ids": above, **({"continues_previous": True} if b.get("continues_previous") else {})}] if above else []) + \
+        [table] + ([{**keep, "ids": below}] if below else [])
+    labelled["blocks"][k:k + 1] = parts
+    return True
+
+
 def tagline_after_title(page: dict, labelled: dict) -> int:
     """A heading printed on the page title's own row (a tagline in the title bar) reads right after
     the title, wherever the labels put it. Returns 1 when one moved."""
@@ -4869,6 +5230,31 @@ OWN_TITLE_PROMPT = """You labelled ONE page of a PDF whose pages carry a running
 - continues_previous: true when no new topic starts on this page (it only carries on the topic of the page before: a table, list or text continued, or a heading marked continued); false when a new topic starts on it."""
 
 
+NO_TITLE_SCHEMA = _obj({"title_ids": _IDS, "continues_previous": _BOOL})
+NO_TITLE_PROMPT = """You labelled ONE page of a PDF whose other pages each print their own title, but found no title on this page. The title of the page before it is given below. Look at the page picture and give:
+- title_ids: the lines printed as this page's own title: the heading that names the page's topic, set apart as its name (larger, bolder, in a box or band of its own), from the listed lines, in reading order. Never a running header or footer, a logo's words, a chart's or tile's own title, labels or values, a photo's caption, or a list item. [] if the page prints no title of its own.
+- continues_previous: true when the page only carries on the topic of the page before (more of the same subject); false when it starts a topic of its own, with or without a printed title."""
+
+
+def untitled_pages(pages: list[dict], pieces: list[dict]) -> list[int]:
+    """In a document whose pages carry their own titles (TITLED_SHARE of them), the pages given no
+    title that the labels say carry nothing on from the page before (a content page, read from its
+    text, not the first one): each is asked for its own title."""
+    ok = [k for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")]
+    if not ok or sum(1 for k in ok if pages[k].get("title_ids")) < TITLED_SHARE * len(ok):
+        return []
+    return [k for k in ok if k > 0 and pieces[k]["text"] and not pages[k].get("title_ids")
+            and pages[k].get("continues_previous") is False and pages[k].get("page_role") == "content"]
+
+
+def apply_no_title(labelled: dict, page: dict, answer: dict, running: set[str]) -> dict:
+    """An untitled page's answer: its own title as the answer names it (apply_own_title: the page's
+    title and top heading, so it starts its own section), or none: a page with no printed title of
+    its own carries on the topic before it (continues_previous as the answer says). Returns what was set."""
+    return apply_own_title(labelled, page, {"title_ids": answer.get("title_ids") or [],
+                                            "continues_previous": bool(answer.get("continues_previous"))}, running)
+
+
 def header_lines(labelled: dict, running: set[str]) -> set[str]:
     """The page's running header and footer lines: lines of its header_footer blocks that repeat at
     the same place on other pages."""
@@ -4910,15 +5296,28 @@ def apply_own_title(labelled: dict, page: dict, answer: dict, running: set[str])
     return {"title": labelled["page_title"], "continues_previous": cont}
 
 
+def pages_printing(page: dict, ids: list[str], all_pages: list[dict]) -> int:
+    """On how many pages every one of these lines of `page` is printed (any page number aside): a title
+    of two lines is repeated where both its lines are."""
+    keys = {_line_key(t) for t in page["text"] if t["id"] in ids}
+    return sum(1 for pg in all_pages if keys and keys <= {_line_key(t) for t in pg["text"]})
+
+
 def in_top_band(page: dict, ids: list[str]) -> bool:
-    """Lines printed in the page's top band: starting on the row of its topmost text line (within
-    that line's height of its top), where a running header sits."""
+    """Lines printed in the page's top band, where a running header sits: starting on the rows set
+    together at the page's top — the row of its topmost text line, grown down over each line that
+    starts within the rows so far (a header's second line, a header element set beside it)."""
     box = _boxes(page)
     got = [box[i] for i in ids if i in box]
     if not got or not page["text"]:
         return False
-    top = min(page["text"], key=lambda t: (t["bbox"][1], t["bbox"][0]))["bbox"]
-    return _union(got).y0 <= top[1] + (top[3] - top[1])
+    lines = sorted((t["bbox"] for t in page["text"]), key=lambda b: (b[1], b[0]))
+    foot = lines[0][3]
+    for b in lines[1:]:
+        if b[1] > foot:
+            break
+        foot = max(foot, b[3])
+    return _union(got).y0 <= foot
 
 
 def same_size_everywhere(all_pages: list[dict], page: dict, ids: list[str], near: float = CHART_MARGIN) -> bool:
@@ -5205,9 +5604,7 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 return []
             # (a topic's title carried over a few slides or pages is that topic's title: a running
             # header is printed on RUNNING_PAGES pages or more, and on at least half the document's)
-            text = {t["id"]: t["text"] for t in pieces[k]["text"]}
-            key = _line_key({"text": " ".join(text[i] for i in ids)})
-            on = sum(1 for pg in (all_pieces or pieces) if any(_line_key(t) == key for t in pg["text"]))
+            on = pages_printing(pieces[k], ids, all_pieces or pieces)
             return ids if on >= RUNNING_PAGES and on >= HEADER_SHARE * n else []
         retitle = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
                    for got in [run_title(k)] if got}
@@ -5281,6 +5678,38 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
             elif t:
                 seen.append(t)
         heading_titles(pages, pieces)
+        # a page still without a title in a document whose pages carry their own, that carries nothing
+        # on from the page before: its own title asked for, one call per such page, in page order (each
+        # request names the page before's title as it stands once that page's own answer is in)
+        for k in untitled_pages(pages, pieces):
+            page = pieces[k]
+            w, h = page["width"], page["height"]
+            hf = header_lines(pages[k], running)
+            before = pages[k - 1].get("page_title") if pieces[k - 1]["page"] == page["page"] - 1 else None
+            rows = [f"PAGE {page['page']} of {n} ({w:g} x {h:g} pt). Boxes are x0,y0,x1,y1 on a 0-1000 scale.",
+                    f"TITLE OF THE PAGE BEFORE: {before or '(none)'}", "",
+                    "LINES (id | box | type size | style | text):"]
+            for t in page["text"]:
+                if t["id"] in hf:
+                    continue
+                style = " ".join(x for x in ("bold" if t["bold"] else "", t["colour"]) if x)
+                rows.append(f"{t['id']} | {_scale(t['bbox'], w, h)} | {t['size']:g} | {style} | {t['text']}")
+            body = "\n".join(rows)
+            img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+            meta = pages[k]["meta"]
+            try:
+                resp, cached, prov = _call_chain(cache_dir, (sha, page["page"], "no-title", NO_TITLE_PROMPT + body),
+                                                 [{"text": NO_TITLE_PROMPT}, {"text": body}, img], NO_TITLE_SCHEMA,
+                                                 provider=provider, call=call)
+                answer, usage, by = _answer(resp), _usage(resp), prov.name
+            except LabelError:
+                answer, usage, cached, by = None, dict(_NO_USE), False, None
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
+            if answer is None:
+                meta.setdefault("review", []).append("a page with no title could not be asked for its own")
+                continue
+            meta["no_title"] = {**apply_no_title(pages[k], page, answer, hf), "cached": cached, "by": by}
     finally:
         doc.close()
 
@@ -5479,6 +5908,62 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                 lp["meta"].setdefault("second_read", {"charts": 0, "points": 0, "confirmed": 0, "review": 0,
                                                       "errors": 0})["unread"] = unread
             finish(lp, pieces[k])
+    # a text block whose lines are set in aligned columns (text_grid): one targeted call per such block,
+    # asking whether it is a table (each row read across) or text in columns; a table becomes a table block
+    grid_found = {(k, j): g for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+                  for j, b in enumerate(lp["blocks"]) if b["type"] in GRID_TYPES for g in [text_grid(pieces[k], b)] if g}
+
+    def ask_grid(key: tuple[int, int]):
+        k, j = key
+        text = grid_job(pieces[k], pages[k]["blocks"][j])
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "grid", GRID_PROMPT + text),
+                                             [{"text": GRID_PROMPT}, {"text": text}, img], GRID_SCHEMA,
+                                             provider=provider, call=call)
+            return key, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return key, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        got = list(ex.map(ask_grid, sorted(grid_found)))
+    for (k, j), answer, usage, cached, by in sorted(got, key=lambda x: (x[0][0], -x[0][1])):   # (later blocks first)
+        meta = pages[k]["meta"]
+        kind = (answer or {}).get("kind")
+        made = kind == "table" and apply_grid(pieces[k], pages[k], j, grid_found[(k, j)])
+        meta.setdefault("text_grids", []).append({"block": j, "kind": kind, "table": bool(made), "cached": cached, "by": by})
+        if answer is None:
+            meta.setdefault("review", []).append("lines set in columns could not be checked as a table")
+        for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+            meta[key] += usage[u]
+    # a paragraph whose lines are set centred one under another (centred_lines): one targeted call per such
+    # paragraph, asking whether it is one running text or separate statements; statements become blocks of their own
+    cen = {(k, j): rows for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+           for j, b in enumerate(lp["blocks"]) for rows in [centred_lines(pieces[k], b)] if rows}
+
+    def ask_centred(key: tuple[int, int]):
+        k, j = key
+        text = centred_job(pieces[k], pages[k]["blocks"][j])
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "centred", CENTRED_PROMPT + text),
+                                             [{"text": CENTRED_PROMPT}, {"text": text}, img], CENTRED_SCHEMA,
+                                             provider=provider, call=call)
+            return key, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return key, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        got = list(ex.map(ask_centred, sorted(cen)))
+    for (k, j), answer, usage, cached, by in sorted(got, key=lambda x: (x[0][0], -x[0][1])):   # (later blocks first)
+        meta = pages[k]["meta"]
+        made = apply_centred(pages[k], j, cen[(k, j)], answer)
+        meta.setdefault("centred_lines", []).append({"block": j, "kind": (answer or {}).get("kind"), "added": made,
+                                                     "cached": cached, "by": by})
+        if answer is None:
+            meta.setdefault("review", []).append("centred lines could not be checked as separate statements")
+        for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+            meta[key] += usage[u]
     # items read, after every post-step, under the heading of another column than their own
     # (off_column): one targeted repair call per page that has them, each item put under the
     # heading the call says it is printed under; other pages make no call

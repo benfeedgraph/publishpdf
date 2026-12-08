@@ -349,7 +349,7 @@ def work_forever(worker_id: str | None = None, *, recycle: bool = False) -> None
 def _slot(worker_id: str) -> None:  # pragma: no cover - child process entrypoint
     import logging
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
-    from app import domain_jobs, pipeline  # noqa: F401 - registers handlers
+    from app import domain_jobs, payments, pipeline  # noqa: F401 - registers handlers (payments: reconciliation)
     work_forever(worker_id, recycle=True)
 
 
@@ -362,7 +362,7 @@ def exit_reason(code: int | None) -> str:
         except ValueError:
             name = f"signal {-code}"
         if -code == signal.SIGKILL:
-            return f"the worker process was killed ({name}) — almost always the container running out of memory"
+            return f"the worker process was killed ({name}), almost always because the container ran out of memory"
         return f"the worker process was stopped by {name}"
     return f"the worker process exited unexpectedly (exit code {code})"
 

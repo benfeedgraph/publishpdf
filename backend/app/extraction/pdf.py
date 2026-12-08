@@ -30,6 +30,8 @@ class Word:
     # 0xRRGGBB. ("kitchens;" is bold though its ";" is not.) Used to keep emphasis on the web page.
     style: tuple[bool, bool, int] = (False, False, 0)
     turned: bool = False       # a whole line of text set running up or down the page (see text_layer_words)
+    # for a turned word, the direction its line runs as the page is shown ((0, -1): read upward)
+    turn_dir: tuple = ()
     # where it is painted in the page's drawing order (text layer: the order the page's content
     # draws its text in; 0 when unknown): of two words printed over each other, the later is on top
     seq: int = 0
@@ -551,11 +553,15 @@ def lowered_digits(spans: list[dict]) -> dict[int, float]:
     return out
 
 
-def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple[list[Word], int, int]:
+def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None,
+                     turned_numbers: bool = False) -> tuple[list[Word], int, int]:
     """Words from the text layer, built from characters so every word has an exact bbox.
     Microscopic text (under MIN_VISIBLE_PT, e.g. chart labels hidden behind a chart
     image) is left out — nobody can see it on the page — and appended to `hidden`.
-    Returns (words, total_chars, bad_chars)."""
+    `turned_numbers`: a line set straight up or down the page that holds digits (a bar's value
+    printed along its bar) is read too, as one turned word-run, instead of being left to the
+    chart's picture; a figure read from it carries its direction, so the checks can read it
+    the same way. Returns (words, total_chars, bad_chars)."""
     raw = page.get_text("rawdict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_MEDIABOX_CLIP)
     styles = declared_styles(page)
     words: list[Word] = []
@@ -598,9 +604,11 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
             turned = abs(dy) > 0.1
             if turned:
                 text = "".join(c["c"] for sp in line["spans"] for c in sp["chars"])
-                if abs(dx) >= 0.1 or up >= across or any(c.isdigit() for c in text) \
-                        or not any(c.isalpha() for c in text):
+                digits = any(c.isdigit() for c in text)
+                if abs(dx) >= 0.1 or up >= across or (digits and not turned_numbers) \
+                        or not (any(c.isalpha() for c in text) or digits):
                     continue
+            turn_dir = (round(dx, 3), round(dy, 3)) if turned else ()
             cur: list[tuple[str, tuple]] = []
             cur_size, cur_bold, cur_font = 0.0, False, ""
             cur_styles: list[tuple[bool, bool, bool, int]] = []
@@ -632,7 +640,7 @@ def text_layer_words(page: pymupdf.Page, *, hidden: list | None = None) -> tuple
                         sup = (k0 - lead, k1 - lead, (min(b[0] for b in sb), min(b[1] for b in sb),
                                                      max(b[2] for b in sb), max(b[3] for b in sb)))
                     w = Word(text, (xs0, ys0, xs1, ys1), 1.0, cur_size, cur_bold, font=cur_font, invisible=cur_unseen,
-                             style=style, turned=turned, seq=painted[0], sup=sup,
+                             style=style, turned=turned, turn_dir=turn_dir, seq=painted[0], sup=sup,
                              sub=bool(sup) and raised_at[0] in lowered_at)
                     if cur_size < MIN_VISIBLE_PT:
                         if hidden is not None:
@@ -1524,7 +1532,7 @@ def font_marks(pages: list["PageData"]) -> None:
             for pi, k in at:
                 w = pages[pi].words[k]
                 pages[pi].words[k] = Word(LIST_BULLET, w.bbox, w.conf, w.size, w.bold, src=w.src, font=w.font,
-                                          invisible=w.invisible, style=w.style, turned=w.turned, seq=w.seq)
+                                          invisible=w.invisible, style=w.style, turned=w.turned, turn_dir=w.turn_dir, seq=w.seq)
     # (an icon font's glyph that marks no list — one alone before an address, or a font that sets
     # other text too — stays out of the words, as the words always leave private-use codes out)
     for pd in pages:

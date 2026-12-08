@@ -5,7 +5,7 @@ import { api, CHECK_LABEL, post, toDecide, useTenantRole, type Report, type Vers
 import { useMe } from "../../App";
 import { IconAlert, IconCheck, IconSparkle } from "../../components/Icons";
 import { Button, Spinner } from "../../components/Spinner";
-import ValidationTab, { decisionsLocked } from "./ValidationTab";
+import ValidationTab from "./ValidationTab";
 import WizardFooter from "./WizardFooter";
 import { STEP } from "../../steps";
 
@@ -42,13 +42,13 @@ function stageProgress(stage: string | null, status: string): { frac: number; la
   const m = s.match(/reading page (\d+) of (\d+)/);
   if (m) return { frac: at("extract", Number(m[1]) / Number(m[2])), label: `Reading page ${m[1]} of ${m[2]}`, exact: true };
   const l = s.match(/laying out page (\d+) of (\d+)/);
-  if (l) return { frac: at("render", 0.40 * (Number(l[1]) / Number(l[2]))), label: `Designing the pages — page ${l[1]} of ${l[2]}`, exact: true };
+  if (l) return { frac: at("render", 0.40 * (Number(l[1]) / Number(l[2]))), label: `Designing the pages: page ${l[1]} of ${l[2]}`, exact: true };
   const r = s.match(/building page (\d+) of (\d+)/);
-  if (r) return { frac: at("render", 0.40 + 0.40 * (Number(r[1]) / Number(r[2]))), label: `Building the web page — page ${r[1]} of ${r[2]}`, exact: true };
+  if (r) return { frac: at("render", 0.40 + 0.40 * (Number(r[1]) / Number(r[2]))), label: `Building the web page: page ${r[1]} of ${r[2]}`, exact: true };
   const u = s.match(/saving file (\d+) of (\d+)/);
-  if (u) return { frac: at("render", 0.80 + 0.20 * (Number(u[1]) / Math.max(1, Number(u[2])))), label: `Saving the web page — file ${u[1]} of ${u[2]}`, exact: true };
+  if (u) return { frac: at("render", 0.80 + 0.20 * (Number(u[1]) / Math.max(1, Number(u[2])))), label: `Saving the web page: file ${u[1]} of ${u[2]}`, exact: true };
   const v = s.match(/validate: (.+) \((\d+) of (\d+)\)/);
-  if (v) return { frac: at("validate", Number(v[2]) / Number(v[3])), label: `Checking figures — ${v[1]}`, exact: true };
+  if (v) return { frac: at("validate", Number(v[2]) / Number(v[3])), label: `Checking figures: ${v[1]}`, exact: true };
   const key = s.split(":")[0];
   const i = Math.max(0, STAGE_ORDER.indexOf(key));
   const label = { queued: "Waiting to start", extract: "Reading the PDF", render: "Building the web page", validate: "Checking every figure" }[key] ?? "Working";
@@ -85,7 +85,7 @@ function timeLeft(frac: number, exact: boolean, elapsed: number | null | undefin
   floor.current = { vid, secs, at: elapsed, maxFrac, movedAt };
   // Only a real X-of-Y count that has stopped moving for a good while is "slow"; a stage that
   // doesn't report counts (or a short re-check) just keeps its estimate.
-  if (exact && elapsed - movedAt > 90) return "Still working — this is taking longer than expected";
+  if (exact && elapsed - movedAt > 90) return "Still working. This is taking longer than expected.";
   return formatTimeLeft(secs);
 }
 
@@ -121,22 +121,9 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
   // Same rule as the stepper: the step is done once the version is out of processing,
   // failed and validation_issues.
   const toReview = () => document.getElementById("review-items")?.scrollIntoView({ behavior: "smooth", block: "start" });
-  const mustReview = !processing && version.status !== "failed" && open > 0;
-  // Step 1 is finished once nothing is left to decide and the checks are done; until the last
-  // decision's re-check finishes, say that it's running and what comes after it.
-  const rechecking = processing && !!s && open === 0 && !decisionsLocked(version);
+  // Step 1 is finished once nothing is left to decide and the checks are done. (While a
+  // re-check runs, the one progress card at the top says so; nothing else here spins.)
   const finished = !processing && open === 0 && version.status !== "validation_issues";
-  // While figures wait for a decision, the one next action is to go and decide them.
-  // (A scroll helper, so not the primary: the bar's primary is the way to the next step.)
-  const next = mustReview ? {
-    label: `Review ${open} item${open === 1 ? "" : "s"} ↓`, onClick: toReview, secondary: true,
-  } : {
-    label: `Next: ${STEP.design.title} →`, onClick: onContinue,
-    disabled: processing || version.status === "failed" || version.status === "validation_issues", waiting: processing,
-    reason: processing ? `${p.label}… the next step unlocks automatically when the checks finish.`
-      : version.status === "failed" ? (isAdmin ? "Processing failed — use Try again above." : "Processing failed — ask a workspace admin to try again.")
-      : open > 0 ? `Resolve ${open} blocking figure${open === 1 ? "" : "s"} first.` : "Resolve the blocking items first.",
-  };
 
   if (version.status === "failed") {
     return (
@@ -145,7 +132,8 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           <div className="callout bad" role="alert"><strong>We couldn't process this PDF.</strong> {version.error ?? "Something went wrong."}</div>
           {isAdmin && <Button className="primary" onClick={() => rerun.mutate()} busy={rerun.isPending} busyLabel="Restarting">Try again</Button>}
         </div>
-        <WizardFooter next={next} />
+        <WizardFooter next={{ label: `Next: ${STEP.design.title} →`, disabled: true,
+          reason: isAdmin ? "Processing failed. Use Try again above." : "Processing failed. Ask a workspace admin to try again." }} />
       </>
     );
   }
@@ -167,7 +155,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           ) : (
             <div className="toolbar" style={{ justifyContent: "space-between", gap: 12, marginTop: 10 }}>
               <span className="small" aria-live="polite" style={{ fontWeight: 600 }}>{eta ?? ""}</span>
-              <span className="muted small">Large reports take a few minutes — you can leave this page; processing continues in the background.</span>
+              <span className="muted small">Large reports take a few minutes. You can leave this page; processing continues in the background.</span>
             </div>
           )}
         </div>
@@ -188,7 +176,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           </div>
 
           {!processing && open > 0 && (
-            <div className="callout bad next-step" role="status">
+            <div className="callout bad next-step" role="status" data-tour="step-next">
               <div>
                 <strong>Your turn: {open} item{open === 1 ? "" : "s"} need{open === 1 ? "s" : ""} a decision before this can be published.</strong>{" "}
                 Each one shows the exact spot in the PDF next to what we read. Confirm it, correct it, or mark it as not a figure.
@@ -198,10 +186,10 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           )}
           {/* (once Step 1 is finished, the one green "All figures are checked." below says it) */}
           {!processing && open === 0 && s.blocking === 0 && !finished && (
-            <div className="callout ok next-step" role="status">
+            <div className="callout ok next-step" role="status" data-tour="step-next">
               <div><strong>{allConfirmed ? "All checks passed." : "Nothing left to decide."}</strong>{" "}
                 {allConfirmed ? "Every figure matches the PDF."
-                  : notConfirmed ? `${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you — look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}
+                  : notConfirmed ? `${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you. Look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}
                 {" "}Next, choose how the page should look.</div>
               <Button className="primary" onClick={onContinue}>Next: {STEP.design.title} →</Button>
             </div>
@@ -211,19 +199,15 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
       )}
 
       {s && !processing && isAdmin && version.published_at === null && <AiCheckCard tenantId={tenantId} reportId={report.id} versionId={version.id} flagged={open} />}
-      {s && (s.blocking > 0 || s.warnings > 0 || rechecking || finished) && (
+      {s && (s.blocking > 0 || s.warnings > 0 || finished) && (
         <div id="review-items" style={{ scrollMarginTop: 16 }}>
-          {rechecking ? (
-            <div className="callout info next-step" role="status">
-              <div className="row" style={{ gap: 10 }}><Spinner label="Re-checking" /> <strong>Re-checking after your decisions… Design opens when it's done.</strong></div>
-            </div>
-          ) : finished ? (
-            <div className="callout ok next-step" role="status">
+          {finished && (
+            <div className="callout ok next-step" role="status" data-tour="step-next">
               <div><strong>All figures are checked.</strong>
-                {notConfirmed ? ` ${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you — look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}</div>
+                {notConfirmed ? ` ${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you. Look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}</div>
               <Button className="primary" onClick={onContinue}>Continue to {STEP.design.title} →</Button>
             </div>
-          ) : null}
+          )}
           {(s.blocking > 0 || s.warnings > 0) && <>
             <h2>{s.blocking > 0 && !finished ? "Items to review" : "Notes"}</h2>
             {(s.blocking === 0 || finished) && <p className="muted small">Nothing here stops publishing. Use the filters to look through them if you like.</p>}
@@ -287,7 +271,6 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           <Button className="link" busy={rerun.isPending} busyLabel="Restarting the checks" onClick={() => rerun.mutate()}>Re-read the PDF and re-run all checks</Button>
         </p>
       )}
-      <WizardFooter next={next} hint={mustReview ? `Decide the ${open} flagged item${open === 1 ? "" : "s"}; ${STEP.design.title} unlocks once none are left.` : allConfirmed ? "Every figure is checked. Next, choose how the page should look." : "Next, choose how the page should look."} />
     </div>
   );
 }
@@ -321,7 +304,7 @@ function AiCheckCard({ tenantId, reportId, versionId, flagged }: { tenantId: str
   return (
     <div className="card">
       <h2 style={{ marginTop: 0, display: "flex", alignItems: "center", gap: 8 }}><span className="icon-chip"><IconSparkle /></span>AI double-check</h2>
-      <p className="muted small">The AI reads a small crop of the PDF for each flagged figure. It can only confirm the value we extracted — it never types a number. A match turns the item into a warning; a mismatch stays for you to decide.</p>
+      <p className="muted small">The AI reads a small crop of the PDF for each flagged figure. It can only confirm the value we extracted; it never types a number. A match turns the item into a warning; a mismatch stays for you to decide.</p>
       {e.items > 0 && (
         <div className="ai-estimate">
           <div className="stat"><span className="stat-n">{e.items}</span><span className="stat-l">{flagged > e.items ? `of the ${flagged} flagged items can be AI-checked` : "flagged figures to check"}</span></div>
@@ -356,7 +339,7 @@ function AiCheckCard({ tenantId, reportId, versionId, flagged }: { tenantId: str
           </span>
         </div>
       )}
-      {running && <p className="callout info small row" style={{ gap: 8 }}><Spinner label="AI double-check running" /> AI double-check running — this updates automatically.</p>}
+      {running && <p className="callout info small row" style={{ gap: 8 }}><Spinner label="AI double-check running" /> AI double-check running. This updates automatically.</p>}
       {err && <p className="error" role="alert">{err}</p>}
       {done && last?.result && (
         <p className="small" style={{ marginBottom: 0 }}>Last run: <strong>{last.result.confirmed}</strong> confirmed · <strong>{last.result.disagreed}</strong> need you · used <strong>{last.result.credits}</strong> credits (${last.result.usd.toFixed(4)}, {(last.result.input_tokens + last.result.output_tokens).toLocaleString()} tokens).</p>

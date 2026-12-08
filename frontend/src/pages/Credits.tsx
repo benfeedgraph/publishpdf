@@ -1,52 +1,31 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { type ReactNode, useState } from "react";
 import { api, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import AiUsagePanel, { type AiUsageSummary } from "../components/AiUsage";
 import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
+import { type Order, payOrder } from "../checkout";
+import { type PayMethod, PayMethodChooser } from "../components/PayMethodChooser";
+import { ReportLink, useTenantId } from "../workspace";
 
 interface Plan {
   key: string; name: string; price_inr_month: number | null; credits: number | null; blurb: string; features: string[];
   payable: boolean; per_credit_inr: number | null; builds: number | null;
 }
+export interface PlanLimit { key: string; name: string; limit: number; used: number; remaining: number; resets_at: string }
 export interface PlanState {
   plan: string | null; plan_info: Plan | null; requested: string | null; requested_at: string | null;
-  paid_through: string | null; month_start: string; renews_on: string; credit_usd: number;
+  paid_through: string | null; cancelled_at: string | null; month_start: string; renews_on: string; credit_usd: number;
   reference_pages: number; build_credits: number; payments_ready: boolean;
-  allowance: { limit: number | null; used: number; remaining: number | null }; plans: Plan[];
+  allowance: { limit: number | null; used: number; remaining: number | null; balance: number; available: number | null };
+  limits: PlanLimit[]; plans: Plan[];
 }
 interface Payment {
   at: string; plan: string; plan_name: string; amount_paise: number; currency: string; credits: number;
   status: "paid" | "failed"; reason: string | null; order_id: string; payment_id: string | null; paid_through: string | null;
 }
-interface Order {
-  key_id: string; order_id: string; amount: number; currency: string; plan: string; name: string; description: string;
-  prefill: { email?: string };
-}
 interface Verified { counted: boolean; payment: Payment | null; plan_state: PlanState }
-
-/** Razorpay Checkout.js, as its docs describe it (only what this page uses). */
-interface RazorpayFailure { error: { code?: string; description?: string; reason?: string; metadata?: { order_id?: string; payment_id?: string } } }
-interface RazorpaySuccess { razorpay_order_id: string; razorpay_payment_id: string; razorpay_signature: string }
-interface RazorpayCheckout { open(): void; on(event: "payment.failed", cb: (r: RazorpayFailure) => void): void }
-declare global { interface Window { Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckout } }
-
-const CHECKOUT_JS = "https://checkout.razorpay.com/v1/checkout.js";
-let checkoutLoading: Promise<void> | null = null;
-function loadCheckout(): Promise<void> {
-  if (window.Razorpay) return Promise.resolve();
-  checkoutLoading ??= new Promise<void>((resolve, reject) => {
-    const s = document.createElement("script");
-    s.src = CHECKOUT_JS;
-    s.async = true;
-    s.onload = () => (window.Razorpay ? resolve() : reject(new Error("no Razorpay")));
-    s.onerror = () => { checkoutLoading = null; s.remove(); reject(new Error("checkout.js did not load")); };
-    document.head.appendChild(s);
-  });
-  return checkoutLoading;
-}
 
 export const inr = (n: number, digits = 0) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: digits, maximumFractionDigits: digits }).format(n);
@@ -55,7 +34,7 @@ export const utcDay = (iso: string) => new Date(iso).toLocaleDateString("en-GB",
 /** The workspace's credits this month, its plan (paid through Razorpay), payments, this month's
  * AI spend, the credit history and usage. */
 export default function Credits() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const base = `/api/tenants/${tenantId}`;
@@ -130,13 +109,15 @@ function BalanceCard({ data }: { data: PlanState }) {
 
 type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 
-function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
+export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}`;
   const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
-  const failed = useRef(false);
+  // After picking a plan: choose how to pay, then pay.
+  const [choosing, setChoosing] = useState(false);
+  const [method, setMethod] = useState<PayMethod | null>("razorpay");
   const [msg, setMsg] = useState<string | null>(null);
   const ask = useMutation({
     mutationFn: (key: string) => post(`${base}/plan/request`, { plan: key }),
@@ -145,68 +126,50 @@ function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: P
   });
   const chosen = data.plans.find((p) => p.key === selected) ?? null;
 
-  const refresh = () => qc.invalidateQueries({ queryKey: ["payments", tenantId] });
-
-  async function verify(r: RazorpaySuccess) {
-    try {
-      const out = await post<Verified>(`${base}/plan/checkout/verify`, r);
-      qc.setQueryData(["plan", tenantId], out.plan_state);
-      const p = out.payment;
-      setSelected(null);
-      setNotice({ kind: "ok", body: <>
-        <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
-        {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
-      </> });
-    } catch (e) {
-      setNotice({ kind: "bad", body: (e as Error).message });
-    } finally {
-      setBusy(false);
-      refresh();
-    }
-  }
+  const refresh = () => {
+    for (const k of ["payments", "transactions", "credits", "payment-methods"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
+  };
+  const reset = () => { setSelected(null); setChoosing(false); setNotice(null); };
 
   async function pay() {
-    if (!chosen) return;
+    if (!chosen || method !== "razorpay") return;
     setNotice(null);
     setBusy(true);
-    failed.current = false;
     let order: Order;
     try {
       order = await post<Order>(`${base}/plan/checkout`, { plan: chosen.key });
-      await loadCheckout();
     } catch (e) {
       setBusy(false);
-      const m = (e as Error).message;
-      setNotice({ kind: "bad", body: m === "checkout.js did not load" || m === "no Razorpay"
-        ? "Razorpay's checkout didn't load, so nothing was charged. Check your connection and try again." : m });
+      setNotice({ kind: "bad", body: (e as Error).message });
       return;
     }
-    const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
-    const rzp = new window.Razorpay!({
-      key: order.key_id, amount: order.amount, currency: order.currency, order_id: order.order_id,
-      name: order.name, description: order.description, prefill: order.prefill,
-      ...(accent ? { theme: { color: accent } } : {}),
-      handler: (r: RazorpaySuccess) => { void verify(r); },
-      modal: {
-        ondismiss: () => {
-          setBusy(false);
-          if (!failed.current) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; pick a plan to try again." });
-        },
+    // The same Checkout path as credit packs: verified on the server, a close recorded as void.
+    await payOrder<Verified>(base, order, {
+      paid: (out) => {
+        setBusy(false);
+        qc.setQueryData(["plan", tenantId], out.plan_state);
+        const p = out.payment;
+        setSelected(null);
+        setChoosing(false);
+        setNotice({ kind: "ok", body: <>
+          <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
+          {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
+        </> });
+        refresh();
       },
+      failed: (why) => {
+        setNotice({ kind: "bad", body: <>
+          <strong>The payment didn't go through.</strong> {why} Your plan hasn't changed. If money left your account, Razorpay
+          refunds it automatically. You can pick a plan and try again.
+        </> });
+      },
+      closed: (afterFailure) => {
+        setBusy(false);
+        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; pick a plan to try again." });
+        refresh();
+      },
+      error: (m) => { setBusy(false); setNotice({ kind: "bad", body: m }); refresh(); },
     });
-    rzp.on("payment.failed", (r) => {
-      failed.current = true;
-      const why = r.error?.description ?? "";
-      setNotice({ kind: "bad", body: <>
-        <strong>The payment didn't go through.</strong> {why} Your plan hasn't changed. If money left your account, Razorpay
-        refunds it automatically. You can pick a plan and try again.
-      </> });
-      post(`${base}/plan/checkout/failed`, {
-        razorpay_order_id: r.error?.metadata?.order_id ?? order.order_id,
-        razorpay_payment_id: r.error?.metadata?.payment_id, description: why || undefined,
-      }).catch(() => undefined).finally(refresh);
-    });
-    rzp.open();
   }
 
   return (
@@ -256,7 +219,19 @@ function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: P
           return canPick ? <label key={p.key} className={`${cls} pickable`}>{body}</label> : <div key={p.key} className={cls}>{body}</div>;
         })}
       </div>
-      {isAdmin && (chosen ? (
+      {isAdmin && (chosen && choosing ? (
+        <div className="pay-choose" role="region" aria-label="Choose how to pay">
+          <p className="bp-paysum"><strong>{chosen.name} · 1 month</strong>{chosen.price_inr_month !== null && <span>{inr(chosen.price_inr_month)}</span>}</p>
+          <PayMethodChooser value={method} onChange={setMethod} disabled={busy} />
+          <div className="pay-actions">
+            <button type="button" className="secondary lg" disabled={busy} onClick={() => { setChoosing(false); setNotice(null); }}>Back</button>
+            <Button className="primary lg" busy={busy} busyLabel="Opening Razorpay checkout" disabled={method !== "razorpay"}
+              onClick={() => { void pay(); }}>
+              Pay{chosen.price_inr_month !== null && ` ${inr(chosen.price_inr_month)}`}
+            </Button>
+          </div>
+        </div>
+      ) : chosen ? (
         <div className="pay-bar" role="region" aria-label="Pay for a plan">
           <div>
             <strong>{chosen.name} · 1 month</strong>
@@ -266,10 +241,8 @@ function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: P
             </div>
           </div>
           <div className="pay-actions">
-            <button type="button" className="secondary lg" disabled={busy} onClick={() => { setSelected(null); setNotice(null); }}>Cancel</button>
-            <Button className="primary lg" busy={busy} busyLabel="Opening Razorpay checkout" onClick={() => { void pay(); }}>
-              Pay{chosen.price_inr_month !== null && ` ${inr(chosen.price_inr_month)}`}
-            </Button>
+            <button type="button" className="secondary lg" onClick={reset}>Cancel</button>
+            <button type="button" className="primary lg" onClick={() => { setNotice(null); setChoosing(true); }}>Continue</button>
           </div>
         </div>
       ) : (
@@ -385,7 +358,7 @@ function HistoryCard({ tenantId }: { tenantId: string }) {
                 <tbody>
                   {h.reports.map((r, i) => (
                     <tr key={r.report_id ?? i}>
-                      <td>{r.report_id ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : <span className="muted">Not tied to a report</span>}
+                      <td>{r.report_id ? <ReportLink tenantId={tenantId!} reportId={r.report_id}>{r.report}</ReportLink> : <span className="muted">Not tied to a report</span>}
                         {r.versions.length > 0 && <span className="muted small"> · v{r.versions.join(", v")}</span>}</td>
                       <td className="small">{r.features.map((f) => `${f.label} (${f.credits})`).join(" · ")}</td>
                       <td className="num">{r.requests}</td><td className="num">{fmtUsd(r.usd)}</td><td className="num"><strong>{r.credits}</strong></td>
@@ -407,7 +380,7 @@ function HistoryCard({ tenantId }: { tenantId: string }) {
                       <tr key={i}>
                         <td className="small">{requestTime(r.at)}</td>
                         <td>{r.label}{!r.ok && <span className="muted small"> (failed)</span>}</td>
-                        <td className="small">{r.report && r.report_id ? <Link to={`/t/${tenantId}/reports/${r.report_id}`}>{r.report}</Link> : r.report ?? "—"}{r.version_no ? ` · v${r.version_no}` : ""}</td>
+                        <td className="small">{r.report && r.report_id ? <ReportLink tenantId={tenantId!} reportId={r.report_id}>{r.report}</ReportLink> : r.report ?? "–"}{r.version_no ? ` · v${r.version_no}` : ""}</td>
                         <td className="small muted">{r.model}</td>
                         <td className="num small">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                         <td className="num small">{fmtUsd(r.usd)}</td>

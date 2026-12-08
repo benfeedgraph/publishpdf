@@ -109,6 +109,9 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
                        verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     issues = []
     page_words: dict[int, list[tuple[str, list[float]]]] = {}
+    # Values printed up or down the page are read as text only on the pages that have one: every
+    # other page is read exactly as the completeness check reads it, so the words are read once.
+    turned = {f["source"]["page"] for f in _active(schema) if f["source"].get("turn")}
     for p in artifact["pages"]:
         if p["method"] == "ocr":
             page_words[p["page"]] = [(w["t"], w["b"]) for w in p["words"]]
@@ -116,7 +119,7 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
             # Re-read the text layer from the PDF itself (not our extraction copy).
             page_words[p["page"]] = []
             from app.extraction.pdf import text_layer_words
-            for w in text_layer_words(doc[p["page"] - 1])[0]:
+            for w in text_layer_words(doc[p["page"] - 1], turned_numbers=p["page"] in turned)[0]:
                 page_words[p["page"]].append((w.text, list(w.bbox)))
     for f in _active(schema):
         if f.get("edited"):
@@ -255,6 +258,12 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
             hpad = max(3.0, side * h)
             clip = pymupdf.Rect(x0 - hpad, y0 - vpad, x1 + hpad, y1 + vpad) & page.rect
             im = ocr.dark_on_light(ocr.render(page, dpi, clip))
+            way = f["source"].get("turn")
+            if way:
+                # a value printed up or down the page is read the way its line runs: turned upright
+                # (nothing is painted out: the edges of a turned crop are its line's ends)
+                ims.append(im.rotate(-90 if way[1] < 0 else 90, expand=True, fillcolor=255))
+                continue
             # Only the figure's own glyphs: a neighbour's edge inside the side padding
             # ("480 001" -> "1001") is painted out. The exact-match rule is unchanged.
             k = dpi / 72
@@ -324,6 +333,12 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     return reads
 
 
+def _unbracketed(read: str) -> str:
+    """A re-read without the one pair of brackets round it ("(1)" -> "1")."""
+    m = re.fullmatch(r"\s*[(\[]\s*(.*?)\s*[)\]]\s*", read)
+    return m.group(1) if m else read
+
+
 def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int | None = None,
                        verified: set[str] | None = None, text_confirmed: set[str] | None = None,
                        reads: dict[str, list[str]] | None = None, checked: set[str] | None = None,
@@ -342,7 +357,10 @@ def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int 
     issues, outvoted = [], []
     if reads is None:                       # (the same chunks as the pool reads: the same readings)
         reads = reextraction_reads_chunked(figs, doc, workers or _ocr_workers())
-    ok = lambda f: any(reextraction_matches(f["raw"], r, f["kind"]) for r in reads.get(f["id"], []))  # noqa: E731
+    # (a note's own number is printed in brackets, "(1)", its brackets text: the re-read is matched
+    # without them, so it reads as the note's number, never as a negative amount)
+    ok = lambda f: any(reextraction_matches(f["raw"], _unbracketed(r) if f.get("note_number") else r, f["kind"])  # noqa: E731
+                       for r in reads.get(f["id"], []))
     for f in figs:
         if ok(f):
             if verified is not None:
@@ -580,7 +598,7 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
         cores = {joined, _split_punct(joined)[1]} | {_split_punct(w)[1] for w in found}
         raw = _same_glyphs(f["raw"])
         seen = _visible(raw)
-        if raw in cores or raw in joined or (seen and seen in _visible(joined)):
+        if raw in cores or raw in joined or (seen and seen in _visible(joined)) or _turned_reads(f, words):
             if verified is not None:
                 verified.add(f["id"])
             continue
@@ -588,6 +606,23 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
                                  "A second, independent PDF parser reads something different at this position.",
                                  expected=f["raw"], actual=joined or "(nothing at that location)"))
     return issues
+
+
+def _turned_reads(f: dict, words: dict) -> bool:
+    """A value printed up or down the page (source "turn", a bar's label along its bar): the second
+    parser may give it back as one turned word or as its characters one by one. Its digits, read in
+    the order its line runs, must be the value's digits exactly; nothing else counts."""
+    way = f["source"].get("turn")
+    want = re.sub(r"[^0-9]", "", f["raw"])
+    if not way or not want:
+        return False
+    x0, y0, x1, y1 = f["source"]["bbox"]
+    pad = 2.5
+    inside = [(t, b) for t, b in words.get(f["source"]["page"], [])
+              if x0 - pad <= (b[0] + b[2]) / 2 <= x1 + pad and y0 - pad <= (b[1] + b[3]) / 2 <= y1 + pad]
+    inside.sort(key=lambda tb: (tb[1][1] + tb[1][3]) / 2, reverse=way[1] < 0)
+    got = "".join(re.sub(r"[^0-9]", "", _same_glyphs(t) or "") for t, _ in inside)
+    return got == want or (len(inside) == 1 and want in got)
 
 
 # ------------------------------------------------------------------ 3b. cross-table consistency
@@ -751,6 +786,31 @@ def _dated_row(schema: dict, row: dict) -> bool:
     return any("f" in x and schema["figures"][x["f"]]["kind"] == "date" for x in row.get("label") or [])
 
 
+def _words(cell: dict | None) -> str | None:
+    """A cell's words, when it holds words and no figure."""
+    runs = (cell or {}).get("runs") or []
+    if any("f" in x for x in runs):
+        return None
+    return " ".join("".join(x.get("t", "") for x in runs).split()) or None
+
+
+def _starts_group(rows: list[dict], ncols: int, start: int, i: int) -> bool:
+    """Row `i` starts a group of rows of its own, like the group above it: in a column of words, the
+    labels set beside the rows above it (one label a row, each a different one) repeat, in the same
+    order, beside it and the rows under it — a metric whose category rows repeat under each metric.
+    It names a metric of its own, not the total of the rows above, whatever its name says."""
+    m = i - start
+    if m < 2 or i + m > len(rows):
+        return False
+    for c in range(ncols):
+        above = [_words(rows[k]["cells"][c] if c < len(rows[k]["cells"]) else None) for k in range(start, i)]
+        if None in above or len(set(above)) != len(above):
+            continue
+        if [_words(rows[k]["cells"][c] if c < len(rows[k]["cells"]) else None) for k in range(i, i + m)] == above:
+            return True
+    return False
+
+
 def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure that took part in a comparison: a total and the rows it
     adds up, both sides of a balance sheet, a stated % change and the two values behind it.
@@ -785,6 +845,9 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
             start = 0
             for i, r in enumerate(rows):
                 if not _TOTAL.search(r.get("label_text", "")):
+                    continue
+                if _starts_group(rows, ncols, start, i):
+                    start = i           # (a metric of its own, with the same category rows: no total)
                     continue
                 cands = [k for k in range(start, i) if any(matrix[k][c][0] is not None for c in numeric_cols)
                          and not _TOTAL.search(rows[k].get("label_text", ""))]

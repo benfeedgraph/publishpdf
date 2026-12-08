@@ -125,13 +125,13 @@ def v2_on(monkeypatch, tmp_path):
     v2build._dead.clear()
 
 
-def _create(client, t, data: bytes) -> tuple[str, str]:
+def _create(client, t, data: bytes, **meta) -> tuple[str, str]:
     ins = client.post(f"/api/tenants/{t.id}/reports/inspect", files={"file": ("deck.pdf", data, "application/pdf")})
     assert ins.status_code == 200, ins.text
     body = ins.json()
     credits = next(o["max_credits"] for o in body["build_options"]["options"] if o["mode"] == "layout")
     r = client.post(f"/api/tenants/{t.id}/reports/create", json={
-        "source_file_id": body["source_file_id"], **META, "build_mode": "layout", "credits_shown": credits})
+        "source_file_id": body["source_file_id"], **{**META, **meta}, "build_mode": "layout", "credits_shown": credits})
     assert r.status_code == 201, r.text
     return r.json()["report_id"], r.json()["version"]["id"]
 
@@ -686,6 +686,34 @@ def test_cross_table_compares_only_tables_of_one_basis():
     found = v2build.same_basis_cross_tables(doc, view)
     # standalone vs consolidated: not compared; two standalone tables that disagree: one note
     assert [(i.fid, i.check) for i in found] == [("c", "cross_table")]
+
+
+def test_two_reports_the_pdfs_name_alike_never_share_a_web_address(admin_client, v2_on):  # noqa: F811
+    # two PDFs that print the same title and nothing to tell them apart (no year, period or date),
+    # entered as two reports: the second is numbered "-2", never on the first's page; a third "-3"
+    client, t, _ = admin_client
+    rid1, vid1 = _create(client, t, _pdf())
+    drain()
+    rid2, vid2 = _create(client, t, _pdf() + b"\n% another copy\n", period="q3")
+    drain()
+    p1 = client.get(_base(t, rid1, vid1) + "/schema").json()["metadata"]["site_path"]
+    p2 = client.get(_base(t, rid2, vid2) + "/schema").json()["metadata"]["site_path"]
+    assert p2 == p1.rstrip("/") + "-2/"
+    listed = {r["id"]: r["path"] for r in client.get(f"/api/tenants/{t.id}/reports").json()["reports"]}
+    assert listed[rid1] == p1 and listed[rid2] == p2
+    from app.reports import unique_site_path
+    from app.models import Report
+    with db.session(worker_context(t.id)) as s:
+        # a new build of either keeps its own address; a third report takes the next number
+        assert unique_site_path(s, s.get(Report, uuid.UUID(rid1)), p1) == p1
+        assert unique_site_path(s, s.get(Report, uuid.UUID(rid2)), p1) == p2
+    rid3, vid3 = _create(client, t, _pdf() + b"\n% a third copy\n", period="q4")
+    drain()
+    assert client.get(_base(t, rid3, vid3) + "/schema").json()["metadata"]["site_path"] == p1.rstrip("/") + "-3/"
+    # the first report goes: the second keeps "-2" (an address once given doesn't move)
+    assert client.delete(f"/api/tenants/{t.id}/reports/{rid1}").status_code in (200, 204)
+    with db.session(worker_context(t.id)) as s:
+        assert unique_site_path(s, s.get(Report, uuid.UUID(rid2)), p1) == p2
 
 
 def test_a_heading_and_the_caption_after_it_are_no_doubled_element():

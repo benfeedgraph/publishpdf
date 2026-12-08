@@ -23,12 +23,23 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("gen-secret", help="print a new APP_SECRET_KEY")
     d = sub.add_parser("seed-demo", help="development: demo workspace with the synthetic sample reports")
     d.add_argument("--admin", default="admin@example.com")
+    r = sub.add_parser("reconcile-payments",
+                       help="ask Razorpay about orders nobody settled (missed webhook) and settle them")
+    r.add_argument("--minutes", type=int, default=None, help="only orders older than this (default RAZORPAY_RECONCILE_AFTER_MINUTES)")
     sub.add_parser("unfinished-disclaimers",
                    help="list live pages whose footer disclaimer isn't finished (e.g. a 'DEVELOPMENT PLACEHOLDER')")
     args = parser.parse_args(argv)
 
     if args.cmd == "unfinished-disclaimers":
         return _unfinished_disclaimers()
+
+    if args.cmd == "reconcile-payments":
+        import json
+
+        from app import payments
+
+        print(json.dumps(payments.reconcile(after_minutes=args.minutes)))
+        return 0
 
     if args.cmd == "seed-demo":
         return _seed_demo(args.admin)

@@ -44,11 +44,14 @@ WEBHOOK_PATH = "/api/payments/razorpay/webhook"
 
 @webhook_router.post("/razorpay/webhook", include_in_schema=False)
 async def razorpay_webhook(request: Request) -> dict:
-    """Razorpay's payment.captured / payment.failed, signed with RAZORPAY_WEBHOOK_SECRET."""
+    """Razorpay's payment.captured / order.paid / payment.failed / refund.processed, signed with
+    RAZORPAY_WEBHOOK_SECRET; X-Razorpay-Event-Id (and the payment or refund it is about) makes a
+    repeated delivery do nothing."""
     from app import payments
     raw = await request.body()
     try:
-        return await run_in_threadpool(payments.handle_webhook, raw, request.headers.get("x-razorpay-signature"))
+        return await run_in_threadpool(payments.handle_webhook, raw, request.headers.get("x-razorpay-signature"),
+                                       request.headers.get("x-razorpay-event-id"))
     except payments.PaymentError as e:
         raise _payment_failed(e) from None
 
@@ -345,6 +348,22 @@ def analyze_website(body: UrlIn, ctx: Context = Depends(require("theme.manage"))
     url = body.url if re.match(r"^https?://", body.url) else "https://" + body.url
     try:
         return analyze.analyze_website(url)
+    except analyze.FetchError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/theme/analyze-references", include_in_schema=False)
+async def analyze_references_legacy(images: list[UploadFile] = File(default=[]),
+                                    ctx: Context = Depends(require("theme.manage"))) -> dict:
+    """Only for the dashboard released before the design step's "PDF or images" choice was taken
+    out, while it is still the one served (the API is deployed before it; see DEPLOY.md): a PDF
+    is read as design/from-pdf reads one, anything else is refused with what to use instead.
+    Remove once the new dashboard is live."""
+    first = await images[0].read(20 * 1024 * 1024) if images else b""
+    if not first.startswith(b"%PDF-"):
+        raise HTTPException(400, "Choose a PDF, or take the design from a website or a colour palette.")
+    try:
+        return await run_in_threadpool(analyze.analyze_pdf, first)
     except analyze.FetchError as e:
         raise HTTPException(400, str(e)) from e
 

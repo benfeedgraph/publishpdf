@@ -38,6 +38,7 @@ from app.models import (
 )
 from app.render import site
 from app.render import theme as theming
+from app.v2 import docmeta
 from app.validation import issue_key
 from app.tenancy import Context
 
@@ -562,6 +563,130 @@ def landing_of(s: Session, version_id: uuid.UUID) -> bool:
         return False
 
 
+def report_slugs(s: Session, report_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """Each report's dashboard address slug (/{workspace}/reports/{slug}). Empty while
+    migration 0016 hasn't been applied yet."""
+    from sqlalchemy import bindparam
+    from sqlalchemy.exc import DBAPIError
+    if not report_ids:
+        return {}
+    try:
+        with s.begin_nested():
+            rows = s.execute(text("SELECT id, slug FROM reports WHERE id IN :ids")
+                             .bindparams(bindparam("ids", expanding=True)), {"ids": list(report_ids)}).all()
+    except DBAPIError:
+        return {}
+    return {r[0]: r[1] for r in rows if r[1]}
+
+
+def site_paths(s: Session, report_ids: list[uuid.UUID]) -> dict[uuid.UUID, str]:
+    """The web address each report's live version (else its newest) keeps in its document
+    (metadata.site_path: a v2 build's, from what the PDF prints), for the reports that have one.
+    One query reading only that field, never the documents themselves (a list of reports must
+    not load every report's whole document)."""
+    from sqlalchemy import bindparam
+    if not report_ids:
+        return {}
+    rows = s.execute(text("""
+        SELECT DISTINCT ON (v.report_id) v.report_id, v.schema_json -> 'metadata' ->> 'site_path'
+        FROM report_versions v JOIN reports r ON r.id = v.report_id
+        WHERE v.report_id IN :ids AND v.schema_json IS NOT NULL
+        ORDER BY v.report_id, (v.id = r.live_version_id) IS TRUE DESC, v.version_no DESC
+    """).bindparams(bindparam("ids", expanding=True)), {"ids": list(report_ids)}).all()
+    return {r[0]: r[1] for r in rows if r[1]}
+
+
+def assign_report_slug(s: Session, report: Report, fy_label: str | None) -> None:
+    """Give a new report its slug, from its title, unique among the workspace's reports ('-2'
+    on a clash). Kept from then on, whatever the title becomes. Skipped, not a failure, while
+    migration 0016 hasn't been applied yet."""
+    from sqlalchemy.exc import DBAPIError
+
+    from app import slugs
+    title = slugs.report_title(period_label(report.period, report.fiscal_year, fy_label), report.report_type)
+    try:
+        with s.begin_nested():
+            # one new report at a time per workspace picks a slug (the lock lasts until commit)
+            s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"report_slug:{report.tenant_id}"})
+            taken = set(s.scalars(text("SELECT slug FROM reports WHERE tenant_id = :t AND deleted_at IS NULL "
+                                       "AND slug IS NOT NULL AND id <> :id"),
+                                  {"t": report.tenant_id, "id": report.id}).all())
+            slug = slugs.report_slug(title, taken.__contains__)
+            s.execute(text("UPDATE reports SET slug = :slug WHERE id = :id AND slug IS NULL"),
+                      {"slug": slug, "id": report.id})
+    except DBAPIError:
+        log.warning("report slug not set (migration 0016 not applied?)", exc_info=True)
+
+
+# Item numbers (?item=12): an item keeps its number from run to run — the same check on the same
+# figure (or page and section) takes the number it had in the run before; anything new gets a
+# number no item of the version has had. Reviewer flags carry their own number between runs.
+_NUMBER_ITEMS = text("""
+    WITH prev AS (
+      SELECT check_name, fid, page, section_id, item_no,
+             row_number() OVER (PARTITION BY check_name, fid, page, section_id ORDER BY item_no) AS k
+      FROM validation_issues
+      WHERE version_id = :v AND item_no IS NOT NULL AND :carry
+        AND run_no = (SELECT max(run_no) FROM validation_issues WHERE version_id = :v AND run_no < :run)
+    ), cur AS (
+      SELECT id, check_name, fid, page, section_id, severity, message,
+             row_number() OVER (PARTITION BY check_name, fid, page, section_id ORDER BY severity, message, id) AS k
+      FROM validation_issues
+      WHERE version_id = :v AND run_no = :run AND item_no IS NULL
+    ), carried AS (
+      SELECT cur.id, prev.item_no
+      FROM cur JOIN prev ON prev.check_name = cur.check_name AND prev.k = cur.k
+        AND prev.fid IS NOT DISTINCT FROM cur.fid AND prev.page IS NOT DISTINCT FROM cur.page
+        AND prev.section_id IS NOT DISTINCT FROM cur.section_id
+      WHERE prev.item_no NOT IN (SELECT item_no FROM validation_issues
+                                 WHERE version_id = :v AND run_no = :run AND item_no IS NOT NULL)
+    ), fresh AS (
+      SELECT cur.id, (SELECT coalesce(max(item_no), 0) FROM validation_issues WHERE version_id = :v)
+             + row_number() OVER (ORDER BY cur.severity, cur.page NULLS LAST, cur.check_name, cur.fid, cur.section_id,
+                                       cur.message, cur.id) AS item_no
+      FROM cur WHERE cur.id NOT IN (SELECT id FROM carried)
+    )
+    UPDATE validation_issues vi SET item_no = x.item_no
+    FROM (SELECT id, item_no FROM carried UNION ALL SELECT id, item_no FROM fresh) AS x
+    WHERE vi.id = x.id
+""")
+
+
+def number_items(s: Session, version_id: uuid.UUID, run_no: int, *, carry: bool = True) -> None:
+    """Number the run's items that have no number yet (see _NUMBER_ITEMS). `carry=False`: a
+    new item (a reviewer's flag) is never given an earlier item's number. Skipped, not a
+    failure, while migration 0016 hasn't been applied yet (the list then numbers them in order)."""
+    from sqlalchemy.exc import DBAPIError
+    s.flush()
+    try:
+        with s.begin_nested():
+            s.execute(_NUMBER_ITEMS, {"v": version_id, "run": run_no, "carry": carry})
+    except DBAPIError:
+        log.warning("items not numbered (migration 0016 not applied?)", exc_info=True)
+
+
+def item_numbers(s: Session, issues: list[ValidationIssue]) -> dict[uuid.UUID, int]:
+    """Each item's number in its version. While migration 0016 hasn't been applied (or for a
+    row it didn't number), the items are numbered in the order the list shows them."""
+    from sqlalchemy.exc import DBAPIError
+    if not issues:
+        return {}
+    found: dict[uuid.UUID, int] = {}
+    try:
+        with s.begin_nested():
+            found = {r[0]: r[1] for r in s.execute(
+                text("SELECT id, item_no FROM validation_issues WHERE id = ANY(:ids) AND item_no IS NOT NULL"),
+                {"ids": [i.id for i in issues]}).all()}
+    except DBAPIError:
+        pass
+    n = max(found.values(), default=0)
+    for i in issues:
+        if i.id not in found:
+            n += 1
+            found[i.id] = n
+    return found
+
+
 def create_version(s: Session, ctx: Context, src: SourceFile, raw_meta: dict[str, Any], *,
                    build_mode: str | None = None, landing: bool = False) -> ReportVersion:
     meta = validate_metadata(raw_meta)
@@ -575,6 +700,7 @@ def create_version(s: Session, ctx: Context, src: SourceFile, raw_meta: dict[str
             "company_name", "report_type", "fiscal_year", "period", "currency", "reporting_unit")})
         s.add(report)
         s.flush()
+        assign_report_slug(s, report, meta["fiscal_year_label"])
     else:
         for k in ("company_name", "currency", "reporting_unit"):
             setattr(report, k, meta[k])
@@ -827,6 +953,7 @@ def flag_figure(s: Session, ctx: Context, v: ReportVersion, fid: str | None, sec
     if v.status == "needs_review":
         v.status = "validation_issues"
     s.flush()
+    number_items(s, v.id, issue.run_no, carry=False)
     return issue
 
 
@@ -959,6 +1086,53 @@ def _live_reports(s: Session) -> list[tuple[Report, ReportVersion]]:
     return live
 
 
+def unique_site_path(s: Session, report: Report, path: str) -> str:
+    """A web address no other report of the workspace is shown or served at: `path`, or, when
+    another report's live or newest version already has it (two PDFs that print nothing to tell
+    them apart, both "/report/", or two of one title), the first of `path` numbered "-2", "-3", …
+    ("/report-2/") that no other report has. A report keeps the address it was given on every
+    later build while no other report has it (a "-2" stays "-2" when the first report goes).
+    A published report keeps its live address whatever the new build reads (a report published
+    before v2 at "/fy2026/q2/results/", or a corrected PDF printing another title): its public
+    page, links to it and search engines' copies stay where they are.
+    One build at a time per workspace decides (the lock lasts until the version is stored)."""
+    s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"site_path:{report.tenant_id}"})
+    rows = s.execute(
+        select(ReportVersion.report_id, ReportVersion.id, ReportVersion.version_no,
+               ReportVersion.schema_json["metadata"], Report.live_version_id)
+        .join(Report, Report.id == ReportVersion.report_id)
+        .where(Report.deleted_at.is_(None), ReportVersion.schema_json.is_not(None))).all()
+    newest: dict[uuid.UUID, int] = {}
+    for rid, _vid, no, _m, _live in rows:
+        newest[rid] = max(newest.get(rid, 0), no)
+    taken: set[str] = set()
+    mine: list[tuple[bool, str]] = []                # (this report's own addresses: its live one first)
+    for rid, vid, no, m, live in rows:
+        if m and (vid == live or no == newest[rid]):
+            try:
+                a = site.report_base_path(m)
+            except (KeyError, TypeError):           # (a document without the fields an address needs)
+                continue
+            if rid == report.id:
+                mine.append((vid != live, a))
+            else:
+                taken.add(a)
+    live_address = next((a for draft, a in mine if not draft), None)
+    if live_address and live_address not in taken:
+        return live_address
+    stem = path.rstrip("/")
+    numbered = re.compile(re.escape(stem) + r"-([2-9]|[1-9]\d+)/")
+    kept = [a for _, a in sorted(mine) if (a == path or numbered.fullmatch(a)) and a not in taken]
+    if kept:
+        return kept[0]
+    if path not in taken:
+        return path
+    n = 2
+    while f"{stem}-{n}/" in taken:
+        n += 1
+    return f"{stem}-{n}/"
+
+
 def _archive_order(m: dict, published_at: datetime | None) -> tuple:
     return (m["fiscal_year"], _period_order(m["period"]), published_at.isoformat() if published_at else "")
 
@@ -973,8 +1147,8 @@ def site_nav(s: Session, ctx: Context, report: Report, v: ReportVersion | None =
         v = s.scalars(select(ReportVersion).where(ReportVersion.report_id == report.id)
                       .order_by(ReportVersion.version_no.desc())).first()
     m = (v.schema_json or {}).get("metadata") if v else None
-    latest = {"report_id": str(report.id), "period_label": m["period_label"] if m else None,
-              "type_label": site.REPORT_TYPE_LABEL[m["report_type"]] if m else None,
+    named = docmeta.listing_labels(m) if m else (None, None)     # (as the PDF names it: docmeta)
+    latest = {"report_id": str(report.id), "period_label": named[0], "type_label": named[1],
               "fiscal_year": m["fiscal_year"] if m else None, "period": m["period"] if m else None,
               "published": bool(v and v.published_at and report.live_version_id == v.id)}
     archive = []
@@ -982,8 +1156,8 @@ def site_nav(s: Session, ctx: Context, report: Report, v: ReportVersion | None =
         if r.id == report.id:
             continue
         lm = lv.schema_json["metadata"]
-        archive.append({"report_id": str(r.id), "period_label": lm["period_label"],
-                        "type_label": site.REPORT_TYPE_LABEL[lm["report_type"]],
+        lp, lt = docmeta.listing_labels(lm)
+        archive.append({"report_id": str(r.id), "period_label": lp, "type_label": lt,
                         "fiscal_year": lm["fiscal_year"], "period": lm["period"],
                         "url": origin + site.report_base_path(lm),
                         "published_at": lv.published_at.isoformat() if lv.published_at else None})
@@ -1030,8 +1204,8 @@ def rebuild_site(s: Session, ctx: Context) -> dict:
         section_pages = sorted("/" + rel[: -len("index.html")] for rel in files
                                if rel.startswith(prefix) and rel.endswith("/index.html")
                                and rel not in (prefix + "index.html", prefix + "overview/index.html"))
-        entries.append({"base": base, "period_label": m["period_label"],
-                        "type_label": site.REPORT_TYPE_LABEL[m["report_type"]],
+        lp, lt = docmeta.listing_labels(m)
+        entries.append({"base": base, "period_label": lp, "type_label": lt,
                         "has_landing": (base.lstrip("/") + "overview/index.html") in files,
                         "sections": [sec["slug"] for sec in v.schema_json["sections"]],
                         "section_pages": section_pages,

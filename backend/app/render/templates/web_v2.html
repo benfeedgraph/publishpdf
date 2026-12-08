@@ -12,11 +12,16 @@
     <div class="web-hero-in">
       <div class="web-hero-text">
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
-        {%- if cover_title %}
-        <h1 class="web-hero-title">{{ runs(cover_title, figures) }}</h1>
-        <p class="web-hero-kind">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
+        {#- the report named by the PDF's own printed title, and the period it prints when the
+            title doesn't say it (docmeta); its kind is never claimed from its words -#}
+        {%- if cover_title or hero_title %}
+        {%- if hero_anchor %}<span class="pa" id="p{{ hero_anchor }}"></span>{% endif %}
+        <h1 class="web-hero-title">{% if cover_title %}{{ runs(cover_title, figures) }}{% else %}{{ meta("title", hero_title) }}{% endif %}</h1>
+        {%- if hero_period or hero_kind %}
+        <p class="web-hero-kind">{% if hero_period %}{{ meta("period_label", hero_period) }}{% endif %}{% if hero_period and hero_kind %} {% endif %}{{ hero_kind }}</p>
+        {%- endif %}
         {%- else %}
-        <h1>{{ meta("period_label", m.period_label) }} <span>{{ report_type_label }}</span></h1>
+        <h1>{% if hero_period %}{{ meta("period_label", hero_period) }} {% endif %}<span>{{ hero_kind or company }}</span></h1>
         {%- endif %}
         <p class="web-actions">
           {%- if start_href %}<a class="btn btn-primary" href="{{ start_href }}">Start reading <span class="arr" aria-hidden="true">→</span></a>{% endif %}
@@ -49,14 +54,14 @@
   </div>
   {%- elif mode == 'home' %}
   <div class="web-body doc">
-    {%- if front %}{{ v2_section(front, figures, 'h2', false, 2) }}{% endif %}
+    {%- if front %}{{ v2_section(front, figures, 'h2', front.id != hero_heading_of, 2) }}{% endif %}
     {{ contents_nav(nav) }}
     <p class="doc-note fine">This is the web edition of the PDF: the same content, in the same order, split into the sections above. Every figure is copied unchanged from the PDF, which remains the official document.</p>
   </div>
   {%- else %}
   <div class="web-body doc">
     {%- for s in sections %}
-    {{ v2_section(s, figures, 'h2', not (front and s.id == front.id), 2) }}
+    {{ v2_section(s, figures, 'h2', s.id != hero_heading_of, 2) }}
     {%- endfor %}
     <p class="doc-note fine">This page is the web edition of the PDF: the same content, in the same order. Every figure is copied unchanged from the PDF, which remains the official document.</p>
   </div>

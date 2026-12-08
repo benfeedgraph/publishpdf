@@ -22,7 +22,7 @@ export default class ErrorBoundary extends Component<{ children: ReactNode; rese
     return (
       <div className="card" role="alert">
         <h2 style={{ marginTop: 0 }}>This part of the page hit a problem</h2>
-        <p className="muted">Your work is saved — every decision is stored as soon as you make it. Try again, or reload the page.</p>
+        <p className="muted">Your work is saved. Every decision is stored as soon as you make it. Try again, or reload the page.</p>
         <p className="small muted"><code>{this.state.error.message}</code></p>
         <div className="btn-row">
           <button type="button" className="primary" onClick={() => this.setState({ error: null })}>Try again</button>

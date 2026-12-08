@@ -5,7 +5,7 @@ import { api, ApiError, CHECK_LABEL, post, toDecide, useTenantRole, type Issue, 
 import { useMe } from "../../App";
 import PdfCrop from "../../components/PdfCrop";
 import PdfRegion from "../../components/PdfRegion";
-import { Button, Loading, SkeletonRows, Spinner } from "../../components/Spinner";
+import { Button, SkeletonRows } from "../../components/Spinner";
 
 interface FilterOption { value: string; label: string; count: number }
 interface IssuesResp {
@@ -215,9 +215,19 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
     if (gone("section", section)) setSection("");
     if (gone("check", check)) setCheck("");
   }, [q.data, q.isPlaceholderData, page, section, check]);
-  const selectedId = params.get("issue");
-  const selected = groups.find((g) => g.all.some((i) => i.id === selectedId)) ?? groups[0] ?? null;
-  const select = (id: string) => { const n = new URLSearchParams(params); n.set("issue", id); setParams(n, { replace: true }); };
+  // The item picked is in the address by its number in the version (?item=12), which it keeps
+  // through re-checks. (An older API sends no numbers: the pick is then kept on this screen only.)
+  const item = params.get("item");
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const selected = groups.find((g) => g.all.some((i) => (item !== null && i.no != null ? String(i.no) === item : i.id === pickedId)))
+    ?? groups[0] ?? null;
+  const select = (id: string) => {
+    setPickedId(id);
+    const no = q.data?.issues.find((i) => i.id === id)?.no;
+    const n = new URLSearchParams(params);
+    if (no != null) n.set("item", String(no)); else n.delete("item");
+    setParams(n, { replace: true });
+  };
 
   // Items a person can decide in bulk: a value tied to a spot in the PDF. Not a page-build
   // fault or a colleague's flag (those need their own answer), and not a completeness note
@@ -257,7 +267,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
       const left = now && now !== version ? toDecide(now) : Math.max(0, before - 1);
       const last = before > 0 && left === 0;
       setNotice({ last, text: last
-        ? `That was the last one. We're re-checking the page — this takes about a minute.${embedded ? " Then choose the design." : ""}`
+        ? `That was the last one. We're re-checking the page, which takes about a minute.${embedded ? " Then choose the design." : ""}`
         : left > 0 ? `${done} ${left} left.` : done });
     }
     qc.invalidateQueries({ queryKey: ["issues", version.id] });
@@ -304,7 +314,8 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
     );
   };
 
-  if (processing && !q.data?.totals?.all_rows) return <Loading label="Checks are running">Checks are running — this page updates automatically.</Loading>;
+  // While checks run with nothing listed yet, the step's own progress card says so.
+  if (processing && !q.data?.totals?.all_rows) return null;
   if (q.isPending) return <SkeletonRows label="Loading issues" />;
   if (!q.data) return <p className="error">{q.error?.message ?? "The issues couldn't be loaded."}</p>;
   const s = q.data.summary;
@@ -315,7 +326,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
     : `${shownCount} item${shownCount === 1 ? "" : "s"}`;
 
   return (
-    <div className="stack">
+    <div className="stack review-stack">
       {s && !embedded && (
         <div className={`stat-row ${processing ? "is-stale" : ""}`} aria-busy={processing || undefined}>
           <div className="stat"><span className="stat-n">{processing ? "…" : s.figures_checked}</span><span className="stat-l">figures checked</span></div>
@@ -324,11 +335,11 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
           <div className="stat"><span className={`stat-n ${s.blocking ? "error" : ""}`}>{processing ? "…" : s.blocking}</span><span className="stat-l">blocking{processing ? " · updating" : ""}</span></div>
         </div>
       )}
-      {processing && !(embedded && toDecide(version) === 0) && <p className="callout info small row" style={{ gap: 8 }}><Spinner label="Re-checking" /> Re-checking after your changes. You can keep deciding — the newest decisions are always included.</p>}
+      {processing && !(embedded && toDecide(version) === 0) && <p className="callout info small">Re-checking after your changes. You can keep deciding; the newest decisions are always included.</p>}
       {!embedded && s && s.blocking === 0 && version.status === "needs_review" && (
-        <p className="callout ok">No blocking issues.{s.warnings > 0 ? ` The ${s.warnings} note${s.warnings === 1 ? " doesn't" : "s don't"} stop publishing — look through ${s.warnings === 1 ? "it" : "them"} if you like.` : ""}</p>
+        <p className="callout ok">No blocking issues.{s.warnings > 0 ? ` The ${s.warnings} note${s.warnings === 1 ? " doesn't" : "s don't"} stop publishing. Look through ${s.warnings === 1 ? "it" : "them"} if you like.` : ""}</p>
       )}
-      {q.isError && <p className="muted small" role="status">Couldn't refresh the list just now — showing the last version; retrying.</p>}
+      {q.isError && <p className="muted small" role="status">Couldn't refresh the list just now. Showing the last version while we retry.</p>}
       <div className="filters">
         <select aria-label="Severity" value={severity} onChange={(e) => setSeverity(e.target.value)}><option value="">All severities</option><option value="blocking">Blocking</option><option value="warning">Warnings</option></select>
         <select aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value)}><option value="open">Open</option><option value="resolved">Resolved</option><option value="">All</option></select>
@@ -362,8 +373,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
       ) : groups.length === 0 ? (
         // Mid re-check an empty list only means every item here has been decided: the
         // re-check may still find something, so don't say there's nothing.
-        processing ? <Loading label="Checks are running">Checks are running — this page updates automatically.</Loading>
-          : <p className="muted">No issues match these filters.</p>
+        processing ? null : <p className="muted">No issues match these filters.</p>
       ) : (
         <>
         {bulkBar(groups)}
@@ -454,7 +464,7 @@ function IssueDetail({ issue, also, base, version, isAdmin, onDone, onStart }: {
               {issue.fid && <Button className="secondary" busy={act.isPending && act.variables?.action === "not_a_figure"} disabled={act.isPending || locked} busyLabel="Saving" onClick={() => act.mutate({ action: "not_a_figure", note })}>Mark as not a figure</Button>}
             </div>
           )}
-          {locked && <p className="muted small">Re-reading the PDF — these unlock automatically when it finishes.</p>}
+          {locked && <p className="muted small">Re-reading the PDF. These unlock automatically when it finishes.</p>}
           <p className="muted small">Every action is logged with your name, the time and the old and new value, and the checks run again.</p>
         </div>
       )}
@@ -514,7 +524,7 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
   return (
     <div className="stack">
       <div className="review-bar">
-        <span><strong>{picked.length}</strong> of {shown.length} selected{groups.length > shown.length ? ` · showing the first ${shown.length} of ${groups.length} — pick a page above to work through the rest` : ""}</span>
+        <span><strong>{picked.length}</strong> of {shown.length} selected{groups.length > shown.length ? ` · showing the first ${shown.length} of ${groups.length}. Pick a page above to work through the rest.` : ""}</span>
         <span className="btn-row">
           <button className="link" onClick={() => { setAsking(null); setOn(new Set(shown.map((g) => g.key))); }}>Select all</button>
           <button className="link" onClick={() => { setAsking(null); setOn(new Set()); }}>Select none</button>
@@ -538,7 +548,7 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
         </div>
       )}
       {err && <p className="error" role="alert">{err}</p>}
-      {canDecide && locked && <p className="muted small">Re-reading the PDF — the buttons unlock automatically when it finishes.</p>}
+      {canDecide && locked && <p className="muted small">Re-reading the PDF. The buttons unlock automatically when it finishes.</p>}
       <p className="muted small">If a value matches the highlighted spot in the PDF, click Confirm. To do several at once, tick them and choose Confirm selected. Tick logos, icons, page numbers or chart ticks and choose “Not figures”. Anything that's misread: open it to correct it.</p>
       <ul className="review-grid" aria-label="Values to review">
         {shown.map((g) => {
@@ -554,7 +564,7 @@ function ReviewGrid({ groups, base, version, canDecide, onDone, onStart, onOpen 
               </label>
               {pg && i.bbox && <PdfCrop src={`${base}/pages/${i.page}.png?zoom=2`} pageWidth={pg.width} pageHeight={pg.height} bbox={i.bbox} label={`Page ${i.page}`} />}
               <div className="review-read">
-                <span className="muted small">Read</span> <code className="big">{i.figure?.raw ?? i.expected ?? "—"}</code>
+                <span className="muted small">Read</span> <code className="big">{i.figure?.raw ?? i.expected ?? "–"}</code>
                 {i.actual && i.actual !== i.figure?.raw && <span className="small muted"> · re-read: <code>{i.actual}</code></span>}
                 {i.figure?.method === "ocr" && <span className="small muted"> · OCR {Math.round((i.figure.confidence ?? 1) * 100)}%</span>}
               </div>
