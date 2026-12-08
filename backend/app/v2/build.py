@@ -1062,6 +1062,41 @@ def site_text(files: dict[str, bytes], blocks: bool = False) -> str:
     return " \n ".join(out)
 
 
+def _cut_layers_text(html_bytes: bytes) -> str:
+    """The words of a web page's cut figures' text layers (the picture's own printed lines), each
+    layer's lines as their own texts: " w w  w w w "."""
+    import html.parser
+
+    class Layers(html.parser.HTMLParser):
+        VOID = {"br", "img", "meta", "link", "hr", "input", "source", "col", "wbr", "area", "base", "image", "path",
+                "use", "rect", "circle", "line", "polyline", "polygon", "ellipse", "stop"}
+
+        def __init__(self) -> None:
+            super().__init__(convert_charrefs=True)
+            self.depth: list[bool] = []   # each open element: inside a text layer?
+            self.parts: list[str] = []
+
+        def handle_starttag(self, tag, attrs):
+            if tag in self.VOID:
+                return
+            cls = (dict(attrs).get("class") or "").split()
+            self.depth.append("v2-text-layer" in cls or bool(self.depth and self.depth[-1]))
+            if tag == "text":
+                self.parts.append(BLOCK_MARK)
+
+        def handle_endtag(self, tag):
+            if tag in self.VOID or not self.depth:
+                return
+            self.depth.pop()
+
+        def handle_data(self, data):
+            if self.depth and self.depth[-1]:
+                self.parts.append(data)
+    sc = Layers()
+    sc.feed(html_bytes.decode("utf-8", "replace"))
+    return " " + "  ".join(" ".join(ws) for seg in "".join(sc.parts).split(BLOCK_MARK) for ws in [_words(seg)] if ws) + " "
+
+
 def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
     """Nothing lost, nothing doubled, on the built web pages: every word of every element the
     document shows (its PDF's own text pieces) is on the web page that holds its section, as text or
@@ -1102,8 +1137,10 @@ def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
     # contents page also lists, a statement's signatures on each statement)
     site = " ".join(flat[f] for f in sorted(flat))
     # how often the PDF prints these words: as an element, or inside a longer element ("On behalf
-    # of the Board" inside each statement's signature block)
-    printed = {f: " ".join(" " + " ".join(ws) + " " for _, _, ws, sid in doc if where.get(sid) == f) for f in flat}
+    # of the Board" inside each statement's signature block), or in a cut's text layer (a picture's own
+    # printed lines, each a piece of the PDF shown once: the next slide's title printed in its picture)
+    printed = {f: " ".join(" " + " ".join(ws) + " " for _, _, ws, sid in doc if where.get(sid) == f)
+               + _cut_layers_text(files[f]) for f in flat}
     every = " ".join(printed[f] for f in sorted(printed))
     seen: set[str] = set()
     for page, text, ws, sid in doc:

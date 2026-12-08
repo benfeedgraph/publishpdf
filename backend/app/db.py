@@ -46,7 +46,10 @@ def _context_sql(ctx: Context) -> str:
     return ("BEGIN; SELECT "
             f"set_config('app.tenant_id', '{uid(ctx.tenant_id)}', true), "
             f"set_config('app.user_id', '{uid(ctx.user_id)}', true), "
-            f"set_config('app.platform_admin', '{flag(ctx.platform_admin)}', true), "
+            # (the RLS admin bypass holds only where a platform admin acts platform-wide, with no
+            # workspace: acting inside a workspace, they are scoped to it as its own admins are,
+            # so a workspace page never reads or writes another workspace's rows)
+            f"set_config('app.platform_admin', '{flag(ctx.platform_admin and ctx.tenant_id is None)}', true), "
             f"set_config('app.system', '{flag(ctx.system)}', true)")
 
 

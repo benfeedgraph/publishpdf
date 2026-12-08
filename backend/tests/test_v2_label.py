@@ -2428,6 +2428,27 @@ def test_a_grid_of_lines_inside_a_note_is_found_and_made_a_table():
     assert lb.text_grid(page, {"type": "paragraph", "ids": ["p4-t2", "p4-t3", "p4-t4", "p4-t23", "p4-t24"]}) is None
 
 
+def test_a_grid_keeps_its_columns_when_a_group_name_spans_two_of_them():
+    # "Paperboards, Paper & Packaging" printed from the group column across the sub-name column: the
+    # table's column bands would join the two (FMCG : Cigarettes in one cell); the grid's own stand
+    page = _notes_page()
+    t = page["text"]
+    t.append({**t[16], "id": "p4-t25", "text": "Paperboards, Paper & Packaging", "bbox": [77, 203, 182, 211]})
+    t.append({**t[17], "id": "p4-t26", "bbox": [227, 203, 229, 211]})
+    t.append({**t[18], "id": "p4-t27", "text": "Paperboards, Paper including Specialty Paper", "bbox": [281, 203, 530, 211]})
+    note = {"type": "paragraph", "ids": [f"p4-t{k}" for k in range(5, 23)] + ["p4-t25", "p4-t26", "p4-t27"]}
+    grid = lb.text_grid(page, note)
+    labelled = {"page": 4, "title_ids": [], "blocks": [note]}
+    assert lb.apply_grid(page, labelled, 0, grid)
+    table = labelled["blocks"][-1]
+    words = {x["id"]: x["text"] for x in t}
+    rows = [[" ".join(words[i] for i in c) for c in r] for r in table["rows"]]
+    assert rows[0] == ["FMCG", ":", "Cigarettes", "-", "Cigarettes, Cigars etc."]
+    assert rows[1][:3] == ["", ":", "Others"]
+    assert ["Paperboards, Paper & Packaging", "", "", "-", "Paperboards, Paper including Specialty Paper"] in rows
+    assert table["column_check"]["grid_columns_kept"] == 5
+
+
 def test_centred_lines_read_as_one_paragraph_are_split_when_the_call_reads_separate_statements():
     # an award panel: lines set centred one under another; the call says they are three statements
     t = lambda k, s, x0, y0, x1: _T(26, k, s, [x0, y0, x1, y0 + 12], 9)
@@ -2578,3 +2599,139 @@ def test_a_table_of_pictures_only_stays_where_the_labels_read_it():
     order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
     assert order.index(("table", "p13-i5")) < order.index(("heading", "p13-t26"))
     assert order.index(("table", "p13-d12")) > order.index(("heading", "p13-t28"))
+
+
+def test_a_table_set_across_both_columns_under_them_stays_where_the_labels_read_it():
+    # (BRSR p22: two columns of questions, then the CSR beneficiaries table across the page under
+    # both; read after item 6 at the foot of the right column, it stays there, though its first line
+    # (and the column rule it holds) stands in the left column's region)
+    T = _T
+    page = {"page": 22, "width": 595, "height": 842, "images": [],
+            "drawings": [{"id": "p22-d1", "bbox": [298, 71, 298.5, 447], "fill": None, "stroke": "#000000", "paths": 1}],
+            "text": [T(22, 1, "3. a. Do you have a preferential procurement policy", [51, 68, 287, 80], 9, True),
+                     T(22, 2, "The Board-approved Policy", [51, 106, 287, 119]),
+                     T(22, 3, "4. Details of the benefits derived", [51, 381, 287, 393], 9, True), T(22, 4, "Nil", [51, 433, 63, 445]),
+                     T(22, 5, "5. Details of corrective actions", [309, 68, 544, 80], 9, True), T(22, 6, "Nil", [309, 109, 321, 121]),
+                     T(22, 7, "6. Details of beneficiaries of CSR Projects:", [309, 136, 492, 148], 9, True),
+                     T(22, 8, "In the social sector, the two most important", [309, 152, 545, 165]),
+                     *[T(22, 20 + j, "line of item 6 text", [309, 170 + 25 * j, 545, 182 + 25 * j]) for j in range(10)],
+                     T(22, 9, "marginalised groups.", [309, 420, 400, 432]),
+                     T(22, 10, "CSR Projects", [50, 465, 200, 475]), T(22, 11, "No. of Beneficiaries", [220, 465, 330, 475]),
+                     T(22, 12, "Natural Resources Management", [50, 490, 200, 500]), T(22, 13, "66,870", [220, 490, 330, 500])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p22-t{k}"]}               # noqa: E731
+    p = lambda k: {"type": "paragraph", "ids": [f"p22-t{k}"]}                         # noqa: E731
+    tb = {"type": "table", "title_ids": [], "ids": ["p22-d1"], "header_rows": [[["p22-t10"], ["p22-t11"]]],
+          "rows": [[["p22-t12"], ["p22-t13"]]]}
+    six = {"type": "paragraph", "ids": ["p22-t8"] + [f"p22-t{20 + j}" for j in range(10)]}
+    labelled = {"page": 22, "title_ids": [], "blocks": [h(1), p(2), h(3), p(4), h(5), p(6), h(7), six, p(9), tb]}
+    lb.blocks_in_their_regions(page, labelled)
+    order = [(b["type"], (b.get("ids") or [None])[0]) for b in labelled["blocks"]]
+    assert order[-1] == ("table", "p22-d1") and order.index(("paragraph", "p22-t9")) < order.index(("table", "p22-d1"))
+
+
+def test_a_caption_over_its_own_picture_and_under_an_uncaptioned_one_goes_to_that_one():
+    # (the ESG deck's p13 awards: every caption printed under its picture; "Inaugural UNDP-ICC
+    # Award" under the e-Choupal plaque (no caption of its own) and over the next row's globe, given
+    # to the globe with its own caption: it is the plaque's)
+    T, I = _T, _I
+    page = {"page": 13, "width": 960, "height": 540, "drawings": [],
+            "text": [T(13, 1, "World Business & Development Award", [64, 269, 289, 283]),
+                     T(13, 2, "Sustainability Leadership Award, Zurich", [648, 279, 877, 293]),
+                     T(13, 3, "Inaugural UNDP-ICC Award", [385, 280, 542, 294]),
+                     T(13, 4, "Porter Prize 2017", [87, 479, 287, 493]),
+                     T(13, 5, "The Stockholm Challenge Award", [388, 492, 575, 506]),
+                     T(13, 6, "Development Gateway Award", [678, 490, 852, 504])],
+            "images": [I(13, 24, [150, 116, 202, 259]), I(13, 5, [379, 136, 547, 248]), I(13, 17, [718, 133, 812, 254]),
+                       I(13, 28, [106, 340, 268, 454]), I(13, 13, [422, 308, 559, 474]), I(13, 9, [691, 315, 853, 464])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "photo", "ids": [f"p13-i{k}"], "caption_ids": [f"p13-t{c}" for c in caps]}  # noqa: E731
+    labelled = {"page": 13, "title_ids": [], "blocks": [im(24, [1]), im(5, []), im(17, [2]), im(28, [4]), im(13, [3, 5]), im(9, [6])]}
+    assert lb.captions_paired_again(page, labelled) == 1
+    assert {b["ids"][0]: b["caption_ids"] for b in labelled["blocks"]} == {
+        "p13-i24": ["p13-t1"], "p13-i5": ["p13-t3"], "p13-i17": ["p13-t2"], "p13-i28": ["p13-t4"],
+        "p13-i13": ["p13-t5"], "p13-i9": ["p13-t6"]}
+
+
+def test_two_pictures_side_by_side_read_as_one_are_cut_each_with_its_captions():
+    # (the Morgan deck's p12: Nimyle and Nimwash read as one picture under one scrambled caption)
+    T, I = _T, _I
+    page = {"page": 12, "width": 960, "height": 540, "drawings": [],
+            "text": [T(12, 1, "Nimwash", [209, 469, 263, 483]), T(12, 2, "Nimyle", [60, 485, 107, 501]),
+                     T(12, 3, "Fruits & Veggie Cleaner;", [168, 486, 304, 500]), T(12, 4, "Nimeasy Dish Wash Gel", [168, 503, 303, 517]),
+                     T(12, 5, "Floor Cleaner", [45, 504, 121, 518])],
+            "images": [I(12, 2, [19, 328, 104, 469]), I(12, 3, [101, 340, 148, 463]), I(12, 4, [243, 333, 301, 458]),
+                       I(12, 5, [177, 329, 236, 458])]}
+    labelled = {"page": 12, "title_ids": [], "blocks": [
+        {"type": "image", "image_kind": "product_photo", "ids": ["p12-i2", "p12-i3", "p12-i4", "p12-i5"],
+         "caption_ids": ["p12-t1", "p12-t2", "p12-t3", "p12-t4", "p12-t5"]}]}
+    assert lb.pictures_cut_side_by_side(page, labelled) == 1
+    assert [(b["ids"], b["caption_ids"]) for b in labelled["blocks"]] == [
+        (["p12-i2", "p12-i3"], ["p12-t2", "p12-t5"]), (["p12-i4", "p12-i5"], ["p12-t1", "p12-t3", "p12-t4"])]
+
+
+def test_a_caption_under_two_uncaptioned_pictures_touching_side_by_side_makes_them_one_picture():
+    # (the Morgan deck's p12: "Aashirvaad Nature's Super Food" under its products, read as two
+    # pictures, given to the panel's banner far above: one picture, its caption)
+    T, I = _T, _I
+    page = {"page": 12, "width": 960, "height": 540, "drawings": [],
+            "text": [T(12, 1, "Aashirvaad Nature's Super Food", [374, 225, 586, 241]), T(12, 2, "Organic Atta & Dals", [425, 244, 535, 257]),
+                     T(12, 3, "Sunfeast", [541, 306, 598, 322]), T(12, 4, "Aashirvaad", [362, 487, 436, 503]),
+                     T(12, 5, "B Natural", [515, 486, 577, 502]), T(12, 6, "Sunbean", [849, 480, 907, 496])],
+            "images": [I(12, 34, [368, 86, 584, 127]), I(12, 43, [332, 131, 442, 213]), I(12, 42, [440, 136, 622, 208]),
+                       I(12, 35, [335, 268, 516, 300]), I(12, 32, [339, 385, 458, 480]), I(12, 40, [534, 383, 631, 482]),
+                       I(12, 30, [837, 387, 921, 478])]}
+    im = lambda k, caps: {"type": "image", "image_kind": "product_photo", "ids": [f"p12-i{k}"], "caption_ids": [f"p12-t{c}" for c in caps]}  # noqa: E731
+    labelled = {"page": 12, "title_ids": [], "blocks": [im(34, [1, 2]), im(43, []), im(42, []), im(35, [3]), im(32, [4]),
+                                                        im(40, [5]), im(30, [6])]}
+    lb.captions_paired_again(page, labelled)
+    got = {tuple(b["ids"]): b["caption_ids"] for b in labelled["blocks"]}
+    assert got[("p12-i43", "p12-i42")] == ["p12-t1", "p12-t2"] and got[("p12-i34",)] == []
+
+
+def test_a_section_printed_above_a_heading_over_its_column_reads_before_it():
+    # (narr p27, as printed: "Non-Executive Directors" and its names at the top of the right column,
+    # read after "Board Committees" (set over all the columns under it): they come before it; the
+    # committees' tables stay under Board Committees)
+    T = _T
+    page = {"page": 27, "width": 595, "height": 842, "drawings": [], "images": [],
+            "text": [T(27, 1, "Executive Directors", [50, 138, 158, 153], 12, True), T(27, 2, "Non-Executive Directors", [273, 113, 407, 128], 12, True),
+                     T(27, 3, "Navin Agarwal", [273, 134, 331, 145]), T(27, 4, "Sumant Bhargavan", [50, 159, 127, 169]),
+                     T(27, 5, "Board Committees", [50, 218, 187, 237], 12, True),
+                     T(27, 6, "Audit Committee", [50, 243, 139, 258]), T(27, 7, "H Bhargava", [51, 264, 98, 275]), T(27, 8, "Chairman", [150, 264, 189, 275]),
+                     T(27, 9, "CSR Committee", [224, 244, 353, 258]), T(27, 10, "S Puri", [224, 277, 248, 288]), T(27, 11, "Chairman", [323, 277, 362, 288]),
+                     T(27, 12, "Nomination Committee", [407, 244, 552, 259]), T(27, 13, "A Nayak", [407, 278, 441, 288]), T(27, 14, "Chairman", [506, 278, 545, 288]),
+                     T(27, 25, "Corporate Management Committee", [51, 564, 226, 584], 12, True),
+                     T(27, 26, "Executive Vice President & Company Secretary", [302, 566, 527, 578], 12, True),
+                     T(27, 27, "Rajendra Kumar Singhi", [302, 578, 400, 588])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p27-t{k}"]}               # noqa: E731
+    tb = lambda title, rows: {"type": "table", "title_ids": [f"p27-t{title}"], "header_rows": [],      # noqa: E731
+                              "rows": [[[f"p27-t{a}"], [f"p27-t{b}"]] for a, b in rows]}
+    labelled = {"page": 27, "title_ids": [], "blocks": [
+        h(1), {"type": "paragraph", "ids": ["p27-t4"]}, h(5), tb(6, [(7, 8)]), tb(9, [(10, 11)]), tb(12, [(13, 14)]), h(25),
+        h(2), {"type": "paragraph", "ids": ["p27-t3"]}, h(26), {"type": "paragraph", "ids": ["p27-t27"]}]}
+    lb.blocks_in_their_regions(page, labelled)
+    assert lb.sections_in_print_order(page, labelled) == 1
+    order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    assert order[:4] == [("heading", "p27-t1"), ("paragraph", "p27-t4"), ("heading", "p27-t2"), ("paragraph", "p27-t3")]
+    assert order[4:8] == [("heading", "p27-t5"), ("table", "p27-t6"), ("table", "p27-t9"), ("table", "p27-t12")]
+
+
+def test_a_section_beside_a_heading_in_another_column_stays_where_it_is_read():
+    # (the sustainability report's contents, p2: "Social Stewardship" set at the top of the right
+    # column, read after "Environmental Stewardship" low in the left one, whose table stays in its
+    # own column; a picture the labels read after it but printed above it, under "Social
+    # Stewardship", is no sign of its panel reaching there: the left column is read first)
+    T, I = _T, _I
+    page = {"page": 2, "width": 1190, "height": 842, "drawings": [],
+            "text": [T(2, 1, "Environmental Stewardship", [311, 606, 507, 624], 12, True),
+                     T(2, 2, "Environmental Management", [311, 635, 450, 647]), T(2, 3, "69", [520, 635, 539, 647]),
+                     T(2, 4, "Social Stewardship", [646, 126, 878, 144], 12, True),
+                     T(2, 5, "Sustainable Supply Chain", [646, 170, 800, 182]), T(2, 6, "137", [855, 170, 875, 182])],
+            "images": [I(2, 1, [650, 400, 870, 500])]}
+    h = lambda k: {"type": "heading", "level": 2, "ids": [f"p2-t{k}"]}               # noqa: E731
+    labelled = {"page": 2, "title_ids": [], "blocks": [
+        h(1), {"type": "table", "header_rows": [], "rows": [[["p2-t2"], ["p2-t3"]]]},
+        {"type": "image", "ids": ["p2-i1"]},
+        h(4), {"type": "table", "header_rows": [], "rows": [[["p2-t5"], ["p2-t6"]]]}]}
+    before = [dict(b) for b in labelled["blocks"]]
+    assert lb.sections_in_print_order(page, labelled) == 0
+    assert labelled["blocks"] == before

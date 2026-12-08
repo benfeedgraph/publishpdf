@@ -448,6 +448,40 @@ def join_pictures(doc: dict, pp: dict, pdf_bytes: bytes, images: dict) -> None:
             src.close()
 
 
+FRAME_SHARE = 3.0         # a frame picture is at most this many times the area of the photo it holds
+
+
+def frame_pictures(doc: dict, pp: dict, images: dict) -> None:
+    """A frame the PDF draws round each photo of a row — one picture file (a plate, a ring) placed once
+    per photo, each photo inside its copy — is shown with every photo it holds, under it, as printed:
+    pieces.py sets aside the copies a photo covers (covered_copy), so only the copy a label happened to
+    give a photo showed. A copy holds one photo of an image block (inside it, the copy no more than
+    FRAME_SHARE of its area); the file must be placed round two photos or more. Not one a cut shows."""
+    blocks = [b for s in doc["sections"] for b in s["blocks"]]
+    for n, page in pp.items():
+        mine = [b for b in blocks if _page_of(b) == n and b["type"] == "image" and not b.get("cutout") and b.get("files")]
+        if not mine:
+            continue
+        pics = [p for p in page if p.kind == "image" and p.data.get("file") and not p.data.get("plain")]
+        holds: dict = {}
+        for f in pics:
+            inner = [q for q in pics if q is not f and _real(q) and cutouts._inside(q.bbox, f.bbox, 1.0)
+                     and cutouts._area(f.bbox) <= FRAME_SHARE * cutouts._area(q.bbox)]
+            if len(inner) == 1:
+                holds[f.id] = (f, inner[0])
+        by_file: dict = {}
+        for f, q in holds.values():
+            by_file.setdefault(str(f.data["file"]), []).append((f, q))
+        for key, pairs in by_file.items():
+            if len(pairs) < 2 or key not in images:
+                continue
+            for f, q in pairs:
+                b = next((o for o in mine if any(x.get("bbox") and cutouts._same(tuple(x["bbox"]), q.bbox, 1.0) for x in o["files"])), None)
+                if b is None or any(x.get("key") == key for x in b["files"]):
+                    continue
+                b["files"].insert(0, {"file": bundle_path(key), "key": key, "alt": "", "bbox": list(f.bbox)})
+
+
 def light_picture(data: bytes) -> bool:
     """A picture drawn in light colours on a see-through ground (a white logo made for a dark
     band): invisible on a light page, so it is shown on a dark ground."""
@@ -1466,6 +1500,16 @@ V2_CSS = """
    does), and soft shadows at the box's edges show there is more to see */
 .v2-sec .table-wrap.v2-wide{width:min(1040px,calc(100vw - 32px));max-width:none;margin-left:calc(50% - min(520px,50vw - 16px))}
 .v2-wide table tbody th{min-width:12em}
+/* a table of twelve columns or more (a column per reserve, per year) is set tighter still, so it fits
+   the wide width at 1440px instead of scrolling: smaller type, narrow cell sides, a cell's figures free
+   to wrap at a space, its column names a little smaller and hyphenated (never broken mid-word), the cells
+   of its repeated header rows no wider than their words; its row names keep 11em. Only what can't fit even so scrolls, inside its box. */
+.table-wrap.v2-table table:has(tr>:nth-child(12)){font-size:.74em}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) :is(th,td){padding-left:4px;padding-right:4px}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) :is(thead th,tbody tr.v2-rep-head>th){hyphens:auto;-webkit-hyphens:auto;font-size:.8em}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) tbody tr.v2-rep-head>th:not(:first-child){min-width:0;overflow-wrap:normal}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) td{white-space:normal}
+.table-wrap.v2-table table:has(tr>:nth-child(12)) tbody th[scope=row]{min-width:11em}
 .table-wrap.v2-table{background:linear-gradient(to right,var(--c-background) 30%,rgba(255,255,255,0)) left center/32px 100% no-repeat local,linear-gradient(to left,var(--c-background) 30%,rgba(255,255,255,0)) right center/32px 100% no-repeat local,radial-gradient(farthest-side at 0 50%,rgba(0,0,0,.18),rgba(0,0,0,0)) left center/12px 100% no-repeat scroll,radial-gradient(farthest-side at 100% 50%,rgba(0,0,0,.18),rgba(0,0,0,0)) right center/12px 100% no-repeat scroll;background-color:var(--c-background)}
 /* charts: drawn from the data, in the theme's colours */
 .v2-chart{margin:1.6em 0 1.9em;display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"cap" "legend" "plot" "notes" "data"}
@@ -1813,6 +1857,19 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
         # out, last first, while the panel would take in more running text than PANEL_PROSE: they stay
         # text after the cut, taken out of its area)
         last = max((k for k, o in enumerate(group) if o.get("type") == "kpi_tiles"), default=len(group))
+        # (and the notes printed under the panel's tiles, read after them all — a legend, a footnote under
+        # one column — are no part of it whatever their length: they stay text after the cut, as the notes
+        # printed beside a panel do; the shapes printed with them, a legend's marks and the rule over them,
+        # go with them)
+        tile_words = [p for o in group if o.get("type") == "kpi_tiles" for p in pieces(o) if p.kind == "text"]
+
+        def under(o) -> bool:
+            ws = [p for p in pieces(o) if p.kind == "text"]
+            over = [t for t in tile_words if ws and t.bbox[0] < max(w.bbox[2] for w in ws) and t.bbox[2] > min(w.bbox[0] for w in ws)]
+            return bool(over) and min(w.bbox[1] for w in ws) >= max(t.bbox[3] for t in over)
+        notes = []
+        while len(group) - 1 > last and group[-1].get("type") in TEXT_TYPES and under(group[-1]):
+            notes.append(group.pop())
         while sum(_words_of(o) for o in group if o.get("type") in TEXT_TYPES) > PANEL_PROSE \
                 and len(group) - 1 > last and group[-1].get("type") in TEXT_TYPES:
             group.pop()
@@ -1831,6 +1888,15 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
         # (another panel's stray line printed here, its own block cut already: shown here, as printed)
         content -= {i for o in blocks if o["id"] in strays and (o["id"] in units or o.get("taken_into") in units)
                     for i in strays[o["id"]]}
+        if notes:
+            # (a loose shape printed in the notes' lines, or within a line and a half of them: theirs)
+            ws = [p for o in notes for p in pieces(o)]
+            line = 1.5 * _line_h(ws)
+            u = cutouts._union([p.bbox for p in ws])
+            box = (u[0] - line, u[1] - line, u[2] + line, u[3] + line)
+            owned_n = {i for o in blocks for i in o.get("ids") or []}
+            content |= {p.id for p in pp[n] if p.kind == "drawing" and p.id not in owned_n and p.id not in {f.id for f in held}
+                        and cutouts._inside(p.bbox, box, 0.0)}
         units[lead["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content,
                                   hf.get(n, set()) | taken_heads, used if used is not None else set())
         units[lead["id"]]["page_w"] = page_rect[2] - page_rect[0]
@@ -1861,9 +1927,10 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         BAND_LINES of its lines tall): as wide as the band, from the band's foot down to the next
         such band across it, or to the foot of the page's content;
       - a grid of pictures set edge to edge (_picture_grids), which grows to the blocks it touches;
-      - diagrams dealt each other's pictures (_interleaved).
-    Each is (box, the ground's shapes, kind: False for a ground, "band", True for a grid, "cards", and
-    for a band the id of its heading)."""
+      - diagrams dealt each other's pictures (_interleaved);
+      - a row of logos with logos drawn as shapes among its pictures (_logo_rows).
+    Each is (box, the ground's shapes, kind: False for a ground, "band", True for a grid, "cards",
+    "logos", and for a band the id of its heading)."""
     on_page = {p.id: p for p in pp[n]}
     area = cutouts._area(page_rect)
     content = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
@@ -1906,7 +1973,8 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         under.append(((b[0], b[3], b[2], min(below + [foot])), [], "band", head))
     return [(*r, False, None) for r in grounds] + sorted(under, key=lambda r: (r[0][1], r[0][0])) \
         + [(r, [], True, None) for r in _picture_grids(pp[n], running, area)] \
-        + [(r, [], "cards", None) for r in _interleaved(blocks, on_page)]
+        + [(r, [], "cards", None) for r in _interleaved(blocks, on_page)] \
+        + [(r, [], "logos", None) for r in _logo_rows(blocks, pp[n], area)]
 
 
 def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
@@ -1928,6 +1996,46 @@ def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
             groups.append({a["id"], b["id"]}.union(*near) if near else {a["id"], b["id"]})
     return sorted((cutouts._union([p.bbox for k in g for p in ps[k]]) for g in groups),
                   key=lambda r: (-cutouts._area(r), r))
+
+
+LOGO_DRAWN_SHARE = 0.5    # a drawn shape covering this share of a row of logos or more is its panel, not a logo in it
+
+
+def _logo_rows(blocks: list, page: list, area: float = 0.0) -> list[tuple]:
+    """The boxes of the page's rows of logos that hold logos drawn as shapes: the logo blocks' pictures
+    (blocks lying over or against one another joined: one band of logos the labels split in two),
+    where a drawn shape lies wholly among them — no block's of the band, no panel behind them all, no
+    word on it — and they hold COLLAGE_PICTURES pictures or more. Such a band is printed as one: it is
+    cut as-is, its drawn logos with its pictures (a row of picture files would show holes there)."""
+    on_page = {p.id: p for p in page}
+    logos = []
+    for o in blocks:
+        if o.get("type") != "image" or o.get("image_kind") != "logo":
+            continue
+        pics = [on_page[i] for i in o.get("ids") or [] if i in on_page and on_page[i].kind == "image" and _real(on_page[i])]
+        if pics:
+            logos.append(({o["id"]}, [p.bbox for p in pics]))
+    groups: list = []
+    for ids, boxes in logos:
+        box = cutouts._union(boxes)
+        near = [g for g in groups if cutouts._gap(box, cutouts._union(g[1])) <= ABUT]
+        for g in near:
+            groups.remove(g)
+        groups.append((ids.union(*(g[0] for g in near)), boxes + [b for g in near for b in g[1]]))
+    out = []
+    words = [p for p in page if p.kind == "text" and _real(p)]
+    for ids, boxes in groups:
+        box = cutouts._union(boxes)
+        if len(boxes) < COLLAGE_PICTURES:
+            continue
+        mine = {i for o in blocks if o["id"] in ids for i in o.get("ids") or []}
+        drawn = [p for p in page if p.kind == "drawing" and p.id not in mine and cutouts._inside(p.bbox, box, 0.5)
+                 and cutouts._area(p.bbox) < LOGO_DRAWN_SHARE * cutouts._area(box)
+                 and not (area and cutouts._area(p.bbox) >= cutouts.GROUND_SHARE * area)
+                 and not any(cutouts._centre_in(w, p.bbox) for w in words)]
+        if drawn:
+            out.append(box)
+    return sorted(out, key=lambda r: (-cutouts._area(r), r))
 
 
 def _in_line(a, b) -> bool:
@@ -1975,13 +2083,17 @@ def _orphans(page: list, blocks: list, page_rect, running) -> list:
     """The page's pictures no block shows: real pictures (no plain shape, hidden layer or covered copy,
     no picture printed on page after page, no ground behind the page) that the labels left in the
     page's decoration or in no block, with no word printed on them (a backdrop behind words stays one)
-    and lying in no chart's, diagram's or table's area (its cut shows them, as printed). A picture that
+    and lying in no chart's, diagram's or table's area, nor a picture's holding words of its own (its cut
+    shows them, as printed). A picture that
     shows something is never decoration: a panel of photos the labels set aside."""
     shown = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
     words = [p for p in page if p.kind == "text" and _real(p)]
     on_page = {p.id: p for p in page}
+    # (a picture holding words of its own is cut as printed too: what lies in it shows in its cut)
     figures = [cutouts._union([on_page[i].bbox for i in o.get("ids") or [] if i in on_page])
-               for o in blocks if o.get("type") in UNIT_TYPES + ("table",)]
+               for o in blocks if o.get("type") in UNIT_TYPES + ("table",)
+               or (o.get("type") == "image" and any(i in on_page and on_page[i].kind == "text" for i in o.get("ids") or [])
+                   and (o.get("image_kind") not in PICTURE_FILES or _words_on_own_picture(o, page)))]
     area = cutouts._area(page_rect)
     return [p for p in page if p.kind == "image" and _real(p) and not p.data.get("covered_copy") and p.id not in shown
             and str(p.data.get("file") or "") not in running and cutouts._area(p.bbox) < cutouts.GROUND_SHARE * area
@@ -2092,6 +2204,16 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                         released.update(i for o in intro for i in o.get("ids") or []
                                         if i in on_page and on_page[i].kind == "image" and cutouts._centre_in(on_page[i], box))
                         touching = [o for o in here if lies_in(o)]
+                if grows == "logos":
+                    # (a block whose only pieces in a row of logos are drawn shapes, its own picture or
+                    # words printed away from it — a drawn logo a label gave the photo below — gives
+                    # those shapes to the row: they are logos of it)
+                    for o in touching:
+                        ins = [p for p in pieces(o) if cutouts._centre_in(p, box)]
+                        if o.get("image_kind") != "logo" and ins and all(p.kind == "drawing" and cutouts._inside(p.bbox, box, 0.5) for p in ins) \
+                                and any(not cutouts._centre_in(p, box) and (p.kind == "text" or _real(p)) for p in pieces(o)):
+                            released.update(p.id for p in ins)
+                    touching = [o for o in here if lies_in(o)]
                 if grows is not True:
                     break
                 # (a picture grid grows to hold the blocks it touches whole: the logos strip a label
@@ -2164,7 +2286,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             pics += [p for p in orph if p not in pics]
             kind = "diagram" if grows == "cards" else "image"
             split = [o for o in touching if o.get("type") == kind and any(p.kind == "image" and _real(p) for p in pieces(o))]
-            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < COLLAGE_SPLIT:
+            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < (1 if grows == "logos" else COLLAGE_SPLIT):
                 log.debug("collage p%s %s: %s pictures in %s blocks", n, box, len(pics), len(split))
                 continue
             group = sorted(touching, key=lambda o: order[o["id"]])
@@ -2199,7 +2321,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                     o["_collage"] = lead["id"]
             units[lead["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
             units[lead["id"]].update(page_w=page_rect[2] - page_rect[0], collage=[o["id"] for o in group],
-                                     region="cards" if grows == "cards" else "band" if grows == "band" else "grid" if grows else "ground")
+                                     region=grows if grows in ("cards", "band", "logos") else "grid" if grows else "ground")
 
 
 def _words_on_own_picture(b: dict, page: list | None) -> bool:
@@ -2992,11 +3114,32 @@ def signed_layer(svg: str, figures: dict) -> str:
     return _LAYER_FIG.sub(one, svg) if svg and "data-fig" in svg else svg
 
 
+_FOLIO = re.compile(r"\W*\d{1,4}\W*")
+
+
+def printed_width(page: dict | None, pieces, clip, page_w: float | None) -> float | None:
+    """The width of the printed page a cut lies on. A PDF page holding two printed pages side by side —
+    a spread: its running header or footer prints a page number in each half — is two pages: a cut
+    lying within one half is sized by that half, as a cut on a page of its own is (its share of the
+    web column is its share of the page it is printed on)."""
+    if not page_w or not page or not pieces or not clip or float(page_w) <= float(page.get("height") or 0):
+        return page_w                     # (a page taller than wide is one printed page)
+    hf = set(page.get("header_footer_ids") or [])
+    mid = float(page_w) / 2
+    folios = [p for p in pieces if p.id in hf and p.kind == "text" and _FOLIO.fullmatch(str(p.data.get("text") or ""))]
+    if not (any(p.bbox[2] <= mid for p in folios) and any(p.bbox[0] >= mid for p in folios)):
+        return page_w
+    if clip[2] <= mid + cutouts.MARGIN or clip[0] >= mid - cutouts.MARGIN:
+        return mid
+    return page_w
+
+
 def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -> dict[str, bytes]:
     """Each unit cut from its page (b["cutout"]); returns the picture files the cuts point at."""
     import pymupdf
     files: dict[str, bytes] = {}
     figures = doc["figures"]
+    pages_by_n = {p.get("page"): p for p in doc.get("pages") or []}
     claimed: set[str] = set()      # pictures and loose frames an earlier cut shows (each shown once)
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
         for s in doc["sections"]:
@@ -3053,7 +3196,8 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                             "bbox": ",".join(f"{v:.2f}" for v in c.clip),
                             "file": bundle_path(c.file) if c.file else None, "key": c.file,
                             "max": round(c.width * cutouts.MAX_SCALE),
-                            "share": round(min(1.0, c.width / (u.get("page_w") or c.width)) * 100, 1)}
+                            "share": round(min(1.0, c.width / (printed_width(pages_by_n.get(n), u.get("pieces"), c.clip,
+                                                                               u.get("page_w")) or c.width)) * 100, 1)}
                 files.update(c.files)
     return files
 
@@ -3178,6 +3322,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     if pp:
         images = dict(images or {})
         join_pictures(doc, pp, pdf_bytes, images)
+        frame_pictures(doc, pp, images)
     if pdf_bytes:
         # a chart not cut from its page shows as its own pieces (its title, its picture, its words and
         # its values), never redrawn

@@ -711,6 +711,31 @@ def _dated_row(schema: dict, row: dict) -> bool:
     return any("f" in x and schema["figures"][x["f"]]["kind"] == "date" for x in row.get("label") or [])
 
 
+def _words(cell: dict | None) -> str | None:
+    """A cell's words, when it holds words and no figure."""
+    runs = (cell or {}).get("runs") or []
+    if any("f" in x for x in runs):
+        return None
+    return " ".join("".join(x.get("t", "") for x in runs).split()) or None
+
+
+def _starts_group(rows: list[dict], ncols: int, start: int, i: int) -> bool:
+    """Row `i` starts a group of rows of its own, like the group above it: in a column of words, the
+    labels set beside the rows above it (one label a row, each a different one) repeat, in the same
+    order, beside it and the rows under it — a metric whose category rows repeat under each metric.
+    It names a metric of its own, not the total of the rows above, whatever its name says."""
+    m = i - start
+    if m < 2 or i + m > len(rows):
+        return False
+    for c in range(ncols):
+        above = [_words(rows[k]["cells"][c] if c < len(rows[k]["cells"]) else None) for k in range(start, i)]
+        if None in above or len(set(above)) != len(above):
+            continue
+        if [_words(rows[k]["cells"][c] if c < len(rows[k]["cells"]) else None) for k in range(i, i + m)] == above:
+            return True
+    return False
+
+
 def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure that took part in a comparison: a total and the rows it
     adds up, both sides of a balance sheet, a stated % change and the two values behind it.
@@ -745,6 +770,9 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
             start = 0
             for i, r in enumerate(rows):
                 if not _TOTAL.search(r.get("label_text", "")):
+                    continue
+                if _starts_group(rows, ncols, start, i):
+                    start = i           # (a metric of its own, with the same category rows: no total)
                     continue
                 cands = [k for k in range(start, i) if any(matrix[k][c][0] is not None for c in numeric_cols)
                          and not _TOTAL.search(rows[k].get("label_text", ""))]
