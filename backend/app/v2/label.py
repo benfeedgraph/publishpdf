@@ -3334,6 +3334,20 @@ def _with_notes(page: dict, labelled: dict, b: dict) -> bool:
     return False
 
 
+def _inside_band(page: dict, b: dict, band: tuple[float, float]) -> bool:
+    """A table whose words and figures stand within a heading's column band (a type size's slack):
+    one set wider, over the columns beside it (a table across a two-column page under both), is no
+    single column's."""
+    box = _boxes(page)
+    cells = [i for r in (b.get("header_rows") or []) + (b.get("rows") or []) for c in r
+             for i in (c if isinstance(c, list) else (c or {}).get("ids") or ()) if _is_text(i) and i in box]
+    if not cells:
+        return False
+    u = _union([box[i] for i in cells])
+    slack = max(box[i][3] - box[i][1] for i in cells)
+    return band[0] - slack <= u.x0 and u.x1 <= band[1] + slack
+
+
 def _text_cells(b: dict) -> bool:
     """A table with words or figures in its cells (one of pictures or shapes only is a picture,
     set where the labels read it)."""
@@ -3402,6 +3416,7 @@ def blocks_in_their_regions(page: dict, labelled: dict) -> int:
     box = _boxes(page)
     heads, hbox, home = _heading_homes(page, labelled)
     furniture = {i for x in blocks if x["type"] in STAY_PUT for i in block_ids(x)}
+    bands = _heading_bands(page, heads, hbox)
     if len(heads) < 2 or not any(_overlap(hbox[id(a)].y0, hbox[id(a)].y1, hbox[id(b)].y0, hbox[id(b)].y1) > 0
                                  for n, a in enumerate(heads) for b in heads[n + 1:]):
         return 0
@@ -3423,7 +3438,8 @@ def blocks_in_their_regions(page: dict, labelled: dict) -> int:
             a = anchor(b)
             h = home(a, rows=False) if a else None
             if h is not None and h is not cur and not _stays_read(page, labelled, b, home, hbox) and \
-                    not (b["type"] == "table" and (not _text_cells(b) or _captioned_below(page, b, h, heads, hbox, home, furniture))):
+                    not (b["type"] == "table" and (not _text_cells(b) or not _inside_band(page, b, bands[id(h)])
+                                                    or _captioned_below(page, b, h, heads, hbox, home, furniture))):
                 plan[k] = [(b, h)]
             continue
         pics = [i for i in b.get("ids") or () if i in box and not _is_text(i)]
