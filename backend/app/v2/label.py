@@ -3781,10 +3781,18 @@ def lists_nested_by_indent(page: dict, labelled: dict) -> int:
     carries on the item above it); an item whose first line is marked and set that much further
     right than the item above it, under it, is a level deeper than that item (an item set back to
     an indent above takes that indent's level; marks a few points out of line stay siblings).
-    Levels only ever deepen (to 3 at most); items side by side in columns are not stacked, so they
-    nest nothing. Returns how many items are new or set deeper."""
+    Under an item whose own first line has no mark (a lead-in, "…contribution towards:"), its marked
+    lines are its points wherever they are set right of it (a quarter of a type size: more than
+    the slack of a wrapped line's start), the way they nest under it. Levels only ever deepen (to
+    3 at most); items side by side in columns are not stacked, so they nest nothing. Returns how
+    many items are new or set deeper."""
     text = {t["id"]: t for t in page["text"]}
     gap = spacing(page)                   # (a level deeper: set at least a type size further right)
+
+    def deeper(x: float, of: float, lead: bool) -> bool:
+        """Set a level deeper than a line at `of`: a type size further right, or under a lead-in
+        (`lead`: a line with no mark) a quarter of one."""
+        return x > of + (gap / 4 if lead else gap)
 
     def marked(i: str) -> bool:                # (a list mark: a dash, a symbol or a bullet, never text's & or /)
         m = _MARKED.match(text[i]["text"]) if i in text else None
@@ -3807,12 +3815,12 @@ def lists_nested_by_indent(page: dict, labelled: dict) -> int:
             cur = {**it, "ids": []}
             out.append(cur)
             for j, i in enumerate(ids):
-                if j and i in text and marked(i) and text[i]["bbox"][0] > text[first]["bbox"][0] + gap:
+                if j and i in text and marked(i) and deeper(text[i]["bbox"][0], text[first]["bbox"][0], not marked(first)):
                     cur = {"ids": [i], "level": int(it.get("level") or 1)}
                     out.append(cur)
                 else:
                     cur["ids"].append(i)
-        stack: list[tuple[float, int]] = []          # (indent, level) of the items above, outermost first
+        stack: list[tuple[float, int, bool]] = []    # (indent, level, a lead-in) of the items above, outermost first
         prev = None
         for it in out:
             first = next((i for i in it.get("ids") or () if i in text), None)
@@ -3826,12 +3834,12 @@ def lists_nested_by_indent(page: dict, labelled: dict) -> int:
             while stack and r[0] < stack[-1][0] - gap:
                 stack.pop()
             if stack and marked(first):
-                x, top = stack[-1]
-                want = top + 1 if r[0] > x + gap else top
+                x, top, lead = stack[-1]
+                want = top + 1 if deeper(r[0], x, lead) else top
                 if want > lvl:
                     it["level"] = lvl = min(want, 3)
             if not stack or r[0] > stack[-1][0] + gap:
-                stack.append((r[0], lvl))
+                stack.append((r[0], lvl, not marked(first)))
             prev = r
         b["items"] = out
         made += sum(1 for it in out if (tuple(it.get("ids") or ()), int(it.get("level") or 1)) not in before)
