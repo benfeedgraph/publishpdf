@@ -12,6 +12,7 @@ import VersionsTab from "./VersionsTab";
 import { IconCheck } from "../../components/Icons";
 import { Button, Loading, Spinner } from "../../components/Spinner";
 import WizardFooter from "./WizardFooter";
+import { themeKey } from "../../themeKey";
 import { STEP, STEPS, type StepKey as Step } from "../../steps";
 import { reportPath, workspacePath } from "../../paths";
 import { NotFound, useTenantId, useWorkspaceSlug } from "../../workspace";
@@ -120,7 +121,7 @@ export default function ReportPage() {
   const r = report.data;
   const verifyDone = !!v && !["processing", "failed", "validation_issues"].includes(v.status);
   const at = STEP_ORDER.indexOf(step);
-  // Design is optional: once you've moved past it, the workspace design is the choice. It is
+  // Design is optional: once you've moved past it, the current design is the choice. It is
   // never shown done while Step 1 still has items to resolve.
   const source = designSourceOf(v, r);
   const steps: { key: Step; sub: string; state: "done" | "blocked" | "" }[] = [
@@ -205,10 +206,12 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
   const [draft, setDraft] = useState<DesignDraft | null>(null);
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ theme: ThemeT }>(`/api/tenants/${tenantId}/settings`) });
   const apply = useMutation({
-    mutationFn: async ({ theme, makeDefault, mode }: { theme: ThemeT; makeDefault: boolean; mode: string }) => {
-      if (makeDefault) await put(`/api/tenants/${tenantId}/theme`, { mode, theme });
+    mutationFn: async ({ theme }: { theme: ThemeT; mode: string }) => {
       const { logo: _logo, ...override } = theme;
-      return put<{ version_id: string | null }>(`/api/tenants/${tenantId}/reports/${report.id}/theme`, { theme_override: override });
+      // Exactly the Brand & design: saved as no design of its own, so it shows as the workspace design.
+      const ws = settings.data?.theme;
+      const same = !!ws && themeKey({ ...ws, logo: null }) === themeKey({ ...theme, logo: null });
+      return put<{ version_id: string | null }>(`/api/tenants/${tenantId}/reports/${report.id}/theme`, { theme_override: same ? null : override });
     },
     onSuccess: async (res) => {
       await Promise.all(["report", "version", "settings", "reports"].map((k) => qc.invalidateQueries({ queryKey: [k] })));
@@ -240,12 +243,12 @@ function DesignStep({ tenantId, report, versionId, isAdmin, back, onDone }: { te
       <p className="muted small" style={{ margin: 0 }}>Only colours, fonts and spacing change. The figures, tables and structure stay the same.</p>
       {err && <p className="error">{err}</p>}
       <DesignPicker tenantId={tenantId} reportId={report.id} versionId={versionId}
-        keepOwnDesign={!!report.theme_override && report.design_source !== "pdf"} current={current} busy={apply.isPending} hideApply onDraftChange={setDraft}
+        keepOwnDesign={!!report.theme_override && report.design_source !== "pdf"} current={current} workspaceTheme={settings.data?.theme} busy={apply.isPending} hideApply onDraftChange={setDraft}
         applyLabel="Use this design and rebuild the page" onApply={(theme, opts) => apply.mutate({ theme, ...opts })} />
       <WizardFooter back={back}
         hint={changed ? "Your changes are applied when you continue, and the page is rebuilt in the new design." : "Keeping the current design. Change anything above to use a new one."}
         next={changed
-          ? { label: "Apply design & review →", busy: apply.isPending, busyLabel: "Applying the design", onClick: () => draft && apply.mutate({ theme: draft.theme, makeDefault: draft.makeDefault, mode: draft.mode }) }
+          ? { label: "Apply design & review →", busy: apply.isPending, busyLabel: "Applying the design", onClick: () => draft && apply.mutate({ theme: draft.theme, mode: draft.mode }) }
           : next} />
     </div>
   );

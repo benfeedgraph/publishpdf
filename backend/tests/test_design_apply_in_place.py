@@ -243,7 +243,9 @@ def test_a_design_build_reads_nothing_again_and_asks_the_ai_nothing(admin_client
     theme = _saved_theme(client, t, rid)
     with db.session(ctx) as s:          # the old Apply: a new design, then draw and check everything again
         v = s.get(ReportVersion, uuid.UUID(vid))
-        s.get(Report, v.report_id).theme_override = _with(theme, colors__secondary="#0F766E")
+        # (a colour no saved design has: a new report starts in its PDF's design, whose accent
+        # for a plain PDF is the reader's neutral #0F766E, and an unchanged design builds nothing)
+        s.get(Report, v.report_id).theme_override = _with(theme, colors__secondary="#2D6A4F")
         enqueue_stage(s, ctx, v, "render", force=True)
     t0 = time.monotonic()
     drain()

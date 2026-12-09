@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { post } from "../api";
 import { themeKey } from "../themeKey";
-import { IconClose, IconDesign, IconDocument, IconGlobe } from "./Icons";
+import { IconBuilding, IconClose, IconDesign, IconDocument, IconGlobe } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 
 export interface ThemeT {
@@ -14,20 +14,22 @@ export interface ThemeT {
   footer: Record<string, unknown>;
 }
 /** What the picker would apply right now; `dirty` when it differs from `current`. */
-export interface DesignDraft { theme: ThemeT; makeDefault: boolean; mode: string; dirty: boolean }
+export interface DesignDraft { theme: ThemeT; mode: string; dirty: boolean }
 /** `from`: the choice it was made for (its result line shows only under that choice). */
 interface Proposal { theme: ThemeT; logo_url?: string | null; fonts_seen?: string[]; source: string; same?: boolean; from?: Source }
-export type Source = "pdf" | "website" | "palette";
+export type Source = "pdf" | "website" | "palette" | "workspace";
 /** A workspace report whose PDF "Match a report's PDF" can read (Brand & design), newest first. */
 export interface PdfReport { id: string; versionId: string; label: string }
 
 // In a report, "Match this report's PDF" comes first: its colours and fonts are read from the
-// PDF that was uploaded. Until another look is taken, the saved design is what's shown.
+// PDF that was uploaded, and a new report starts in them. Until another look is taken, the saved
+// design is what's shown. The workspace's own design (Brand & design) is one of the choices.
 // [key, full name, what it does, icon, short name for the row of choices]
 const SOURCES: [Source, string, string, ReactNode, string][] = [
   ["pdf", "Match this report's PDF", "Colours and fonts from the PDF you uploaded.", <IconDocument size={18} />, "This report's PDF"],
   ["website", "Match a website", "Paste a link and we take its colours, fonts and logo.", <IconGlobe size={18} />, "A website"],
   ["palette", "Use a colour palette", "Enter brand colours; we build a theme around them.", <IconDesign size={18} />, "Colour palette"],
+  ["workspace", "Use your Brand & design", "The colours and fonts saved on the Brand & design page.", <IconBuilding size={18} />, "Brand & design"],
 ];
 // On Brand & design the PDF is one of the workspace's reports (the newest unless another is picked).
 const WORKSPACE_PDF: [Source, string, string, ReactNode, string] =
@@ -36,7 +38,7 @@ const COLOUR_NAME = { primary: "Primary", secondary: "Accent", text: "Text", bac
 const FONTS = ["system", "serif", "Inter", "Roboto", "Open Sans", "Lato", "Montserrat", "Source Sans 3", "Noto Sans", "Nunito Sans", "Libre Franklin",
   "Mulish", "Raleway", "Merriweather", "Playfair Display", "Poppins", "IBM Plex Sans", "Work Sans", "DM Sans", "Manrope", "Lora", "PT Serif"];
 
-export default function DesignPicker({ tenantId, reportId, versionId, pdfReports = [], keepOwnDesign = false, current, onApply, applyLabel = "Use this design", busy, hideApply = false, onDraftChange }: {
+export default function DesignPicker({ tenantId, reportId, versionId, pdfReports = [], keepOwnDesign = false, current, workspaceTheme, onApply, applyLabel = "Use this design", busy, hideApply = false, onDraftChange }: {
   tenantId: string;
   reportId?: string;
   /** The report version whose own PDF "Match this report's PDF" reads (that source is offered only with it). */
@@ -47,7 +49,9 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
    *  it, and reads the PDF only when asked (so nothing changes unless something is picked). */
   keepOwnDesign?: boolean;
   current: ThemeT;
-  onApply: (theme: ThemeT, opts: { makeDefault: boolean; mode: string }) => void;
+  /** In a report: the workspace's saved design, offered as "Use your Brand & design". */
+  workspaceTheme?: ThemeT;
+  onApply: (theme: ThemeT, opts: { mode: string }) => void;
   applyLabel?: string;
   busy?: boolean;
   /** Leave the apply button out: the caller applies `onDraftChange`'s draft itself (the report wizard's footer). */
@@ -60,8 +64,9 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
   const baseline = themeKey(current);
   // The choices on offer: this report's PDF in a report (with its version); on Brand & design,
   // the PDF of one of the workspace's reports, when it has any.
-  const sources = reportId ? SOURCES : SOURCES.map((x) => (x[0] === "pdf" ? WORKSPACE_PDF : x));
-  const offered = sources.filter(([k]) => k !== "pdf" || (reportId ? !!versionId : pdfReports.length > 0));
+  // (Brand & design itself has no "Use your Brand & design": it is that design.)
+  const sources = reportId ? SOURCES : SOURCES.filter(([k]) => k !== "workspace").map((x) => (x[0] === "pdf" ? WORKSPACE_PDF : x));
+  const offered = sources.filter(([k]) => (k !== "pdf" || (reportId ? !!versionId : pdfReports.length > 0)) && (k !== "workspace" || !!workspaceTheme));
   // A draft is resumed only under a choice still offered (one kept before a choice was removed starts afresh).
   const restored = useMemo(() => {
     const d = readDraft(draftKey, baseline);
@@ -81,7 +86,6 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
   const [pdfPick, setPdfPick] = useState(() => pdfReports.find((r) => r.id === restored?.pdfReport)?.id ?? pdfReports[0]?.id ?? "");
   const pdfFrom = reportId ? (versionId ? { reportId, versionId } : null)
     : (() => { const r = pdfReports.find((x) => x.id === pdfPick) ?? pdfReports[0]; return r ? { reportId: r.id, versionId: r.versionId } : null; })();
-  const [makeDefault, setMakeDefault] = useState(restored?.makeDefault ?? !reportId);
   const [err, setErr] = useState<string | null>(null);
   // Which source is being read right now (only that source's button shows as busy).
   const [loading, setLoadingFor] = useState<Source | null>(null);
@@ -123,15 +127,13 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
     propose();
   }, [source, pdfVersion]); // eslint-disable-line react-hooks/exhaustive-deps
   const mode = source === "website" ? "match_website" : source === "palette" ? "custom" : "reference";
-  const themeChanged = themeKey(theme) !== baseline;
-  // Ticking "save for future reports" is itself a change to save, even with the same look.
-  const dirty = themeChanged || (!!reportId && makeDefault);
+  const dirty = themeKey(theme) !== baseline;
   useEffect(() => {
-    onDraftChange?.({ theme, makeDefault, mode, dirty });
-  }, [theme, makeDefault, mode, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
+    onDraftChange?.({ theme, mode, dirty });
+  }, [theme, mode, dirty]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    writeDraft(draftKey, dirty ? { baseline, source, url, palette, proposal, theme, makeDefault, pdfReport: pdfPick } : null);
-  }, [draftKey, baseline, dirty, source, url, palette, proposal, theme, makeDefault, pdfPick]);
+    writeDraft(draftKey, dirty ? { baseline, source, url, palette, proposal, theme, pdfReport: pdfPick } : null);
+  }, [draftKey, baseline, dirty, source, url, palette, proposal, theme, pdfPick]);
 
   async function propose() {
     const n = ++asked.current;
@@ -145,12 +147,18 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
         if (!pdfFrom) return;
         p = await post<Proposal>(`/api/tenants/${tenantId}/reports/${pdfFrom.reportId}/versions/${pdfFrom.versionId}/design/from-pdf`, {});
       }
+      else if (source === "workspace") {
+        if (!workspaceTheme) return;
+        p = { theme: workspaceTheme, source: "Brand & design" };
+      }
       else if (source === "website") p = await post<Proposal>(`/api/tenants/${tenantId}/theme/analyze-website`, { url });
       else p = await post<Proposal>(`/api/tenants/${tenantId}/theme/from-palette`, { colors: palette });
       if (!still()) return;
-      // A proposal brings colours and fonts; the logo, header and footer choices (e.g.
-      // "Powered by PublishPDF") stay as they were set here.
-      const next = (t: ThemeT): ThemeT => ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer });
+      // A proposal brings colours and fonts; the logo, header, spacing and footer choices (e.g.
+      // "Powered by PublishPDF") stay as they were set here, as a new report's PDF design keeps
+      // them too. Brand & design brings all of its design.
+      const next = (t: ThemeT): ThemeT => from === "workspace" ? { ...p.theme, logo: current.logo }
+        : ({ ...p.theme, logo: current.logo, header: t.header ?? p.theme.header, footer: t.footer ?? p.theme.footer, spacing: t.spacing ?? p.theme.spacing });
       setProposal({ ...p, same: themeKey(next(theme)) === themeKey(theme), from });
       if (from === "palette") setPaletteChanged(false);
       setTheme(next);
@@ -199,6 +207,11 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
                 <input required placeholder="https://www.yourcompany.com" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="Website address" />
                 <Button className="secondary" type="submit" busy={loading === "website"} busyLabel="Reading the website">Get design</Button>
               </form>
+            )}
+            {source === "workspace" && (
+              <div className="inline-form">
+                <Button className="secondary" type="button" onClick={() => propose()}>Use Brand &amp; design</Button>
+              </div>
             )}
             {source === "palette" && (
               <form onSubmit={(e) => { e.preventDefault(); propose(); }}>
@@ -250,15 +263,13 @@ export default function DesignPicker({ tenantId, reportId, versionId, pdfReports
 
         {(reportId || !hideApply) && (
           <div className="design-save">
-            {reportId && <label className="check"><input type="checkbox" checked={makeDefault} onChange={(e) => setMakeDefault(e.target.checked)} /> Also save as the design for future reports</label>}
-            {reportId && makeDefault && <p className="hint" style={{ margin: 0 }}>Saved to Brand &amp; design when you apply it, so new reports start with this look.</p>}
             {hideApply && dirty && (
               <p className="callout info small" role="status" style={{ margin: 0 }}>
                 Not applied yet. Use <strong>Apply design &amp; review</strong> at the bottom to use it. It's kept here if you step away.
               </p>
             )}
             {!hideApply && (
-              <Button className="primary lg" busy={busy} busyLabel="Applying the design" onClick={() => onApply(theme, { makeDefault, mode })}>
+              <Button className="primary lg" busy={busy} busyLabel="Applying the design" onClick={() => onApply(theme, { mode })}>
                 {applyLabel}
               </Button>
             )}
@@ -344,7 +355,7 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
   );
 }
 
-interface StoredDraft { baseline: string; source: Source; url: string; palette: string[]; proposal: Proposal | null; theme: ThemeT; makeDefault: boolean; pdfReport?: string }
+interface StoredDraft { baseline: string; source: Source; url: string; palette: string[]; proposal: Proposal | null; theme: ThemeT; pdfReport?: string }
 
 function readDraft(key: string, baseline: string): StoredDraft | null {
   try {
