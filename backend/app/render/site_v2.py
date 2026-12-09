@@ -27,6 +27,7 @@ import csv
 import io
 import json
 import logging
+import math
 import re
 
 from markupsafe import Markup
@@ -1554,7 +1555,7 @@ details:not([open])>:not(summary){display:none}
 .v2-cut-box{min-width:0}
 .v2-cut{display:block;height:auto;margin:0}
 .v2-cut-box{width:var(--share,100%);min-width:min(100%,300px);max-width:100%}
-.v2-row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;margin:1.2em 0}.v2-row-cell{flex:var(--w,1) 1 0%;min-width:min(100%,220px)}.v2-row-cell .v2-unit{margin:0}.v2-row-cell .v2-cut-box{width:100%;min-width:0}
+.v2-row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;justify-content:space-between;max-width:var(--rw,none);margin:1.2em 0}.v2-row-cell{flex:var(--w,1) 1 0%;min-width:min(100%,220px,var(--m,220px));max-width:var(--m,none)}.v2-row-cell .v2-unit{margin:0}.v2-row-cell .v2-cut-box{width:100%;min-width:0}
 .v2-unit .v2c-note{margin:.5em 0 0;font-size:.82em;line-height:1.5;color:var(--c-muted)}
 .v2-unit .v2-far{margin:.35em 0;font-size:.9em;line-height:1.45}
 /* diagrams: steps in order, or boxes, in reading order (nothing placed over anything) */
@@ -3229,12 +3230,16 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
 
 ROW_OVERLAP = 0.5         # two cuts whose heights on the page share this much of the smaller one sit in one row
 ROW_SIDE = 1 / 3          # two cuts side by side may overlap left to right by this share of the narrower one
+ROW_GAP = 16              # CSS px between two cuts of a row (the .v2-row gap)
 
 
 def _rows(s: dict) -> None:
     """Cuts printed side by side — consecutive in reading order, on one page, their heights on the
     page overlapping, each to the right of the last (overlapping it by at most ROW_SIDE) — are one
-    row (`row`), as the PDF lays them out; every other item keeps its place."""
+    row (`row`), as the PDF lays them out; every other item keeps its place. A row is never wider
+    than the cuts' printed span at the scale they show at most (`row_max`, CSS px; never less than
+    their widest showing and the gaps between them), so cuts printed close together stay together:
+    each cut's cell is no wider than its cut, and the room left over goes between them."""
     def box(it):
         b = it.get("b")
         if not b or it.get("gallery") or not b.get("cutout") or not b["cutout"].get("bbox"):
@@ -3259,6 +3264,13 @@ def _rows(s: dict) -> None:
                 prev["row"].append(it["b"])
                 continue
         out.append(it)
+    for it in out:
+        if it.get("row"):
+            cs = [m["cutout"] for m in it["row"]]
+            bs = [tuple(float(v) for v in c["bbox"].split(",")) for c in cs]
+            span = max(b[2] for b in bs) - min(b[0] for b in bs)
+            it["row_max"] = max(math.ceil(span * cutouts.MAX_SCALE),
+                                sum(c.get("max") or 0 for c in cs) + ROW_GAP * (len(cs) - 1))
     s["plan"] = out
 
 
