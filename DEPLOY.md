@@ -128,3 +128,24 @@ A v2 build names a new report's pages from the PDF's printed title (`metadata.si
 another report has it). A report that is **already published keeps its live address** on every
 rebuild (v2 or a corrected PDF), so its public URL, canonical link, sitemap entry and search engines'
 copies stay where they are; there is never a second copy at a new address.
+
+## 7. Settings the PR was tested with (to make production behave like the local test)
+
+The new builder, the payments and the readable addresses were tested end to end with these settings.
+Production behaves the same only when it has the same ones (values come from your own key store; none
+are in the repo):
+
+| Setting | Tested value | Note |
+|---|---|---|
+| `PIPELINE_V2` | `1` | turn on last, after the API and the new dashboard are live (section 1) |
+| `V2_PROVIDER` | `gmi` | GMI first; Google is the fallback when GMI fails or runs out of credit |
+| `GMI_API_KEY` | set | the GMI key |
+| `GEMINI_API_KEY` | set | Google's key, used as the fallback (production already has it) |
+| `GMI_MODEL` / `GEMINI_MODEL` | `google/gemini-3.5-flash-lite` / `gemini-3.5-flash-lite` | the same model on both |
+| `V2_CACHE_DIR` | on a mounted volume | without it, model answers are lost on every container rebuild and paid for again |
+| `JOB_TIMEOUT_SECONDS` | `3000` in the test stack | the default `1200` is enough: the slowest of 282 test builds took 600 s |
+| `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | test keys (`rzp_test_`) | live keys are refused unless `RAZORPAY_ALLOW_LIVE=true` |
+| `PLAN_PRICE_INR_STARTER`, `PLAN_PRICE_INR_PRO`, `CREDIT_PACKS` | `999`, `2999`, `100:299,500:1299,2000:4499` | the prices shown in Billing come only from these |
+
+The code that was merged before this PR (PR #33, the current reader) is inside this PR's branch and
+was part of every test run: with `PIPELINE_V2` off, reports build exactly as they do on production today.
