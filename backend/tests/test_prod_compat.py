@@ -22,7 +22,7 @@ from app.models import Report
 from app.public import clear_caches
 from app.tenancy import worker_context
 from tests.conftest import make_tenant
-from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
+from tests.test_pipeline_e2e import admin_client, drain  # noqa: F401
 from tests.test_v2_pipeline import _base, _create, _pdf, v2_on  # noqa: F401
 
 
@@ -145,9 +145,9 @@ def test_an_unpublished_report_takes_the_address_its_pdf_gives(admin_client, v2_
     assert client.get(f"/api/tenants/{t.id}/reports").json()["reports"][0]["path"] == path
 
 
-def test_the_report_list_never_loads_whole_documents(admin_client, monkeypatch):  # noqa: F811
+def test_the_report_list_never_loads_whole_documents(admin_client, v2_on):  # noqa: F811
     client, t, _ = admin_client
-    upload(client, t, "acme_q2fy26_results.pdf")
+    _create(client, t, _pdf())
     drain()
     from sqlalchemy import event
     seen: list[str] = []
@@ -200,7 +200,8 @@ def test_every_new_setting_blank_or_unset_keeps_production_as_it_is(monkeypatch)
               "PLAN_PRICE_INR_PRO", "CREDIT_PACKS"):
         monkeypatch.setenv(k, "")                 # a template's blank lines
     s = Settings()  # type: ignore[call-arg]
-    assert s.pipeline_v2 is False and provider_from_settings(s) is None
+    # (v2 is on unless set off: production builds with v2 only; with no model key a build stops)
+    assert s.pipeline_v2 is True and provider_from_settings(s) is None
     assert s.gmi_price_in_per_m is None and s.gmi_price_out_per_m is None
     assert s.razorpay_allow_live is False and not s.razorpay_webhook_secret
     assert s.plan_price_inr_starter is None and s.credit_pack_prices == []

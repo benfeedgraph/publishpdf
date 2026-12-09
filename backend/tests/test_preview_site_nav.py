@@ -6,12 +6,17 @@ from __future__ import annotations
 
 import re
 
+import pytest
 from sqlalchemy import select
 
 from app import db
 from app.models import Report
 from app.tenancy import system_context
 from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
+
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
 
 NOT_YET = "This report · not published yet"
 NOTHING_ELSE = "No earlier reports published yet."

@@ -16,6 +16,10 @@ from tests.conftest import add_member, make_tenant, make_user, sign_in
 from tests.test_ai_check import fake_gemini
 from tests.test_pipeline_e2e import _version, admin_client, drain, upload  # noqa: F401 (fixture)
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 
 @pytest.fixture(autouse=True)
 def prices(monkeypatch):

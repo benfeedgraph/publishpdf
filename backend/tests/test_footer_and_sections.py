@@ -26,6 +26,10 @@ from app.tenancy import system_context
 from tests.test_faq_story import BODY, META, _long_pdf_without_contents
 from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401 (fixture)
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 PLACEHOLDER = "DEVELOPMENT PLACEHOLDER. The PDF filing is the official document. Replace this text after legal review."
 
 

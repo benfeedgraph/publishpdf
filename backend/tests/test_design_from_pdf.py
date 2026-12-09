@@ -8,11 +8,16 @@ from __future__ import annotations
 import io
 
 import pymupdf
+import pytest
 from PIL import Image
 
 from app.render import analyze
 from app.render import theme as theming
 from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
+
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
 
 BAR = (0.1, 0.3, 0.7)          # the deck's own title bar: a blue band on every page
 

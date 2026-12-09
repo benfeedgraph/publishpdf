@@ -203,7 +203,7 @@ def save_build_records(c, row: dict, d: Path, V: str) -> None:
     except Exception:
         pass
     if PG_CONTAINER:
-        q = ("select after from audit_log where action in ('pipeline.extracted','pipeline.v2_skipped','pipeline.validated') "
+        q = ("select after from audit_log where action in ('pipeline.extracted','pipeline.v2_stopped','pipeline.validated') "
              f"and target_id = '{row['vid']}' order by at")
         out = subprocess.run([DOCKER, "exec", PG_CONTAINER, "psql", "-U", "postgres", "-d", "publishpdf", "-tAc", q],
                              capture_output=True, text=True).stdout

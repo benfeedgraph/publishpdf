@@ -4,9 +4,15 @@ a 404-page annual report, and confirming many reviewed values in one step."""
 
 from __future__ import annotations
 
+import pytest
+
 from app import validation
 from app.extraction.tokens import looks_numeric_unparsed
 from tests.test_pipeline_e2e import _version, admin_client, drain, upload  # noqa: F401 (fixture)
+
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
 
 
 def _fig(fid, raw, *, method="ocr", conf=0.9, kind="number", **kw):
