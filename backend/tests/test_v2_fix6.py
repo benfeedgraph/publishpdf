@@ -129,3 +129,86 @@ def test_a_diagrams_panel_behind_the_page_title_does_not_stretch_its_cut():
     b2 = dict(b, ids=["p28-t128", "p28-t147", "p28-t140", "p28-d4", "p28-d5"])
     own2 = [on_page[i] for i in b2["ids"]]
     assert site_v2._off_grounds(own2, (40.0, 188.0, 552.0, 622.0), b2, on_page, ["p28-t1"]) == own2
+
+
+def _bp(n: int, above: list[str], title: str, below: list[str], title_y: float) -> tuple[dict, dict]:
+    # a report page: lines printed above its title (read before it), the title, the lines under it
+    pieces, blocks, k = [], [], 0
+    y = 60.0
+    for line in above:
+        k += 1
+        pieces.append({"id": f"p{n}-t{k}", "text": line, "bbox": [50, y, 50 + 5 * len(line), y + 12], "size": 10})
+        blocks.append({"type": "paragraph", "ids": [f"p{n}-t{k}"]})
+        y += 20
+    k += 1
+    tid = f"p{n}-t{k}"
+    pieces.append({"id": tid, "text": title, "bbox": [50, title_y, 50 + 9 * len(title), title_y + 20], "size": 18, "bold": True})
+    blocks.append({"type": "heading", "level": 1, "ids": [tid]})
+    y = title_y + 40
+    for line in below:
+        k += 1
+        pieces.append({"id": f"p{n}-t{k}", "text": line, "bbox": [50, y, 50 + 5 * len(line), y + 12], "size": 10})
+        blocks.append({"type": "paragraph", "ids": [f"p{n}-t{k}"]})
+        y += 20
+    return ({"page": n, "width": 600, "height": 800, "pieces": pieces},
+            {"page": n, "page_title": title, "title_ids": [tid], "blocks": blocks})
+
+
+META = {"company": "Demo", "currency": "INR", "reporting_unit": "crore"}
+
+
+def test_what_a_page_prints_above_its_new_title_ends_the_section_before():
+    # BRSR p4: the end of Principle 3 (an item and its answer) is printed above "Principle 4"
+    from app.v2.assemble import assemble
+    from app.v2.verify import verify
+    pages = [_bp(3, [], "Principle 3", ["Businesses should respect the well-being of employees."], 40),
+             _bp(4, ["6. Provide details of any corrective actions taken.", "ITC conducts periodic audit of its partners."],
+                 "Principle 4", ["Businesses should respect the interests of all stakeholders."], 300)]
+    pieces, labels = [p for p, _ in pages], [lb for _, lb in pages]
+    doc = assemble(pieces, labels, META)
+    assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [("Principle 3", [3, 4]), ("Principle 4", [4])]
+    first = [i for b in doc["sections"][0]["blocks"] for i in b.get("ids") or []]
+    assert "p4-t1" in first and "p4-t2" in first
+    assert {p["page"]: p["join"] for p in doc["pages"]}[4] == "split"
+    rep = verify(doc, pieces, labels)
+    own = next(c for c in rep["checks"] if c["key"] == "own_title")
+    assert own["pass"], own
+
+
+def test_a_single_line_over_a_new_title_stays_with_it():
+    # a kicker (one line over the title) is no end of the section before
+    from app.v2.assemble import assemble
+    pages = [_bp(3, [], "Principle 3", ["Businesses should respect the well-being of employees."], 40),
+             _bp(4, ["Section B"], "Principle 4", ["Businesses should respect the interests of all stakeholders."], 90)]
+    doc = assemble([p for p, _ in pages], [lb for _, lb in pages], META)
+    assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [("Principle 3", [3]), ("Principle 4", [4])]
+
+
+def test_a_passage_the_page_opens_with_its_own_heading_stays_with_its_title():
+    # FY26 standalone p7: a heading and its paragraph at the page's top, over the notes' first policy, open
+    # the notes (the company's information): they stay with the page's own section, not the statement before
+    from app.v2.assemble import assemble
+    pages = [_bp(6, [], "Statement of Cash Flows", ["Net cash from operating activities."], 40),
+             _bp(7, ["Company Information", "ITC Limited is a public limited company incorporated in India."],
+                 "Material Accounting Policies", ["Statement of compliance with the standards."], 300)]
+    pages[1][1]["blocks"][0] = {"type": "heading", "level": 2, "ids": ["p7-t1"]}
+    doc = assemble([p for p, _ in pages], [lb for _, lb in pages], META)
+    assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [
+        ("Statement of Cash Flows", [6]), ("Material Accounting Policies", [7])]
+
+
+def test_a_line_larger_than_the_title_over_it_opens_a_part_of_its_own():
+    # BRSR p19: the end of Principle 6, then "Principle 7" (18 pt) over the subtitle the page is labelled by
+    # (14 pt): what is printed above that title stays with it, not with the section before
+    from app.v2.assemble import assemble
+    pages = [_bp(18, [], "Principle 6", ["Businesses should respect and protect the environment."], 40),
+             _bp(19, ["7. Percentage of value chain partners assessed.", "Principle 7"],
+                 "Essential Indicators", ["1 a. Number of affiliations with trade chambers."], 300)]
+    for p in pages[1][0]["pieces"]:
+        if p["text"] == "Principle 7":
+            p["size"] = 18
+        elif p["text"] == "Essential Indicators":
+            p["size"] = 14
+    doc = assemble([p for p, _ in pages], [lb for _, lb in pages], META)
+    assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [
+        ("Principle 6", [18]), ("Essential Indicators", [19])]
