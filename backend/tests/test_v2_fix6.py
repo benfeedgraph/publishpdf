@@ -212,3 +212,21 @@ def test_a_line_larger_than_the_title_over_it_opens_a_part_of_its_own():
     doc = assemble([p for p, _ in pages], [lb for _, lb in pages], META)
     assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [
         ("Principle 6", [18]), ("Essential Indicators", [19])]
+
+
+def test_a_numbered_item_over_a_new_title_goes_with_the_items_before_it():
+    # BRSR p22: item 3 (its heading and answer) printed above the page's labelled title, after item 2 on the
+    # page before: the passage opens with a heading, but it is the next numbered item of that page's list
+    from app.v2.assemble import assemble
+    pages = [_bp(21, [], "Principle 8", ["2. Describe the mechanisms to receive grievances.", "ITC has a policy."], 40),
+             _bp(22, ["3. Do you have a preferential procurement policy?", "ITC procures from farmers."],
+                 "Intellectual Property", ["The benefits derived from traditional knowledge."], 300)]
+    pages[1][1]["blocks"][0] = {"type": "heading", "level": 2, "ids": ["p22-t1"]}
+    doc = assemble([p for p, _ in pages], [lb for _, lb in pages], META)
+    assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [
+        ("Principle 8", [21, 22]), ("Intellectual Property", [22])]
+    # (the same heading not next in the page before's numbering — a "5." after its "2." — stays)
+    pages[1][0]["pieces"][0]["text"] = "5. Do you have a preferential procurement policy?"
+    doc = assemble([p for p, _ in pages], [lb for _, lb in pages], META)
+    assert [(s["heading_text"], s["pages"]) for s in doc["sections"]] == [
+        ("Principle 8", [21]), ("Intellectual Property", [22])]
