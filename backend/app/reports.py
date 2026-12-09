@@ -26,6 +26,7 @@ from app.extraction.dates import FiscalYearError, parse_date, parse_fiscal_year
 from app.extraction.numbers import try_parse_number
 from app.extraction.schema_builder import PIPELINE_VERSION, period_label, schema_sha256
 from app.models import (
+    AuditEntry,
     Domain,
     FigureReview,
     Job,
@@ -191,19 +192,6 @@ def pdf_design_proposal(ctx: Context, sha: str, pdf: bytes | None = None) -> dic
 _PDF_KEYS = ("primary", "secondary", "text", "background")
 
 
-def workspace_has_own_design(st: TenantSettings) -> bool:
-    """Whether the workspace saved colours or fonts of its own (a saved logo alone isn't a look)."""
-    if not st.theme:
-        return False
-    try:
-        t = theming.validate(st.theme)
-    except theming.ThemeError:
-        return True
-    d = theming.DEFAULT_THEME
-    return t["colors"] != d["colors"] or {k: t["typography"][k] for k in ("heading_font", "body_font")} \
-        != {k: d["typography"][k] for k in ("heading_font", "body_font")}
-
-
 def pdf_design_override(proposal: dict) -> dict:
     """A report's own design made from its PDF's proposal: the colours and fonts only (the
     logo, header and footer choices stay the workspace's)."""
@@ -232,24 +220,31 @@ def design_source(ctx: Context, report: Report, sha: str | None) -> str:
 
 
 def design_from_pdf_for_new_report(s: Session, ctx: Context, report: Report, v: ReportVersion, pdf: bytes) -> bool:
-    """A new report in a workspace that never saved a design of its own starts in its own
-    PDF's colours and fonts: set before its first page build, so no second build is needed.
-    A workspace with its own design keeps it; a report that already has one keeps that."""
-    if report.theme_override or v.version_no != 1 or workspace_has_own_design(settings_for(s, ctx)):
+    """A new report starts in its own PDF's colours and fonts, set before its first page build so
+    no second build is needed. A design saved for the workspace (Brand & design) is not used for
+    it: another look reaches a report only when someone picks it in that report's Design step and
+    applies it. When the PDF can't be read, the report starts in the plain default colours and
+    fonts, never in a palette nobody chose for it. A report that already has a design keeps it,
+    and so does one whose design someone already chose (e.g. Brand & design, saved as no design
+    of its own) when its PDF is read again."""
+    if report.theme_override or v.version_no != 1:
         return False
-    from app.render import analyze
+    chosen = s.scalar(select(AuditEntry.id).where(AuditEntry.action == "theme.report_override_changed",
+                                                  AuditEntry.target_type == "report",
+                                                  AuditEntry.target_id == str(report.id)).limit(1))
+    if chosen is not None:
+        return False
+    source = "pdf"
     try:
-        proposal = pdf_design_proposal(ctx, v.source_sha256, pdf)
-        override = pdf_design_override(proposal)
+        override = pdf_design_override(pdf_design_proposal(ctx, v.source_sha256, pdf))
         theming.validate(override)
-    except Exception:  # noqa: BLE001 - the workspace design is always a safe page
+    except Exception:  # noqa: BLE001 - the plain default design is always a safe page
         log.warning("couldn't read a design from the PDF of report %s", report.id, exc_info=True)
-        return False
-    if override["colors"]["primary"] == analyze.FALLBACK_PRIMARY:
-        return False            # the PDF has no brand colour of its own (plain black text): keep the workspace's
+        d = theming.DEFAULT_THEME
+        override, source = {"colors": dict(d["colors"]), "typography": dict(d["typography"])}, "default"
     report.theme_override = override
     audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
-                 before={"theme_override": None}, after={"theme_override": override, "source": "pdf"})
+                 before={"theme_override": None}, after={"theme_override": override, "source": source})
     return True
 
 

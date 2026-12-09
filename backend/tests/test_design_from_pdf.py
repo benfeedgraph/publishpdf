@@ -1,7 +1,7 @@
 """A report's design read from its own PDF: the colours come from what the PDF draws (shapes,
 text, pictures repeated on every page as its template), never from one-off photos; a report's
-own PDF can be asked for without uploading it; and in a workspace that never saved a design
-of its own, a new report starts in its PDF's design."""
+own PDF can be asked for without uploading it; and a new report starts in its PDF's design, even
+in a workspace that saved a design of its own (that one is used only when it's applied to a report)."""
 
 from __future__ import annotations
 
@@ -105,22 +105,82 @@ def test_report_design_from_its_own_pdf_and_new_reports_start_in_it(admin_client
     # Choosing the workspace design is remembered as that.
     assert client.put(f"/api/tenants/{t.id}/reports/{rid}/theme", json={"theme_override": None}).status_code == 200
     assert client.get(f"/api/tenants/{t.id}/reports/{rid}").json()["design_source"] == "workspace"
-    # A PDF with no brand colour of its own (black text only) keeps the workspace design.
+    # A PDF with no brand colour of its own (black text only) starts in its PDF's design too.
     plain = upload(client, t, "acme_q2fy26_results.pdf", period="q3")
     drain()
-    assert client.get(f"/api/tenants/{t.id}/reports/{plain['report_id']}").json()["design_source"] == "workspace"
+    assert client.get(f"/api/tenants/{t.id}/reports/{plain['report_id']}").json()["design_source"] == "pdf"
     missing = client.post(f"/api/tenants/{t.id}/reports/{rid}/versions/00000000-0000-0000-0000-000000000000/design/from-pdf")
     assert missing.status_code == 404
 
 
-def test_a_workspace_with_its_own_design_keeps_it_for_new_reports(admin_client):
+# A palette saved for the workspace (Brand & design): a red page background with a purple accent.
+SAVED_PALETTE = {"colors": {"primary": "#0866FF", "secondary": "#6845AB", "text": "#000000", "background": "#B62B2B",
+                            "header_bg": "#FFFFFF", "header_text": "#000000"},
+                 "typography": {"heading_font": "Open Sans", "body_font": "Roboto", "base_size": 16},
+                 "header": {"style": "solid", "show_company_name": True}, "spacing": "relaxed"}
+
+
+def _page_design(client, t, rid, vid) -> dict:
+    """The design the version's page was built in (and the page is in the report's saved design)."""
+    from app import db
+    from app.models import ReportVersion
+    from app.tenancy import system_context
+    assert client.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}").json()["design"]["state"] == "applied"
+    with db.session(system_context()) as s:
+        return s.get(ReportVersion, vid).theme_snapshot["theme"]
+
+
+def test_a_saved_workspace_design_is_not_used_for_new_reports(admin_client):
     client, t, _ = admin_client
-    saved = client.put(f"/api/tenants/{t.id}/theme", json={"mode": "custom", "theme": {"colors": {"primary": "#C2185B"}}})
+    saved = client.put(f"/api/tenants/{t.id}/theme", json={"mode": "custom", "theme": SAVED_PALETTE})
     assert saved.status_code == 200, saved.text
-    up = upload(client, t, "acme_q2fy26_results.pdf")
+    for name, period in (("acme_q2fy26_presentation.pdf", "q1"), ("acme_q2fy26_results.pdf", "q2")):
+        up = upload(client, t, name, period=period)
+        rid, vid = up["report_id"], up["version"]["id"]
+        drain()
+        proposal = client.post(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/design/from-pdf").json()
+        rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
+        # The report is in its own PDF's colours and fonts, not the saved palette.
+        assert rep["design_source"] == "pdf", name
+        assert rep["theme_override"]["colors"] == proposal["theme"]["colors"]
+        page = _page_design(client, t, rid, vid)
+        assert page["colors"]["background"].upper() != "#B62B2B" and page["colors"]["primary"].upper() != "#0866FF"
+        assert page["colors"]["background"].upper() == proposal["theme"]["colors"]["background"].upper()
+        assert page["typography"]["heading_font"] == proposal["theme"]["typography"]["heading_font"]
+        # The rest of Brand & design (header style, spacing) still applies.
+        assert page["header"]["style"] == "solid" and page["spacing"] == "relaxed"
+    # The saved palette reaches a report only when someone applies it there.
+    assert client.put(f"/api/tenants/{t.id}/reports/{rid}/theme", json={"theme_override": None}).status_code == 200
+    drain()
+    rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
+    assert rep["design_source"] == "workspace"
+    page = _page_design(client, t, rid, rep["versions"][0]["id"])
+    assert page["colors"]["background"].upper() == "#B62B2B" and page["colors"]["primary"].upper() == "#0866FF"
+    # Reading its PDF again (e.g. trying a failed step again) keeps that choice.
+    from app import db, reports
+    from app.models import Report, ReportVersion
+    from app.tenancy import system_context
+    with db.session(system_context()) as s:
+        assert reports.design_from_pdf_for_new_report(s, system_context(), s.get(Report, rid), s.get(ReportVersion, vid), b"") is False
+        assert s.get(Report, rid).theme_override is None
+
+
+def test_a_pdf_whose_design_cant_be_read_starts_in_the_plain_default(admin_client, monkeypatch):
+    from app import reports
+    client, t, _ = admin_client
+    assert client.put(f"/api/tenants/{t.id}/theme", json={"mode": "custom", "theme": SAVED_PALETTE}).status_code == 200
+
+    def unreadable(*_a, **_k):
+        raise analyze.FetchError("unreadable")
+    monkeypatch.setattr(reports, "pdf_design_proposal", unreadable)
+    up = upload(client, t, "acme_q2fy26_presentation.pdf")
     drain()
     rep = client.get(f"/api/tenants/{t.id}/reports/{up['report_id']}").json()
-    assert rep["theme_override"] is None and rep["design_source"] == "workspace"
+    assert rep["theme_override"]["colors"] == theming.DEFAULT_THEME["colors"]
+    assert rep["theme_override"]["typography"] == theming.DEFAULT_THEME["typography"]
+    rows = client.get(f"/api/tenants/{t.id}/audit").json()["entries"]
+    mine = [r for r in rows if r["action"] == "theme.report_override_changed" and r["target_id"] == up["report_id"]]
+    assert mine and mine[0]["after"]["source"] == "default"
 
 
 def test_several_pictures_on_one_page_each_say_which_one_they_are():

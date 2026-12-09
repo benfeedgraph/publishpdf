@@ -22,7 +22,7 @@ export default function Theme() {
   const [msg, setMsg] = useState<string | null>(null);
   const save = useMutation({
     mutationFn: ({ theme, mode }: { theme: ThemeT; mode: string }) => put(`/api/tenants/${tenantId}/theme`, { mode, theme }),
-    onSuccess: () => { setMsg("Saved. New reports use this design. Existing published pages keep theirs until you apply it."); qc.invalidateQueries({ queryKey: ["settings", tenantId] }); },
+    onSuccess: () => { setMsg("Saved. New reports use its logo, header, spacing and footer, in their own PDF's colours and fonts. Existing published pages keep theirs until you apply it."); qc.invalidateQueries({ queryKey: ["settings", tenantId] }); },
     onError: (e: Error) => setMsg(e.message),
   });
   const applyLive = useMutation({
@@ -38,7 +38,7 @@ export default function Theme() {
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
           <h1>Brand & design</h1>
-          <p className="muted">The default look for your report pages. Each report can also have its own design, chosen during its {STEP.design.title} step.</p>
+          <p className="muted">Your logo, header and footer for every report page. A new report starts in its own PDF's colours and fonts. To use the colours and fonts saved here on a report, pick Brand &amp; design in its {STEP.design.title} step.</p>
         </div>
         {isAdmin && <Button className="secondary" busy={applyLive.isPending} busyLabel="Creating drafts in this design" onClick={() => applyLive.mutate()}>Apply to published reports…</Button>}
       </div>

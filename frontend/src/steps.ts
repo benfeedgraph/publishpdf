@@ -6,7 +6,7 @@ export interface StepDef { key: StepKey; number: number; title: string; help: st
 
 export const STEPS: readonly StepDef[] = [
   { key: "verify", number: 1, title: "Extract & verify", help: "We read every figure in the PDF and check it. Anything flagged needs your decision." },
-  { key: "design", number: 2, title: "Design", help: "Keep your workspace design or choose a new look for this page." },
+  { key: "design", number: 2, title: "Design", help: "Keep the current design or choose a new look for this page." },
   { key: "review", number: 3, title: "Review page", help: "Compare the web page with the PDF before you approve it." },
   { key: "publish", number: 4, title: "Approve & publish", help: "Approve the page and put it live." },
 ];
