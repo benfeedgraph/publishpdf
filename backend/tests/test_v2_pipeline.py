@@ -218,27 +218,6 @@ def test_setting_on_reads_labels_assembles_renders_and_checks(admin_client, v2_o
     assert mine and all(i["status"] == "resolved" for i in mine)
 
 
-def test_no_model_key_falls_back_to_the_current_build(admin_client, monkeypatch):  # noqa: F811
-    client, t, _ = admin_client
-    cfg = get_settings()
-    monkeypatch.setattr(cfg, "pipeline_v2", True)
-    monkeypatch.setattr(cfg, "v2_provider", "gmi")
-    monkeypatch.setattr(cfg, "gmi_api_key", None)
-    rid, vid = _create(client, t, _pdf())
-    drain()
-    schema = client.get(_base(t, rid, vid) + "/schema").json()
-    assert schema["schema_version"].startswith("1.")
-    with db.session(system_context()) as s:
-        n = s.execute(text("SELECT count(*) FROM audit_log WHERE action = 'pipeline.v2_skipped' "
-                           "AND target_id = :v"), {"v": str(vid)}).scalar()
-    assert n == 1
-    # ...and Step 1 says so, blocking: the old way of reading is what the new one replaces
-    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
-    said = [i for i in issues if "The new reader failed on this PDF" in i["message"]]
-    assert len(said) == 1 and said[0]["severity"] == "blocking" and "Please report it" in said[0]["message"]
-    assert client.get(_base(t, rid, vid)).json()["status"] == "validation_issues"
-
-
 # ------------------------------------------------------------------ pure: no database
 
 
@@ -411,18 +390,7 @@ def _scanned_pdf(pages: int) -> bytes:
     return buf.getvalue()
 
 
-def test_a_scanned_pdf_is_read_the_current_way(admin_client, v2_on):  # noqa: F811
-    client, t, _ = admin_client
-    rid, vid = _create(client, t, _scanned_pdf(2))
-    drain()
-    assert client.get(_base(t, rid, vid)).json()["status"] in ("needs_review", "validation_issues")
-    assert client.get(_base(t, rid, vid) + "/schema").json()["schema_version"].startswith("1.")
-    with db.session(system_context()) as s:
-        why = s.execute(text("SELECT after->>'reason' FROM audit_log WHERE action = 'pipeline.v2_skipped' "
-                             "AND target_id = :v"), {"v": str(vid)}).scalar()
-    assert "no text layer" in why
-    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
-    assert [i["severity"] for i in issues if "read with OCR, the old way" in i["message"]] == ["warning"]
+# (a scanned PDF stops the build: tests/test_v2_only.py)
 
 
 def test_a_scanned_page_is_a_review_item():
@@ -622,7 +590,7 @@ class NoCredit(FakeModel):
             b'{"error":{"message":"Insufficient balance","type":"insufficient_quota"}}'))
 
 
-def test_no_credit_fails_fast_and_says_so_in_step_1(admin_client, v2_on, monkeypatch):  # noqa: F811
+def test_no_credit_fails_fast_and_stops_the_build(admin_client, v2_on, monkeypatch):  # noqa: F811
     import time as _time
     client, t, _ = admin_client
     nc = NoCredit()
@@ -633,10 +601,13 @@ def test_no_credit_fails_fast_and_says_so_in_step_1(admin_client, v2_on, monkeyp
     drain()
     assert _time.monotonic() - t0 < 120                  # no minutes of retries per page
     assert len(nc.requests) <= lb.IN_FLIGHT["gmi"]       # once refused, the provider isn't asked again
-    issues = client.get(_base(t, rid, vid) + "/issues").json()["issues"]
-    said = [i for i in issues if "The new reader failed on this PDF" in i["message"]]
-    assert said and "402" in said[0]["message"] and said[0]["severity"] == "blocking"
-    assert client.get(_base(t, rid, vid) + "/schema").json()["schema_version"].startswith("1.")
+    # no page read: the build stops and Step 1 says to try again (never the old reader instead)
+    v = client.get(_base(t, rid, vid)).json()
+    assert v["status"] == "failed" and v["error"] == "We couldn't read this PDF right now. Please try again."
+    with db.session(system_context()) as s:
+        why = s.execute(text("SELECT after->>'reason' FROM audit_log WHERE action = 'pipeline.v2_stopped' "
+                             "AND target_id = :v"), {"v": str(vid)}).scalar()
+    assert "402" in why
 
 
 def test_a_refusal_for_good_is_told_from_a_busy_moment():

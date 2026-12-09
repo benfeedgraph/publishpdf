@@ -46,11 +46,15 @@ FEATURE = "v2_read"          # its row in the AI usage ledger (ai_usage.FEATURES
 
 class V2Unavailable(Exception):
     """v2 can't read this PDF here (no model key, or the model answered for no page at all): the
-    caller builds it the current way instead."""
+    caller stops the build with a plain message (no other reader builds it)."""
+
+
+class V2NoProvider(V2Unavailable):
+    """No model key is set on this server for v2."""
 
 
 class V2Scanned(V2Unavailable):
-    """The PDF has no text layer at all: the current extractor reads it with OCR."""
+    """The PDF has no text layer at all (a scan): only PDFs with real text are built."""
 
 
 def is_v2(schema: dict | None) -> bool:
@@ -61,8 +65,8 @@ def is_v2(schema: dict | None) -> bool:
 
 
 def provider_from_settings(cfg=None) -> lb.Provider | None:
-    """The model provider the server's settings name (V2_PROVIDER, GMI_*, GEMINI_*); None when its
-    key isn't set."""
+    """The model provider the server's settings name (V2_PROVIDER, GMI_*, GEMINI_API_KEY with
+    V2_GEMINI_MODEL, never GEMINI_MODEL); None when its key isn't set."""
     if cfg is None:
         from app.config import get_settings
         cfg = get_settings()
@@ -75,7 +79,7 @@ def provider_from_settings(cfg=None) -> lb.Provider | None:
     if name == "gemini":
         if not cfg.gemini_api_key:
             return None
-        return lb.Provider("gemini", cfg.gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
+        return lb.Provider("gemini", cfg.v2_gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
     raise ValueError(f"V2_PROVIDER {name!r}: gmi or gemini")
 
 
@@ -85,7 +89,7 @@ def fallback_provider(primary: lb.Provider, cfg=None) -> lb.Provider | None:
         from app.config import get_settings
         cfg = get_settings()
     if primary.name == "gmi" and cfg.gemini_api_key:
-        return lb.Provider("gemini", cfg.gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
+        return lb.Provider("gemini", cfg.v2_gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
     if primary.name == "gemini" and cfg.gmi_api_key:
         return lb.Provider("gmi", cfg.gmi_model or "google/" + lb.DEFAULT_MODEL, cfg.gmi_api_key,
                            (cfg.gmi_base_url or "https://api.gmi-serving.com/v1").rstrip("/"), lb.IN_FLIGHT["gmi"])
@@ -332,8 +336,8 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
     `on_usage(usage)` for each provider used, once its work is done (also when something after it
     fails), with what really went out. Pages the provider couldn't read go to `fallback` (default:
     the other provider, when its key is set); a page neither read is flagged for review.
-    Raises V2Unavailable when there is no provider, the PDF has no text layer at all (a scan: the
-    current extractor reads it with OCR), no page could be read, or the pages can't be assembled."""
+    Raises V2Unavailable when there is no provider (V2NoProvider), the PDF has no text layer at all
+    (a scan: V2Scanned), no page could be read, or the pages can't be assembled."""
     from app.extraction.pdf import open_pdf
     from app.v2 import pieces as pc
     from app.v2.run_assemble import attach_words
@@ -341,7 +345,7 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
 
     provider = provider or provider_from_settings()
     if provider is None or not provider.key:
-        raise V2Unavailable("no model key is set for v2")
+        raise V2NoProvider("no model key is set for v2")
     sha = hashlib.sha256(pdf_bytes).hexdigest()
     doc = open_pdf(pdf_bytes)
     try:
@@ -359,12 +363,12 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
         shown = [_for_assemble(pg) for pg in pages]
         try:
             worded, n_text = attach_words(pdf_bytes, shown)
-        except Exception as e:  # noqa: BLE001 - a build the current way beats no build
+        except Exception as e:  # noqa: BLE001 - said as a plain V2Unavailable, the log has why
             log.exception("v2: word boxes failed")
             raise V2Unavailable(f"the pages' word boxes couldn't be read ({type(e).__name__}: {str(e)[:150]})") from e
     no_text = [pg["page"] for pg in pages if not pg["text"]]
     if pages and len(no_text) == len(pages):
-        raise V2Scanned("the PDF has no text layer (a scanned PDF): read with OCR instead")
+        raise V2Scanned("the PDF has no text layer (a scanned PDF)")
     images = {im["name"]: im["data"] for pg in pages for im in pg["images"] if im.get("name") and im.get("data")}
     if put_image:
         for name, data in sorted(images.items()):
@@ -413,7 +417,7 @@ def extract_v2(pdf_bytes: bytes, meta: dict, progress: Callable[[int, int], None
     labels = [{k: v for k, v in lp.items() if k != "meta"} for lp in labelled]
     try:
         schema = assemble(shown, labels, metadata(meta, sha, page_count))
-    except Exception as e:  # noqa: BLE001 - a build the current way beats no build
+    except Exception as e:  # noqa: BLE001 - said as a plain V2Unavailable, the log has why
         log.exception("v2: assembling failed")
         raise V2Unavailable(f"the labelled pages couldn't be assembled ({type(e).__name__}: {str(e)[:150]})") from e
     # the report named and addressed by what the PDF prints, not by guesses (docmeta)

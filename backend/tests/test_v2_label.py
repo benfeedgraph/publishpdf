@@ -409,7 +409,7 @@ def test_an_answer_the_fallback_already_gave_is_used_before_any_new_call(tmp_pat
     # GMI ran out of credit, the fallback read the page, then GMI came back: the page is not read again.
     gmi = lb.Provider("gmi", "google/gemini-x", "secret-key", "https://example.invalid/v1", 2)
     monkeypatch.setenv("GEMINI_API_KEY", "k2")
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-x")
+    monkeypatch.setenv("V2_GEMINI_MODEL", "gemini-x")
     tried = []
 
     def call(parts, schema, *, provider):
@@ -429,7 +429,7 @@ def test_an_answer_the_fallback_already_gave_is_used_before_any_new_call(tmp_pat
     assert tried == [] and again["blocks"] == first["blocks"]
 
     # an answer from another model is never taken for this one
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-y")
+    monkeypatch.setenv("V2_GEMINI_MODEL", "gemini-y")
     lb.label_page(_page(), 3, b"jpeg", sha="1" * 64, provider=gmi, cache_dir=str(tmp_path), call=call_ok)
     assert tried == ["gmi"]
 

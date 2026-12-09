@@ -11,6 +11,10 @@ from app.config import choose_database_url
 from app.tenancy import Role, system_context, tenant_context
 from tests.conftest import add_member, make_tenant, make_user
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 
 @pytest.fixture
 def ctx():

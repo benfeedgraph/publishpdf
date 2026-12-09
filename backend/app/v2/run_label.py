@@ -2,7 +2,7 @@
 
 usage: python -m app.v2.run_label <pdf> --out <dir> [--cache <dir>] [--pages 1,4-6]
 env:   V2_PROVIDER (gmi, the default when GMI_API_KEY is set; or gemini), GMI_API_KEY, GMI_BASE_URL,
-       GMI_MODEL / GEMINI_API_KEY, GEMINI_MODEL (keys never printed), V2_CACHE_DIR
+       GMI_MODEL / GEMINI_API_KEY, V2_GEMINI_MODEL (keys never printed), V2_CACHE_DIR
 
 Writes <out>/<pdf-stem>/:
   p{NN}.json     the labelled page (spec format) plus `width`, `height`, `pieces` (the page's

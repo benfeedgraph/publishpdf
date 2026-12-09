@@ -199,13 +199,42 @@ class Settings(BaseSettings):
     ai_layout_max_credits: int = Field(default=0, alias="AI_LAYOUT_MAX_CREDITS")
 
     # --- PublishPDF v2: the AI reads each page, our code draws it, our checks verify it --------
-    # On: every new build reads the PDF with app/v2 (pieces -> one model call per page -> assemble
-    # -> verify) and draws the v2 web edition (no AI layout). Off (the default): the current
-    # pipeline. A version keeps the path it was read with (its schema_version says which).
-    pipeline_v2: bool = Field(default=False, alias="PIPELINE_V2")
+    # On (the default, and what production runs): every new build reads the PDF with app/v2
+    # (pieces -> one model call per page -> assemble -> verify) and draws the v2 web edition (no
+    # AI layout). When v2 can't read a PDF the build stops with a plain message; the old reader
+    # never builds it instead. Off (the old pipeline) only on a development machine and in the
+    # tests (APP_ENV development/test); a server ignores false. A version keeps the path it was
+    # read with (its schema_version says which).
+    pipeline_v2: bool = Field(default=True, alias="PIPELINE_V2")
+
+    @field_validator("pipeline_v2", mode="before")
+    @classmethod
+    def _empty_pipeline_v2(cls, v: object) -> object:
+        """An empty PIPELINE_V2 (a template's blank line) means the default, v2 on; only an
+        explicit false turns it off."""
+        return True if isinstance(v, str) and not v.strip() else v
+
+    @model_validator(mode="after")
+    def _v2_always_on_when_deployed(self) -> "Settings":
+        """The off switch works on a development machine and in the tests only: a server (any
+        other APP_ENV, production included) builds with v2 even if its env still says false."""
+        if not self.pipeline_v2 and self.env not in ("development", "test"):
+            import logging
+            import multiprocessing
+            if multiprocessing.parent_process() is None:     # (said once, not again by each job slot)
+                logging.getLogger(__name__).warning(
+                    "PIPELINE_V2 is set off, but that is ignored with APP_ENV=%s: reports are built with "
+                    "the new builder (v2) only", self.env)
+            self.pipeline_v2 = True
+        return self
+
     # Which model provider v2 reads pages with: "gmi" (GMI Cloud's OpenAI-compatible API, paid) or
     # "gemini" (Google's own API, the GEMINI_API_KEY above). Unset: gmi when its key is set.
     v2_provider: str = Field(default="", alias="V2_PROVIDER")
+    # The Gemini model v2 reads pages with on Google's own API. Its own setting: v2 never follows
+    # GEMINI_MODEL (the AI double-check's), so a server whose GEMINI_MODEL is still an older model
+    # reads pages with this one. Blank: gemini-3.5-flash-lite.
+    v2_gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="V2_GEMINI_MODEL")
     gmi_api_key: str | None = Field(default=None, alias="GMI_API_KEY")
     gmi_base_url: str = Field(default="", alias="GMI_BASE_URL")
     gmi_model: str = Field(default="", alias="GMI_MODEL")

@@ -103,6 +103,15 @@ def last_link(to: str, path: str) -> str:
     raise AssertionError(f"no {path} email to {to}")
 
 
+@pytest.fixture
+def old_reader(monkeypatch):
+    """PIPELINE_V2 off: for tests of the old reader, or of features on the schema it builds.
+    Production always builds with v2 (the default), and never falls back to the old reader."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "pipeline_v2", False)
+
+
 @pytest.fixture(autouse=True)
 def _never_the_real_razorpay(monkeypatch):
     """No test reaches Razorpay itself: a call to razorpay.com that the test's own stand-in

@@ -20,6 +20,10 @@ from app.tenancy import Role, system_context
 from tests.conftest import add_member, make_tenant, make_user, sign_in, uniq
 from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 UUID_TEXT = "af2ef6cc-f15a-417f-b0af-36e4c755642a"
 
 

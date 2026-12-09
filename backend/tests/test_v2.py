@@ -21,6 +21,10 @@ from tests.conftest import make_user
 from tests.test_checks import clean, fig_by_raw
 from tests.test_pipeline_e2e import drain
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 CORPUS = Path(__file__).resolve().parents[2] / "corpus" / "synthetic"
 
 

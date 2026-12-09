@@ -263,8 +263,8 @@ def _what(p: dict) -> str:
 @dataclass(frozen=True)
 class Provider:
     """Where the model is called. `gmi`: GMI Cloud's OpenAI-compatible API (paid; GMI_API_KEY,
-    GMI_BASE_URL, GMI_MODEL); `gemini`: Google's own Gemini API (the free key, GEMINI_API_KEY,
-    GEMINI_MODEL, GEMINI_API), kept as the fallback. `in_flight`: the most calls at once."""
+    GMI_BASE_URL, GMI_MODEL); `gemini`: Google's own Gemini API (GEMINI_API_KEY, V2_GEMINI_MODEL,
+    GEMINI_API; never GEMINI_MODEL, the AI double-check's model). `in_flight`: the most calls at once."""
     name: str
     model: str
     key: str = field(repr=False, default="")
@@ -283,7 +283,7 @@ def provider_from_env(name: str | None = None) -> Provider:
         return Provider("gmi", os.environ.get("GMI_MODEL") or "google/" + DEFAULT_MODEL, os.environ.get("GMI_API_KEY", ""),
                         (os.environ.get("GMI_BASE_URL") or "https://api.gmi-serving.com/v1").rstrip("/"), IN_FLIGHT["gmi"])
     if name == "gemini":
-        return Provider("gemini", os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL, os.environ.get("GEMINI_API_KEY", ""),
+        return Provider("gemini", os.environ.get("V2_GEMINI_MODEL") or DEFAULT_MODEL, os.environ.get("GEMINI_API_KEY", ""),
                         "", IN_FLIGHT["gemini"])
     raise ValueError(f"unknown provider {name!r}: gmi or gemini")
 
