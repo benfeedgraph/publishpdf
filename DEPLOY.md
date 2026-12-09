@@ -81,7 +81,7 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 | `GMI_BASE_URL` | `https://api.gmi-serving.com/v1` | |
 | `GMI_MODEL` | `google/gemini-3.5-flash-lite` | |
 | `GMI_PRICE_IN_PER_M`, `GMI_PRICE_OUT_PER_M` | the `GEMINI_PRICE_*` rates | AI credits for GMI calls |
-| `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; mount a volume there if `PIPELINE_V2` is on, or they are lost on every rebuild (and re-paid) |
+| `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; with `STORAGE_BACKEND=s3` each one is also kept in the bucket under `v2-cache/` and read back from there after a rebuild, so it isn't paid for again; with local storage, mount a volume there if `PIPELINE_V2` is on, or they are lost on every rebuild (and re-paid) |
 | `GEMINI_MODEL` (**changed default**) | `gemini-3.5-flash-lite` (was `gemini-2.5-flash`) | **production must set `GEMINI_MODEL=gemini-3.5-flash-lite` explicitly** (the model stays gemini-3.5-flash-lite); the AI double-check and v2's Gemini reading use it; check the `GEMINI_PRICE_*` rates match it |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | none | payments off: plans and prices are shown, Pay says payments aren't set up |
 | `RAZORPAY_ALLOW_LIVE` | `false` | an `rzp_live_` key is refused and payments stay off; `rzp_test_` keys work |
@@ -142,7 +142,7 @@ are in the repo):
 | `GMI_API_KEY` | set | the GMI key |
 | `GEMINI_API_KEY` | set | Google's key, used as the fallback (production already has it) |
 | `GMI_MODEL` / `GEMINI_MODEL` | `google/gemini-3.5-flash-lite` / `gemini-3.5-flash-lite` | the same model on both |
-| `V2_CACHE_DIR` | on a mounted volume | without it, model answers are lost on every container rebuild and paid for again |
+| `V2_CACHE_DIR` | unset | with `STORAGE_BACKEND=s3` the model answers are also kept in the bucket under `v2-cache/`, so a container rebuild doesn't lose them (the bucket's access must allow `s3:GetObject` and `s3:PutObject` on `v2-cache/*`, and `s3:ListBucket` so an answer not kept yet reads as not found rather than as an error) |
 | `JOB_TIMEOUT_SECONDS` | `3000` in the test stack | the default `1200` is enough: the slowest of 282 test builds took 600 s |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | test keys (`rzp_test_`) | live keys are refused unless `RAZORPAY_ALLOW_LIVE=true` |
 | `PLAN_PRICE_INR_STARTER`, `PLAN_PRICE_INR_PRO`, `CREDIT_PACKS` | `999`, `2999`, `100:299,500:1299,2000:4499` | the prices shown in Billing come only from these |
