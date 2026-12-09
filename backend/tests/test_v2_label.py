@@ -2968,3 +2968,18 @@ def test_column_headings_read_after_their_tiles_go_over_them():
     keep = [b("heading", 1), b("paragraph", 2), b("heading", 6), b("heading", 3), b("paragraph", 5), b("heading", 4), b("heading", 7)]
     labelled2 = {"page": 26, "title_ids": [], "blocks": [dict(x) for x in keep]}
     assert lb.headings_over_their_blocks(page2, labelled2) == 0 and labelled2["blocks"] == keep
+
+
+def test_the_rows_call_says_a_wrapped_row_label_is_one_row_and_a_wrapped_column_header_one_column():
+    """Gemini itself is told, in the table-rows call (ROWS_PROMPT), what the code enforces after it:
+    a row label printed over several lines is ONE row (its values on that row), a column header
+    printed over several lines is ONE column header, while each printed item stays a row of its own;
+    worded as a general rule (no document's or company's own words). The page read's prompt is left
+    as it was: a change there would read every page again (new requests, new seeds), tables or not."""
+    import re
+    low = lb.ROWS_PROMPT.lower()
+    assert "a row label printed over several lines is one row, with its values on that one row" in low
+    assert "a column header printed over several lines is one column header" in low
+    assert "each printed item (such as a), b), (i), (ii)) is its own row" in low
+    assert "a label wrapped onto two lines is one row." in lb.PROMPT.lower()
+    assert not re.search(r"\bITC\b", lb.ROWS_PROMPT)
