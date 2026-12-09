@@ -1,9 +1,16 @@
 """Workspace plans: the one place their names, prices and monthly AI credit allowances live.
 
-A plan only sets the monthly credit allowance for now — there is no card payment. A
-platform admin assigns it (which copies the allowance into tenants.ai_monthly_credit_limit,
-still the value every AI feature is checked against); a workspace can ask for an upgrade.
-Building pages without AI and all nine checks are free on every plan.
+A plan sets the monthly credit allowance (copied into tenants.ai_monthly_credit_limit, still
+the value every AI feature is checked against). A workspace admin pays for a month of a
+plan through Razorpay (app.payments), which charges the plan's INR price from the server's
+settings (PLAN_PRICE_INR_STARTER, PLAN_PRICE_INR_PRO), never one sent by the browser. They
+have no default: until a plan's price is set, its card shows no price and it can't be paid
+for. A platform admin can also assign a plan, and
+Enterprise is still a request. Building pages without AI and all nine checks are free on
+every plan. A paid month ends at tenants.plan_paid_through; the workspace then goes back
+to the default plan. Months are bought one at a time, so nothing renews by itself: cancelling
+(app.billing) records that the admin wants the plan to stop, and it ends at plan_paid_through
+like any paid month; paying for another month withdraws the cancellation.
 """
 
 from __future__ import annotations
@@ -13,20 +20,57 @@ from typing import Any
 DEFAULT_PLAN = "free"          # new workspaces start here
 
 PLANS: list[dict[str, Any]] = [
-    {"key": "free", "name": "Free", "price_usd_month": 0, "credits": 50,
+    {"key": "free", "name": "Free", "price_inr_month": 0, "credits": 50,
      "blurb": "Try AI layout on a few reports a month.",
      "features": ["Unlimited reports built without AI", "All nine figure checks", "50 AI credits a month"]},
-    {"key": "starter", "name": "Starter", "price_usd_month": 29, "credits": 500,
+    {"key": "starter", "name": "Starter", "credits": 500,
      "blurb": "A company publishing its quarterly results.",
      "features": ["Everything in Free", "500 AI credits a month", "AI layout on every quarterly report"]},
-    {"key": "pro", "name": "Pro", "price_usd_month": 99, "credits": 2000,
+    {"key": "pro", "name": "Pro", "credits": 2000,
      "blurb": "Annual reports and investor decks, with AI on throughout.",
      "features": ["Everything in Starter", "2,000 AI credits a month", "Full AI on 100+ page annual reports"]},
-    {"key": "enterprise", "name": "Enterprise", "price_usd_month": None, "credits": None,
+    {"key": "enterprise", "name": "Enterprise", "price_inr_month": None, "credits": None,
      "blurb": "Many companies or brands, with an allowance set for you.",
      "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact"]},
 ]
 BY_KEY = {p["key"]: p for p in PLANS}
+# The plans bought through Razorpay, and the setting that holds each one's monthly price.
+_PRICE_SETTING = {"starter": "plan_price_inr_starter", "pro": "plan_price_inr_pro"}
+# "What a credit buys" is told as AI layout builds of a report this many pages long.
+REFERENCE_PAGES = 30
+
+
+def payable(key: str) -> bool:
+    """A plan a workspace buys a month of through Razorpay (Starter, Pro), price set or not."""
+    plan = BY_KEY.get(key)
+    return bool(plan and key in _PRICE_SETTING and plan["credits"])
+
+
+def price_inr(key: str) -> int | None:
+    """One month of a plan in whole rupees: Free is 0, Starter and Pro are their settings
+    (None until set), Enterprise has none."""
+    if key in _PRICE_SETTING:
+        from app.config import get_settings
+        return getattr(get_settings(), _PRICE_SETTING[key])
+    plan = BY_KEY.get(key)
+    return plan.get("price_inr_month") if plan else None
+
+
+def price_paise(key: str) -> int:
+    """What one month of a plan costs, in paise (Razorpay's unit for INR)."""
+    price = price_inr(key) if payable(key) else None
+    if not price:
+        raise ValueError("This plan can't be bought.")
+    return int(price) * 100
+
+
+def rows() -> list[dict[str, Any]]:
+    """The plan table with each plan's current price."""
+    # price_usd_month: only for the dashboard released before INR prices, while it is still the one
+    # served (the API is deployed before it; see DEPLOY.md). It never states a price: 0 for Free,
+    # None ("Talk to us") for the rest. Remove once the new dashboard is live.
+    return [{**p, "price_inr_month": price_inr(p["key"]), "price_usd_month": 0 if p["key"] == "free" else None}
+            for p in PLANS]
 
 
 def get(key: str | None) -> dict[str, Any] | None:
@@ -46,14 +90,63 @@ def state(ctx) -> dict[str, Any]:
     """The workspace's plan, its allowance this month and any upgrade it asked for."""
     from sqlalchemy import text
 
-    from app import ai_usage, db
+    from app import ai_usage, build_modes, db
+    from app.config import get_settings
+    a = ai_usage.allowance(ctx)                     # ends a paid month that is over first
     with db.session(ctx) as s:
-        row = s.execute(text("SELECT plan, plan_requested, plan_requested_at FROM tenants WHERE id = :t"),
-                        {"t": ctx.require_tenant()}).one()
-    a = ai_usage.allowance(ctx)
-    return {"plan": row.plan, "plan_info": get(row.plan), "requested": row.plan_requested,
+        row = s.execute(text("""SELECT plan, plan_requested, plan_requested_at, plan_paid_through, plan_cancelled_at,
+                                       date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS month_start
+                                FROM tenants WHERE id = :t"""), {"t": ctx.require_tenant()}).one()
+    cfg = get_settings()
+    build = build_modes.layout_credits(REFERENCE_PAGES)
+    month_start = row.month_start
+    renews = month_start.replace(year=month_start.year + (month_start.month == 12),
+                                 month=1 if month_start.month == 12 else month_start.month + 1)
+    table = rows()
+    return {"plan": row.plan, "plan_info": next((p for p in table if p["key"] == row.plan), None),
+            "requested": row.plan_requested,
             "requested_at": row.plan_requested_at.isoformat() if row.plan_requested_at else None,
-            "allowance": a, "plans": PLANS}
+            "paid_through": row.plan_paid_through.isoformat() if row.plan_paid_through else None,
+            "cancelled_at": row.plan_cancelled_at.isoformat() if row.plan_cancelled_at else None,
+            "month_start": month_start.isoformat(), "renews_on": renews.isoformat(),
+            "allowance": a, "credit_usd": cfg.ai_credit_usd,
+            # Each limit the plan sets, with what is used of it and when it starts again.
+            "limits": [] if a["limit"] is None else [
+                {"key": "monthly_credits", "name": "Monthly AI credits", "limit": a["limit"], "used": a["used"],
+                 "remaining": a["remaining"], "resets_at": renews.isoformat()}],
+            "reference_pages": REFERENCE_PAGES, "build_credits": build,
+            "payments_ready": bool(cfg.razorpay_key_id and cfg.razorpay_key_secret),
+            "plans": [{**p, "payable": payable(p["key"]),
+                       # Both come from the price, so a plan with no price set shows neither.
+                       "per_credit_inr": round(p["price_inr_month"] / p["credits"], 2)
+                       if p["price_inr_month"] and p["credits"] else None,
+                       "builds": p["credits"] // build
+                       if p["credits"] and build and p["price_inr_month"] is not None else None} for p in table]}
+
+
+def lapse_if_due(tenant_id) -> None:
+    """A paid month that has ended puts the workspace back on the default plan and its
+    allowance. Runs in the system context (members can't write their tenants row), for one
+    workspace only; does nothing when no paid month has ended."""
+    from sqlalchemy import text
+
+    from app import audit, db
+    from app.tenancy import system_context
+    lim = allowance_for(DEFAULT_PLAN)
+    with db.session(system_context()) as s:
+        # The locked read is re-checked after a concurrent lapse commits, so only one call
+        # ends the month (and audits it).
+        before = s.execute(text("""WITH old AS (SELECT id, plan, plan_paid_through FROM tenants
+                                               WHERE id = :t AND plan_paid_through <= now() FOR UPDATE)
+                                   UPDATE tenants t SET plan = :p, ai_monthly_credit_limit = :lim, plan_paid_through = NULL,
+                                                        plan_cancelled_at = NULL
+                                   FROM old WHERE t.id = old.id
+                                   RETURNING old.plan, old.plan_paid_through"""),
+                           {"p": DEFAULT_PLAN, "lim": lim, "t": tenant_id}).first()
+        if before is not None:
+            audit.record(s, system_context(), "tenant.plan_lapsed", tenant_id=tenant_id, target_type="tenant",
+                         target_id=tenant_id, before={"plan": before.plan, "paid_through": before.plan_paid_through.isoformat()},
+                         after={"plan": DEFAULT_PLAN, "monthly_credits": lim})
 
 
 def request_upgrade(ctx, key: str) -> None:
@@ -76,7 +169,8 @@ def request_upgrade(ctx, key: str) -> None:
 
 def assign(s, ctx, tenant, key: str, custom_credits: int | None = None) -> dict[str, Any]:
     """Platform admin: put a workspace on a plan. Its allowance becomes the enforced monthly
-    limit; an upgrade request it had is cleared."""
+    limit; an upgrade request it had is cleared, and so is the end of a paid month (an
+    assigned plan runs until it is changed)."""
     from sqlalchemy import text
 
     from app import audit
@@ -84,8 +178,8 @@ def assign(s, ctx, tenant, key: str, custom_credits: int | None = None) -> dict[
         raise ValueError("Unknown plan.")
     limit = allowance_for(key, custom_credits)
     before = s.execute(text("SELECT plan, ai_monthly_credit_limit AS lim FROM tenants WHERE id = :t"), {"t": tenant.id}).one()
-    s.execute(text("""UPDATE tenants SET plan = :p, ai_monthly_credit_limit = :lim,
-                      plan_requested = NULL, plan_requested_at = NULL WHERE id = :t"""),
+    s.execute(text("""UPDATE tenants SET plan = :p, ai_monthly_credit_limit = :lim, plan_paid_through = NULL,
+                      plan_cancelled_at = NULL, plan_requested = NULL, plan_requested_at = NULL WHERE id = :t"""),
               {"p": key, "lim": limit, "t": tenant.id})
     s.expire(tenant)
     audit.record(s, ctx, "tenant.plan_changed", tenant_id=tenant.id, target_type="tenant", target_id=tenant.id,

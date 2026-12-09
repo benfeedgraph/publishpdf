@@ -230,12 +230,13 @@ def test_text_page_runs_keep_emphasis_and_the_same_text():
     assert shown == "".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in plain_runs)
     assert [(("f" in r), r.get("em"), r.get("b")) for r in runs] == [
         (False, None, None), (True, True, None), (False, None, None), (False, None, True)]
-    # a passage set all in bold is bold on a plain page, and carries no marks where all text is bold
+    # a passage set all in bold is bold on a plain page, and on a page where all text is bold too:
+    # the web page shows the PDF's weight, whatever the rest of the document is set in
     allbold = _styled("All of this is bold", 65, 200, bold)
     assert all(r.get("b") for r in b.emphasised_runs(allbold, 1, section_id="s1"))
     boldpage = _styled("A page set all in bold type from top to bottom", 65, 300, bold)
     b2 = Builder({"reporting_unit_canonical": "crore", "currency": "INR"}, [page(allbold + boldpage)])
-    assert all(set(r) <= {"t", "f"} for r in b2.emphasised_runs(allbold, 1, section_id="s1"))
+    assert all(r.get("b") for r in b2.emphasised_runs(allbold, 1, section_id="s1"))
 
 
 def test_emphasis_flags_are_valid_schema_and_render_as_strong_and_em():
@@ -378,11 +379,11 @@ def test_direction_marks_keep_their_colour():
     jsonschema.validate(runs, {"$defs": defs, "$ref": "#/$defs/runs"})
     tpl = site._ENV.from_string('{% import "_macros.html" as m %}{{ m.runs(rs, figs) }}')
     figs = {runs[-1]["f"]: {**b.figures[runs[-1]["f"]]}}
-    assert '<span class="dir" style="color:#1e9e5a">▲</span>' in tpl.render(rs=runs, figs=figs)
+    assert '<span class="dir" data-pc="#1e9e5a">▲</span>' in tpl.render(rs=runs, figs=figs)
     # on a page rebuilt as web sections too
     from app.render.pages import Piece
     ps = [Piece(10, 20, 20, 12, 0xDC3545, "c", 700, False, "f", "▼"), Piece(24, 50, 20, 12, 0, "c", 700, False, "f", "Margin")]
-    assert elements._join(ps, {}, bold=True, color=0, italic=False).startswith('<span class="dir" style="color:#dc3545">▼</span>')
+    assert elements._join(ps, {}, bold=True, color=0, italic=False).startswith('<span class="dir" data-pc="#dc3545">▼</span>')
 
 
 def test_no_chart_is_drawn_from_a_table():

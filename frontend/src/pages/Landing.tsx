@@ -20,7 +20,7 @@ const STEPS = [
   },
   {
     key: "design", title: STEP.design.title, icon: <IconDesign size={20} />,
-    lead: "Keep your saved look, or take colours, fonts and logo from your website, a palette or a brand PDF.",
+    lead: "Keep your saved look, or take colours, fonts and logo from your website, a palette or your PDF.",
     points: ["Live preview of your report as you tweak", "Text contrast kept readable automatically", "Save it as the default for future reports"],
   },
   {
@@ -30,7 +30,7 @@ const STEPS = [
   },
   {
     key: "publish", title: STEP.publish.title, icon: <IconGlobe size={20} />,
-    lead: "Approve and it goes live on your own domain — one page per report, with the PDF one click away.",
+    lead: "Approve and it goes live on your own domain: one page per report, with the PDF one click away.",
     points: ["Your domain, with a preview host before going live", "Versions kept; roll back in one click", "Markdown, JSON and CSV downloads alongside"],
   },
 ];
@@ -48,10 +48,10 @@ const CHECKS: [string, string, string][] = [
 ];
 
 const FEATURES: [ReactNode, string, string][] = [
-  [<IconReports size={22} />, "Looks like your PDF", "Photos, colours, charts and columns stay as designed — the words are real text on top, and running headers, page numbers and blank margins are trimmed so it reads as one web page."],
+  [<IconReports size={22} />, "Looks like your PDF", "Photos, colours, charts and columns stay as designed. The words are real text on top, and running headers, page numbers and blank margins are trimmed so it reads as one web page."],
   [<IconDocument size={22} />, "Readable on phones", "On small screens each section re-flows into a single column: headings, paragraphs, tables, and the charts as crops with their labels."],
   [<IconGlobe size={22} />, "Found by search and AI", "Server-built HTML with every figure as text, structured data for search engines, a sitemap, llms.txt, and Markdown/JSON/CSV copies."],
-  [<IconDesign size={22} />, "On brand", "Match your website, a palette or a brand PDF; fonts, colours, header and spacing are yours to fine-tune."],
+  [<IconDesign size={22} />, "On brand", "Match your website, a palette or your PDF; fonts, colours, header and spacing are yours to fine-tune."],
   [<IconList size={22} />, "Contents that work", "The PDF's contents page becomes a menu that jumps to each section; links printed in the PDF become working links."],
   [<IconUsers size={22} />, "Built for teams", "Admins and reviewers, an audit log of every action, version history with one-click rollback."],
   [<IconChart size={22} />, "Analytics", "See how each published report is read."],
@@ -60,9 +60,9 @@ const FEATURES: [ReactNode, string, string][] = [
 
 const FAQS: [string, string][] = [
   ["Can a number ever be changed or made up?", "No. Figures flow from the PDF by reference and are shown exactly as printed. If any number on the generated page isn't in the extracted data, character for character, the page can't be published."],
-  ["What happens when a check disagrees?", "Only genuine disagreements reach a person. The review screen shows a crop of the PDF next to the value we read; you confirm, correct, or mark it as not a figure — one at a time or many at once."],
+  ["What happens when a check disagrees?", "Only genuine disagreements reach a person. The review screen shows a crop of the PDF next to the value we read; you confirm, correct, or mark it as not a figure, one at a time or many at once."],
   ["Does it use AI?", "The pipeline is deterministic. An optional AI double-check can look at flagged figures only; it can confirm a value but never supplies one, and you see the estimated credits before it runs."],
-  ["Will the page look like our report?", "Yes — the web edition keeps the report's own layout, photos and charts, with the text as real HTML on top. On phones it re-flows into one readable column."],
+  ["Will the page look like our report?", "Yes. The web edition keeps the report's own layout, photos and charts, with the text as real HTML on top. On phones it re-flows into one readable column."],
   ["How long does processing take?", "In our tests a 20-page FAQ document went from upload to a fully checked page in about 5 seconds, and a 404-page annual report in about 3 minutes."],
   ["Can we use our own domain?", "Yes. Reports publish to a preview host first, then to your domain once it's connected."],
 ];
@@ -227,12 +227,12 @@ export default function Landing() {
           <div className="lp-hero-copy" data-reveal>
             <p className="lp-pill"><IconSparkle size={14} /> PDF reports, rebuilt for the web</p>
             <h1>Where your <span className="hl-box">reports</span> meet the web</h1>
-            <p className="lp-lead">Upload a results PDF, annual report or investor deck. PublishPDF checks every figure against the PDF and publishes a page that looks like your report — readable on any screen, found by search and AI.</p>
+            <p className="lp-lead">Upload a results PDF, annual report or investor deck. PublishPDF checks every figure against the PDF and publishes a page that looks like your report, readable on any screen and found by search and AI.</p>
             <div className="lp-cta">
               <Link className="button primary lg" to="/login">Start with the demo <span aria-hidden>→</span></Link>
               <a className="button secondary lg" href="#how">See how it works</a>
             </div>
-            <p className="lp-trust"><IconShield size={16} /> The PDF stays the official document — every page links back to it.</p>
+            <p className="lp-trust"><IconShield size={16} /> The PDF stays the official document, and every page links back to it.</p>
           </div>
           <div className="lp-hero-art" data-reveal><BeforeAfter /><p className="lp-hint">Drag to compare</p></div>
         </section>
@@ -241,7 +241,7 @@ export default function Landing() {
           <div><strong>~5 s</strong><span>20-page report, upload to fully checked page</span></div>
           <div><strong>~3 min</strong><span>404-page annual report, end to end</span></div>
           <div><strong>40 / 40</strong><span>deliberately corrupted figures caught</span></div>
-          <div><strong>0</strong><span>numbers re-typed — every figure shown as printed</span></div>
+          <div><strong>0</strong><span>numbers re-typed: every figure shown as printed</span></div>
           <p className="lp-stats-note">Measured in our own test runs.</p>
         </section>
 
@@ -271,7 +271,7 @@ export default function Landing() {
         <section className="lp-section lp-split" id="ai">
           <div data-reveal>
             <p className="lp-kicker">Optional AI double-check</p>
-            <h2>Clear flagged figures faster — and know the cost first</h2>
+            <h2>Clear flagged figures faster, and know the cost first</h2>
             <p className="lp-lead small">The AI looks at a crop of the PDF for each flagged figure. It can only confirm the value we read, never type one. Try the estimate:</p>
           </div>
           <div data-reveal><CreditEstimator /></div>
@@ -288,7 +288,7 @@ export default function Landing() {
 
         <section className="lp-final" data-reveal>
           <h2>See your own report as a web page</h2>
-          <p>Try the demo workspace — no setup needed.</p>
+          <p>Try the demo workspace. No setup needed.</p>
           <div className="lp-cta center-cta">
             <Link className="button primary lg" to="/login">Try the demo <span aria-hidden>→</span></Link>
             <Link className="button secondary lg" to="/login">Sign in</Link>

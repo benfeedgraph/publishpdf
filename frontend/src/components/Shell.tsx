@@ -1,14 +1,18 @@
 import { forgetMe } from "../session";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { NavLink, useMatch, useNavigate } from "react-router-dom";
+import { NavLink, useNavigate } from "react-router-dom";
 import { post, ROLE_LABEL, type Me } from "../api";
-import { IconBuilding, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
+import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
+import { workspacePath } from "../paths";
+import { useWorkspace } from "../workspace";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
-  const match = useMatch("/t/:tenantId/*");
-  const tenantId = match?.params.tenantId ?? me.tenants[0]?.id;
+  // The workspace in the address (/{slug}/...), else your first one.
+  const ws = useWorkspace().workspace ?? me.tenants[0];
+  const tenantId = ws?.id;
+  const slug = ws?.slug;
   const tenant = me.tenants.find((t) => t.id === tenantId);
   const isAdmin = me.user.is_platform_admin || tenant?.role === "client_admin";
   const navigate = useNavigate();
@@ -40,22 +44,22 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
         {me.tenants.length > 1 && (
           <label className="ws-switch">
             <span className="sr-only">Workspace</span>
-            <select value={tenantId ?? ""} onChange={(e) => navigate(`/t/${e.target.value}`)}>
-              {me.tenants.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            <select value={slug ?? ""} onChange={(e) => navigate(workspacePath(e.target.value))}>
+              {me.tenants.map((t) => <option key={t.id} value={t.slug}>{t.name}</option>)}
             </select>
           </label>
         )}
-        {me.tenants.length === 1 && tenant && <div className="ws-name" title={tenant.name}>{tenant.name}</div>}
-        {tenantId && (
+        {slug && (
           <nav className="nav" aria-label="Workspace">
-            <NavLink end to={`/t/${tenantId}`} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
-            <NavLink to={`/t/${tenantId}/theme`} title={collapsed ? "Brand & design" : undefined}><IconDesign /> <span className="nav-text">Brand & design</span></NavLink>
-            <NavLink to={`/t/${tenantId}/domain`} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
-            <NavLink to={`/t/${tenantId}/analytics`} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
-            <NavLink to={`/t/${tenantId}/team`} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
-            <NavLink to={`/t/${tenantId}/credits`} title={collapsed ? "Credits & plan" : undefined}><IconSparkle /> <span className="nav-text">Credits &amp; plan</span></NavLink>
-            <NavLink to={`/t/${tenantId}/settings`} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
-            {isAdmin && <NavLink to={`/t/${tenantId}/audit`} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
+            <NavLink end to={workspacePath(slug)} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
+            <NavLink to={workspacePath(slug, "brand")} title={collapsed ? "Brand & design" : undefined}><IconDesign /> <span className="nav-text">Brand & design</span></NavLink>
+            <NavLink to={workspacePath(slug, "domain")} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
+            <NavLink to={workspacePath(slug, "analytics")} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
+            <NavLink to={workspacePath(slug, "team")} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
+            <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
+            <NavLink to={workspacePath(slug, "billing")} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
+            <NavLink to={workspacePath(slug, "settings")} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
+            {isAdmin && <NavLink to={workspacePath(slug, "audit-log")} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
           </nav>
         )}
         {me.user.is_platform_admin && (

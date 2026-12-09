@@ -113,3 +113,60 @@ def test_the_back_to_top_button_keeps_out_of_the_content_column():
     assert ".to-top{position:fixed;right:20px;bottom:20px;width:44px" in css
     m = re.search(r"@media \(min-width:641px\)\{\.web-shell\{padding-right:max\(24px,calc\(76px - ", css)
     assert m and ".web-body{padding-right:max(24px,calc(76px - max(0px,(100% - 1088px) / 2)))}" in css
+
+
+def test_a_wide_table_uses_the_visual_width_and_scrolls_in_its_own_box_with_its_names_in_view():
+    # a statement with seven columns of figures from a portrait page is not squeezed into the 780px
+    # text measure: its section runs as wide as visuals (1040px), its text keeps the measure, and the
+    # table is as wide as its columns need (never narrower than the text, never wider than the column)
+    sec = ".web .web-body>.doc-sec:has(.table-wrap):not(.ai-page)"
+    assert _last(sec, "max-width") == "1040px"
+    text = ".web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:not(.table-wrap):not(.web-vis):not(.web-page):not(:has(.table-wrap))"
+    assert _last(text, "max-width") == "780px"
+    # (also when the table sits in a block inside the section's body, with text round it)
+    assert _last(".web .web-body>.doc-sec:has(.table-wrap)>.doc-body>:has(>.table-wrap)>:not(.table-wrap):not(.web-vis)"
+                 ":not(.web-page):not(:has(.table-wrap))", "max-width") == "780px"
+    wrap = ".web .web-body>.doc-sec .table-wrap"
+    assert _last(wrap, "width") == "fit-content"
+    assert _last(wrap, "min-width") == "min(100%,780px)" and _last(wrap, "max-width") == "100%"
+    assert _last(".table-wrap", "overflow-x") == "auto"
+    # past that it scrolls inside its box, the row names stuck to its left edge on their own background
+    sticky = re.search(r"\.table-wrap table:not\(:has\(\.rgroup\)\) :is\(tbody th,thead th\.corner\)\{([^}]*)\}", CSS)
+    assert sticky and "position:sticky" in sticky.group(1) and "left:0" in sticky.group(1)
+    assert _last(".table-wrap table:not(:has(.rgroup)) tbody th", "background") == "var(--c-background)"
+    # figures stay right-aligned on one line
+    assert _last("td", "text-align") == "right" and _last("td", "white-space") == "nowrap"
+
+
+def test_nothing_floats_over_content_a_many_column_table_fits_and_the_top_button_keeps_clear():
+    # a table of nine columns or more has tighter cell sides, so a fifteen-column summary fits the
+    # 1040px column instead of running on, scrolled out of view, under the back-to-top button
+    assert re.search(r"\.table-wrap table:has\(tr>:nth-child\(9\)\) :is\(th,td\)\{padding-left:6px;padding-right:6px\}", CSS)
+    # a column's name keeps its printed lines and wraps; it never widens its column to one long line
+    assert "white-space:pre-line" in re.search(r"(?<![\w.-])thead th\{[^}]*\}", site.BASE_CSS).group(0)
+    # on a phone there is no gutter for the button: it is not fixed over the content there
+    m = re.search(r"@media \(max-width:640px\)\{\.to-top\{([^}]*)\}\}", CSS)
+    assert m and "position:static" in m.group(1)
+    # from 641px up it is fixed in a gutter at least as wide as it and its margin (20 + 44 + 12 px)
+    assert ".web-body{padding-right:max(24px,calc(76px - " in CSS and ".to-top{position:fixed;right:20px;bottom:20px;width:44px" in CSS
+
+
+def test_a_table_is_shown_whole_every_row_and_up_to_eight_columns_without_sideways_scroll():
+    # every row shows: no "Show all rows" switch folding a statement after its tenth row
+    rows = [{"label": [{"t": f"Row {k}"}], "label_text": f"Row {k}", "cells": [{"runs": [{"t": str(k)}]}]} for k in range(40)]
+    b = {"id": "b1", "type": "table", "header_rows": [], "columns": [{"label": ""}], "unit": None, "caption": None, "rows": rows}
+    src = '{% from "_macros.html" import table with context %}{{ table(b, figures, sec, m) }}'
+    html = site._ENV.from_string(src).render(b=b, figures={}, sec={"id": "s1", "heading": None, "type": "other"}, m={})
+    assert html.count("<tr") == 40 + 1 and "rows-toggle" not in html and "Show all rows" not in html and "extra" not in html
+    assert "rows-toggle" not in CSS and "tr.extra" not in CSS
+    # column names as printed, not spaced capitals that widen every column
+    assert _last(".table-wrap thead th", "text-transform") == "none" and _last(".table-wrap thead th", "letter-spacing") == "0"
+    # the more columns, the tighter the cells and the smaller the type, step by step (a row of 6, 8, 9, 11 cells)
+    steps = [(6, None, "10px"), (8, ".88em", "8px"), (9, ".84em", "6px"), (11, ".8em", None)]
+    for n, size, pad in steps:
+        sel = f".table-wrap table:has(tr>:nth-child({n}))"
+        if size:
+            assert _last(sel, "font-size") == size
+        if pad:
+            assert re.search(re.escape(sel) + r" :is\(th,td\)\{padding-left:" + pad + ";padding-right:" + pad + r"\}", CSS)
+    assert _last(".table-wrap table:has(tr>:nth-child(9)) tbody th", "min-width") == "7em"     # names may wrap

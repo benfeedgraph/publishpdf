@@ -48,8 +48,12 @@ def test_highlight_figures_on_a_photo_are_tiles_label_value_change():
 
 def test_a_charts_data_labels_under_its_name_stay_a_chart():
     ws = line("Revenue", 40, 100, 16) + line("120", 50, 130, 10) + line("135", 120, 130, 10) + line("150", 190, 130, 10)
-    _b, blk = chart_block(ws, (30, 110, 260, 300))
-    assert "stats" not in blk and len(blk["points"]) == 3
+    b, blk = chart_block(ws, (30, 110, 260, 300))
+    # not tiles; no category names its values, so none is listed under a guessed name: they stay
+    # the chart's words (test_chart_pairs_proven)
+    assert "stats" not in blk and blk["points"] == []
+    said = ["".join(b.figures[r["f"]]["raw"] if "f" in r else r["t"] for r in ln) for ln in blk["texts"]]
+    assert "120 135 150" in " ".join(said)
 
 
 def test_two_tiles_side_by_side_are_not_read_as_a_value_and_its_change():
@@ -108,7 +112,8 @@ def test_a_callout_box_drawn_as_a_picture_is_text():
     assert not [e for e in els if e.kind == "text"]           # its words are the picture's own
     assert [lb.text for lb in pic.meta["labels"]] == ["Agri Output | Inflation"]
     html = _render(els, [{"type": "picture", "picture": pic.id, "caption": []}])
-    assert '<p class="ai-callout">Agri Output | Inflation</p>' in html and "<img" not in html
+    # the PDF sets it in Helvetica-Bold, so it is bold on the web page too
+    assert '<p class="ai-callout"><strong>Agri Output | Inflation</strong></p>' in html and "<img" not in html
 
 
 def _label(id_, box, text, size=10.0):
@@ -418,11 +423,16 @@ def test_a_hub_diagrams_words_are_its_heading_and_a_list_each_word_once():
     # no hub (all the same size): the words as they are, no structure invented
     flat = [_label(lb.id, lb.bbox, lb.text, 13) for lb in labels]
     assert "<h4>" not in hub_html(pieces, flat, lambda ps: " ".join(q.text for q in ps))
+    # nor when the middle block is set larger by a rounding only (a bar chart's values, 15.3 pt
+    # beside 15.2 pt): the same type, no heading made of one value and a list of the others
+    near = [_label(lb.id, lb.bbox, lb.text, 15.3 if lb is hub else 15.2) for lb in labels]
+    assert "<h4>" not in hub_html(pieces, near, lambda ps: " ".join(q.text for q in ps))
 
 
 def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():
-    # the chart's name, axis and values were read into its "Chart values" table: they stay in the
-    # picture and that table, never also as loose lines; a line outside the chart still shows
+    # a rebuilt (rearranged) page shows no "Chart values" table: a read chart's name, axis and
+    # values ride on its cut-out (laid over it), or — with no cut-out to carry them — are listed
+    # under it once, never only in pixels and never twice; a line outside the chart shows too
     labels = [_label("l1", (40, 60, 60, 70), "11.4"), _label("l3", (35, 150, 70, 160), "Sep-25"),
               _label("l5", (30, 20, 140, 32), "PBT")]
     for lb in labels:
@@ -430,13 +440,12 @@ def test_a_read_charts_own_words_are_not_listed_again_under_its_picture():
     pic = Element("p1", "picture", (20, 10, 200, 170), meta={"labels": labels})
     html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
                             crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
-    assert "crop/p1" in html and "ai-pic-text" not in html
-    assert "11.4" not in html and "Sep-25" not in html
+    assert "crop/p1" in html and html.count(">11.4<") == 1 and html.count(">Sep-25<") == 1
     outside = _label("l9", (30, 0, 190, 9), "Ranking amongst listed companies")
     pic.meta["labels"] = [outside] + labels
     html = ai_layout.render([{"type": "picture", "picture": "p1", "caption": []}], [pic],
                             crop_url=lambda e: f"crop/{e.id}", W=W, H=H)
-    assert "Ranking amongst listed companies" in html and "11.4" not in html
+    assert "Ranking amongst listed companies" in html and html.count(">11.4<") == 1
 
 
 def test_the_names_of_bars_drawn_across_the_page_stay_with_the_chart():

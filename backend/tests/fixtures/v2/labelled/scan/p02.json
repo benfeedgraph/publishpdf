@@ -1,0 +1,50 @@
+{
+ "page": 2,
+ "page_title": "Bold by Design",
+ "title_ids": [],
+ "page_role": "divider",
+ "read_from_picture": "no text layer: the page was read from its picture",
+ "blocks": [
+  {
+   "type": "image",
+   "image_kind": "logo",
+   "caption": "",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "image",
+   "image_kind": "illustration",
+   "caption": "",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "heading",
+   "level": 1,
+   "text": "Bold by Design",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "text": "Analyst & Press Meet",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "paragraph",
+   "text": "Dr Anish Shah | 04 November 2025",
+   "source": "picture",
+   "ids": []
+  },
+  {
+   "type": "image",
+   "image_kind": "other_image",
+   "ids": [
+    "p2-i1"
+   ]
+  }
+ ]
+}

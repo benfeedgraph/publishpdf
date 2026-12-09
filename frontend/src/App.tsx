@@ -10,7 +10,8 @@ import AdminTenantDetail from "./pages/AdminTenantDetail";
 import Analytics from "./pages/Analytics";
 import Domain from "./pages/Domain";
 import ReportPage from "./pages/report/ReportPage";
-import Credits from "./pages/Credits";
+import Billing from "./pages/Billing";
+import UsagePage from "./pages/UsagePage";
 import Settings from "./pages/Settings";
 import Theme from "./pages/Theme";
 import Upload from "./pages/Upload";
@@ -24,6 +25,8 @@ import Login from "./pages/Login";
 import Mfa from "./pages/Mfa";
 import Team from "./pages/Team";
 import Verify from "./pages/Verify";
+import { workspacePath } from "./paths";
+import { NotFound, OldAddress, WorkspaceGate } from "./workspace";
 
 export function useMe() {
   return useQuery({
@@ -85,7 +88,7 @@ function Authenticated() {
           index
           element={
             first ? (
-              <Navigate to={`/t/${first.id}`} replace />
+              <Navigate to={workspacePath(first.slug)} replace />
             ) : data.user.is_platform_admin ? (
               <Navigate to="/admin/tenants" replace />
             ) : (
@@ -93,27 +96,33 @@ function Authenticated() {
             )
           }
         />
-        <Route path="t/:tenantId" element={<Home />} />
-        <Route path="t/:tenantId/upload" element={<Upload />} />
-        <Route path="t/:tenantId/reports" element={<Navigate to=".." relative="path" replace />} />
-        <Route path="t/:tenantId/reports/:reportId" element={<ReportPage />} />
-        <Route path="t/:tenantId/theme" element={<Theme />} />
-        <Route path="t/:tenantId/domain" element={<Domain />} />
-        <Route path="t/:tenantId/analytics" element={<Analytics />} />
-        <Route path="t/:tenantId/settings" element={<Settings />} />
-        <Route path="t/:tenantId/credits" element={<Credits />} />
-        <Route path="t/:tenantId/team" element={<Team />} />
-        <Route path="t/:tenantId/audit" element={<AuditLog />} />
-        <Route path="t/:tenantId/jobs" element={<Jobs />} />
+        {/* Old addresses (/t/{workspace id}/...) open the same page at its address today. */}
+        <Route path="t/:tenantId/*" element={<OldAddress />} />
         {data.user.is_platform_admin && (
           <>
             <Route path="admin/tenants" element={<AdminTenants />} />
-            <Route path="admin/tenants/:id" element={<AdminTenantDetail />} />
+            <Route path="admin/tenants/:ref" element={<AdminTenantDetail />} />
             <Route path="admin/jobs" element={<AdminJobs />} />
             <Route path="admin/issues" element={<AdminIssues />} />
           </>
         )}
-        <Route path="*" element={<p className="muted">Page not found.</p>} />
+        <Route path=":ws" element={<WorkspaceGate />}>
+          <Route index element={<Navigate to="reports" replace />} />
+          <Route path="reports" element={<Home />} />
+          <Route path="reports/:report/:step?" element={<ReportPage />} />
+          <Route path="upload" element={<Upload />} />
+          <Route path="brand" element={<Theme />} />
+          <Route path="domain" element={<Domain />} />
+          <Route path="analytics" element={<Analytics />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="usage" element={<UsagePage />} />
+          <Route path="billing" element={<Billing />} />
+          <Route path="team" element={<Team />} />
+          <Route path="audit-log" element={<AuditLog />} />
+          <Route path="jobs" element={<Jobs />} />
+          <Route path="*" element={<NotFound />} />
+        </Route>
+        <Route path="*" element={<NotFound />} />
       </Routes>
       </ErrorBoundary>
     </Shell>

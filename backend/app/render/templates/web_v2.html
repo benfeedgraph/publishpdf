@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_macros.html" import runs, meta with context %}
+{% from "_document.html" import rail, sections_menu, breadcrumb, prevnext, contents_nav, v2_section, v2_marker with context %}
+
+{#- The v2 web edition (site_v2): the report document's sections, each drawn from its typed blocks —
+    text as text, tables as tables, charts drawn from their data — in the PDF's order. A long report
+    is a home page (the cover and "In this report") and a web page per section, with the sidebar. -#}
+{% block content %}
+<article class="web v2" id="top">
+  {%- if mode != 'section' %}
+  <header class="web-hero">
+    <div class="web-hero-in">
+      <div class="web-hero-text">
+        <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+        {#- the report named by the PDF's own printed title, and the period it prints when the
+            title doesn't say it (docmeta); its kind is never claimed from its words -#}
+        {%- if cover_title or hero_title %}
+        {%- if hero_anchor %}<span class="pa" id="p{{ hero_anchor }}"></span>{% endif %}
+        <h1 class="web-hero-title">{% if cover_title %}{{ runs(cover_title, figures) }}{% else %}{{ meta("title", hero_title) }}{% endif %}</h1>
+        {%- if hero_period or hero_kind %}
+        <p class="web-hero-kind">{% if hero_period %}{{ meta("period_label", hero_period) }}{% endif %}{% if hero_period and hero_kind %} {% endif %}{{ hero_kind }}</p>
+        {%- endif %}
+        {%- else %}
+        <h1>{% if hero_period %}{{ meta("period_label", hero_period) }} {% endif %}<span>{{ hero_kind or company }}</span></h1>
+        {%- endif %}
+        <p class="web-actions">
+          {%- if start_href %}<a class="btn btn-primary" href="{{ start_href }}">Start reading <span class="arr" aria-hidden="true">→</span></a>{% endif %}
+          <a class="btn" href="{{ pdf_href }}">Download the PDF</a>
+        </p>
+      </div>
+    </div>
+  </header>
+  {%- endif %}
+
+  {%- if mode == 'section' %}
+  <div class="web-shell">
+    {{ rail(nav, current.slug, base_path) }}
+    <div class="web-main">
+      {{ sections_menu(nav, current.slug, base_path) }}
+      {{ breadcrumb(company, current.title) }}
+      {%- for sid in current.section_ids %}
+      {%- set s = sections_by_id[sid] %}
+      {%- if loop.first %}
+      {%- if s.head_marker %}{{ v2_marker(s.head_marker.page, s.head_marker.anchor, s.head_marker.title) }}{% endif %}
+      <h1 class="web-sec-title" id="{{ s.slug }}-h"{% if not s.heading %} data-nocheck="page"{% endif %}>{% if s.heading %}{{ runs(s.heading, figures) }}{% else %}{{ current.title }}{% endif %}</h1>
+      {{ v2_section(s, figures, 'h1', false, 1, false) }}
+      {%- else %}
+      {{ v2_section(s, figures, 'h2', true, 2) }}
+      {%- endif %}
+      {%- endfor %}
+      {{ prevnext(prev, next) }}
+      <p class="doc-note fine">This page is the web edition of the PDF: the same content, in the same order. Every figure is copied unchanged from the PDF, which remains the official document.</p>
+    </div>
+  </div>
+  {%- elif mode == 'home' %}
+  <div class="web-body doc">
+    {%- if front %}{{ v2_section(front, figures, 'h2', front.id != hero_heading_of, 2) }}{% endif %}
+    {{ contents_nav(nav) }}
+    <p class="doc-note fine">This is the web edition of the PDF: the same content, in the same order, split into the sections above. Every figure is copied unchanged from the PDF, which remains the official document.</p>
+  </div>
+  {%- else %}
+  <div class="web-body doc">
+    {%- for s in sections %}
+    {{ v2_section(s, figures, 'h2', s.id != hero_heading_of, 2) }}
+    {%- endfor %}
+    <p class="doc-note fine">This page is the web edition of the PDF: the same content, in the same order. Every figure is copied unchanged from the PDF, which remains the official document.</p>
+  </div>
+  {%- endif %}
+</article>
+<a class="to-top" href="#top" aria-label="Back to the top">↑</a>
+{% endblock %}

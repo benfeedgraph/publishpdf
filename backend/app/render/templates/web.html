@@ -48,11 +48,22 @@
   <header class="web-hero"{% if cover %} id="p{{ cover.n }}"{% endif %}>
     <div class="web-hero-in{% if cover %} has-cover{% endif %}">
       <div class="web-hero-text">
+        {#- the report's period and kind as entered for it are on the page only where its first page
+            prints them (site.label_printed); they name it in the document's title anyway -#}
+        {%- set label_ok = label_shown is not defined or label_shown %}
+        {%- if company_shown is not defined or company_shown %}
+        {%- if cover_title or label_ok %}
         <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+        {%- else %}
+        <h1 class="web-hero-title{% if company_heads_page is defined and company_heads_page %} sr-only{% endif %}">{{ meta("company", m.company) }}</h1>
+        {%- endif %}
+        {%- endif %}
         {%- if cover_title %}
         <h1 class="web-hero-title">{{ runs(cover_title.runs, figures) }}</h1>
-        <p class="web-hero-kind{% if not cover_title.kind_shown %} sr-only{% endif %}">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
-        {%- else %}
+        {%- if cover_title.kind_shown %}
+        <p class="web-hero-kind">{{ meta("period_label", m.period_label) }} {{ report_type_label }}</p>
+        {%- endif %}
+        {%- elif label_ok %}
         <h1>{{ meta("period_label", m.period_label) }} <span>{{ report_type_label }}</span></h1>
         {%- endif %}
         {%- for b in cover_text|default([]) %}<p class="web-cover-line">{{ runs(b.runs, figures) }}</p>{% endfor %}
@@ -87,15 +98,24 @@
     <div class="web-main">
       {{ sections_menu(nav, current.slug, base_path) }}
       {{ breadcrumb(company, current.title) }}
-      {%- if is_home %}
-      {#- the first section's own page anchor goes before its heading (its page may be the one after
-          the cover): a link to that page lands on its heading, and the heading counts on its page -#}
-      {%- for n in anchors.get(start.id, []) %}{% if not (cover and n == cover.n) %}<span class="pa" id="p{{ n }}"></span>{% endif %}{% endfor %}
-      <h2 class="web-sec-title" id="start">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h2>
-      {%- else %}
+      {#- on the home page the chapter's title heads its own section, where the PDF sets it: sections
+          of the pages before it (an untitled page, a page titled otherwise) come first, in order -#}
+      {%- set start_at = current.section_ids.index(current.start_id) if current.start_id in current.section_ids else 0 %}
+      {%- if not is_home %}
       <h1 class="web-sec-title{% if current.start_id in titled_starts %} sr-only{% endif %}">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h1>
       {%- endif %}
       {%- for sid in current.section_ids %}
+      {%- if is_home and loop.index0 == start_at %}
+      {#- the first section's own page anchor goes before its heading (its page may be the one after
+          the cover): a link to that page lands on its heading, and the heading counts on its page -#}
+      {%- for n in anchors.get(start.id, []) %}{% if not (cover and n == cover.n) %}<span class="pa" id="p{{ n }}"></span>{% endif %}{% endfor %}
+      {#- (a chapter opened by the cover's own title, which the hero above already shows as the
+          page's <h1>, starts here without a second copy of it) -#}
+      {%- if cover_title and cover_title.id == start.id %}<span id="start"></span>
+      {%- else %}
+      <h2 class="web-sec-title" id="start">{{ runs(start.heading, figures) or section_type_label(start.type) }}</h2>
+      {%- endif %}
+      {%- endif %}
       {{ section_body(sections_by_id[sid], 'h2', sid != current.start_id) }}
       {%- endfor %}
       {{ prevnext(prev, next) }}

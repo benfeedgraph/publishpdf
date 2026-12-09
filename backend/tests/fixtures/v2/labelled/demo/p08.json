@@ -1,0 +1,83 @@
+{
+ "page": 8,
+ "page_title": "Outlook",
+ "title_ids": [
+  "p8-t2"
+ ],
+ "page_role": "content",
+ "blocks": [
+  {
+   "type": "footnote",
+   "ids": [
+    "p8-t1"
+   ]
+  },
+  {
+   "type": "heading",
+   "level": 2,
+   "ids": [
+    "p8-t2"
+   ]
+  },
+  {
+   "type": "paragraph",
+   "ids": [
+    "p8-t3"
+   ]
+  },
+  {
+   "type": "image",
+   "image_kind": "photo",
+   "ids": [
+    "p8-i1"
+   ]
+  },
+  {
+   "type": "label",
+   "ids": [
+    "p8-t4"
+   ]
+  },
+  {
+   "type": "image",
+   "image_kind": "other_image",
+   "ids": [
+    "p8-i2"
+   ]
+  },
+  {
+   "type": "paragraph",
+   "ids": [
+    "p8-t5",
+    "p8-t6"
+   ]
+  },
+  {
+   "type": "kpi_tiles",
+   "tiles": [
+    {
+     "value_ids": [
+      "p8-t7"
+     ],
+     "label_ids": [
+      "p8-t8"
+     ]
+    },
+    {
+     "value_ids": [
+      "p8-t9"
+     ],
+     "label_ids": [
+      "p8-t10"
+     ]
+    }
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p8-t11"
+   ]
+  }
+ ]
+}

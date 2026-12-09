@@ -1,0 +1,73 @@
+{
+ "page": 3,
+ "page_title": "Annual Results (contd.)",
+ "title_ids": [
+  "p3-t1"
+ ],
+ "page_role": "content",
+ "blocks": [
+  {
+   "type": "heading",
+   "level": 2,
+   "ids": [
+    "p3-t1"
+   ]
+  },
+  {
+   "type": "list",
+   "ordered": true,
+   "start": 4,
+   "items": [
+    {
+     "ids": [
+      "p3-t2"
+     ],
+     "level": 1
+    },
+    {
+     "ids": [
+      "p3-t3"
+     ],
+     "level": 1
+    }
+   ]
+  },
+  {
+   "type": "chart",
+   "chart_kind": "bar_vertical",
+   "title_ids": [
+    "p3-t4"
+   ],
+   "unit": "₹ crore",
+   "series": [],
+   "ids": [
+    "p3-d1",
+    "p3-d2",
+    "p3-d3",
+    "p3-t5",
+    "p3-t6",
+    "p3-t7"
+   ],
+   "points": [
+    {
+     "label": "Q1",
+     "series": null,
+     "value": "300",
+     "value_id": "p3-t7"
+    },
+    {
+     "label": "Q2",
+     "series": null,
+     "value": "345",
+     "value_id": null
+    }
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p3-t8"
+   ]
+  }
+ ]
+}

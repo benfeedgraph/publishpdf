@@ -72,25 +72,48 @@ def page_number_words(pages: list[PageData]) -> dict[int, set[int]]:
             if v is not None and _in_margin(w, p):
                 cs.append((w, v))
         cands[p.number] = cs
-    support: dict[tuple[int, int], set[int]] = defaultdict(set)
-    for n, cs in cands.items():
-        for _w, v in cs:
-            support[(1, v - n)].add(n)
-            off2 = v - 2 * n                      # spreads: left = 2n+c, right = 2n+c+1
-            support[(2, off2)].add(n)
-            support[(2, off2 - 1)].add(n)
     if len(pages) < 2:
         return {p.number: set() for p in pages}
     # Real page numbers run through most pages; list markers or note numbers in a margin
     # line up with the page index only by accident, on a few pages.
     need = len(pages) if len(pages) <= 3 else max(3, math.ceil(0.3 * len(pages)))
-    keys = {k for k, ns in support.items() if len(ns) >= (need if k[0] == 1 else max(3, need))}
+
+    def fits(k: tuple[int, int], v: int, n: int) -> bool:
+        # spreads: left = 2n+c, right = 2n+c+1
+        return v - n == k[1] if k[0] == 1 else k[1] in (v - 2 * n, v - 2 * n - 1)
+    # The sequences are found one at a time, best supported first (a plain one before a spread
+    # one as well supported), each from the numbers no sequence found so far explains: running
+    # page numbers 3, 4, 5 also fit a two-up spread pairing (pages 3+4 as one sheet), and a "9"
+    # in the first line of page 6's text would complete that pairing — it is no page number.
+    left = {n: list(cs) for n, cs in cands.items()}
+    keys: set[tuple[int, int]] = set()
+    while True:
+        support: dict[tuple[int, int], set[int]] = defaultdict(set)
+        for n, cs in left.items():
+            for _w, v in cs:
+                support[(1, v - n)].add(n)
+                support[(2, v - 2 * n)].add(n)
+                support[(2, v - 2 * n - 1)].add(n)
+        ok = [k for k, ns in support.items() if len(ns) >= (need if k[0] == 1 else max(3, need))]
+        if not ok:
+            break
+        best = max(ok, key=lambda k: (len(support[k]), k[0] == 1, -abs(k[1])))
+        keys.add(best)
+        left = {n: [(w, v) for w, v in cs if not fits(best, v, n)] for n, cs in left.items()}
+    # A page number sits where the page numbers sit: where a page has two words of one value that
+    # fit (its page number "7" at the foot and "Notebooks: 7 nos." in its text), only the one
+    # nearest the height the sequence's numbers keep on the other pages is the page number.
+    fitting = {n: [(w, v) for w, v in cands[n] if any(fits(k, v, n) for k in keys)] for n in cands}
+    ys = sorted(w.yc for cs in fitting.values() for w, _v in cs)
+    usual = ys[len(ys) // 2] if ys else None
     out: dict[int, set[int]] = {}
     for p in pages:
         ex: set[int] = set()
-        for w, v in cands[p.number]:
-            if (1, v - p.number) in keys or (2, v - 2 * p.number) in keys or (2, v - 2 * p.number - 1) in keys:
-                ex.add(id(w))
+        for w, v in fitting[p.number]:
+            same = [x for x, u in fitting[p.number] if u == v]
+            if len(same) > 1 and usual is not None and w is not min(same, key=lambda x: abs(x.yc - usual)):
+                continue
+            ex.add(id(w))
         out[p.number] = ex
     return out
 
@@ -275,6 +298,60 @@ def _has_solid_neighbour(w: Word, words: list[Word], med_h: float) -> bool:
     return False
 
 
+PICTOGRAM_TALL = 1.4      # a pictogram read as letters is taller than the page's text: an icon is drawn
+                          # bigger than the words beside it (a money bag, a target beside a figure)
+
+
+def _gap(a: Word, b: Word) -> float:
+    return max(b.bbox[0] - a.bbox[2], a.bbox[0] - b.bbox[2])
+
+
+def pictogram_words(p: PageData) -> list[Word]:
+    """On an OCR page, the "words" OCR reads off icons ('la', 'LX', '<>', '@Q=z' off a money bag,
+    a badge, a coin stack): a read that is not trusted (below LOGO_TRUST_CONF), stands taller than
+    the page's confidently read text, has no confidently read word of its own height on its line
+    (a word in a large heading has its line-mates), and is short and unsure (at most 2 letters or
+    digits, or at most 4 read below 0.6, or anything read at near-zero confidence) and not spelt
+    as a word is. A figure or a code ('Q1', '9%') is never one; a lone digit can be (an icon's
+    stroke), and a lone letter or digit right beside an icon is part of it."""
+    sure = [w.h for w in p.words if w.conf >= 0.9]
+    if not sure:
+        return []
+    text_h = statistics.median(sure)
+    out = []
+    for w in p.words:
+        t = w.text.strip()
+        core = re.sub(r"[^0-9A-Za-z]", "", t)
+        if w.conf >= LOGO_TRUST_CONF or w.h < PICTOGRAM_TALL * text_h:
+            continue
+        if len(core) > 4 and w.conf >= 0.3:
+            continue
+        if len(core) > 2 and w.conf >= 0.6:
+            continue                           # a short word read fairly surely ('FY24', 'Asia') stays
+        if wordlike(core):
+            continue                           # a word spelt as words are ('Sensory'), however unsure
+        if has_digit(t) and (len(core) > 1 or (t != core and try_parse_number(t.strip(",.;:")) is not None)):
+            continue                           # a figure or a code ('Q1', '25+', '9%') is never an icon
+        # its line-mates: a confidently read word of its height right beside it (a heading's next
+        # word, a word space away) — not text of that size in another column of the slide
+        # (or a confidently read word a word space away, whatever its height: the next word of a
+        # heading whose first word was read tall, 'Hes YOU FALL ASLEEP'; an icon stands apart)
+        if any(o is not w and o.conf >= 0.9 and _same_line(w, o)
+               and ((0.7 * w.h <= o.h <= w.h / 0.7 and _gap(w, o) < max(w.h, o.h)) or _gap(w, o) < 0.5 * o.h)
+               for o in p.words):
+            continue
+        out.append(w)
+    # a single letter or digit read right beside such an icon is another stroke of it ('S' '7' off a globe)
+    for w in p.words:
+        core = re.sub(r"[^0-9A-Za-z]", "", w.text)
+        if w in out or len(core) > 1 or w.conf >= LOGO_TRUST_CONF:
+            continue
+        if any(_same_line(w, o) and max(o.bbox[0] - w.bbox[2], w.bbox[0] - o.bbox[2]) < max(w.h, o.h)
+               for o in out):
+            out.append(w)
+    return out
+
+
 def ocr_junk_words(p: PageData) -> set[int]:
     """OCR words to drop on an OCR page. A digit-bearing word goes when it has a CONTENT
     signal (low confidence, or a degenerate string) AND a CONTEXT signal (no solid
@@ -284,7 +361,7 @@ def ocr_junk_words(p: PageData) -> set[int]:
     if p.method != "ocr" or not p.words:
         return set()
     med_h = statistics.median(w.h for w in p.words)
-    out: set[int] = set()
+    out: set[int] = {id(w) for w in pictogram_words(p)}
     for w in p.words:
         t = w.text.strip()
         if not has_digit(t):
@@ -314,13 +391,10 @@ def ocr_junk_words(p: PageData) -> set[int]:
 
 # ------------------------------------------------------------------ icon fonts
 
-_ICON_FONT = re.compile(r"wingding|webding|dingbat|zapfding|fontawesome|font-awesome|icomoon|"
-                        r"materialicons|material-icons|glyphicon|icofont|ionicons", re.I)
-
-
 def icon_font_words(p: PageData) -> set[int]:
-    """Digits set in a pictogram font are icons (a phone, a tick), not numbers."""
-    return {id(w) for w in p.words if w.font and _ICON_FONT.search(w.font) and has_digit(w.text)}
+    """Digits set in a pictogram font are icons (a phone, a tick), not numbers: a font the document
+    draws symbols in, not text, as its use and its own program show (pdf.symbol_fonts)."""
+    return {id(w) for w in p.words if w.font and w.font in p.symbol_fonts and has_digit(w.text)}
 
 
 # ------------------------------------------------------------------ all of it

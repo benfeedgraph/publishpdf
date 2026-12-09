@@ -6,7 +6,7 @@ placeholders the operator must confirm.
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Hosts that exist on a laptop or inside Railway, and nowhere Vercel can dial.
@@ -178,7 +178,7 @@ class Settings(BaseSettings):
     llm_model: str = Field(default="claude-sonnet-5", alias="LLM_MODEL")
     # AI double-check of flagged figures (opt-in per report, estimate shown first).
     gemini_api_key: str | None = Field(default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GEMINI_KEY"))
-    gemini_model: str = Field(default="gemini-2.5-flash", alias="GEMINI_MODEL")
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
     # "gemini" (AI Studio key, AIza...) or "vertex" (Vertex AI express key, AQ....). Unset: by the key.
     gemini_api: str = Field(default="", alias="GEMINI_API")
     # Your plan's prices, USD per million tokens — confirm against Google's current price list.
@@ -197,6 +197,97 @@ class Settings(BaseSettings):
     # AI layout of design-led pages, on top of the built-in layout (which is free and always
     # on): at most this many credits per render; cached per PDF. 0 = off (the default).
     ai_layout_max_credits: int = Field(default=0, alias="AI_LAYOUT_MAX_CREDITS")
+
+    # --- PublishPDF v2: the AI reads each page, our code draws it, our checks verify it --------
+    # On: every new build reads the PDF with app/v2 (pieces -> one model call per page -> assemble
+    # -> verify) and draws the v2 web edition (no AI layout). Off (the default): the current
+    # pipeline. A version keeps the path it was read with (its schema_version says which).
+    pipeline_v2: bool = Field(default=False, alias="PIPELINE_V2")
+    # Which model provider v2 reads pages with: "gmi" (GMI Cloud's OpenAI-compatible API, paid) or
+    # "gemini" (Google's own API, the GEMINI_API_KEY above). Unset: gmi when its key is set.
+    v2_provider: str = Field(default="", alias="V2_PROVIDER")
+    gmi_api_key: str | None = Field(default=None, alias="GMI_API_KEY")
+    gmi_base_url: str = Field(default="", alias="GMI_BASE_URL")
+    gmi_model: str = Field(default="", alias="GMI_MODEL")
+    # GMI's prices, USD per million tokens. Unset: priced at the Gemini rates above.
+    gmi_price_in_per_m: float | None = Field(default=None, alias="GMI_PRICE_IN_PER_M")
+    gmi_price_out_per_m: float | None = Field(default=None, alias="GMI_PRICE_OUT_PER_M")
+
+    @field_validator("gmi_price_in_per_m", "gmi_price_out_per_m", mode="before")
+    @classmethod
+    def _empty_price(cls, v: object) -> object:
+        """An empty GMI_PRICE_* (a template's blank line) means not set, not a settings error."""
+        return None if isinstance(v, str) and not v.strip() else v
+
+    # Where v2 keeps every model answer on disk (keyed by the PDF, page, provider, model and prompt),
+    # so building the same PDF again costs nothing. Unset: "v2-cache" next to STORAGE_LOCAL_ROOT.
+    v2_cache_dir: str = Field(default="", alias="V2_CACHE_DIR")
+
+    # --- Plan payments (Razorpay Standard Checkout) ------------------------------
+    # Both keys set = admins can pay for a plan on Credits & plan; unset = the page says
+    # payments aren't set up. Prices are the PLAN_PRICE_INR_* settings below, never the browser's.
+    razorpay_key_id: str | None = Field(default=None, alias="RAZORPAY_KEY_ID")
+    razorpay_key_secret: str | None = Field(default=None, alias="RAZORPAY_KEY_SECRET")
+    # Optional: the secret of a Razorpay webhook (payment.captured, payment.failed, order.paid,
+    # refund.processed) pointed at
+    # /api/payments/razorpay/webhook, so a payment still counts if the browser closes first.
+    razorpay_webhook_secret: str | None = Field(default=None, alias="RAZORPAY_WEBHOOK_SECRET")
+    # Razorpay's API. Only a local test stand-in changes this; production always uses Razorpay's.
+    razorpay_api_url: str = Field(default="https://api.razorpay.com/v1", alias="RAZORPAY_API_URL")
+    # Live keys (rzp_live_...) take real money. They are refused (payments stay off) unless this is
+    # set to true on purpose; test keys (rzp_test_...) always work.
+    razorpay_allow_live: bool = Field(default=False, alias="RAZORPAY_ALLOW_LIVE")
+    # An order still waiting this many minutes after it was opened is checked with Razorpay's
+    # Orders API (the worker does it every few minutes), in case the browser and the webhook both
+    # missed the payment. A closed or failed order is checked once, after the same time.
+    razorpay_reconcile_after_minutes: int = Field(default=15, ge=0, alias="RAZORPAY_RECONCILE_AFTER_MINUTES")
+    # What one month of Starter and of Pro costs, in whole rupees. No default: they are set with
+    # the Razorpay keys. A plan whose price isn't set shows no price and can't be paid for yet.
+    plan_price_inr_starter: int | None = Field(default=None, alias="PLAN_PRICE_INR_STARTER")
+    plan_price_inr_pro: int | None = Field(default=None, alias="PLAN_PRICE_INR_PRO")
+
+    @field_validator("plan_price_inr_starter", "plan_price_inr_pro", mode="before")
+    @classmethod
+    def _whole_rupees(cls, v: object) -> int | None:
+        """Empty = not set. Anything but a whole number of rupees above 0 (no commas, decimals
+        or currency signs) stops the settings from loading, so a typo can't charge a wrong price."""
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        text = str(v).strip()
+        if isinstance(v, bool) or not (text.isascii() and text.isdigit()) or int(text) <= 0:
+            raise ValueError("must be a whole number of rupees above 0, like 1500")
+        return int(text)
+
+    # Credit packs a workspace admin buys on Usage ("Add more"), as credits:rupees pairs,
+    # comma-separated, e.g. "500:2000,2000:7000". No default: with none set, Add more says packs
+    # aren't on sale yet. Bought credits are added once Razorpay's signature (or webhook) is
+    # checked, never from the browser's word, and are used after the plan's monthly credits.
+    credit_packs: str = Field(default="", alias="CREDIT_PACKS")
+
+    @field_validator("credit_packs", mode="before")
+    @classmethod
+    def _packs(cls, v: object) -> str:
+        """Each pack is "<credits>:<whole rupees>", both whole numbers above 0, one pack per
+        number of credits. Anything else stops the settings from loading, like a plan price."""
+        if v is None or not str(v).strip():
+            return ""
+        seen: set[int] = set()
+        for part in str(v).split(","):
+            credits, sep, rupees = part.strip().partition(":")
+            if not (sep and credits.isascii() and credits.isdigit() and rupees.isascii() and rupees.isdigit()
+                    and int(credits) > 0 and int(rupees) > 0):
+                raise ValueError('must be credits:rupees pairs of whole numbers above 0, like "500:2000,2000:7000"')
+            if int(credits) in seen:
+                raise ValueError("lists the same number of credits twice")
+            seen.add(int(credits))
+        return str(v).strip()
+
+    @property
+    def credit_pack_prices(self) -> list[tuple[int, int]]:
+        """The packs on sale as (credits, whole rupees), fewest credits first."""
+        if not self.credit_packs:
+            return []
+        return sorted((int(c), int(r)) for c, _, r in (p.strip().partition(":") for p in self.credit_packs.split(",")))
 
     # --- Jobs -----------------------------------------------------------------
     job_max_attempts: int = Field(default=3, alias="JOB_MAX_ATTEMPTS")

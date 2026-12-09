@@ -5,6 +5,8 @@ import { api, ApiError, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type Re
 import { IconCheck, IconClose, IconUpload } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 import BuildModePicker, { LandingOption, type BuildMode, type BuildOptions } from "./BuildModePicker";
+import { reportPath } from "../paths";
+import { useWorkspaceSlug } from "../workspace";
 
 interface Inspected {
   source_file_id: string;
@@ -74,12 +76,12 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
         <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(e) => handle(e.target.files?.[0])} aria-label="Upload a report PDF" />
         <div className="dz-icon">{busy ? <Spinner size={22} label={progress !== null ? "Uploading" : "Reading your PDF"} /> : <IconUpload />}</div>
-        <p className="dz-title">{busy ? (progress !== null ? `Uploading your PDF — ${progress}%` : "Reading your PDF") : "Drop a report PDF here, or click to choose"}</p>
+        <p className="dz-title">{busy ? (progress !== null ? `Uploading your PDF: ${progress}%` : "Reading your PDF") : "Drop a report PDF here, or click to choose"}</p>
         {busy ? (
           <div className={`progress dz-progress ${progress === null ? "indeterminate" : ""}`} role="progressbar" aria-label="Upload progress"
             aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined}><span style={{ width: `${progress ?? 35}%` }} /></div>
         ) : (
-          <p className="muted small" style={{ margin: 0 }}>Quarterly results, investor presentations, annual reports — 100+ pages is fine.</p>
+          <p className="muted small" style={{ margin: 0 }}>Quarterly results, investor presentations and annual reports. 100+ pages is fine.</p>
         )}
         {error && <p className="error" style={{ marginTop: 10 }}>{error}</p>}
       </label>
@@ -91,6 +93,7 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
 function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Inspected; onClose: () => void }) {
   const d = data.detected;
   const navigate = useNavigate();
+  const ws = useWorkspaceSlug();
   const qc = useQueryClient();
   const [company, setCompany] = useState(d.company_name ?? "");
   // Anything the PDF doesn't give starts blank for the person to fill in. A default (this
@@ -136,14 +139,15 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
     setBusy(true);
     setError(null);
     try {
-      const r = await post<{ report_id: string; version: { id: string } }>(`/api/tenants/${tenantId}/reports/create`, {
+      const r = await post<{ report_id: string; report_slug?: string | null; version: { id: string } }>(`/api/tenants/${tenantId}/reports/create`, {
         source_file_id: data.source_file_id, company_name: company, report_type: type, fiscal_year: fy,
         period: type === "annual_report" ? "fy" : period, currency, reporting_unit: unit,
         build_mode: mode, credits_shown: bo?.options.find((o) => o.mode === mode)?.max_credits ?? 0,
         landing: landing && !!bo?.landing?.available,
       });
       await qc.invalidateQueries({ queryKey: ["reports", tenantId] });
-      navigate(`/t/${tenantId}/reports/${r.report_id}?v=${r.version.id}`);
+      // the new version is the report's newest: its address has no ?version
+      navigate(reportPath(ws, { id: r.report_id, slug: r.report_slug }));
     } catch (err) {
       if (err instanceof ApiError && err.field === "fiscal_year") setFyCheck({ key: fyKey, error: err.message });
       else setError((err as Error).message);
@@ -163,7 +167,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         <div className="modal-head">
           <div>
             <h2 id="confirm-h">Confirm report details</h2>
-            <p className="muted small" style={{ margin: 0 }}>{data.filename} · {data.page_count} pages · {formatSize(data.size_bytes)}. We filled these in from the PDF — check them before we start.</p>
+            <p className="muted small" style={{ margin: 0 }}>{data.filename} · {data.page_count} pages · {formatSize(data.size_bytes)}. We filled these in from the PDF. Check them before we start.</p>
           </div>
           <button type="button" className="link" onClick={onClose} aria-label="Close"><IconClose /></button>
         </div>
@@ -171,7 +175,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         <div className="modal-body">
         <div className="form-grid">
           <label className="field span2"><span className="label">Company <Tag k="company_name" /></span><input required value={company} placeholder="Company name, as printed on the report" onChange={(e) => setCompany(e.target.value)} />
-            {!company && <span className="hint">We couldn't find the company name in this PDF — please type it.</span>}</label>
+            {!company && <span className="hint">We couldn't find the company name in this PDF. Please type it.</span>}</label>
           <label className="field"><span className="label">Report type <Tag k="report_type" /></span>
             <select required value={type} onChange={(e) => setType(e.target.value as ReportType)}><option value="" disabled hidden />{Object.entries(REPORT_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label className="field"><span className="label">Fiscal year (year it ends) <Tag k="fiscal_year" /></span>
@@ -183,7 +187,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
             <select required value={type === "annual_report" ? "fy" : period} disabled={type === "annual_report"} onChange={(e) => setPeriod(e.target.value)}><option value="" disabled hidden />{PERIOD_OPTIONS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label className="field"><span className="label">Currency <Tag k="currency" /></span><input required maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} /></label>
           <label className="field span2"><span className="label">Reporting unit <Tag k="reporting_unit" /></span><input required value={unit} onChange={(e) => setUnit(e.target.value)} />
-            <span className="hint">Used only where a table doesn't state its unit — those tables are flagged for you to confirm.</span></label>
+            <span className="hint">Used only where a table doesn't state its unit. Those tables are flagged for you to confirm.</span></label>
         </div>
         {bo && <BuildModePicker data={bo} value={mode} onChange={setMode} />}
         {bo && <LandingOption data={bo} value={landing} onChange={setLanding} />}

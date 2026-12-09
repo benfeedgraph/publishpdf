@@ -1,8 +1,8 @@
-import { useParams } from "react-router-dom";
 import { Dropzone } from "../components/UploadFlow";
+import { useTenantId } from "../workspace";
 
 export default function Upload() {
-  const { tenantId } = useParams();
+  const tenantId = useTenantId();
   return (
     <div className="stack">
       <div>

@@ -17,7 +17,7 @@ from __future__ import annotations
 import html.parser
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from decimal import Decimal
@@ -70,13 +70,25 @@ def fids_in_document(schema: dict) -> set[str]:
 
 
 def _words_in(words: list[tuple[str, list[float]]], bbox: list[float], pad: float = 1.5) -> list[str]:
+    """The words at a figure's place: those centred in its box, and the word its box sits in when
+    the figure is part of a longer printed word (a note mark set against a word, "years1")."""
     x0, y0, x1, y1 = bbox
+    fx, fy = (x0 + x1) / 2, (y0 + y1) / 2
     out = []
     for text, b in words:
         cx, cy = (b[0] + b[2]) / 2, (b[1] + b[3]) / 2
-        if x0 - pad <= cx <= x1 + pad and y0 - pad <= cy <= y1 + pad:
-            out.append((round(b[1] / 4), b[0], text))
-    return [t for *_, t in sorted(out)]
+        if x0 - pad <= cx <= x1 + pad and y0 - pad <= cy <= y1 + pad or \
+                b[0] <= fx <= b[2] and b[1] <= fy <= b[3]:
+            out.append((cy, b, text))
+    # in reading order: line by line (a word whose middle is within the line's height is on that
+    # line, however its font sets its top: "₹" beside "956"), left to right on each line
+    lines: list[list] = []
+    for cy, b, text in sorted(out, key=lambda w: w[0]):
+        if lines and lines[-1][0] <= cy <= lines[-1][1]:
+            lines[-1][2].append((b[0], text))
+        else:
+            lines.append([b[1], b[3], [(b[0], text)]])
+    return [t for _, _, ws in lines for _, t in sorted(ws, key=lambda w: w[0])]
 
 
 def _parts_in(raw: str, found: list[str]) -> bool:
@@ -97,6 +109,9 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
                        verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     issues = []
     page_words: dict[int, list[tuple[str, list[float]]]] = {}
+    # Values printed up or down the page are read as text only on the pages that have one: every
+    # other page is read exactly as the completeness check reads it, so the words are read once.
+    turned = {f["source"]["page"] for f in _active(schema) if f["source"].get("turn")}
     for p in artifact["pages"]:
         if p["method"] == "ocr":
             page_words[p["page"]] = [(w["t"], w["b"]) for w in p["words"]]
@@ -104,7 +119,7 @@ def check_traceability(schema: dict, doc: pymupdf.Document, artifact: dict,
             # Re-read the text layer from the PDF itself (not our extraction copy).
             page_words[p["page"]] = []
             from app.extraction.pdf import text_layer_words
-            for w in text_layer_words(doc[p["page"] - 1])[0]:
+            for w in text_layer_words(doc[p["page"] - 1], turned_numbers=p["page"] in turned)[0]:
                 page_words[p["page"]].append((w.text, list(w.bbox)))
     for f in _active(schema):
         if f.get("edited"):
@@ -190,6 +205,7 @@ def reextraction_matches(raw: str, read: str, kind: str) -> bool:
 
 REREAD_DPIS = (300, 600)
 EDGE_KEEP = 0.8        # points kept either side of a figure's box when cutting it out for OCR
+WIDE_SIDES = (0.25, 0.5)  # the last re-reads' side margins, as shares of the line's height
 BATCH = 40
 
 
@@ -225,11 +241,13 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     the same for the same document."""
     figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
 
-    def crop(f: dict, dpi: int, loose: bool = False):
+    def crop(f: dict, dpi: int, loose: bool = False, side: float = 0.0):
         """Tight crop around the figure's own text line. Extra vertical padding pulls in
         the neighbouring line or a table rule, which OCR then reads as part of the
         figure; the white border added before OCR provides the margin instead.
-        Wrapped figures are read line by line and stitched together."""
+        Wrapped figures are read line by line and stitched together. With `side`, the crop
+        reaches that share of the line's height to either side and nothing is painted out:
+        a thin first or last glyph ("1") at the edge of a tight crop is often lost."""
         page = doc[f["source"]["page"] - 1]
         boxes = f["source"].get("parts") or [f["source"]["bbox"]]
         ims = []
@@ -237,13 +255,20 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
             x0 += _prefix_offset(f["raw"], x0, x1) if len(boxes) == 1 else 0
             h = y1 - y0
             vpad = 0.4 * h if loose else min(1.2, 0.12 * h)
-            clip = pymupdf.Rect(x0 - 3, y0 - vpad, x1 + 3, y1 + vpad) & page.rect
+            hpad = max(3.0, side * h)
+            clip = pymupdf.Rect(x0 - hpad, y0 - vpad, x1 + hpad, y1 + vpad) & page.rect
             im = ocr.dark_on_light(ocr.render(page, dpi, clip))
+            way = f["source"].get("turn")
+            if way:
+                # a value printed up or down the page is read the way its line runs: turned upright
+                # (nothing is painted out: the edges of a turned crop are its line's ends)
+                ims.append(im.rotate(-90 if way[1] < 0 else 90, expand=True, fillcolor=255))
+                continue
             # Only the figure's own glyphs: a neighbour's edge inside the side padding
             # ("480 001" -> "1001") is painted out. The exact-match rule is unchanged.
             k = dpi / 72
             keep0, keep1 = int(max(0.0, x0 - EDGE_KEEP - clip.x0) * k), int(min(clip.width, x1 + EDGE_KEEP - clip.x0) * k)
-            if 0 < keep0 or keep1 < im.width:
+            if not side and (0 < keep0 or keep1 < im.width):
                 from PIL import ImageDraw
                 draw = ImageDraw.Draw(im)
                 if keep0 > 0:
@@ -294,8 +319,10 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
         (REREAD_DPIS[1], 7, 1, False),
         (ocr.CROP_DPI, 7, 1, True),    # looser crop, in case the text box is clipped
     ]
-    for dpi, psm, up, loose in attempts:
-        pending = [(f, crop(f, dpi, loose)) for f in figs if not ok(f)
+    # wider crops, nothing painted out: a thin edge glyph the tight crop loses ("17" read "7")
+    wide = [(ocr.CROP_DPI, 7, 1, False, WIDE_SIDES[0]), (ocr.CROP_DPI, 7, 1, False, WIDE_SIDES[1])]
+    for dpi, psm, up, loose, *side in attempts + wide:
+        pending = [(f, crop(f, dpi, loose, *side)) for f in figs if not ok(f)
                    and (psm != 10 or len(re.sub(r"\D", "", f["raw"])) == 1)]
         if not pending:
             continue
@@ -306,19 +333,34 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     return reads
 
 
+def _unbracketed(read: str) -> str:
+    """A re-read without the one pair of brackets round it ("(1)" -> "1")."""
+    m = re.fullmatch(r"\s*[(\[]\s*(.*?)\s*[)\]]\s*", read)
+    return m.group(1) if m else read
+
+
 def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int | None = None,
                        verified: set[str] | None = None, text_confirmed: set[str] | None = None,
-                       reads: dict[str, list[str]] | None = None, checked: set[str] | None = None) -> list[Issue]:
+                       reads: dict[str, list[str]] | None = None, checked: set[str] | None = None,
+                       tiebreak=None) -> list[Issue]:
     """Render each figure's region and read it with OCR (a different method from the
     text layer). A figure passes only if a reading agrees exactly on digits, sign and kind.
-    `reads` can come from reextraction_reads_parallel (run alongside other checks)."""
+    `reads` can come from reextraction_reads_parallel (run alongside other checks).
+    `tiebreak`: when most OCR readings contradict a text-layer value that both PDF parsers
+    confirm, one more reading of the printed figure decides (tiebreak([(figure, crop png)]) ->
+    {fid: reading or None}, at most TIEBREAK_MAX figures a report): a reading that gives the
+    value makes the finding a warning (OCR outvoted); any other answer, or none, leaves it
+    blocking. Values the PDF parsers don't both confirm are never asked about."""
     figs = [f for f in _active(schema) if f["kind"] in REEXTRACT_KINDS]
     if checked is not None:
         checked.update(f["id"] for f in figs)
-    issues = []
-    if reads is None:
-        reads = reextraction_reads(figs, doc, workers or _ocr_workers())
-    ok = lambda f: any(reextraction_matches(f["raw"], r, f["kind"]) for r in reads.get(f["id"], []))  # noqa: E731
+    issues, outvoted = [], []
+    if reads is None:                       # (the same chunks as the pool reads: the same readings)
+        reads = reextraction_reads_chunked(figs, doc, workers or _ocr_workers())
+    # (a note's own number is printed in brackets, "(1)", its brackets text: the re-read is matched
+    # without them, so it reads as the note's number, never as a negative amount)
+    ok = lambda f: any(reextraction_matches(f["raw"], _unbracketed(r) if f.get("note_number") else r, f["kind"])  # noqa: E731
+                       for r in reads.get(f["id"], []))
     for f in figs:
         if ok(f):
             if verified is not None:
@@ -331,17 +373,95 @@ def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int 
         # match what's printed (e.g. hidden text saying 46.20 over a printed 48.20).
         digit_reads = [r for r in rs if re.search(r"\d", r)]
         against = sum(1 for r in digit_reads if ocr_contradicts(f["raw"], r))
-        if f["method"] == "text_layer" and text_confirmed and f["id"] in text_confirmed \
-                and against * 2 < max(1, len(digit_reads)):
+        confirmed = f["method"] == "text_layer" and bool(text_confirmed) and f["id"] in text_confirmed
+        if confirmed and against * 2 < max(1, len(digit_reads)):
             issues.append(_fig_issue("re_extraction", "warning", f,
                                      "The image re-read couldn't read this cleanly, but two independent PDF "
                                      "parsers read it identically and no reading shows different digits.",
                                      expected=f["raw"], actual=rs[-1] if rs else "(unreadable)"))
             continue
-        issues.append(_fig_issue("re_extraction", "blocking", f,
-                                 "A second, independent reading of the PDF page disagrees with this value.",
-                                 expected=f["raw"], actual=rs[-1] if rs else "(unreadable)"))
+        if confirmed and tiebreak is not None:
+            outvoted.append((f, rs))
+            continue
+        issues.append(_reread_disagrees(f, rs))
+    if outvoted:
+        issues += _tiebroken(outvoted, doc, tiebreak)
     return issues
+
+
+TIEBREAK_MAX = 40   # figures a report: the most outvoted values one more reading is asked about
+
+
+def _reread_disagrees(f: dict, rs: list[str]) -> Issue:
+    return _fig_issue("re_extraction", "blocking", f,
+                      "A second, independent reading of the PDF page disagrees with this value.",
+                      expected=f["raw"], actual=rs[-1] if rs else "(unreadable)")
+
+
+def tiebreak_crop(doc: pymupdf.Document, f: dict) -> bytes | None:
+    """The printed figure alone, as a PNG for one more reading: its box with a margin of half its
+    line's height (a thin first or last glyph stays whole), at the OCR's crop resolution; a figure
+    printed in parts (wrapped over lines) as its parts side by side, in reading order, as the OCR
+    reads it."""
+    page = doc[f["source"]["page"] - 1]
+    pixes = []
+    for x0, y0, x1, y1 in f["source"].get("parts") or [f["source"]["bbox"]]:
+        m = 0.5 * (y1 - y0)
+        clip = pymupdf.Rect(x0 - m, y0 - m / 2, x1 + m, y1 + m / 2) & page.rect
+        if clip.is_empty:
+            return None
+        pixes.append(page.get_pixmap(dpi=ocr.CROP_DPI, clip=clip))
+    if len(pixes) == 1:
+        return pixes[0].tobytes("png")
+    from PIL import Image
+    ims = [Image.frombytes("RGB", (p.width, p.height), p.samples) for p in pixes]
+    sheet = Image.new("RGB", (sum(i.width for i in ims) + 40 * (len(ims) - 1), max(i.height for i in ims)), "white")
+    x = 0
+    for i in ims:
+        sheet.paste(i, (x, 0))
+        x += i.width + 40
+    return ocr._png(sheet)
+
+
+def _tie_matches(f: dict, read: str) -> bool:
+    """The tie-break's reading gives the figure's value, compared in the figure's own kind: a date
+    as the extractor reads dates (parse_date: "1st July 2017" and "01-07-2017" are one date), a
+    note's number without its brackets, any other value as the re-read compares it (digits, sign
+    and kind: a percentage keeps its %)."""
+    if f["kind"] == "date":
+        from app.extraction.dates import parse_date
+        a, b = parse_date(f["raw"]), parse_date(read)
+        if a and b:
+            return a.iso == b.iso
+    return reextraction_matches(f["raw"], _unbracketed(read) if f.get("note_number") else read, f["kind"])
+
+
+def _tiebroken(outvoted: list[tuple[dict, list[str]]], doc: pymupdf.Document | None, tiebreak) -> list[Issue]:
+    """The findings of text-layer values both PDF parsers confirm and most OCR readings
+    contradict, after one more reading of each printed figure (page order, TIEBREAK_MAX of them):
+    a warning when that reading gives the value, else blocking as before."""
+    outvoted = sorted(outvoted, key=lambda x: (x[0]["source"]["page"], x[0]["id"]))
+    asked = []
+    for f, _rs in outvoted[:TIEBREAK_MAX]:
+        png = tiebreak_crop(doc, f) if doc is not None else None
+        if png:
+            asked.append((f, png))
+    try:
+        got = tiebreak(asked) if asked else {}
+    except Exception:  # noqa: BLE001 - no reading: the finding stays as it was
+        got = {}
+    out = []
+    for f, rs in outvoted:
+        read = (got.get(f["id"]) or "").strip()
+        if read and _tie_matches(f, read):
+            out.append(_fig_issue("re_extraction", "warning", f,
+                                  "OCR misreads this value: most of its readings show other digits, but the PDF's "
+                                  "text layer, a second PDF parser and a separate reading of the printed figure "
+                                  "all give it.",
+                                  expected=f["raw"], actual=f"printed figure read as {read}; OCR {rs[-1] if rs else '(unreadable)'}"))
+        else:
+            out.append(_reread_disagrees(f, rs))
+    return out
 
 
 PARALLEL_REREAD_MIN = 800      # figures; below this one process is faster than starting several
@@ -356,28 +476,42 @@ def _reads_chunk(pdf_bytes: bytes, figs: list[dict], workers: int) -> dict[str, 
         doc.close()
 
 
+def reread_chunks(figs: list[dict]) -> list[list[dict]]:
+    """The figures in the chunks every OCR reading takes, however it runs: in page order, whole
+    batches, REREAD_CHUNKS chunks on a report of PARALLEL_REREAD_MIN figures or more (else one).
+    Each chunk is read on its own (its pass 1b and single reads take that chunk's unconfirmed
+    figures), so one process reading them in turn gets the same readings as a pool: the reading
+    of a figure depends on its batch's neighbours, and the batches are always the same."""
+    figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
+    n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
+    size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
+    return [figs[i:i + size] for i in range(0, len(figs), size)] or [[]]
+
+
+def reextraction_reads_chunked(figs: list[dict], doc: pymupdf.Document, workers: int) -> dict[str, list[str]]:
+    """reextraction_reads chunk by chunk (reread_chunks), in this process."""
+    out: dict[str, list[str]] = {}
+    for c in reread_chunks(figs):
+        out.update(reextraction_reads(c, doc, workers))
+    return out
+
+
 def reextraction_reads_parallel(schema: dict, pdf_bytes: bytes, pool=None) -> dict[str, list[str]]:
-    """The OCR readings for every figure, split by page range across processes (cutting
-    crops is single-threaded per PDF document). Same readings as one process, sooner."""
-    import os
+    """The OCR readings for every figure, its chunks (reread_chunks) across processes (cutting
+    crops is single-threaded per PDF document). The same readings as one process, sooner."""
     figs = [f for f in _active(schema) if f["kind"] in REEXTRACT_KINDS]
     from app.runtime import process_workers
     cores = process_workers(cap=16)
     # Always the same split for the same document, whatever the machine: results must not
-    # depend on hardware. Chunks are whole batches, so pass 1 reads identical batches.
-    n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
-    figs.sort(key=lambda f: (f["source"]["page"], f["id"]))
-    size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
-    chunks = [figs[i:i + size] for i in range(0, len(figs), size)] or [[]]
+    # depend on hardware, nor on whether a pool ran them.
+    chunks = reread_chunks(figs)
     per = max(2, -(-cores // len(chunks)) + 1)
     if pool is None or len(chunks) == 1:
-        out: dict[str, list[str]] = {}
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         try:
-            out.update(reextraction_reads(figs, doc, _ocr_workers()))
+            return reextraction_reads_chunked(figs, doc, _ocr_workers())
         finally:
             doc.close()
-        return out
     futures = [pool.submit(_reads_chunk, pdf_bytes, c, per) for c in chunks]
     merged: dict[str, list[str]] = {}
     for fut in futures:
@@ -487,7 +621,7 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
         cores = {joined, _split_punct(joined)[1]} | {_split_punct(w)[1] for w in found}
         raw = _same_glyphs(f["raw"])
         seen = _visible(raw)
-        if raw in cores or raw in joined or (seen and seen in _visible(joined)):
+        if raw in cores or raw in joined or (seen and seen in _visible(joined)) or _turned_reads(f, words):
             if verified is not None:
                 verified.add(f["id"])
             continue
@@ -497,39 +631,137 @@ def check_second_parser(schema: dict, pdf_bytes: bytes, artifact: dict, verified
     return issues
 
 
+def _turned_reads(f: dict, words: dict) -> bool:
+    """A value printed up or down the page (source "turn", a bar's label along its bar): the second
+    parser may give it back as one turned word or as its characters one by one. Its digits, read in
+    the order its line runs, must be the value's digits exactly; nothing else counts."""
+    way = f["source"].get("turn")
+    want = re.sub(r"[^0-9]", "", f["raw"])
+    if not way or not want:
+        return False
+    x0, y0, x1, y1 = f["source"]["bbox"]
+    pad = 2.5
+    inside = [(t, b) for t, b in words.get(f["source"]["page"], [])
+              if x0 - pad <= (b[0] + b[2]) / 2 <= x1 + pad and y0 - pad <= (b[1] + b[3]) / 2 <= y1 + pad]
+    inside.sort(key=lambda tb: (tb[1][1] + tb[1][3]) / 2, reverse=way[1] < 0)
+    got = "".join(re.sub(r"[^0-9]", "", _same_glyphs(t) or "") for t, _ in inside)
+    return got == want or (len(inside) == 1 and want in got)
+
+
 # ------------------------------------------------------------------ 3b. cross-table consistency
 
 
 def _norm_label(s: str | None) -> str:
-    return re.sub(r"[^a-z]", "", (s or "").lower())
+    """A row name as the tables are compared by: its letters and digits, lower-cased. The digits
+    are part of a name ("Zero Coupon Government Stock - 15-Jun-2027" is not the stock due
+    22-Aug-2027); a bracket of digits and signs alone ("(1+2)", "(3-4+5)") says how the row adds
+    up, not what it is, and is left out."""
+    s = re.sub(r"\([^()a-z]*\)", "", (s or "").lower())
+    return re.sub(r"[^a-z0-9]", "", s)
+
+
+def _row_name(schema: dict, row: dict) -> str:
+    """A table row's name as the tables are compared by (_norm_label), read from its words without
+    a raised note mark ("Investment Property" and a raised "3") and without the mark numbering
+    the row ("3C.", "(c)", "f)"): a note's "3C. Investment Property" is the statement's "(c)
+    Investment Property"."""
+    from app.extraction.layout import _letter_mark
+    figures = schema["figures"]
+    runs = row.get("label") or []
+    text = "".join(r["t"] if "t" in r else "" if figures.get(r["f"], {}).get("sup") else figures.get(r["f"], {}).get("raw", "")
+                   for r in runs) if runs else (row.get("label_text") or "")
+    words = text.split()
+    if words and (_letter_mark(words[0]) or re.fullmatch(r"\(?\d{1,3}[A-Za-z]?[.)]", words[0])):
+        words = words[1:]
+    return _norm_label(" ".join(words))
+
+
+def _table_rows(schema: dict) -> dict[str, tuple[tuple[str, ...], tuple[str, ...]]]:
+    """Each table's row names (as compared) and column names, in order."""
+    return {blk["id"]: (tuple(_row_name(schema, r) for r in blk["rows"]),
+                        tuple(" ".join((c.get("label") or "").lower().split()) for c in blk["columns"]))
+            for sec in schema["sections"] for blk in sec["blocks"] if blk["type"] == "table"}
+
+
+def _one_table(a: tuple | None, b: tuple | None) -> bool:
+    """Two tables that are parts of one table restate nothing of each other: its columns carried
+    over to the next page (the same rows: a fixed-asset note's gross block on one page, its
+    depreciation and net book value on the next), or its rows (the same columns, the rows mostly
+    other items, fewer than half of the smaller part's names in the other: a listing of
+    investments continued over pages, its holdings under two headings)."""
+    if a is None or b is None:
+        return False
+    (rows_a, cols_a), (rows_b, cols_b) = a, b
+    if rows_a == rows_b and any(rows_a):
+        return True
+    if cols_a != cols_b:
+        return False
+    names_a, names_b = {n for n in rows_a if n}, {n for n in rows_b if n}
+    return 2 * len(names_a & names_b) < min(len(names_a), len(names_b))
 
 
 def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """The same line item for the same period and unit should have one value wherever it
     appears (e.g. revenue in the highlights table and in the P&L). Differences are
-    warnings, since standalone and consolidated statements legitimately differ."""
+    warnings, since standalone and consolidated statements legitimately differ.
+
+    A row name is one line item only where it names one row: a name set on several rows of one
+    table (a fund house over each of its schemes, "Owners of the parent" under each total) or
+    found in three tables or more with no two amounts agreeing (a running total carried from
+    page to page) recurs, and isn't compared. Parts of one table (_one_table) aren't compared
+    with each other."""
+    tables_rows = _table_rows(schema)
+    recurring = {t: {n for n, k in Counter(rows).items() if n and k > 1} for t, (rows, _cols) in tables_rows.items()}
+    names = {(blk["id"], r.get("label_text")): _row_name(schema, r)
+             for sec in schema["sections"] for blk in sec["blocks"] if blk["type"] == "table" for r in blk["rows"]}
     groups: dict[tuple, list[dict]] = defaultdict(list)
     for f in _active(schema):
         if f.get("role") != "cell" or f["kind"] != "number" or not f.get("period") or not f.get("row_label"):
             continue
-        key = (_norm_label(f["row_label"]), f["period"].get("key"), f.get("unit"), f.get("currency"))
-        if key[0] and key[1]:
+        name = names.get((f.get("table_id"), f["row_label"])) or _norm_label(f["row_label"])
+        key = (name, f["period"].get("key"), f.get("unit"), f.get("currency"))
+        if key[0] and key[1] and key[0] not in recurring.get(f.get("table_id"), ()):
             groups[key].append(f)
+
+    def apart(a: dict, b: dict) -> bool:          # two tables that may restate each other
+        ta, tb = a.get("table_id"), b.get("table_id")
+        return ta != tb and not _one_table(tables_rows.get(ta), tables_rows.get(tb))
+
     issues = []
     for key, fs in groups.items():
         tables = {f.get("table_id") for f in fs}
         if len(tables) < 2:
             continue
+        # An amount is compared as an amount: shown in brackets as a deduction in one table (a cash
+        # flow's "Share of (profit) / loss of associates" (182.87)) and plain in another (the
+        # results' 182.87), it is the same amount.
+        amount = {f["id"]: abs(Decimal(f["value"])) for f in fs if f.get("value") is not None}
+        # (a name in three tables or more, no two amounts agreeing: a name that recurs)
+        in_tables = defaultdict(set)
+        for f in fs:
+            if f["id"] in amount:
+                in_tables[amount[f["id"]]].add(f.get("table_id"))
+        if len(tables) >= 3 and in_tables and max(len(t) for t in in_tables.values()) < 2:
+            continue
         if checked is not None:
             checked.update(f["id"] for f in fs)
-        values = {Decimal(f["value"]) for f in fs if f.get("value") is not None}
-        if len(values) == 1:
-            if verified is not None:
-                verified.update(f["id"] for f in fs)
+        # a figure is confirmed when a table apart from its own states the same amount
+        if verified is not None:
+            verified.update(f["id"] for f in fs if f["id"] in amount and any(
+                apart(f, g) and amount.get(g["id"]) == amount[f["id"]] for g in fs))
+        if len(set(amount.values())) == 1:
             continue
-        first = fs[0]
-        for other in fs[1:]:
-            if other.get("value") != first.get("value"):
+        for i, other in enumerate(fs):
+            first = next((f for f in fs[:i] if apart(f, other)), None)
+            if first is None:
+                continue
+            # another part of other's own table already states first's amount: other is another
+            # column of that table (the note's gross block beside the net book value the balance
+            # sheet shows)
+            if any(g is not other and g.get("table_id") != first.get("table_id") and not apart(g, other)
+                   and amount.get(g["id"]) == amount.get(first["id"]) for g in fs):
+                continue
+            if amount.get(other["id"]) != amount.get(first["id"]):
                 issues.append(_fig_issue(
                     "cross_table", "warning", other,
                     f"“{other['row_label']}” for {other['period'].get('raw')} is {other['raw']} here but "
@@ -562,9 +794,52 @@ _ASSETS = re.compile(r"^total assets$", re.I)
 _EQ_LIAB = re.compile(r"^total (equity and liabilities|liabilities and (shareholders'? )?equity|equity & liabilities)$", re.I)
 
 
+def _periods_in_rows(schema: dict, blk: dict) -> bool:
+    """The table's periods are its rows', not its columns': none of its columns names a period and
+    its row names carry two dates or more (a statement of changes in equity: "Balance as at 1st
+    April, 2025" … "Balance as at 31st March, 2026", its columns the reserves)."""
+    if any(col.get("period") for col in blk["columns"]):
+        return False
+    dates = {schema["figures"][x["f"]]["raw"] for r in blk["rows"] for x in r.get("label") or []
+             if "f" in x and schema["figures"][x["f"]]["kind"] == "date"}
+    return len(dates) >= 2
+
+
+def _dated_row(schema: dict, row: dict) -> bool:
+    return any("f" in x and schema["figures"][x["f"]]["kind"] == "date" for x in row.get("label") or [])
+
+
+def _words(cell: dict | None) -> str | None:
+    """A cell's words, when it holds words and no figure."""
+    runs = (cell or {}).get("runs") or []
+    if any("f" in x for x in runs):
+        return None
+    return " ".join("".join(x.get("t", "") for x in runs).split()) or None
+
+
+def _starts_group(rows: list[dict], ncols: int, start: int, i: int) -> bool:
+    """Row `i` starts a group of rows of its own, like the group above it: in a column of words, the
+    labels set beside the rows above it (one label a row, each a different one) repeat, in the same
+    order, beside it and the rows under it — a metric whose category rows repeat under each metric.
+    It names a metric of its own, not the total of the rows above, whatever its name says."""
+    m = i - start
+    if m < 2 or i + m > len(rows):
+        return False
+    for c in range(ncols):
+        above = [_words(rows[k]["cells"][c] if c < len(rows[k]["cells"]) else None) for k in range(start, i)]
+        if None in above or len(set(above)) != len(above):
+            continue
+        if [_words(rows[k]["cells"][c] if c < len(rows[k]["cells"]) else None) for k in range(i, i + m)] == above:
+            return True
+    return False
+
+
 def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure that took part in a comparison: a total and the rows it
-    adds up, both sides of a balance sheet, a stated % change and the two values behind it."""
+    adds up, both sides of a balance sheet, a stated % change and the two values behind it.
+    A total in a table whose periods are its rows (_periods_in_rows) may add up what moved after a
+    balance at a date (the year's profit and other comprehensive income after the opening
+    balance): of the two readings, that one is checked unless the plain one adds up in more columns."""
     issues: list[Issue] = []
     for sec in schema["sections"]:
         for blk in sec["blocks"]:
@@ -574,17 +849,11 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
             ncols = len(blk["columns"])
             matrix = [[_val(schema, r["cells"][c]["runs"]) if c < len(r["cells"]) else (None, None)
                        for c in range(ncols)] for r in rows]
-            numeric_cols = [c for c in range(ncols) if not blk["columns"][c].get("change")]
-            # --- totals = sum of the rows since the previous total
-            start = 0
-            for i, r in enumerate(rows):
-                if not _TOTAL.search(r.get("label_text", "")):
-                    continue
-                cands = [k for k in range(start, i) if any(matrix[k][c][0] is not None for c in numeric_cols)
-                         and not _TOTAL.search(rows[k].get("label_text", ""))]
-                start = i + 1
-                if len(cands) < 2:
-                    continue
+            numeric_cols = [c for c in range(ncols) if not blk["columns"][c].get("change")
+                            and blk["columns"][c].get("role") != "note"]          # (note references add up nothing)
+            in_rows = _periods_in_rows(schema, blk)
+
+            def added(i: int, cands: list[int]) -> list[tuple]:
                 results = []
                 for c in numeric_cols:
                     total, tf = matrix[i][c]
@@ -594,6 +863,27 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
                     s = sum(parts, Decimal(0))
                     tol = Decimal(5) * Decimal(10) ** (-_dp(tf["raw"]) - 1) * len(parts)
                     results.append((c, abs(s - total) <= tol, s, total, tf))
+                return results
+            # --- totals = sum of the rows since the previous total
+            start = 0
+            for i, r in enumerate(rows):
+                if not _TOTAL.search(r.get("label_text", "")):
+                    continue
+                if _starts_group(rows, ncols, start, i):
+                    start = i           # (a metric of its own, with the same category rows: no total)
+                    continue
+                cands = [k for k in range(start, i) if any(matrix[k][c][0] is not None for c in numeric_cols)
+                         and not _TOTAL.search(rows[k].get("label_text", ""))]
+                start = i + 1
+                if len(cands) < 2:
+                    continue
+                results = added(i, cands)
+                dated = [k for k in cands if _dated_row(schema, rows[k])] if in_rows else []
+                moved = [k for k in cands if dated and k > dated[-1]]
+                if len(moved) >= 2:
+                    other = added(i, moved)
+                    if any(x[1] for x in other) and sum(1 for x in other if x[1]) >= sum(1 for x in results if x[1]):
+                        cands, results = moved, other     # (what moved after the balance at a date)
                 ok = [x for x in results if x[1]]
                 bad = [x for x in results if not x[1]]
                 if checked is not None and ok:      # no column adds up: not a sum, so nothing was checked
@@ -695,6 +985,31 @@ def _check_changes(schema: dict, blk: dict, matrix, checked: set[str] | None = N
 # ------------------------------------------------------------------ 4. period & unit consistency
 
 
+def _numbers_rows(schema: dict, blk: dict, c: int) -> bool:
+    """Column `c` numbers the table's rows rather than holding values for a period: a results
+    statement's "(i)", "(ii)", "1", "2" … "15" set between the row names and the amounts. Each of
+    its filled cells is one mark on a named row — a whole number, or a number written in letters
+    ("(i)", "a)", layout._letter_mark) — at least two of them, and its whole numbers count up by
+    one from top to bottom."""
+    from app.extraction.layout import _letter_mark
+    marks = []
+    for r in blk["rows"]:
+        runs = r["cells"][c]["runs"] if c < len(r["cells"]) else []
+        text = "".join(x["t"] if "t" in x else schema["figures"][x["f"]]["raw"] for x in runs).strip()
+        if not text:
+            continue
+        if " " in text or not (r.get("label_text") or "").strip():
+            return False
+        if m := re.fullmatch(r"\(?(\d{1,3})\)?\.?", text):
+            marks.append(int(m.group(1)))
+        elif _letter_mark(text):
+            marks.append(None)
+        else:
+            return False
+    whole = [n for n in marks if n is not None]
+    return len(marks) >= 2 and all(b == a + 1 for a, b in zip(whole, whole[1:]))
+
+
 def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure in the tables it checks (their unit label, and each value's
     period against its column). Figures outside tables have no table unit or column to check."""
@@ -735,9 +1050,15 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                                     f"This table is in {blk['unit']}, but the report unit is {meta['reporting_unit']}.",
                                     None, src["page"], sec["id"], src["bbox"],
                                     expected=meta["reporting_unit"], actual=blk["unit"]))
+            in_rows = _periods_in_rows(schema, blk)
             for c, col in enumerate(blk["columns"]):
-                if col.get("period") or col.get("change"):
-                    continue
+                if col.get("period") or col.get("change") or col.get("role") == "note" or _numbers_rows(schema, blk, c):
+                    continue                     # (a column of note references holds no values: no period)
+                if in_rows:
+                    continue                     # (its periods are its rows: "Balance as at 1st April, 2025")
+                if c and (col.get("part") or col.get("label") and col.get("label") == blk["columns"][c - 1].get("label")) \
+                        and not blk["columns"][c - 1].get("period"):
+                    continue                     # (one header, or one column the labels read, over several: one finding, at its first)
                 if any(c < len(r["cells"]) and r["cells"][c]["runs"] for r in blk["rows"]):
                     issues.append(Issue("period_unit", "warning",
                                         f"Column {c + 1} (“{col['label'] or 'no header'}”) has no identifiable period.",
@@ -748,6 +1069,8 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                         if "f" not in r:
                             continue
                         f = schema["figures"][r["f"]]
+                        if c < len(blk["columns"]) and blk["columns"][c].get("role") == "note":
+                            continue
                         colp = blk["columns"][c].get("period") if c < len(blk["columns"]) else None
                         if colp and f.get("period") and f["period"].get("key") != colp.get("key"):
                             issues.append(_fig_issue("period_unit", "blocking", f,
@@ -958,6 +1281,19 @@ def _where_on_page(bbox, width, height) -> str | None:
 # ------------------------------------------------------------------ 7. low confidence
 
 
+_RANGE = re.compile(r"^\(?([^\s()\-–]+)\s?[-–]\s?([^\s()\-–]+)\)?%?$")
+
+
+def printed_range(raw: str) -> bool:
+    """A span of two numbers, the smaller first ("8-10", "30-60", "(0.618-0.829)"): printed as text
+    it is two numbers, not one that couldn't be read. ("55-00", smaller last, is not a span.)"""
+    m = _RANGE.match(raw.strip())
+    if not m:
+        return False
+    a, b = try_parse_number(m.group(1)), try_parse_number(m.group(2))
+    return bool(a and b and a.value is not None and b.value is not None and a.value < b.value)
+
+
 # A low-confidence OCR value still needs a person unless an independent re-read of the
 # same spot agreed with it exactly — and even then not when the first read was a guess.
 AUTO_CLEAR_MIN_CONFIDENCE = 0.5
@@ -975,6 +1311,8 @@ def check_low_confidence(schema: dict, threshold: float, reread_ok: set[str] | N
             checked.add(f["id"])
         if f.get("unparsed_numeric") and YEAR_RANGE.match(f["raw"].strip()):
             continue          # a span of years (tenure, financial year) — flagged by older extractions
+        if f.get("unparsed_numeric") and f.get("method") == "text_layer" and printed_range(f["raw"]):
+            continue          # a span of two numbers the text layer prints ("8-10" years): no misread
         if f.get("unparsed_numeric"):
             issues.append(_fig_issue("low_confidence", "blocking", f,
                                      "This looks like a number but couldn't be read as one. Check and correct it.",
@@ -1172,7 +1510,7 @@ def check_markdown(schema: dict, md: str) -> list[Issue]:
             line = re.sub(r"\]\([^)]*\)", "]", line)
         line = re.sub(r"\]\([^)]*\)", "]", line)
         for tok in re.findall(r"[^\s|]*\d[^\s|]*", line):
-            core = tok.strip("*_`,;:")
+            core = tok.strip("*_`,;:\"'{}[]")      # (and a chart data block's JSON quotes and brackets)
             stripped = _split_punct(core)[1]
             if {tok, tok.rstrip(",;:"), core, stripped} & (raws | raw_parts | meta_tokens):
                 continue
@@ -1247,10 +1585,11 @@ def _safe_reads(schema: dict, pdf_bytes: bytes, pool) -> dict[str, list[str]] | 
 
 def run_all(schema: dict, pdf_bytes: bytes, artifact: dict, bundle_files: dict[str, bytes] | None,
             *, threshold: float, reextract: bool = True, progress=None,
-            page_map: list[dict] | None = None) -> tuple[list[Issue], dict[str, Any]]:
+            page_map: list[dict] | None = None, tiebreak=None) -> tuple[list[Issue], dict[str, Any]]:
     """Runs every validation agent. Each positive confirmation is tallied per figure, so
     the summary can say how many independent agents agreed on each value, and each agent
-    records which figures it looked at, so the summary can say how far each one reached."""
+    records which figures it looked at, so the summary can say how far each one reached.
+    `tiebreak`: the re-read's one more reading of outvoted values (check_reextraction)."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     verified: dict[str, set[str]] = {k: set() for k, *_ in AGENTS}
     checked: dict[str, set[str]] = {k: set() for k, *_ in AGENTS}
@@ -1304,7 +1643,7 @@ def run_all(schema: dict, pdf_bytes: bytes, artifact: dict, bundle_files: dict[s
                     reads = reads_future[1].get("r")
                 return check_reextraction(schema, doc, verified=verified["re_extraction"],
                                           text_confirmed=verified["traceability"] & verified["second_parser"], reads=reads,
-                                          checked=checked["re_extraction"])
+                                          checked=checked["re_extraction"], tiebreak=tiebreak)
             issues += step("Visual re-read", reread)
     finally:
         if pool:

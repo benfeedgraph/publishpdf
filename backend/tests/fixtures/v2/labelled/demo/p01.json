@@ -1,0 +1,36 @@
+{
+ "page": 1,
+ "page_title": "Annual Results",
+ "title_ids": [
+  "p1-t1"
+ ],
+ "page_role": "content",
+ "blocks": [
+  {
+   "type": "heading",
+   "level": 2,
+   "ids": [
+    "p1-t1"
+   ]
+  },
+  {
+   "type": "decoration",
+   "ids": [
+    "p1-d1"
+   ]
+  },
+  {
+   "type": "paragraph",
+   "ids": [
+    "p1-t2",
+    "p1-t3"
+   ]
+  },
+  {
+   "type": "header_footer",
+   "ids": [
+    "p1-t4"
+   ]
+  }
+ ]
+}

@@ -122,7 +122,8 @@ def test_a_sentence_split_by_a_page_break_is_one_paragraph():
     c = {"id": "p3", "type": "paragraph", "runs": [{"t": "A new point."}], "source": {"page": 6}}
     joined = story._join_across_pages([a, b, c])
     assert [x["id"] for x in joined] == ["p1", "p3"]
-    assert joined[0]["runs"] == [{"t": "Gross Revenue grew"}, {"t": " "}, {"t": "while Net Revenue declined."}]
+    # (the next page's anchor marks where its words start: story.inline_anchors)
+    assert joined[0]["runs"] == [{"t": "Gross Revenue grew"}, {"t": " "}, {"t": "", "pa": 5}, {"t": "while Net Revenue declined."}]
 
 
 def test_visual_floats_beside_text_the_way_the_pdf_wraps_it():
@@ -271,15 +272,13 @@ def test_a_report_splits_even_when_the_contents_table_cannot_be_parsed():
     assert validation.check_bundle(schema, files) == []
 
 
-def test_a_report_without_a_contents_page_stays_a_single_page():
-    # The FAQ PDF has headed sections but no contents TABLE, so it is not split.
+def test_a_report_whose_chapters_share_one_page_stays_one_web_page():
+    # The FAQ PDF's questions all sit on one page after its cover: one chapter, nothing to split.
     schema, _ = extract(_faq_pdf(), META)
-    assert site.report_chapters(schema["sections"], _faq_pdf(), story.index_links(schema, None),
-                                set(), False, None) is None
     files = site.render_report(schema, theme=theming.validate({}), disclaimer="d", pdf_bytes=_faq_pdf())
     base = site.report_base_path(schema["metadata"]).lstrip("/")
-    pages = [k for k in files if k.endswith("index.html")]
-    assert pages == [base + "index.html"]                     # exactly one web page
+    assert [k for k in files if k.endswith("index.html")] == [base + "index.html"]
+    assert validation.check_bundle(schema, files) == []
 
 
 def _long_pdf_without_contents(chapters: list[str], pages_each: int = 3) -> bytes:
@@ -320,6 +319,18 @@ def test_a_long_report_without_contents_splits_on_the_ai_picked_chapters():
     assert pages == {base + "index.html", base + "strategy/index.html"}
     # the AI only chose where chapters start: the sidebar shows the PDF's own heading text
     assert ">Business Review<" in files[base + "strategy/index.html"].decode()
+    assert validation.check_bundle(schema, files) == []
+
+
+def test_a_short_report_is_split_into_chapters_like_a_long_one():
+    # 7 pages, no contents page, no AI: split the same way as a long report (a page per chapter)
+    pdf = _long_pdf_without_contents(["Chairman Statement", "Business Review", "Strategy"], pages_each=2)
+    schema, _ = extract(pdf, {**META, "report_type": "annual_report"})
+    files = site.render_report(schema, theme=theming.validate({}), disclaimer="d", pdf_bytes=pdf)
+    base = site.report_base_path(schema["metadata"]).lstrip("/")
+    pages = {k for k in files if k.startswith(base) and k.endswith("index.html")}
+    assert base + "index.html" in pages and len(pages) >= 2
+    assert 'class="web-rail"' in files[base + "index.html"].decode()
     assert validation.check_bundle(schema, files) == []
 
 

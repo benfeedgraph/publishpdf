@@ -269,10 +269,6 @@
     "Key financial parameters for Q2 FY27"
    ],
    [
-    4,
-    "Profit after tax"
-   ],
-   [
     5,
     "STANDALONE"
    ],
@@ -645,10 +641,6 @@
    [
     29,
     "Stakeholder Engagement"
-   ],
-   [
-    30,
-    "@ snareHoupvers"
    ]
   ],
   "01_exchange_cover_letter_first_BajajFinance_Q2FY26.pdf": [
@@ -1259,10 +1251,6 @@
    [
     21,
     "（ご参考）連結営業利益増減要因（前回⾒通し差）"
-   ],
-   [
-    27,
-    "今後、株価水準等を踏まえ、また、必要に応じて当社株式の"
    ],
    [
     28,
@@ -2511,6 +2499,20 @@
     4,
     "• Net income of $8.5B; EPS of $1.06; ROE 11.5%, ROTCE1 15.4%",
     "a bullet point, not a title"
+   ]
+  ],
+  "HDFC_Bank_Earnings_Q2FY27_30pages.pdf": [
+   [
+    4,
+    "Profit after tax",
+    "a row of the income statement (main read the shaded table as a chart, so its last row fell out as a heading); the page's title 'Income statement' is kept"
+   ]
+  ],
+  "HindustanUnilever_IntegratedAnnualReport_FY2026_30pages.pdf": [
+   [
+    30,
+    "@ snareHoupvers",
+    "OCR read with low confidence off a picture, not in the page's text layer: no words of the PDF"
    ]
   ]
  }
