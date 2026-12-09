@@ -95,3 +95,37 @@ def test_a_removed_legend_mark_flush_with_the_tiles_ground_goes_whole():
     # (a one-path shape flush with the ground owns nothing inside it: what lies there may be the ground's)
     dot = P("p25-d12", "drawing", (646.3, 720.0, 654.3, 728.0), {"fill": "#e6e7e8", "paths": 1})
     assert not cutouts.shape_dropper([ground, tiles], [dot], clip)(at((648.3, 722.0, 652.3, 726.0)))
+
+
+def test_a_diagrams_panel_behind_the_page_title_does_not_stretch_its_cut():
+    # sust p28: the labels gave the org chart the left page's pink panel (from the page's top, behind
+    # the running line, the "Governance" heading and the page title) and a sparkle printed off the
+    # panel at the page's edge: the cut is the chart's own area, the panel its backdrop there
+    from app.render import cutouts, site_v2
+    P = cutouts.Piece
+    on_page = {p.id: p for p in [
+        P("p28-t166", "text", (44, 34, 170, 44)), P("p28-t5", "text", (40, 76, 128, 94)),
+        P("p28-t1", "text", (182, 142, 401, 167)), P("p28-t128", "text", (226, 196, 365, 214)),
+        P("p28-t147", "text", (63, 311, 106, 324)), P("p28-t140", "text", (423, 401, 472, 414)),
+        P("p28-d1", "drawing", (28, 0, 562, 647), {"fill": "#efe5e8"}),
+        P("p28-d4", "drawing", (43, 240, 550, 620), {"fill": "#ffffff"}),
+        P("p28-d5", "drawing", (205, 190, 386, 221), {"fill": "#00a361"}),
+        P("p28-d7", "drawing", (0, 165, 38, 184), {"fill": "#9c416f"})]}
+    b = {"id": "s17b514", "type": "diagram", "ids": ["p28-t128", "p28-t147", "p28-t140", "p28-d1", "p28-d4", "p28-d5", "p28-d7"]}
+    own = [on_page[i] for i in b["ids"]]
+    kept = site_v2._off_grounds(own, (0.0, 165.32, 550.25, 620.0), b, on_page, ["p28-t1"])
+    assert sorted(p.id for p in kept) == ["p28-d4", "p28-d5", "p28-t128", "p28-t140", "p28-t147"]
+    assert cutouts.area_of(kept, (0, 0, 1190.55, 841.89))[1] > 180          # (the cut starts at the chart)
+    # (a stroked frame round the page's heading and the diagram, no fill, is its look, never a ground)
+    frame = P("p28-d9", "drawing", (28, 0, 562, 647), {"fill": None, "stroke": "#45559c"})
+    on3 = {**on_page, "p28-d9": frame}
+    b3 = dict(b, ids=[i for i in b["ids"] if i != "p28-d1"] + ["p28-d9"])
+    assert "p28-d9" in [p.id for p in site_v2._off_grounds([on3[i] for i in b3["ids"]], (0.0, 165.32, 550.25, 620.0), b3, on3, ["p28-t1"])]
+    # (a panel behind other blocks' words but not the page's title — a paragraph, a heading set in the
+    # same composition — stays the unit's; so does one whose title the unit's area takes in: a slide cut whole)
+    assert site_v2._off_grounds(own, (0.0, 165.32, 550.25, 620.0), b, on_page, []) == own
+    assert site_v2._off_grounds(own, (0.0, 0.0, 560.0, 640.0), b, on_page, ["p28-t1"]) == own
+    # (a frame round the diagram's own words only is its look: kept)
+    b2 = dict(b, ids=["p28-t128", "p28-t147", "p28-t140", "p28-d4", "p28-d5"])
+    own2 = [on_page[i] for i in b2["ids"]]
+    assert site_v2._off_grounds(own2, (40.0, 188.0, 552.0, 622.0), b2, on_page, ["p28-t1"]) == own2

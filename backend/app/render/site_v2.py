@@ -2736,6 +2736,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     "others" are the pieces removed from the cut: other content blocks' (shown elsewhere on the
     page), the page's header and footer, the section's heading. The page's decoration stays."""
     hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
+    titles = {p.get("page"): p.get("title_ids") or [] for p in doc.get("pages") or []}
     heads = {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
     taken_heads = _heads_taken(doc, pp)       # (what a cut leaves out: not a picture's own lettering)
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
@@ -2780,6 +2781,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         if not crop and _stepped_table(b):
             crop = cutouts._union([p.bbox for p in own if p.kind == "text"])
         own, _strays = cutouts.trim(own, crop)
+        own = _off_grounds(own, crop, b, on_page, titles.get(n))
         # (the parts of a composition its labels split off — diagrams lying mostly within it — are its own)
         merged = [o for o in blocks if inner.get(o["id"]) == b["id"] and not o.get("taken_into") and o["id"] not in units]
         for o in merged:
@@ -2934,6 +2936,31 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             for i in o.get("ids") or []:
                 units[t].setdefault("alts", {})[i] = alt
     return units
+
+
+def _off_grounds(own: list, crop, b: dict, on_page: dict, title_ids=()) -> list:
+    """A unit's pieces less the page's panel behind its title: a filled shape the labels gave the unit
+    that lies behind the page's own title, which the unit's graphic area (`crop`, assemble's) leaves
+    out, is the page's panel, not the unit's graphic (a page's title is never in a unit's cut): it
+    doesn't stretch the cut, it stays the backdrop, drawn where it reaches the cut, clipped at its edge
+    (as a shared ground in plan_panels); and the unit's shapes printed off that panel, while all its
+    words lie on it, are the panel's ornaments (a mark at the page's edge by its title), not the
+    unit's. Without a crop, or with the title within it (a slide cut whole): as it is."""
+    if not crop:
+        return own
+    mine = set(b.get("ids") or [])
+    title = [on_page[i] for i in title_ids or () if i in on_page and i not in mine and on_page[i].kind == "text"
+             and not cutouts._centre_in(on_page[i], crop)]
+    grounds = [p for p in own if p.kind == "drawing" and p.data.get("fill")
+               and not cutouts._inside(p.bbox, crop) and any(cutouts._centre_in(q, p.bbox) for q in title)]
+    if not grounds:
+        return own
+    kept = [p for p in own if p not in grounds]
+    words = [p for p in kept if p.kind == "text"]
+    for g in grounds:
+        if words and all(cutouts._centre_in(p, g.bbox) for p in words):
+            kept = [p for p in kept if p.kind == "text" or cutouts._centre_in(p, g.bbox)]
+    return kept or own
 
 
 BACKDROP_SHARE = 0.5  # a photo at least this share of which lies under a unit's own words and marks is its backdrop
