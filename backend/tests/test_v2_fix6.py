@@ -73,3 +73,25 @@ def test_a_heading_set_at_the_left_of_its_banner_keeps_its_own_span():
     hbox = {id(h): lb._union([lb._boxes(page)[i] for i in h["ids"]]) for h in heads}
     spans = lb._own_spans(page, heads, hbox)
     assert spans[id(heads[0])] == (40, 100)
+
+
+def test_a_removed_legend_mark_flush_with_the_tiles_ground_goes_whole():
+    # sust p25: the legend's marks (a circle with an arrow in it, a ring in a ring) are removed from the
+    # tiles' cut; the tiles' ground starts at the marks' own left edge, so the mark's box widened by half
+    # a point reached past it: the ground counted as a shape lying among the mark and kept its inner paths
+    from app.render import cutouts
+    P = cutouts.Piece
+    ground = P("p25-d1", "drawing", (646.3, 360.89, 1150.87, 794.5), {"fill": "#efe5e8"})
+    tiles = P("p25-d2", "drawing", (646.4, 293.58, 1150.87, 684.88), {"fill": "#9c416f"})
+    mark = P("p25-d11", "drawing", (646.3, 695.0, 654.3, 703.0), {"fill": "#e6e7e8", "paths": 2})
+    ring = P("p25-d13", "drawing", (646.23, 708.63, 654.4, 717.42), {"fill": "#9c416f", "paths": 3})
+    clip = (644.3, 291.58, 1152.87, 796.5)
+    drop = cutouts.shape_dropper([ground, tiles], [mark, ring], clip)
+    ox, oy = clip[0], clip[1]
+    at = lambda b: (b[0] - ox, b[1] - oy, b[2] - ox, b[3] - oy)  # noqa: E731
+    assert drop(at((648.27, 696.93, 652.33, 701.07)))           # (the arrow inside the circle)
+    assert drop(at((648.13, 710.46, 652.51, 714.84)))           # (the inner ring)
+    assert not drop(at((700.0, 400.0, 800.0, 500.0)))           # (a path of the ground's own stays)
+    # (a one-path shape flush with the ground owns nothing inside it: what lies there may be the ground's)
+    dot = P("p25-d12", "drawing", (646.3, 720.0, 654.3, 728.0), {"fill": "#e6e7e8", "paths": 1})
+    assert not cutouts.shape_dropper([ground, tiles], [dot], clip)(at((648.3, 722.0, 652.3, 726.0)))
