@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { useMe } from "../App";
-import { workspacePath } from "../enter";
+import { homeRedirect } from "../enter";
 import {
   IconChart, IconCheckCircle, IconDesign, IconDocument, IconGlobe, IconList, IconReports, IconShield, IconSparkle, IconUpload, IconUsers,
 } from "../components/Icons";
@@ -204,10 +204,8 @@ export default function Landing() {
   // A signed-in visitor is forwarded to their workspace as soon as that's known.
   const me = useMe();
   useReveal(true);
-  if (me.data?.fully_authenticated) {
-    const path = workspacePath(me.data);
-    if (path !== "/") return <Navigate to={path} replace />;
-  }
+  const forward = homeRedirect(me.data);
+  if (forward) return <Navigate to={forward} replace />;
 
   return (
     <div className="lp">

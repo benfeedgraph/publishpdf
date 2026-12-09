@@ -159,7 +159,10 @@ A confirmation resolves a figure's issues only while its raw value equals the co
   origin. When a custom domain goes live, canonicals and the sitemap switch immediately while the
   published (approved) bytes stay unchanged.
 - `app/public.py` routes by Host: live custom domains, and preview hosts (`PREVIEW_URL_PATTERN`,
-  always noindex, 301 to the custom domain once live). It injects the tenant's GA4 tag (with the
+  or `/sites/<slug>/` on the platform domain; noindex unless the workspace is on a paid plan and
+  isn't the demo workspace, see `app/search.py`; 301 to the custom domain once live).
+- `app/search.py` makes the platform domain's `robots.txt` and sitemap index, and after each publish
+  sends IndexNow the pages of an indexable site that changed (production only). It injects the tenant's GA4 tag (with the
   consent banner unless the tenant opted out with a recorded reason) into HTML only, and logs
   each request with a crawler classification.
 - Theme: tokens → CSS variables only (`app/render/theme.py`); WCAG contrast is enforced on

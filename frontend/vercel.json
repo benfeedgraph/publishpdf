@@ -18,6 +18,14 @@
       "destination": "https://api.publishpdf.ai/sites/:path*"
     },
     {
+      "source": "/robots.txt",
+      "destination": "https://api.publishpdf.ai/platform/robots.txt"
+    },
+    {
+      "source": "/sitemap.xml",
+      "destination": "https://api.publishpdf.ai/platform/sitemap.xml"
+    },
+    {
       "source": "/(.*)",
       "destination": "/app.html"
     }

@@ -1222,6 +1222,8 @@ def rebuild_site(s: Session, ctx: Context) -> dict:
                 "latest": entries[0]["base"] if entries else None,
                 "reports": [{k: e[k] for k in ("base", "period_label", "type_label", "report_id")} for e in entries]}
     storage.put(ctx, SITE_MANIFEST, json.dumps(manifest).encode(), "application/json")
+    from app import search
+    search.queue_indexnow(s, ctx, manifest["generated_at"])    # search engines hear what changed
     return manifest
 
 

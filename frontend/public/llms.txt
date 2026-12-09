@@ -1,0 +1,11 @@
+# PublishPDF
+
+> PublishPDF turns report PDFs (results, annual reports, investor decks) into fast, on-brand web pages: every figure checked against the PDF, readable on any screen, found by search and AI. The PDF stays the official document, and every page links back to it.
+
+## Pages
+
+- [PublishPDF](https://publishpdf.ai/): what PublishPDF does, and a demo to try it
+
+## Optional
+
+- [Sitemap](https://publishpdf.ai/sitemap.xml): the published report sites that are open to search engines

@@ -143,6 +143,20 @@ def create_app() -> FastAPI:
         from app.extraction.jsonschema_check import SCHEMA_PATH
         return Response(SCHEMA_PATH.read_text(), media_type="application/schema+json")
 
+    # The platform domain's own robots.txt and sitemap index (the dashboard domain forwards
+    # /robots.txt and /sitemap.xml here, frontend/vercel.json): app.search.
+    @app.get("/platform/robots.txt", include_in_schema=False)
+    def platform_robots() -> Response:
+        from app import search
+        return Response(search.platform_robots_txt(), media_type="text/plain; charset=utf-8",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
+    @app.get("/platform/sitemap.xml", include_in_schema=False)
+    def platform_sitemap() -> Response:
+        from app import search
+        return Response(search.platform_sitemap_xml(), media_type="application/xml",
+                        headers={"Cache-Control": "public, max-age=3600"})
+
     # Preview sites by path (<platform>/sites/<slug>/...): the hosted platform has no
     # preview hosts or separate site server, so the API serves them too.
     @app.api_route("/sites/{slug}", methods=["GET", "HEAD"], include_in_schema=False)

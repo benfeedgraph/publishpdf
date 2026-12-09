@@ -3600,14 +3600,17 @@ def render_site_index(company: str, reports: list[dict], *, theme: dict, disclai
 
 
 def _sitemap(reports: list[dict]) -> str:
-    urls = [("/", None), ("/latest/", reports[0]["lastmod"] if reports else None), ("/archive/", None)]
+    """The site's web pages. The home, latest and archive pages change whenever a report is
+    published, so they carry the newest date. A report's Markdown copy (report.md) is listed in
+    llms.txt for AI tools, not here: it is the same text as the report's page."""
+    newest = max((r["lastmod"] for r in reports if r.get("lastmod")), default=None)
+    urls = [("/", newest), ("/latest/", newest), ("/archive/", newest)]
     for r in reports:
         urls.append((r["base"], r["lastmod"]))
         if r.get("has_landing"):
             urls.append((f"{r['base']}overview/", r["lastmod"]))
         for sp in r.get("section_pages") or []:          # a split report's per-section pages
             urls.append((sp, r["lastmod"]))
-        urls += [(f"{r['base']}report.md", r["lastmod"])]
     body = "".join(
         f"<url><loc>{ORIGIN_PLACEHOLDER}{html.escape(u)}</loc>{f'<lastmod>{lm}</lastmod>' if lm else ''}</url>"
         for u, lm in urls)
