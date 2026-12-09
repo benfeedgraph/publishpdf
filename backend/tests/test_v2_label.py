@@ -2827,6 +2827,88 @@ def test_a_picture_read_with_another_block_goes_to_the_block_whose_caption_is_un
     assert labelled["blocks"][1]["caption_ids"] == ["p19-t10", "p19-t11"]
 
 
+def test_headings_printed_under_their_panels_are_those_panels_captions():
+    # (CMD p13 as labelled: a grid of panels, each captioned by a pill under it; the labels read the
+    # captions as headings, so each read as the title of the panel after it. Each heading right under
+    # a panel becomes its caption, read right after it; "Low penetration and per capita usage", under
+    # the % Penetration panel and the per-capita chart side by side, after the later of them)
+    data = json.loads((Path(__file__).parent / "fixtures" / "v2" / "cmd_p13_page.json").read_text())
+    page, labelled = data["page"], data["labelled"]
+    assert lb.headings_under_panels(page, labelled) == 4
+    order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    for panel, caption in ((("table", "p13-d1"), "p13-t27"), (("table", "p13-i5"), "p13-t26"),
+                           (("diagram", "p13-i7"), "p13-t44"), (("table", "p13-d12"), "p13-t28")):
+        assert order[order.index(panel) + 1] == ("caption", caption)
+    assert not any(t == "heading" for t, i in order if i != "p13-t2")
+
+
+
+def test_the_captions_under_their_panels_are_read_after_them_through_the_whole_finish():
+    # (CMD p13 as labelled, through every finish step: each pill under a panel read right after it)
+    data = json.loads((Path(__file__).parent / "fixtures" / "v2" / "cmd_p13_page.json").read_text())
+    page, labelled = data["page"], data["labelled"]
+    lb.finish(labelled, page)
+    order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
+    for panel, caption in ((("table", "p13-d1"), "p13-t27"), (("table", "p13-i5"), "p13-t26"),
+                           (("diagram", "p13-i7"), "p13-t44"), (("table", "p13-d12"), "p13-t28")):
+        assert order[order.index(panel) + 1] == ("caption", caption)
+
+def test_a_heading_under_a_panel_that_heads_lines_of_its_own_stays_a_heading():
+    # (a slide of charts captioned from below, and a heading under one of them over a paragraph of
+    # its own: it heads that paragraph, it is no caption)
+    T, n = _T, 5
+    page = {"page": n, "width": 960, "height": 540, "drawings": [],
+            "images": [_I(n, 1, [40, 60, 300, 200]), _I(n, 2, [340, 60, 600, 200]), _I(n, 3, [640, 60, 900, 200])],
+            "text": [T(n, 1, "Slide title", [40, 10, 500, 40], 24, True),
+                     T(n, 2, "Sales by year", [60, 206, 280, 220], 14, True), T(n, 3, "Sales by region", [360, 206, 580, 220], 14, True),
+                     T(n, 4, "Outlook", [660, 206, 880, 220], 14, True),
+                     T(n, 5, "Demand stays firm through the year.", [660, 224, 880, 236])]}
+    labelled = {"page": n, "title_ids": ["p5-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p5-t1"]},
+        {"type": "chart", "ids": ["p5-i1"], "title_ids": ["p5-t2"]}, {"type": "chart", "ids": ["p5-i2"], "title_ids": ["p5-t3"]},
+        {"type": "image", "ids": ["p5-i3"], "caption_ids": []},
+        {"type": "heading", "level": 2, "ids": ["p5-t4"]}, {"type": "paragraph", "ids": ["p5-t5"]}]}
+    assert lb.headings_under_panels(page, labelled) == 0
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "chart", "chart", "image", "heading", "paragraph"]
+
+
+
+def test_a_heading_under_a_captioned_panel_or_reaching_past_it_heads_what_follows():
+    # (the narrative's p9 and p21, pages that caption their pictures from below: section bars set right
+    # under a picture. Under a picture whose own caption already stands under it ("Accessible Chocolate
+    # Indulgence" and "Homecare" under the spice strip and its caption), or reaching out past the
+    # picture's sides ("Creating superior ..." under the lab photo), each heads the pictures under it)
+    T, n = _T, 9
+    page = {"page": n, "width": 595, "height": 842, "drawings": [],
+            "images": [_I(n, 1, [45, 544, 555, 604]), _I(n, 2, [58, 674, 236, 751]), _I(n, 3, [341, 661, 481, 750])],
+            "text": [T(n, 1, "Portfolios Developed for the Future", [40, 85, 348, 114], 24, True),
+                     T(n, 2, "Developing spice mixes catering to regional flavours", [187, 607, 400, 621], 9, True),
+                     T(n, 3, "Accessible Chocolate Indulgence", [49, 628, 237, 647], 14, True),
+                     T(n, 4, "Homecare", [296, 628, 355, 647], 14, True),
+                     T(n, 5, "Chocolates, molten chocolates, eclairs, wafers", [53, 759, 252, 773], 9),
+                     T(n, 6, "Kitchen cleaner and Vegetable & fruit wash", [309, 759, 525, 773], 9)]}
+    labelled = {"page": n, "title_ids": ["p9-t1"], "blocks": [
+        {"type": "heading", "level": 1, "ids": ["p9-t1"]},
+        {"type": "image", "ids": ["p9-i1"], "caption_ids": ["p9-t2"]},
+        {"type": "heading", "level": 2, "ids": ["p9-t3"]}, {"type": "heading", "level": 2, "ids": ["p9-t4"]},
+        {"type": "image", "ids": ["p9-i2"], "caption_ids": ["p9-t5"]}, {"type": "image", "ids": ["p9-i3"], "caption_ids": ["p9-t6"]}]}
+    assert lb.headings_under_panels(page, labelled) == 0
+    assert [b["type"] for b in labelled["blocks"]] == ["heading", "image", "heading", "heading", "image", "image"]
+    n = 21
+    page = {"page": n, "width": 595, "height": 842, "drawings": [],
+            "images": [_I(n, 1, [216, 239, 549, 373]), _I(n, 2, [75, 417, 147, 487]), _I(n, 3, [251, 410, 319, 489]),
+                       _I(n, 4, [408, 440, 459, 486])],
+            "text": [T(n, 1, "Creating superior and differentiated products for the consumer", [52, 379, 443, 399], 14, True),
+                     T(n, 2, "Right Shift: Jaggery cookies", [69, 489, 166, 501], 9),
+                     T(n, 3, "Aashirvaad Besan: Specially", [237, 492, 337, 504], 9),
+                     T(n, 4, "Mangaldeep: Lo Smoke", [411, 489, 495, 501], 9)]}
+    labelled = {"page": n, "title_ids": [], "blocks": [
+        {"type": "image", "ids": ["p21-i1"], "caption_ids": []}, {"type": "heading", "level": 2, "ids": ["p21-t1"]},
+        {"type": "image", "ids": ["p21-i2"], "caption_ids": ["p21-t2"]}, {"type": "image", "ids": ["p21-i3"], "caption_ids": ["p21-t3"]},
+        {"type": "image", "ids": ["p21-i4"], "caption_ids": ["p21-t4"]}]}
+    assert lb.headings_under_panels(page, labelled) == 0
+    assert [b["type"] for b in labelled["blocks"]] == ["image", "heading", "image", "image", "image"]
+
 def test_signatories_set_side_by_side_in_one_paragraph_are_read_column_by_column():
     # the address on the left, "For and on behalf of the Board" over two signatories, each one's
     # "Sd/-", title and DIN right-aligned under each other: one paragraph read across the rows ->

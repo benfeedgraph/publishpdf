@@ -1625,6 +1625,7 @@ def finish(labelled: dict, page: dict) -> dict:
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
             "pictures_cut_side_by_side": pictures_cut_side_by_side(page, labelled),
             "captions_paired_again": captions_paired_again(page, labelled),
+            "headings_made_their_panels_captions": headings_under_panels(page, labelled),
             "pictures_in_page_order": pictures_in_page_order(page, labelled),
             # (fix3's two tidy steps after fixl3's: each repeats safely, finding nothing the other already did)
             "marked_lines_made_lists": marked_lines(page, labelled),
@@ -2149,6 +2150,120 @@ def pair_captions(page: dict, labelled: dict, by_side: bool = False,
     if gone:
         blocks[:] = [b for b in blocks if id(b) not in gone]
     return unclear, set(want)
+
+
+CAPTIONED_PANELS = ("chart", "table", "diagram", "image")   # what a page may caption from below
+
+
+def _caption_sides(page: dict, p: dict, box: dict) -> tuple[int, int]:
+    """(under, over): how many of a panel's own title and caption units stand under the rest of it,
+    and how many over it (a unit printed on one of its pieces, a title inside its frame, is neither)."""
+    caps = [i for i in list(p.get("title_ids") or ()) + list(p.get("caption_ids") or ()) if i in box and _is_text(i)]
+    rest = [box[i] for i in block_ids(p) if i in box and i not in caps]
+    if not caps or not rest:
+        return 0, 0
+    r = _union(rest)
+    under = over = 0
+    for unit in caption_units(page, caps):
+        u = _union([box[i] for i in unit])
+        if any(_inside(list(u), pymupdf.Rect(b)) for b in rest):
+            continue
+        if u.y0 >= r.y1 - u.height / 2:
+            under += 1
+        elif u.y1 <= r.y0 + u.height / 2:
+            over += 1
+    return under, over
+
+
+def _captions_by_side(page: dict, panels: list[dict]) -> tuple[int, int]:
+    """(under, over): how many of the panels' own title and caption units stand under the rest of
+    their panel, and how many over it (_caption_sides)."""
+    box = _boxes(page)
+    sides = [_caption_sides(page, p, box) for p in panels]
+    return sum(u for u, _o in sides), sum(o for _u, o in sides)
+
+
+def headings_under_panels(page: dict, labelled: dict) -> int:
+    """On a page that sets its panels' captions under them, a heading printed right under a panel (a
+    chart, table, diagram or picture) is that panel's caption, not the title of what is read after it:
+    it becomes a caption block read right after the panel (after the last of them, when it is printed
+    under two side by side).
+
+    A heading stands under a panel when one of the panel's own pieces (not its title or caption lines)
+    is printed over it, across at least a quarter of the narrower of the two (a caption shared by two
+    panels side by side reaches into each), its foot at most two of the heading's lines above the
+    heading's top (or reaching down into it by at most one line), the panels over it standing over its
+    middle, and the heading within their width (by a line at most: a section's bar reaching out past
+    them heads what is under it). A panel whose own caption already stands under it takes none: a
+    heading under that is the next part's. It is a clear caption when nothing is
+    printed under it within its width but the page's notes and furniture; it is a caption too when what is printed
+    first under it is another panel's piece, further from it than the panel over it (the next row's
+    panel, itself captioned from below). The page sets its captions under its panels when
+    CAPTION_SIDE_PAGE of its captions (the clear ones, and the panels' own titles and captions under
+    them) are, and at least CAPTION_SIDE_SHARE of those set under or over their panels. Returns how
+    many headings became captions."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    title = set(labelled.get("title_ids") or ())
+    panels = [b for b in blocks if b["type"] in CAPTIONED_PANELS and b.get("source") != "picture"]
+    if not panels:
+        return 0
+    owner = {i: k for k, b in enumerate(blocks) for i in block_ids(b)}
+    is_panel = {id(b) for b in panels}
+    furniture = {i for b in blocks if b["type"] in STAY_PUT for i in block_ids(b)}
+    notes = {i for b in blocks if b["type"] in ("footnote", "note") for i in block_ids(b)}
+
+    # (a panel is its own pieces, not its title or caption lines; one whose own caption already stands
+    # under it takes no heading for a caption: what is printed under that caption is no longer its own)
+    body = {id(p): [i for i in block_ids(p) if i in box
+                    and i not in set(p.get("title_ids") or ()) | set(p.get("caption_ids") or ())] for p in panels}
+    captioned = {id(p) for p in panels if _caption_sides(page, p, box)[0]}
+
+    def across(a, b) -> bool:                     # (a caption shared by two panels reaches into each)
+        return _overlap(a[0], a[2], b[0], b[2]) >= 0.25 * min(a[2] - a[0], b[2] - b[0])
+    found: list[tuple[dict, list[dict], bool]] = []          # (heading, the panels over it, clear)
+    for h in blocks:
+        own = [i for i in block_ids(h) if i in box and _is_text(i)]
+        if h["type"] != "heading" or not own or set(block_ids(h)) & title:
+            continue
+        u = list(_union([box[i] for i in own]))
+        line = max(box[i][3] - box[i][1] for i in own)
+        over, reach, span = [], [], []
+        for p in panels:
+            if id(p) in captioned:
+                continue
+            near = [i for i in body[id(p)] if i not in own and across(box[i], u)
+                    and box[i][1] < u[1] and -line <= u[1] - box[i][3] <= 2 * line]
+            if near:
+                over.append((min(u[1] - box[i][3] for i in near), p))
+                reach += [box[i] for i in near]
+                span += [box[i] for i in body[id(p)]]
+        # (the panels over it stand over its middle: it is no caption set beside them)
+        if not over or not min(b[0] for b in reach) <= (u[0] + u[2]) / 2 <= max(b[2] for b in reach):
+            continue
+        # (and it stands within their width: a heading reaching out past them heads what is under it)
+        if u[0] < min(b[0] for b in span) - line or u[2] > max(b[2] for b in span) + line:
+            continue
+        under = sorted((box[i][1] - u[3], i) for i in box if i not in own and i not in furniture
+                       and box[i][1] >= u[3] - 0.5 * line and _overlap(box[i][0], box[i][2], u[0], u[2]) > 0)
+        if all(i in notes for _g, i in under):
+            found.append((h, [p for _g, p in over], True))
+        elif under[0][1] in owner and id(blocks[owner[under[0][1]]]) in is_panel and under[0][0] > min(g for g, _p in over):
+            found.append((h, [p for _g, p in over], False))
+    if not found:
+        return 0
+    under, over = _captions_by_side(page, panels)
+    under += sum(1 for _h, _ps, clear in found if clear)
+    if under < CAPTION_SIDE_PAGE or under < CAPTION_SIDE_SHARE * (under + over):
+        return 0
+    made: dict[int, int] = {}                     # (a panel: how many captions now follow it)
+    for h, ps, _clear in sorted(found, key=lambda f: min(box[i][1] for i in block_ids(f[0]) if i in box)):
+        blocks.remove(h)
+        last = max(ps, key=lambda p: next(k for k, b in enumerate(blocks) if b is p))
+        k = next(k for k, b in enumerate(blocks) if b is last) + 1 + made.get(id(last), 0)
+        blocks.insert(k, {"type": "caption", "ids": list(h.get("ids") or ())})
+        made[id(last)] = made.get(id(last), 0) + 1
+    return len(found)
 
 
 def _side_by_side(blocks: list[dict], ks: list[int], box: dict) -> bool:
