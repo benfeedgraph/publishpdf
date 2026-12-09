@@ -13,7 +13,9 @@ is still wrong after it is settled by code (an id still missing goes into a bloc
 silently and the record says what happened.
 
 Every model response is kept on disk (cache_dir), keyed by the PDF's sha256, the page, the prompt
-version, the model and a hash of the request's text, so a rerun costs nothing.
+version, the model and a hash of the request's text, so a rerun costs nothing. When the app's storage
+is S3, each answer is also kept there (under v2-cache/, the same path as on disk), so the answers
+outlive the container: a redeploy doesn't pay for them again.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from collections import Counter
 import copy
 import hashlib
 import json
+import logging
 import os
 import random
 import re
@@ -263,8 +266,8 @@ def _what(p: dict) -> str:
 @dataclass(frozen=True)
 class Provider:
     """Where the model is called. `gmi`: GMI Cloud's OpenAI-compatible API (paid; GMI_API_KEY,
-    GMI_BASE_URL, GMI_MODEL); `gemini`: Google's own Gemini API (the free key, GEMINI_API_KEY,
-    GEMINI_MODEL, GEMINI_API), kept as the fallback. `in_flight`: the most calls at once."""
+    GMI_BASE_URL, GMI_MODEL); `gemini`: Google's own Gemini API (GEMINI_API_KEY, V2_GEMINI_MODEL,
+    GEMINI_API; never GEMINI_MODEL, the AI double-check's model). `in_flight`: the most calls at once."""
     name: str
     model: str
     key: str = field(repr=False, default="")
@@ -283,7 +286,7 @@ def provider_from_env(name: str | None = None) -> Provider:
         return Provider("gmi", os.environ.get("GMI_MODEL") or "google/" + DEFAULT_MODEL, os.environ.get("GMI_API_KEY", ""),
                         (os.environ.get("GMI_BASE_URL") or "https://api.gmi-serving.com/v1").rstrip("/"), IN_FLIGHT["gmi"])
     if name == "gemini":
-        return Provider("gemini", os.environ.get("GEMINI_MODEL") or DEFAULT_MODEL, os.environ.get("GEMINI_API_KEY", ""),
+        return Provider("gemini", os.environ.get("V2_GEMINI_MODEL") or DEFAULT_MODEL, os.environ.get("GEMINI_API_KEY", ""),
                         "", IN_FLIGHT["gemini"])
     raise ValueError(f"unknown provider {name!r}: gmi or gemini")
 
@@ -430,15 +433,105 @@ def call_model(parts: list, schema: dict, *, provider: Provider, post=_post, sle
     raise LabelError(f"gave up after {k + 1} tries: {last}")
 
 
-def _cache_path(cache_dir: str | None, key_parts: tuple, provider: Provider) -> str | None:
-    """The file an answer is kept in, named by everything the answer depends on: the PDF (sha256),
+def _cache_name(key_parts: tuple, provider: Provider) -> str:
+    """An answer's name in the cache, named by everything the answer depends on: the PDF (sha256),
     the page, the provider and model, the prompt version and the request's text."""
-    if not cache_dir:
-        return None
     sha, page, kind, text = key_parts
     h = hashlib.sha256("\n".join((provider.name, provider.model, PROMPT_VERSION, text)).encode()).hexdigest()[:16]
-    return os.path.join(cache_dir, sha[:16], re.sub(r"[^\w.-]", "_", f"{provider.name}-{provider.model}"),
-                        PROMPT_VERSION, f"p{page:03d}-{kind}-{h}.json")
+    return "/".join((sha[:16], re.sub(r"[^\w.-]", "_", f"{provider.name}-{provider.model}"), PROMPT_VERSION,
+                     f"p{page:03d}-{kind}-{h}.json"))
+
+
+def _cache_path(cache_dir: str | None, key_parts: tuple, provider: Provider) -> str | None:
+    """The file an answer is kept in (see _cache_name)."""
+    if not cache_dir:
+        return None
+    return os.path.join(cache_dir, *_cache_name(key_parts, provider).split("/"))
+
+
+# The cache's second layer: the app's object storage, when that is S3. The container's disk is
+# replaced on every deploy; the bucket isn't. An answer is kept at v2-cache/<its name on disk>,
+# outside tenants/ on purpose: like the disk cache it is keyed by the PDF's own sha256, so only
+# someone holding the very same PDF can reach it. Lookups: disk, then one GET (no listing, no
+# HEAD); a hit is copied to disk. Storage never fails a build: an error is logged and is a miss.
+STORE_PREFIX = "v2-cache"
+log = logging.getLogger(__name__)
+_STORE_LOG = {"next": 0.0, "failed": 0}
+_STORE_LOG_LOCK = threading.Lock()
+
+
+def _store():
+    """The app's object store when it is S3; None otherwise (local or no app settings: the disk
+    cache alone, as before)."""
+    try:
+        from app import storage
+        if storage.backend_kind() != "s3":
+            return None
+    except Exception:                       # (no app settings, e.g. the command-line labeller)
+        return None
+    try:
+        return storage._backend()
+    except Exception as e:  # noqa: BLE001 - a store that can't be opened is a miss
+        _store_failed("open", "", e)
+        return None
+
+
+def _store_failed(what: str, key: str, e: Exception) -> None:
+    """Logs a storage error (its kind and code; a key names no secret), at most once a minute."""
+    with _STORE_LOG_LOCK:
+        _STORE_LOG["failed"] += 1
+        now = time.monotonic()
+        if now < _STORE_LOG["next"]:
+            return
+        n, _STORE_LOG["failed"], _STORE_LOG["next"] = _STORE_LOG["failed"], 0, now + 60.0
+    code = ((getattr(e, "response", None) or {}).get("Error") or {}).get("Code") or ""
+    log.warning("v2 cache: storage %s of %s failed (%s %s; %d failure(s) in the last minute); "
+                "carrying on as a cache miss", what, key or "-", type(e).__name__, code, n)
+
+
+def _write_kept(path: str, resp: dict) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + f".tmp{os.getpid()}.{threading.get_ident()}"
+    with open(tmp, "w") as f:
+        json.dump(resp, f)
+    os.replace(tmp, path)
+
+
+def _store_get(cache_dir: str | None, key_parts: tuple, provider: Provider) -> dict | None:
+    """The answer kept in the object store for this request and provider (one GET), copied to the
+    disk cache; None: not there, no store, or the store failed."""
+    path = _cache_path(cache_dir, key_parts, provider)
+    store = _store() if path else None
+    if store is None:
+        return None
+    key = f"{STORE_PREFIX}/{_cache_name(key_parts, provider)}"
+    try:
+        resp = json.loads(store.get(key))
+    except Exception as e:  # noqa: BLE001 - not found, unreadable or a store error: a miss
+        if str(e) != "not found":           # (StorageError "not found": simply not kept yet)
+            _store_failed("read", key, e)
+        return None
+    try:
+        _write_kept(path, resp)
+    except OSError as e:
+        _store_failed("copy to disk", key, e)
+    return resp
+
+
+def _keep(cache_dir: str | None, key_parts: tuple, provider: Provider, resp: dict) -> None:
+    """Keeps a new answer on disk and, when the app's storage is S3, in the store too."""
+    path = _cache_path(cache_dir, key_parts, provider)
+    if not path:
+        return
+    _write_kept(path, resp)
+    store = _store()
+    if store is None:
+        return
+    key = f"{STORE_PREFIX}/{_cache_name(key_parts, provider)}"
+    try:
+        store.put(key, json.dumps(resp).encode(), "application/json")
+    except Exception as e:  # noqa: BLE001 - the answer is still on disk; the build goes on
+        _store_failed("write", key, e)
 
 
 def _same_model(a: Provider, b: Provider) -> bool:
@@ -447,20 +540,17 @@ def _same_model(a: Provider, b: Provider) -> bool:
 
 
 def _cached_call(cache_dir: str | None, key_parts: tuple, parts: list, schema: dict, *, provider: Provider,
-                 call=call_model) -> tuple[dict, bool]:
-    """(response, from cache)."""
+                 call=call_model, looked: bool = False) -> tuple[dict, bool]:
+    """(response, from cache). `looked`: the object store was already asked for this one."""
     path = _cache_path(cache_dir, key_parts, provider)
     if path and os.path.exists(path):
         with open(path) as f:
             return json.load(f), True
+    if not looked and (kept := _store_get(cache_dir, key_parts, provider)) is not None:
+        return kept, True
     resp = call(parts, schema, provider=provider)
     _answer(resp)                               # (an answer that isn't JSON is never kept: LabelError)
-    if path:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + f".tmp{os.getpid()}.{threading.get_ident()}"
-        with open(tmp, "w") as f:
-            json.dump(resp, f)
-        os.replace(tmp, path)
+    _keep(cache_dir, key_parts, provider, resp)
     return resp, False
 
 
@@ -475,18 +565,24 @@ def _call_chain(cache_dir, key_parts, parts, schema, *, provider: Provider, call
     """(response, from cache, the provider that answered). An answer already kept for this very
     request is used first, whichever provider gave it, when it came from the same model: a page
     read once is not read again (and so not read differently) because the provider it went to
-    changed. Otherwise: the provider, once more, then the fallback provider. A call that fails
-    every way raises LabelError with each reason."""
+    changed. (Kept on disk first, then in the object store: each key is asked for there once.)
+    Otherwise: the provider, once more, then the fallback provider. A call that fails every way
+    raises LabelError with each reason."""
     back = [p for p in [fallback_of(provider)] if p]
-    for prov in [provider] + [p for p in back if _same_model(p, provider)]:
+    same = [provider] + [p for p in back if _same_model(p, provider)]
+    for prov in same:
         path = _cache_path(cache_dir, key_parts, prov)
         if path and os.path.exists(path):
             with open(path) as f:
                 return json.load(f), True, prov
+    for prov in same:
+        if (kept := _store_get(cache_dir, key_parts, prov)) is not None:
+            return kept, True, prov
     errors = []
     for prov in [provider, provider] + back:
         try:
-            resp, cached = _cached_call(cache_dir, key_parts, parts, schema, provider=prov, call=call)
+            resp, cached = _cached_call(cache_dir, key_parts, parts, schema, provider=prov, call=call,
+                                        looked=prov in same)
             return resp, cached, prov
         except LabelError as e:
             errors.append(f"{prov.name}: {str(e)[:150]}")

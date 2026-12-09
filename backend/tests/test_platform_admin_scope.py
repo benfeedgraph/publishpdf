@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import uuid
 
+import pytest
 from sqlalchemy import text
 
 from app import db, storage
@@ -19,6 +20,10 @@ from app.reports import SITE_MANIFEST
 from app.tenancy import Role, system_context, worker_context
 from tests.conftest import add_member, make_tenant, make_user, sign_in
 from tests.test_pipeline_e2e import drain, upload
+
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
 
 
 def _two_workspaces(client):

@@ -32,8 +32,16 @@ So:
    variable.
 5. After the new dashboard is live, the two compatibility pieces in step 1 can be removed
    (`settings_routes.analyze_references_legacy`, `plans.rows()`'s `price_usd_month`).
-6. Turn `PIPELINE_V2` on only after the new dashboard is live: the old dashboard's Schema view shows
-   a v2 table as its caption only (v2 tables keep their rows in `page_groups`).
+6. **The new builder (v2): nothing to set: the new builder is always on in production, with
+   gemini-3.5-flash-lite.** `PIPELINE_V2` is on by default. `false` (or `0`) works only with
+   `APP_ENV=development` or `test`; on a server (`APP_ENV=production` or any other) it is ignored,
+   with one warning in the log, and v2 still builds. Every Gemini call (v2's page reading, the AI
+   double-check, AI page layouts) uses `V2_GEMINI_MODEL` (default gemini-3.5-flash-lite);
+   `GEMINI_MODEL` is not read any more, so an older `GEMINI_MODEL` left in the server's env changes
+   nothing. The old reader never builds a report: when v2 can't read a PDF the build stops
+   with a plain message (see section 7). The old dashboard's Schema view shows a v2 table as its
+   caption only (v2 tables keep their rows in `page_groups`), so ship the new dashboard with this
+   release.
 
 **While the old dashboard is still served** (between steps 3 and 4) it works against the new API;
 what it shows differently: Starter/Pro cards say "Talk to us" instead of a USD price (no price is
@@ -75,14 +83,15 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 
 | Setting | Default when unset | Effect of the default |
 |---|---|---|
-| `PIPELINE_V2` | `false` | builds use the current reader (as production today) |
-| `V2_PROVIDER` | `""` → `gmi` if `GMI_API_KEY` is set, else `gemini` | with no key for it, v2 is skipped and the current reader builds the report (a Step 1 note says so); an unknown name is a v2 failure that falls back the same way |
+| `PIPELINE_V2` | `true` (also when set blank) | every build reads the PDF with v2. `false` (the old reader) works only with `APP_ENV=development` or `test`; on a server it is ignored |
+| `V2_PROVIDER` | `""` → `gmi` if `GMI_API_KEY` is set, else `gemini` | with no key for it, builds stop with "AI reading isn't set up on this server yet." (and the worker logs it); an unknown name stops builds with "We couldn't read this PDF right now. Please try again." |
 | `GMI_API_KEY` | none | no GMI |
 | `GMI_BASE_URL` | `https://api.gmi-serving.com/v1` | |
 | `GMI_MODEL` | `google/gemini-3.5-flash-lite` | |
 | `GMI_PRICE_IN_PER_M`, `GMI_PRICE_OUT_PER_M` | the `GEMINI_PRICE_*` rates | AI credits for GMI calls |
-| `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; mount a volume there if `PIPELINE_V2` is on, or they are lost on every rebuild (and re-paid) |
-| `GEMINI_MODEL` (**changed default**) | `gemini-3.5-flash-lite` (was `gemini-2.5-flash`) | **production must set `GEMINI_MODEL=gemini-3.5-flash-lite` explicitly** (the model stays gemini-3.5-flash-lite); the AI double-check and v2's Gemini reading use it; check the `GEMINI_PRICE_*` rates match it |
+| `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; with `STORAGE_BACKEND=s3` each one is also kept in the bucket under `v2-cache/` and read back from there after a rebuild, so it isn't paid for again; with local storage, mount a volume there, or they are lost on every rebuild (and re-paid) |
+| `V2_GEMINI_MODEL` (**new**) | `gemini-3.5-flash-lite` (also when set blank) | the model every Gemini call uses: v2's page reading on Google's own API, the AI double-check of flagged figures and AI page layouts. Nothing to set on the server; check the `GEMINI_PRICE_*` rates match it |
+| `GEMINI_MODEL` (**no longer read**) | ignored | a server whose `GEMINI_MODEL` is still an older model (for example `gemini-2.5-flash`) uses gemini-3.5-flash-lite anyway; the line can be removed whenever convenient |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | none | payments off: plans and prices are shown, Pay says payments aren't set up |
 | `RAZORPAY_ALLOW_LIVE` | `false` | an `rzp_live_` key is refused and payments stay off; `rzp_test_` keys work |
 | `RAZORPAY_WEBHOOK_SECRET` | none | `POST /api/payments/razorpay/webhook` answers 404 "aren't set up" and changes nothing; with a secret, a missing or wrong `X-Razorpay-Signature` is refused (400) and only counted |
@@ -137,15 +146,26 @@ are in the repo):
 
 | Setting | Tested value | Note |
 |---|---|---|
-| `PIPELINE_V2` | `1` | turn on last, after the API and the new dashboard are live (section 1) |
+| `PIPELINE_V2` | unset (on by default) | never set it off in production (a server ignores `false`) |
 | `V2_PROVIDER` | `gmi` | GMI first; Google is the fallback when GMI fails or runs out of credit |
 | `GMI_API_KEY` | set | the GMI key |
 | `GEMINI_API_KEY` | set | Google's key, used as the fallback (production already has it) |
-| `GMI_MODEL` / `GEMINI_MODEL` | `google/gemini-3.5-flash-lite` / `gemini-3.5-flash-lite` | the same model on both |
-| `V2_CACHE_DIR` | on a mounted volume | without it, model answers are lost on every container rebuild and paid for again |
+| `GMI_MODEL` / `V2_GEMINI_MODEL` | `google/gemini-3.5-flash-lite` / unset (`gemini-3.5-flash-lite`) | the same model on both |
+| `V2_CACHE_DIR` | unset | with `STORAGE_BACKEND=s3` the model answers are also kept in the bucket under `v2-cache/`, so a container rebuild doesn't lose them (the bucket's access must allow `s3:GetObject` and `s3:PutObject` on `v2-cache/*`, and `s3:ListBucket` so an answer not kept yet reads as not found rather than as an error) |
 | `JOB_TIMEOUT_SECONDS` | `3000` in the test stack | the default `1200` is enough: the slowest of 282 test builds took 600 s |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | test keys (`rzp_test_`) | live keys are refused unless `RAZORPAY_ALLOW_LIVE=true` |
 | `PLAN_PRICE_INR_STARTER`, `PLAN_PRICE_INR_PRO`, `CREDIT_PACKS` | `999`, `2999`, `100:299,500:1299,2000:4499` | the prices shown in Billing come only from these |
 
-The code that was merged before this PR (PR #33, the current reader) is inside this PR's branch and
-was part of every test run: with `PIPELINE_V2` off, reports build exactly as they do on production today.
+The old reader (PR #33's) is still in the code for tests and development (`PIPELINE_V2=false` with
+`APP_ENV=development` or `test`); a production build never reaches it.
+
+**When v2 can't build a PDF** the build stops and Step 1 shows why (the person's Try again starts it
+over; the job is not retried by itself, as every attempt would pay for the model again). The audit
+log has `pipeline.v2_stopped` with the reason:
+
+| Case | Message shown |
+|---|---|
+| a scan (every page an image, no text layer) | This PDF is a scan: its pages are images with no text. Only PDFs with real text can be turned into a web page for now. |
+| the workspace's AI credits used up | This month's AI credits are used up. Buy more credits in Billing, then build again. |
+| no model key on the server | AI reading isn't set up on this server yet. |
+| the model answered for no page, or the reading crashed | We couldn't read this PDF right now. Please try again. |

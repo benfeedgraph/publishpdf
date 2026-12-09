@@ -15,6 +15,10 @@ from app.models import Report, ReportVersion
 from app.tenancy import Role, system_context
 from tests.conftest import add_member, make_tenant, make_user, sign_in
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 CORPUS = Path(__file__).resolve().parents[2] / "corpus" / "synthetic"
 META = {"company_name": "Acme Industries Limited", "report_type": "quarterly_results", "fiscal_year": "2026",
         "period": "q2", "currency": "INR", "reporting_unit": "₹ crore"}

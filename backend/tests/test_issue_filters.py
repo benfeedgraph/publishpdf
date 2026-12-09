@@ -11,6 +11,10 @@ from app import issue_filters
 from app.issue_filters import section_labels, usable_heading
 from app.validation import figure_states
 
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
+
 CORPUS = Path(__file__).resolve().parents[2] / "corpus" / "synthetic"
 
 

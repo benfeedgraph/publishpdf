@@ -15,7 +15,7 @@ import logging
 import json
 import uuid
 from copy import deepcopy
-from typing import Any
+from typing import Any, NoReturn
 
 from sqlalchemy import insert, select, update
 
@@ -145,16 +145,14 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                 last["t"] = time.monotonic()
                 _set_stage(ctx, vid, f"extract: reading page {done} of {total}")
 
-        schema = artifact = None
-        fallback: dict | None = None
         if get_settings().pipeline_v2:
-            schema, artifact, v2, fallback = _extract_v2(ctx, vid, sha, pdf, meta, on_page)
-        if schema is None:
+            # v2 only: when it can't read the PDF the build stops with a plain message (never the
+            # old reader instead)
+            schema, artifact, v2 = _extract_v2(ctx, vid, sha, pdf, meta, on_page)
+        else:
+            # PIPELINE_V2 off: tests and development only (production never turns it off)
             schema, artifact = extract(pdf, meta, llm=_llm_for(ctx, vid), max_pages=get_settings().max_pages,
                                        progress=on_page)
-            if fallback:
-                # (shown in Step 1 by the checks: the old way of reading is what the new one replaces)
-                artifact["v2_fallback"] = fallback
     except PdfError as e:
         _fail(ctx, vid, str(e))
         raise UserFacingError(str(e)) from e
@@ -182,17 +180,26 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
             **({"pipeline": "v2", "v2": v2} if v2 else {})}
 
 
+# What the person sees when v2 can't build a PDF (Step 1's "We couldn't process this PDF." box).
+STOP_SCANNED = ("This PDF is a scan: its pages are images with no text. Only PDFs with real text can be "
+                "turned into a web page for now.")
+STOP_NO_CREDITS = "This month's AI credits are used up. Buy more credits in Billing, then build again."
+STOP_NOT_SET_UP = "AI reading isn't set up on this server yet."
+STOP_RETRY = "We couldn't read this PDF right now. Please try again."
+
+
 def _extract_v2(ctx: Context, vid: uuid.UUID, sha: str, pdf: bytes, meta: dict,
-                on_page) -> tuple[dict | None, dict | None, dict | None, dict | None]:
-    """The v2 reading of the PDF (PIPELINE_V2): (schema, artifact, a short record, None), or
-    (None, None, None, why) when v2 can't read it here (no model key, the workspace's AI credits
-    used up, no page answered, a scanned PDF, a crash) and the current extractor builds it instead:
-    `why` = {"kind": "scanned" | "failed", "reason"}. The model's use goes in the AI usage ledger."""
+                on_page) -> tuple[dict, dict, dict]:
+    """The v2 reading of the PDF (PIPELINE_V2): (schema, artifact, a short record). When v2 can't
+    read it here the build stops with a plain message (UserFacingError, the version failed): a
+    scanned PDF, the workspace's AI credits used up, no model key on the server, no page answered
+    or a crash (those two: try again). No other reader builds it. The model's use goes in the AI
+    usage ledger."""
     from app import ai_usage
     from app.v2 import build as v2build
 
     if not ai_usage.can_run_automatic(ctx):
-        return None, None, None, _v2_skipped(ctx, vid, "this month's AI credits are used up")
+        _v2_stop(ctx, vid, STOP_NO_CREDITS, "credits", "this month's AI credits are used up")
     images: list[tuple[str, bytes, str]] = []
 
     def put_image(name: str, data: bytes) -> None:
@@ -211,15 +218,20 @@ def _extract_v2(ctx: Context, vid: uuid.UUID, sha: str, pdf: bytes, meta: dict,
         schema, artifact = v2build.extract_v2(pdf, meta, on_page, cache_dir=v2build.cache_dir_from_settings(),
                                               max_pages=get_settings().max_pages, put_image=put_image,
                                               on_usage=on_usage)
+    except v2build.V2Scanned as e:
+        _v2_stop(ctx, vid, STOP_SCANNED, "scanned", str(e))
+    except v2build.V2NoProvider as e:
+        log.error("v2 can't run: no model key is set on this server (GEMINI_API_KEY or GMI_API_KEY)")
+        _v2_stop(ctx, vid, STOP_NOT_SET_UP, "no_key", str(e))
     except v2build.V2Unavailable as e:
-        return None, None, None, _v2_skipped(ctx, vid, str(e), scanned=isinstance(e, v2build.V2Scanned))
+        _v2_stop(ctx, vid, STOP_RETRY, "failed", str(e))
     except PdfError:
         raise
-    except Exception as e:  # noqa: BLE001 - a build the current way beats a failed one; the log has why
+    except Exception as e:  # noqa: BLE001 - the person is told to try again; the log and audit have why
         log.exception("v2 reading failed for version %s", vid)
         import traceback
-        return None, None, None, _v2_skipped(ctx, vid, f"{type(e).__name__}: {str(e)[:200]}",
-                                             trace="".join(traceback.format_exception(e))[-3000:])
+        _v2_stop(ctx, vid, STOP_RETRY, "crashed", f"{type(e).__name__}: {str(e)[:200]}",
+                 trace="".join(traceback.format_exception(e))[-3000:])
     _set_stage(ctx, vid, "extract: saving pictures")
     # (always written: a file stored by an earlier build of the same PDF may be an older reading of it)
     storage.put_many(ctx, images)
@@ -227,36 +239,20 @@ def _extract_v2(ctx: Context, vid: uuid.UUID, sha: str, pdf: bytes, meta: dict,
     record = {"timing": rec["timing"], "usage": rec["usage"], "failed_pages": rec["failed_pages"],
               "checks": {c["key"]: c["failed"] for c in rec["verify"].get("checks") or []},
               "images": len(images)}
-    return schema, artifact, record, None
+    return schema, artifact, record
 
 
-def _v2_skipped(ctx: Context, vid: uuid.UUID, reason: str, *, scanned: bool = False,
-                trace: str | None = None) -> dict:
-    log.warning("v2 reading skipped for version %s: %s", vid, reason)
+def _v2_stop(ctx: Context, vid: uuid.UUID, message: str, kind: str, reason: str, *,
+             trace: str | None = None) -> NoReturn:
+    """Stop the build: the version failed with `message` (shown in Step 1, where Try again starts
+    it over), the job not retried by itself (each attempt would pay for the model again). The
+    audit log keeps what happened."""
+    log.warning("v2 build stopped for version %s (%s): %s", vid, kind, reason)
     with db.session(ctx) as s:
-        audit.record(s, ctx, "pipeline.v2_skipped", target_type="report_version", target_id=vid,
-                     after={"reason": reason[:300], "scanned": scanned, **({"traceback": trace} if trace else {})})
-    return {"kind": "scanned" if scanned else "failed", "reason": reason[:300]}
-
-
-def _is_fallback_item(i) -> bool:
-    return i.check == "completeness" and not i.fid and not i.page and "the old" in i.message
-
-
-def _fallback_items(artifact: dict) -> list:
-    """Step 1 says when this build was read the old way while the new reader is on: a blocking item
-    when the new reader failed or couldn't run (to be reported), a note for a scanned PDF (read
-    with OCR, as before)."""
-    fb = (artifact or {}).get("v2_fallback")
-    if not fb:
-        return []
-    if fb.get("kind") == "scanned":
-        return [validation.Issue("completeness", "warning",
-                                 "This PDF has no text layer (a scanned PDF), so it was read with OCR, the old way. "
-                                 "Compare the page with the PDF.")]
-    return [validation.Issue("completeness", "blocking",
-                             f"The new reader failed on this PDF ({fb.get('reason') or 'no reason given'}); this build "
-                             "used the old method. Please report it.")]
+        audit.record(s, ctx, "pipeline.v2_stopped", target_type="report_version", target_id=vid,
+                     after={"kind": kind, "reason": reason[:300], **({"traceback": trace} if trace else {})})
+    _fail(ctx, vid, message)
+    raise UserFacingError(message)
 
 
 # ------------------------------------------------------------------ render
@@ -572,10 +568,9 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     elif kept:
         found, prior = kept
         issues, summary = validation.run_page_checks(
-            schema, pdf, artifact, files, kept=[i for i in found if not _is_fallback_item(i)], agents=prior["agents"],
+            schema, pdf, artifact, files, kept=found, agents=prior["agents"],
             page_map=page_map,
             progress=lambda name, n: _set_stage(ctx, vid, f"validate: {name} ({n} of {len(validation.PAGE_CHECKS)})"))
-        issues += _fallback_items(artifact)
         summary["consensus"] = prior["consensus"]
         # The checks that confirm figures didn't run again, and their data didn't change: the
         # figures none of them confirmed are the same ones.
@@ -588,7 +583,6 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
             schema, pdf, artifact, files, threshold=get_settings().ocr_confidence_threshold,
             progress=lambda name, n: _set_stage(ctx, vid, f"validate: {name} ({n} of {len(validation.AGENTS) - 1})"),
             page_map=page_map)
-        issues += _fallback_items(artifact)
         validation.apply_reviews(issues, schema)
         ai_check.apply_confirmations(issues, schema)
     summary = {**validation.summarize(schema, issues),

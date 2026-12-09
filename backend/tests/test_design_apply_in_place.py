@@ -8,6 +8,7 @@ from __future__ import annotations
 import time
 import uuid
 
+import pytest
 from sqlalchemy import select
 
 from app import db, jobs, page_layouts, storage
@@ -19,6 +20,10 @@ from app.reports import bundle_prefix, enqueue_stage
 from app.tenancy import system_context
 from tests.test_design_apply import CREDIT, _footer, _no_drawing
 from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
+
+# These tests build reports with the old reader (or features on the schema it builds): PIPELINE_V2 off
+# for them. Production builds only with v2 (tests/test_v2_only.py).
+pytestmark = pytest.mark.usefixtures("old_reader")
 
 
 def _R(t, rid) -> str:
