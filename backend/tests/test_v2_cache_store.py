@@ -131,7 +131,7 @@ def test_an_answer_the_other_provider_gave_for_the_same_model_counts_in_storage_
     # GMI ran out of credit and Google's API (the same model) read the page; then a redeploy, and GMI is back.
     gmi = lb.Provider("gmi", "google/gemini-x", "secret-key", "https://example.invalid/v1", 2)
     monkeypatch.setenv("GEMINI_API_KEY", "k2")
-    monkeypatch.setenv("GEMINI_MODEL", "gemini-x")
+    monkeypatch.setenv("V2_GEMINI_MODEL", "gemini-x")
     tried = []
 
     def call(parts, schema, *, provider):

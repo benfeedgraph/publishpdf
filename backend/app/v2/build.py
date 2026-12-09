@@ -79,7 +79,7 @@ def provider_from_settings(cfg=None) -> lb.Provider | None:
     if name == "gemini":
         if not cfg.gemini_api_key:
             return None
-        return lb.Provider("gemini", cfg.v2_gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
+        return lb.Provider("gemini", cfg.gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
     raise ValueError(f"V2_PROVIDER {name!r}: gmi or gemini")
 
 
@@ -89,7 +89,7 @@ def fallback_provider(primary: lb.Provider, cfg=None) -> lb.Provider | None:
         from app.config import get_settings
         cfg = get_settings()
     if primary.name == "gmi" and cfg.gemini_api_key:
-        return lb.Provider("gemini", cfg.v2_gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
+        return lb.Provider("gemini", cfg.gemini_model or lb.DEFAULT_MODEL, cfg.gemini_api_key, "", lb.IN_FLIGHT["gemini"])
     if primary.name == "gemini" and cfg.gmi_api_key:
         return lb.Provider("gmi", cfg.gmi_model or "google/" + lb.DEFAULT_MODEL, cfg.gmi_api_key,
                            (cfg.gmi_base_url or "https://api.gmi-serving.com/v1").rstrip("/"), lb.IN_FLIGHT["gmi"])

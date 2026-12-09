@@ -198,10 +198,10 @@ def test_a_v2_crash_stops_with_the_retry_message_and_try_again_builds_it(admin_c
     assert old_reader_calls == []
 
 
-# ------------------------------------------------------------------ v2's own Gemini model
+# ------------------------------------------------------------------ one Gemini model for every call
 
 
-def test_v2_reads_with_its_own_gemini_model_whatever_gemini_model_says(monkeypatch):
+def test_every_gemini_call_uses_v2s_model_whatever_gemini_model_says(monkeypatch):
     from app.config import Settings
     from app.v2 import label as lb
     monkeypatch.setenv("GEMINI_API_KEY", "g-key")
@@ -212,12 +212,14 @@ def test_v2_reads_with_its_own_gemini_model_whatever_gemini_model_says(monkeypat
     s = Settings()  # type: ignore[call-arg]
     p = v2build.provider_from_settings(s)
     assert (p.name, p.model) == ("gemini", "gemini-3.5-flash-lite")
-    assert s.gemini_model == "gemini-2.5-flash"                 # (the AI double-check keeps its own)
+    assert s.gemini_model == "gemini-3.5-flash-lite"            # (the AI double-check and page layouts too)
     monkeypatch.setenv("V2_GEMINI_MODEL", "")                   # a template's blank line
     assert v2build.provider_from_settings(Settings()).model == "gemini-3.5-flash-lite"  # type: ignore[call-arg]
+    assert Settings().gemini_model == "gemini-3.5-flash-lite"  # type: ignore[call-arg]
     assert lb.provider_from_env("gemini").model == "gemini-3.5-flash-lite"
     monkeypatch.setenv("V2_GEMINI_MODEL", "gemini-next")        # set on purpose: taken
     assert v2build.provider_from_settings(Settings()).model == "gemini-next"  # type: ignore[call-arg]
+    assert Settings().gemini_model == "gemini-next"  # type: ignore[call-arg]
     assert lb.provider_from_env("gemini").model == "gemini-next"
 
 
@@ -237,15 +239,14 @@ class FakeGoogle:
                 "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5}}
 
 
-def test_a_build_on_google_calls_v2s_model_with_an_old_gemini_model_set(admin_client, v2_on, old_reader_calls,  # noqa: F811
-                                                                         monkeypatch):
+def test_a_build_on_google_calls_gemini_3_5_flash_lite(admin_client, v2_on, old_reader_calls,  # noqa: F811
+                                                       monkeypatch):
     from app.v2 import label as lb
     client, t, _ = admin_client
     cfg = get_settings()
     monkeypatch.setattr(cfg, "v2_provider", "")
     monkeypatch.setattr(cfg, "gmi_api_key", None)
     monkeypatch.setattr(cfg, "gemini_api_key", "g-key")
-    monkeypatch.setattr(cfg, "gemini_model", "gemini-2.5-flash")
     google = FakeGoogle()
     monkeypatch.setattr(lb, "_http", google)
     rid, vid = _create(client, t, _pdf())

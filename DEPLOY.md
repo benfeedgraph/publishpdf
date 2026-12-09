@@ -35,9 +35,10 @@ So:
 6. **The new builder (v2): nothing to set: the new builder is always on in production, with
    gemini-3.5-flash-lite.** `PIPELINE_V2` is on by default. `false` (or `0`) works only with
    `APP_ENV=development` or `test`; on a server (`APP_ENV=production` or any other) it is ignored,
-   with one warning in the log, and v2 still builds. v2 reads pages with `V2_GEMINI_MODEL` (default
-   gemini-3.5-flash-lite), never `GEMINI_MODEL`, so an older `GEMINI_MODEL` left in the server's env
-   changes nothing. The old reader never builds a report: when v2 can't read a PDF the build stops
+   with one warning in the log, and v2 still builds. Every Gemini call (v2's page reading, the AI
+   double-check, AI page layouts) uses `V2_GEMINI_MODEL` (default gemini-3.5-flash-lite);
+   `GEMINI_MODEL` is not read any more, so an older `GEMINI_MODEL` left in the server's env changes
+   nothing. The old reader never builds a report: when v2 can't read a PDF the build stops
    with a plain message (see section 7). The old dashboard's Schema view shows a v2 table as its
    caption only (v2 tables keep their rows in `page_groups`), so ship the new dashboard with this
    release.
@@ -88,9 +89,9 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 | `GMI_BASE_URL` | `https://api.gmi-serving.com/v1` | |
 | `GMI_MODEL` | `google/gemini-3.5-flash-lite` | |
 | `GMI_PRICE_IN_PER_M`, `GMI_PRICE_OUT_PER_M` | the `GEMINI_PRICE_*` rates | AI credits for GMI calls |
-| `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; with `STORAGE_BACKEND=s3` each one is also kept in the bucket under `v2-cache/` and read back from there after a rebuild, so it isn't paid for again; with local storage, mount a volume there if `PIPELINE_V2` is on, or they are lost on every rebuild (and re-paid) |
-| `V2_GEMINI_MODEL` (**new**) | `gemini-3.5-flash-lite` (also when set blank) | the model v2 reads pages with on Google's own API. v2 never follows `GEMINI_MODEL`, so a server whose `GEMINI_MODEL` is still an older model (for example `gemini-2.5-flash`) still builds with gemini-3.5-flash-lite. Nothing to set on the server |
-| `GEMINI_MODEL` (**changed default**) | `gemini-3.5-flash-lite` (was `gemini-2.5-flash`) | used by the AI double-check of flagged figures only, not by v2's reading; check the `GEMINI_PRICE_*` rates match it |
+| `V2_CACHE_DIR` | `v2-cache` beside `STORAGE_LOCAL_ROOT` (inside the container) | model answers kept on the container's disk; with `STORAGE_BACKEND=s3` each one is also kept in the bucket under `v2-cache/` and read back from there after a rebuild, so it isn't paid for again; with local storage, mount a volume there, or they are lost on every rebuild (and re-paid) |
+| `V2_GEMINI_MODEL` (**new**) | `gemini-3.5-flash-lite` (also when set blank) | the model every Gemini call uses: v2's page reading on Google's own API, the AI double-check of flagged figures and AI page layouts. Nothing to set on the server; check the `GEMINI_PRICE_*` rates match it |
+| `GEMINI_MODEL` (**no longer read**) | ignored | a server whose `GEMINI_MODEL` is still an older model (for example `gemini-2.5-flash`) uses gemini-3.5-flash-lite anyway; the line can be removed whenever convenient |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | none | payments off: plans and prices are shown, Pay says payments aren't set up |
 | `RAZORPAY_ALLOW_LIVE` | `false` | an `rzp_live_` key is refused and payments stay off; `rzp_test_` keys work |
 | `RAZORPAY_WEBHOOK_SECRET` | none | `POST /api/payments/razorpay/webhook` answers 404 "aren't set up" and changes nothing; with a secret, a missing or wrong `X-Razorpay-Signature` is refused (400) and only counted |

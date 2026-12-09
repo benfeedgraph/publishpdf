@@ -178,7 +178,10 @@ class Settings(BaseSettings):
     llm_model: str = Field(default="claude-sonnet-5", alias="LLM_MODEL")
     # AI double-check of flagged figures (opt-in per report, estimate shown first).
     gemini_api_key: str | None = Field(default=None, validation_alias=AliasChoices("GEMINI_API_KEY", "GEMINI_KEY"))
-    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="GEMINI_MODEL")
+    # The Gemini model every Gemini call uses: v2's page reading, the AI double-check and AI page
+    # layouts. GEMINI_MODEL is not read any more, so a server whose env still names an older model
+    # (for example gemini-2.5-flash) uses this one. Blank: gemini-3.5-flash-lite.
+    gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="V2_GEMINI_MODEL")
     # "gemini" (AI Studio key, AIza...) or "vertex" (Vertex AI express key, AQ....). Unset: by the key.
     gemini_api: str = Field(default="", alias="GEMINI_API")
     # Your plan's prices, USD per million tokens — confirm against Google's current price list.
@@ -207,6 +210,12 @@ class Settings(BaseSettings):
     # read with (its schema_version says which).
     pipeline_v2: bool = Field(default=True, alias="PIPELINE_V2")
 
+    @field_validator("gemini_model", mode="before")
+    @classmethod
+    def _empty_gemini_model(cls, v: object) -> object:
+        """An empty V2_GEMINI_MODEL (a template's blank line) means the default model."""
+        return "gemini-3.5-flash-lite" if v is None or (isinstance(v, str) and not v.strip()) else v
+
     @field_validator("pipeline_v2", mode="before")
     @classmethod
     def _empty_pipeline_v2(cls, v: object) -> object:
@@ -231,10 +240,6 @@ class Settings(BaseSettings):
     # Which model provider v2 reads pages with: "gmi" (GMI Cloud's OpenAI-compatible API, paid) or
     # "gemini" (Google's own API, the GEMINI_API_KEY above). Unset: gmi when its key is set.
     v2_provider: str = Field(default="", alias="V2_PROVIDER")
-    # The Gemini model v2 reads pages with on Google's own API. Its own setting: v2 never follows
-    # GEMINI_MODEL (the AI double-check's), so a server whose GEMINI_MODEL is still an older model
-    # reads pages with this one. Blank: gemini-3.5-flash-lite.
-    v2_gemini_model: str = Field(default="gemini-3.5-flash-lite", alias="V2_GEMINI_MODEL")
     gmi_api_key: str | None = Field(default=None, alias="GMI_API_KEY")
     gmi_base_url: str = Field(default="", alias="GMI_BASE_URL")
     gmi_model: str = Field(default="", alias="GMI_MODEL")
