@@ -204,3 +204,29 @@ def test_photos_left_in_decoration_inside_a_picture_cut_with_its_words_are_that_
     units: dict = {}
     site_v2.plan_collages(doc, {1: pieces}, units, set())
     assert units == {} and [b["id"] for b in doc["sections"][0]["blocks"]] == ["s1b1", "s1b2"]
+
+
+def test_a_title_bars_shape_hidden_under_the_pages_ground_is_no_panel_the_tiles_are_cut_on_their_own():
+    """A slide's title bar drawn as a navy shape reaching down the whole left side of the page, painted
+    over by the page's ground (drawn after it), with a grey panel on that ground holding three columns of
+    tiles, each under its heading (the third clear of the navy shape's box): the shape holds no words
+    where the ground covers it. The columns are one cut of the grey panel they are printed on, every
+    column in it, and never the title bar above it."""
+    D = lambda k, box, fill: P(f"p1-d{k}", "drawing", box, {"fill": fill})  # noqa: E731
+    pieces = [D(1, (0, 0, 960, 540), "#ffffff"), D(2, (0, 0, 960, 77), "#797b7c"), D(3, (0, 0, 399, 540), "#00153e"),
+              D(4, (0, 76, 960, 540), "#fdfdfd"), D(6, (23, 89, 950, 532), "#f2f2f2"),
+              _txt("p1-t1", (10, 45, 210, 62), "ITC: A Global Exemplar in Sustainability")]
+    blocks = []
+    for k, (x0, x1) in enumerate(((25, 150), (180, 300), (380, 500))):
+        head = _txt(f"p1-t{10 * k + 10}", (x0, 97, x1, 125), f"Column {k}")
+        vals = [_txt(f"p1-t{10 * k + 11 + j}", (x0, 140 + 60 * j, x1, 170 + 60 * j), f"{k}{j} million") for j in range(3)]
+        pieces += [head] + vals
+        blocks += [_blk(f"s1b{2 * k + 1}", "heading", [head.id]),
+                   _blk(f"s1b{2 * k + 2}", "kpi_tiles", [v.id for v in vals], tiles=[{"value": [], "label": []}])]
+    units: dict = {}
+    site_v2.plan_panels(_doc(blocks), {1: pieces}, units, set())
+    assert sorted(units) == ["s1b1"]
+    assert [b.get("taken_into") for b in blocks] == [None] + ["s1b1"] * 5
+    own = units["s1b1"]["own"]
+    assert "p1-d3" not in {p.id for p in own} and min(p.bbox[1] for p in own) >= 77
+    assert "p1-d6" in {p.id for p in own}

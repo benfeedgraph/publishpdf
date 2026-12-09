@@ -1003,6 +1003,8 @@ class Assembler:
                 cur.parts.append((plan, plan.content, "continues"))      # (the label says the page carries on)
                 if plan.title_text:
                     cur.titles.append(plan.title_text)
+            elif not t and (self.labels.get(plan.n) or {}).get("new_topic") is True:
+                new(plan, plan.content, "new_topic")     # (no title printed, a topic of its own: its own section)
             elif not t:
                 cur.parts.append((plan, plan.content, "no_title"))
             elif any(same_title(plan.title_text, x) for x in cur.titles):
@@ -1015,12 +1017,60 @@ class Assembler:
                 lead = plan.content[:plan.title_at] if plan.title_at else []
                 prev = cur.parts[-1]
                 back = self._carried_over(prev[1], prev[0].n, lead, plan.n) if prev[0].n == plan.n - 1 else []
-                if back:
+                above = self._above_title(plan, lead, prev[1]) if prev[0].n == plan.n - 1 else []
+                if above:
+                    # (what the page prints above its own title, read before it, is the end of the
+                    # section before: it goes there, the page's own section starts at its title)
+                    cur.parts.append((plan, above, "above_title"))
+                    new(plan, [b for b in plan.content if not any(b is x for x in above)], "new_title_after_lead")
+                elif back:
                     cur.parts.append((plan, back, "lead"))
                     new(plan, [b for b in plan.content if not any(b is x for x in back)], "new_title_after_lead")
                 else:
                     new(plan, plan.content, "new_title")
         return secs
+
+    def _above_title(self, plan: _Plan, lead: list[dict], previous: list[dict]) -> list[dict]:
+        """The blocks read before the page's title and printed wholly above it (every piece of
+        them), when they hold more than one line of text (a kicker or a running line over the title
+        is one), hold no picture (a photo or an icon over a title may be the title's own), don't
+        open with a heading of their own (a passage headed at the page's top may be the new part's
+        preamble: a note's company information before its first policy) unless that heading is the
+        next numbered item of the page before (its "3." after the "2." there) and set nothing larger than
+        the title (a line larger than it opens a part of its own: a company's name over its tiles,
+        a principle's heading over the subtitle the page is labelled by): the end of the section
+        before, printed on this page above its new title. [] otherwise."""
+        pp = self.pages[plan.n]["pieces"]
+        tb = [pp[i].bbox for i in plan.title_ids if i in pp]
+        if not tb or not lead:
+            return []
+        if lead[0].get("type") == "heading":
+            k = self._item_number(lead[0], plan.n)
+            last = next((m for b in reversed(previous) if (m := self._item_number(b, plan.n - 1)) is not None), None)
+            if k is None or last is None or k != last + 1:
+                return []
+        top = min(b[1] for b in tb)
+        size = max(pp[i].size for i in plan.title_ids if i in pp)
+        out, lines = [], 0
+        for b in lead:
+            if b.get("source") == "picture" or b.get("type") == "image":
+                return []
+            ps = [pp[i] for i in block_ids(b) if i in pp]
+            texts = [p for p in ps if p.is_text]
+            if not texts or max(p.bbox[3] for p in ps) > top + 1.0 or max(p.size for p in texts) > size + 0.5:
+                return []
+            out.append(b)
+            lines += len(texts)
+        return out if lines > 1 else []
+
+    def _item_number(self, b: dict, n: int) -> int | None:
+        """The number a paragraph or a heading on page n opens with ("6.", "(3)"), None without one."""
+        if b.get("type") not in ("paragraph", "heading"):
+            return None
+        lines = self._texts_of(block_ids(b), n)
+        first = lines[0].text.split() if lines else []
+        m = _MARK.fullmatch(first[0]) if first else None
+        return int(m.group(1)) if m and m.group(1) else None
 
     def _carried_over(self, prev: list[dict], pn: int, lead: list[dict], n: int) -> list[dict]:
         """The blocks at the top of page n (before its title) that carry on the last block of page
@@ -1199,7 +1249,9 @@ class Assembler:
         queue = [b for b in blocks if b.get("source") == "picture" or any(i not in self.used for i in block_ids(b))]
         out = sec["blocks"]
         placed = False
-        if join in ("no_title", "same_title", "lead", "continues") and queue:
+        if join == "above_title":
+            self._lead_placed.add(n)
+        if join in ("no_title", "same_title", "lead", "continues", "above_title") and queue:
             try:
                 placed = self._continue(sec, out, queue, n, marker)
             except Exception as e:  # noqa: BLE001 - not joined; the page's blocks follow as they are
@@ -1919,6 +1971,7 @@ class Assembler:
             out["note_columns"] = notes                  # (a reference to the notes: no values)
         if group.get("_part_columns"):
             out["part_columns"] = group.pop("_part_columns")   # (cut from the column on their left)
+        out["_xr"] = group.pop("_xr", None)
         out["_head0"] = group.pop("_head0", Counter())
         out.update({"page_groups": [group], "ids": ids, "source": dict(group["source"]), "crop_bbox": group["crop_bbox"],
                     "cut": group.get("cut", True),
@@ -1951,7 +2004,13 @@ class Assembler:
             hdr, body, word_parts, given, cut = split
         ncols = max([len(r) for r in body] + [sum(s or 1 for _, s in r) for r in hdr] + [0])
         regridded = False
-        if inherit and any(len(r) != inherit["columns"] for r in body):
+        placed = None
+        if inherit and any(len(r) != inherit["columns"] for r in body) and len(inherit.get("_xr") or ()) == inherit["columns"]:
+            placed = self._place_in_columns(hdr, body, n, inherit["_xr"])
+            if placed is not None:
+                hdr, body, word_parts, given = placed
+                ncols = inherit["columns"]
+        if placed is None and inherit and any(len(r) != inherit["columns"] for r in body):
             regrid = self._regrid(body, hdr, n, inherit["columns"])
             if regrid is not None:
                 body, ncols, regridded = regrid, inherit["columns"], True
@@ -2009,6 +2068,8 @@ class Assembler:
         group: dict = {"page": n}
         if cut:
             group["_part_columns"] = cut
+        if not inherit:
+            group["_xr"] = list(xr)                      # (where its columns print: a continued page's lines go by them)
         if marker is not None:
             group["page_start"] = marker
         if cap_ids:
@@ -2427,6 +2488,103 @@ class Assembler:
             out.append((ids, c, span))
             c += span
         return out
+
+    def _place_in_columns(self, hdr: list, body: list, n: int, xr: list) -> tuple | None:
+        """A continued page's lines set in the table's own columns by where they print, when the
+        labels cut its cells otherwise (two of the table's columns read as one): the table's columns
+        as its first page sets them out (`xr`, each column's extent), each line in the column under
+        its middle, a line printed over two of them cut at its word gaps (real word boxes, as
+        _word_columns cuts them), its header lines each over the columns under it (a line over
+        several spans them). A row's name stays in the names' column. (header rows, body rows, word
+        parts, header spans), or None when the page's lines don't print where the table's columns
+        do (another layout: _regrid's own bands then)."""
+        ncols = len(xr)
+        sizes = [p.size or (p.bbox[3] - p.bbox[1]) for r in body for ids, _ in r for p in self._texts_of(ids, n)]
+        if ncols < 2 or not xr[0] or not sizes:
+            return None
+        slack = statistics.median(sizes)
+        # (a page set further left or right than the table's first page, as facing pages' margins
+        # are: the names' left edge and the last column's right edge move by the same amount, and
+        # the columns move with them; edges that move apart are another layout)
+        names = [p for r in body for ids, _ in r[:1] for p in self._texts_of(ids, n)]
+        rest = [p for r in body for ids, _ in r[1:] for p in self._texts_of(ids, n)]
+        last = max((c[2] for c in xr[1:] if c), default=None)
+        if not names or not rest or last is None:
+            return None
+        dl, dr = min(p.bbox[0] for p in names) - xr[0][0], max(p.bbox[2] for p in rest) - last
+        if abs(dl - dr) > slack:
+            return None
+        dx = (dl + dr) / 2
+        xr = [(c[0] + dx, c[1], c[2] + dx, c[3]) if c else c for c in xr]
+
+        def column(x0: float, x1: float) -> int | None:
+            mid = (x0 + x1) / 2
+            near = [(0.0 if c[0] <= mid <= c[2] else min(abs(mid - c[0]), abs(mid - c[2])), k)
+                    for k, c in enumerate(xr) if k and c]
+            k = min(near)[1] if near else None
+            return k if k is not None and min(near)[0] <= slack else None
+
+        def real(p: Piece) -> bool:
+            given_words = p.data.get("words") if isinstance(p.data, dict) else None
+            return bool(given_words) and squash("".join(w.text for w in p.words)) == squash(p.text)
+        new_body, parts = [], {}
+        for ri, r in enumerate(body):
+            cells: list[list[str]] = [[] for _ in range(ncols)]
+            for c, (ids, _s) in enumerate(r):
+                for i in ids:
+                    p = self.pieces.get(i)
+                    if c == 0 or p is None or p.page != n or not p.is_text:
+                        cells[0 if c == 0 else (column(p.bbox[0], p.bbox[2]) or 0) if p is not None else 0].append(i)
+                        continue
+                    where = [column(w.bbox[0], w.bbox[2]) for w in p.words] or [column(p.bbox[0], p.bbox[2])]
+                    if any(k is None for k in where):
+                        return None                       # (printed where the table has no column)
+                    if len(set(where)) == 1 or not real(p):
+                        k = where[0] if len(set(where)) == 1 else column(p.bbox[0], p.bbox[2])
+                        if k is None or (ri, k) in parts:
+                            return None
+                        cells[k].append(i)
+                        continue
+                    if where != sorted(where):
+                        return None
+                    for k in sorted(set(where)):
+                        a, z = where.index(k), len(where) - where[::-1].index(k)
+                        if cells[k] or (ri, k) in parts:
+                            return None                   # (a part shares its column with another line)
+                        parts[(ri, k)] = (i, a, z)
+            new_body.append([(ids, None) for ids in cells])
+        new_hdr, new_given = [], {}
+        for k, r in enumerate(hdr):
+            row = [([], None) for _ in range(ncols)]
+            cells: list[list] = []          # [first column, last column, ids]: lines over shared columns are one cell
+            for ids, _s in r:
+                for i in ids:
+                    p = self.pieces.get(i)
+                    if p is None or p.page != n or not p.is_text:
+                        continue
+                    under = [c for c in range(1, ncols) if xr[c] and p.bbox[0] - 2 <= (xr[c][0] + xr[c][2]) / 2 <= p.bbox[2] + 2]
+                    if not under:
+                        j = column(p.bbox[0], p.bbox[2])
+                        under = [j] if j is not None else [0]
+                    cells.append([min(under), max(under), [i]])
+            joined = True
+            while joined:                   # (a unit line stacked under its year over both its columns)
+                joined = False
+                for a in range(len(cells)):
+                    for b in range(a + 1, len(cells)):
+                        if cells[a][0] <= cells[b][1] and cells[b][0] <= cells[a][1]:
+                            cells[a] = [min(cells[a][0], cells[b][0]), max(cells[a][1], cells[b][1]), cells[a][2] + cells[b][2]]
+                            del cells[b]
+                            joined = True
+                            break
+                    if joined:
+                        break
+            for first, last, ids in cells:
+                row[first] = (row[first][0] + ids, None)
+                if last > first:
+                    new_given[(k, first)] = max(new_given.get((k, first), 1), last - first + 1)
+            new_hdr.append(row)
+        return new_hdr, new_body, parts, new_given
 
     def _regrid(self, body: list, hdr: list, n: int, ncols: int) -> list | None:
         """A continued page's rows set out in the table's columns when the label cut this page's

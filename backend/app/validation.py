@@ -341,16 +341,22 @@ def _unbracketed(read: str) -> str:
 
 def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int | None = None,
                        verified: set[str] | None = None, text_confirmed: set[str] | None = None,
-                       reads: dict[str, list[str]] | None = None, checked: set[str] | None = None) -> list[Issue]:
+                       reads: dict[str, list[str]] | None = None, checked: set[str] | None = None,
+                       tiebreak=None) -> list[Issue]:
     """Render each figure's region and read it with OCR (a different method from the
     text layer). A figure passes only if a reading agrees exactly on digits, sign and kind.
-    `reads` can come from reextraction_reads_parallel (run alongside other checks)."""
+    `reads` can come from reextraction_reads_parallel (run alongside other checks).
+    `tiebreak`: when most OCR readings contradict a text-layer value that both PDF parsers
+    confirm, one more reading of the printed figure decides (tiebreak([(figure, crop png)]) ->
+    {fid: reading or None}, at most TIEBREAK_MAX figures a report): a reading that gives the
+    value makes the finding a warning (OCR outvoted); any other answer, or none, leaves it
+    blocking. Values the PDF parsers don't both confirm are never asked about."""
     figs = [f for f in _active(schema) if f["kind"] in REEXTRACT_KINDS]
     if checked is not None:
         checked.update(f["id"] for f in figs)
-    issues = []
-    if reads is None:
-        reads = reextraction_reads(figs, doc, workers or _ocr_workers())
+    issues, outvoted = [], []
+    if reads is None:                       # (the same chunks as the pool reads: the same readings)
+        reads = reextraction_reads_chunked(figs, doc, workers or _ocr_workers())
     # (a note's own number is printed in brackets, "(1)", its brackets text: the re-read is matched
     # without them, so it reads as the note's number, never as a negative amount)
     ok = lambda f: any(reextraction_matches(f["raw"], _unbracketed(r) if f.get("note_number") else r, f["kind"])  # noqa: E731
@@ -367,17 +373,95 @@ def check_reextraction(schema: dict, doc: pymupdf.Document | None, workers: int 
         # match what's printed (e.g. hidden text saying 46.20 over a printed 48.20).
         digit_reads = [r for r in rs if re.search(r"\d", r)]
         against = sum(1 for r in digit_reads if ocr_contradicts(f["raw"], r))
-        if f["method"] == "text_layer" and text_confirmed and f["id"] in text_confirmed \
-                and against * 2 < max(1, len(digit_reads)):
+        confirmed = f["method"] == "text_layer" and bool(text_confirmed) and f["id"] in text_confirmed
+        if confirmed and against * 2 < max(1, len(digit_reads)):
             issues.append(_fig_issue("re_extraction", "warning", f,
                                      "The image re-read couldn't read this cleanly, but two independent PDF "
                                      "parsers read it identically and no reading shows different digits.",
                                      expected=f["raw"], actual=rs[-1] if rs else "(unreadable)"))
             continue
-        issues.append(_fig_issue("re_extraction", "blocking", f,
-                                 "A second, independent reading of the PDF page disagrees with this value.",
-                                 expected=f["raw"], actual=rs[-1] if rs else "(unreadable)"))
+        if confirmed and tiebreak is not None:
+            outvoted.append((f, rs))
+            continue
+        issues.append(_reread_disagrees(f, rs))
+    if outvoted:
+        issues += _tiebroken(outvoted, doc, tiebreak)
     return issues
+
+
+TIEBREAK_MAX = 40   # figures a report: the most outvoted values one more reading is asked about
+
+
+def _reread_disagrees(f: dict, rs: list[str]) -> Issue:
+    return _fig_issue("re_extraction", "blocking", f,
+                      "A second, independent reading of the PDF page disagrees with this value.",
+                      expected=f["raw"], actual=rs[-1] if rs else "(unreadable)")
+
+
+def tiebreak_crop(doc: pymupdf.Document, f: dict) -> bytes | None:
+    """The printed figure alone, as a PNG for one more reading: its box with a margin of half its
+    line's height (a thin first or last glyph stays whole), at the OCR's crop resolution; a figure
+    printed in parts (wrapped over lines) as its parts side by side, in reading order, as the OCR
+    reads it."""
+    page = doc[f["source"]["page"] - 1]
+    pixes = []
+    for x0, y0, x1, y1 in f["source"].get("parts") or [f["source"]["bbox"]]:
+        m = 0.5 * (y1 - y0)
+        clip = pymupdf.Rect(x0 - m, y0 - m / 2, x1 + m, y1 + m / 2) & page.rect
+        if clip.is_empty:
+            return None
+        pixes.append(page.get_pixmap(dpi=ocr.CROP_DPI, clip=clip))
+    if len(pixes) == 1:
+        return pixes[0].tobytes("png")
+    from PIL import Image
+    ims = [Image.frombytes("RGB", (p.width, p.height), p.samples) for p in pixes]
+    sheet = Image.new("RGB", (sum(i.width for i in ims) + 40 * (len(ims) - 1), max(i.height for i in ims)), "white")
+    x = 0
+    for i in ims:
+        sheet.paste(i, (x, 0))
+        x += i.width + 40
+    return ocr._png(sheet)
+
+
+def _tie_matches(f: dict, read: str) -> bool:
+    """The tie-break's reading gives the figure's value, compared in the figure's own kind: a date
+    as the extractor reads dates (parse_date: "1st July 2017" and "01-07-2017" are one date), a
+    note's number without its brackets, any other value as the re-read compares it (digits, sign
+    and kind: a percentage keeps its %)."""
+    if f["kind"] == "date":
+        from app.extraction.dates import parse_date
+        a, b = parse_date(f["raw"]), parse_date(read)
+        if a and b:
+            return a.iso == b.iso
+    return reextraction_matches(f["raw"], _unbracketed(read) if f.get("note_number") else read, f["kind"])
+
+
+def _tiebroken(outvoted: list[tuple[dict, list[str]]], doc: pymupdf.Document | None, tiebreak) -> list[Issue]:
+    """The findings of text-layer values both PDF parsers confirm and most OCR readings
+    contradict, after one more reading of each printed figure (page order, TIEBREAK_MAX of them):
+    a warning when that reading gives the value, else blocking as before."""
+    outvoted = sorted(outvoted, key=lambda x: (x[0]["source"]["page"], x[0]["id"]))
+    asked = []
+    for f, _rs in outvoted[:TIEBREAK_MAX]:
+        png = tiebreak_crop(doc, f) if doc is not None else None
+        if png:
+            asked.append((f, png))
+    try:
+        got = tiebreak(asked) if asked else {}
+    except Exception:  # noqa: BLE001 - no reading: the finding stays as it was
+        got = {}
+    out = []
+    for f, rs in outvoted:
+        read = (got.get(f["id"]) or "").strip()
+        if read and _tie_matches(f, read):
+            out.append(_fig_issue("re_extraction", "warning", f,
+                                  "OCR misreads this value: most of its readings show other digits, but the PDF's "
+                                  "text layer, a second PDF parser and a separate reading of the printed figure "
+                                  "all give it.",
+                                  expected=f["raw"], actual=f"printed figure read as {read}; OCR {rs[-1] if rs else '(unreadable)'}"))
+        else:
+            out.append(_reread_disagrees(f, rs))
+    return out
 
 
 PARALLEL_REREAD_MIN = 800      # figures; below this one process is faster than starting several
@@ -392,28 +476,42 @@ def _reads_chunk(pdf_bytes: bytes, figs: list[dict], workers: int) -> dict[str, 
         doc.close()
 
 
+def reread_chunks(figs: list[dict]) -> list[list[dict]]:
+    """The figures in the chunks every OCR reading takes, however it runs: in page order, whole
+    batches, REREAD_CHUNKS chunks on a report of PARALLEL_REREAD_MIN figures or more (else one).
+    Each chunk is read on its own (its pass 1b and single reads take that chunk's unconfirmed
+    figures), so one process reading them in turn gets the same readings as a pool: the reading
+    of a figure depends on its batch's neighbours, and the batches are always the same."""
+    figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
+    n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
+    size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
+    return [figs[i:i + size] for i in range(0, len(figs), size)] or [[]]
+
+
+def reextraction_reads_chunked(figs: list[dict], doc: pymupdf.Document, workers: int) -> dict[str, list[str]]:
+    """reextraction_reads chunk by chunk (reread_chunks), in this process."""
+    out: dict[str, list[str]] = {}
+    for c in reread_chunks(figs):
+        out.update(reextraction_reads(c, doc, workers))
+    return out
+
+
 def reextraction_reads_parallel(schema: dict, pdf_bytes: bytes, pool=None) -> dict[str, list[str]]:
-    """The OCR readings for every figure, split by page range across processes (cutting
-    crops is single-threaded per PDF document). Same readings as one process, sooner."""
-    import os
+    """The OCR readings for every figure, its chunks (reread_chunks) across processes (cutting
+    crops is single-threaded per PDF document). The same readings as one process, sooner."""
     figs = [f for f in _active(schema) if f["kind"] in REEXTRACT_KINDS]
     from app.runtime import process_workers
     cores = process_workers(cap=16)
     # Always the same split for the same document, whatever the machine: results must not
-    # depend on hardware. Chunks are whole batches, so pass 1 reads identical batches.
-    n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
-    figs.sort(key=lambda f: (f["source"]["page"], f["id"]))
-    size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
-    chunks = [figs[i:i + size] for i in range(0, len(figs), size)] or [[]]
+    # depend on hardware, nor on whether a pool ran them.
+    chunks = reread_chunks(figs)
     per = max(2, -(-cores // len(chunks)) + 1)
     if pool is None or len(chunks) == 1:
-        out: dict[str, list[str]] = {}
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         try:
-            out.update(reextraction_reads(figs, doc, _ocr_workers()))
+            return reextraction_reads_chunked(figs, doc, _ocr_workers())
         finally:
             doc.close()
-        return out
     futures = [pool.submit(_reads_chunk, pdf_bytes, c, per) for c in chunks]
     merged: dict[str, list[str]] = {}
     for fut in futures:
@@ -1487,10 +1585,11 @@ def _safe_reads(schema: dict, pdf_bytes: bytes, pool) -> dict[str, list[str]] | 
 
 def run_all(schema: dict, pdf_bytes: bytes, artifact: dict, bundle_files: dict[str, bytes] | None,
             *, threshold: float, reextract: bool = True, progress=None,
-            page_map: list[dict] | None = None) -> tuple[list[Issue], dict[str, Any]]:
+            page_map: list[dict] | None = None, tiebreak=None) -> tuple[list[Issue], dict[str, Any]]:
     """Runs every validation agent. Each positive confirmation is tallied per figure, so
     the summary can say how many independent agents agreed on each value, and each agent
-    records which figures it looked at, so the summary can say how far each one reached."""
+    records which figures it looked at, so the summary can say how far each one reached.
+    `tiebreak`: the re-read's one more reading of outvoted values (check_reextraction)."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     verified: dict[str, set[str]] = {k: set() for k, *_ in AGENTS}
     checked: dict[str, set[str]] = {k: set() for k, *_ in AGENTS}
@@ -1544,7 +1643,7 @@ def run_all(schema: dict, pdf_bytes: bytes, artifact: dict, bundle_files: dict[s
                     reads = reads_future[1].get("r")
                 return check_reextraction(schema, doc, verified=verified["re_extraction"],
                                           text_confirmed=verified["traceability"] & verified["second_parser"], reads=reads,
-                                          checked=checked["re_extraction"])
+                                          checked=checked["re_extraction"], tiebreak=tiebreak)
             issues += step("Visual re-read", reread)
     finally:
         if pool:

@@ -185,9 +185,17 @@ STAGGERED = 0.8              # sub-columns one header heads, filled one at a tim
 def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[list[list[str]]], int]:
     """A header row holding a line set over several columns (a year over its sub-columns) and,
     below every such line, lines set within one column (each column's own name): two header rows,
-    the spanning lines' tier above the columns' names. Returns (the rows, how many were split)."""
+    the spanning lines' tier above the columns' names. A line under a spanning line that stands level
+    with another header row's column name under it is a column's name too, not the spanning line's
+    unit (_stuck: `others`); and lines split off that stand level with the next header row's lines
+    are that row's, as printed ("Number | (₹ in Crores)" under "As at 31st March, 2026"): they join
+    it (_carried). Returns (the rows, how many were split)."""
     out, made = [], 0
-    for row in head:
+    every = [i for r in head for c in r for i in c]
+    carry: list[str] = []
+    for n, row in enumerate(head):
+        if carry:
+            row, carry = _carried(row, carry, box, bands), []
         ids = [i for c in row for i in c if i in box]
         wide = [i for i in ids if _band_of(box[i], bands)[1] > 1]
         if not wide:
@@ -198,7 +206,7 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
         def under(i: str) -> bool:                # (set below every spanning line: the sub-columns' tier)
             h = box[i][3] - box[i][1]
             return i not in wide and box[i][1] >= cut - 0.25 * h
-        low = {i for i in ids if under(i)} - set(_stuck(row, box, bands))
+        low = {i for i in ids if under(i)} - set(_stuck(row, box, bands, every))
         # (a column's own header wrapped over lines, starting above the cut, stays whole in the upper row)
         for c in row:
             lines = [i for i in c if i in box]
@@ -208,17 +216,38 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
             out.append(row)
             continue
         out.append([[i for i in c if i not in low] for c in row])
-        out.append([[i for i in c if i in low] for c in row])
+        nxt = [i for c in head[n + 1] for i in c if i in box] if n + 1 < len(head) else []
+        if nxt and all(any(min(box[i][3], box[j][3]) > max(box[i][1], box[j][1]) for j in nxt) for i in low):
+            carry = [i for c in row for i in c if i in low]      # (level with the next row's lines: its own)
+        else:
+            out.append([[i for i in c if i in low] for c in row])
         made += 1
     return out, made
 
 
-def _stuck(row: list[list[str]], box: dict, bands: list) -> dict[str, int]:
+def _carried(row: list[list[str]], carry: list[str], box: dict, bands: list) -> list[list[str]]:
+    """A header row with the lines carried into it from the row above: each joins the row's cell that
+    holds a line of its own column (else a cell of its own at the row's end), and a cell given
+    lines reads as printed, top to bottom."""
+    row = [list(c) for c in row]
+    for i in carry:
+        k = _band_of(box[i], bands)[0]
+        cell = next((c for c in row if any(j in box and _band_of(box[j], bands)[0] == k for j in c)), None)
+        if cell is None:
+            row.append([i])
+        else:
+            cell.append(i)
+            cell.sort(key=lambda j: (box[j][1], box[j][0]) if j in box else (0.0, 0.0))
+    return row
+
+
+def _stuck(row: list[list[str]], box: dict, bands: list, others=()) -> dict[str, int]:
     """The lines of a header row that are part of a header set over several columns: lines stacked
     right on a spanning line (within a line's height, one over another), their middles within its
     width: those above it ("As at" set over "31st March, 2026"), and those under it when they
     stand in one column only (its unit, "(₹ in Crores)"; lines under it in two columns or more are
-    the sub-columns' own names). {line: the spanning line's first band}."""
+    the sub-columns' own names; so are those set level with a column's name under it that another
+    header row holds: `others`, the lines of every header row). {line: the spanning line's first band}."""
     ids = [i for c in row for i in c if i in box]
     wide = [i for i in ids if _band_of(box[i], bands)[1] > 1]
     out: dict[str, int] = {}
@@ -227,12 +256,16 @@ def _stuck(row: list[list[str]], box: dict, bands: list) -> dict[str, int]:
         inside = [i for i in ids if i not in wide and W[0] <= (box[i][0] + box[i][2]) / 2 <= W[2]]
         above = sorted((i for i in inside if box[i][3] <= W[1] + 0.5 * (box[i][3] - box[i][1])), key=lambda i: -box[i][1])
         below = sorted((i for i in inside if i not in above), key=lambda i: box[i][1])
+        # (another header row's column names under it, level with those lines: the same tier)
+        names = [i for i in others if i in box and i not in ids and W[0] <= (box[i][0] + box[i][2]) / 2 <= W[2]
+                 and _band_of(box[i], bands)[1] == 1
+                 and any(min(box[i][3], box[j][3]) > max(box[i][1], box[j][1]) for j in below)]
         edge = W[1]
         for i in above:
             if edge - box[i][3] > box[i][3] - box[i][1]:
                 break
             out[i], edge = k, box[i][1]
-        if len({_band_of(box[i], bands)[0] for i in below}) == 1:
+        if len({_band_of(box[i], bands)[0] for i in below + names}) == 1:
             edge = W[3]
             for i in below:
                 if box[i][1] - edge > box[i][3] - box[i][1]:
