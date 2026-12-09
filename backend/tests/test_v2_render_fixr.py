@@ -315,6 +315,26 @@ def test_cuts_printed_side_by_side_are_one_row_and_the_next_row_starts_below():
     assert rows == [["a", "b", "c"], ["d", "e"], "p", "f"]          # text between cuts keeps its place
 
 
+def test_a_row_of_small_cuts_printed_close_together_is_no_wider_than_their_printed_span():
+    # two product shots printed side by side in one panel of a slide, the second a little way right of
+    # the first: the row is as wide as their printed span at the scale they show at most, each cell no
+    # wider than its cut, the room left over between them (never the second pushed to the column's end)
+    def unit(bid, bbox, mx):
+        return {"b": {"id": bid, "type": "image", "cutout": {"page": 10, "bbox": ",".join(str(v) for v in bbox),
+                                                              "share": 15.0, "max": mx}}, "marker": None, "page": 10}
+    s = {"plan": [unit("gravies", (660.94, 256.18, 806.84, 393.91), 233), unit("snacks", (819.34, 256.0, 943.52, 382.53), 199),
+                  unit("farmland", (660.10, 402.94, 805.10, 520.53), 232), unit("sunbean", (841.36, 385.90, 929.12, 516.32), 140)]}
+    site_v2._rows(s)
+    assert [[b["id"] for b in it["row"]] for it in s["plan"]] == [["gravies", "snacks"], ["farmland", "sunbean"]]
+    assert [it["row_max"] for it in s["plan"]] == [453, 431]          # (943.52 - 660.94) and (929.12 - 660.10) x 1.6
+    # (cuts printed overlapping a little: never less than their widest showing and the gap between them)
+    t = {"plan": [unit("a", (100, 100, 300, 200), 320), unit("b", (260, 100, 460, 200), 320)]}
+    site_v2._rows(t)
+    assert t["plan"][0]["row_max"] == 320 + 320 + site_v2.ROW_GAP
+    css = site_v2.V2_CSS
+    assert "max-width:var(--rw,none)" in css and "justify-content:space-between" in css and "max-width:var(--m,none)" in css
+
+
 def test_a_scanned_pages_read_text_stays_in_report_md():
     doc = {"schema_version": "2.0", "metadata": _meta(), "figures": {},
            "pages": [{"page": 1, "width": 960, "height": 540, "read_from_picture": "no text layer"}],
