@@ -156,6 +156,10 @@ class Settings(BaseSettings):
     # Scheme and port suffix of tenant sites. Production: https and "".
     public_scheme: str = Field(default="https", alias="PUBLIC_SCHEME")
     public_port_suffix: str = Field(default="", alias="PUBLIC_PORT_SUFFIX")
+    # IndexNow (app.search): after a publish, tell search engines which pages of an indexable site
+    # changed. Unset: on in production only. The endpoint is never changed in production.
+    indexnow: bool | None = Field(default=None, alias="INDEXNOW")
+    indexnow_endpoint: str = Field(default="https://api.indexnow.org/indexnow", alias="INDEXNOW_ENDPOINT")
     # No longer printed on pages (issue #7: it went out as "DEVELOPMENT PLACEHOLDER. …"). A page
     # shows only the disclaimer its workspace saved; still read so an existing setting isn't an error.
     disclaimer_default_text: str | None = Field(default=None, alias="DISCLAIMER_DEFAULT_TEXT")
@@ -215,6 +219,11 @@ class Settings(BaseSettings):
     def _empty_gemini_model(cls, v: object) -> object:
         """An empty V2_GEMINI_MODEL (a template's blank line) means the default model."""
         return "gemini-3.5-flash-lite" if v is None or (isinstance(v, str) and not v.strip()) else v
+
+    @field_validator("indexnow", mode="before")
+    @classmethod
+    def _empty_indexnow(cls, v: object) -> object:
+        return None if isinstance(v, str) and not v.strip() else v
 
     @field_validator("pipeline_v2", mode="before")
     @classmethod
@@ -334,6 +343,10 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.env == "production"
+
+    @property
+    def indexnow_on(self) -> bool:
+        return self.indexnow if self.indexnow is not None else self.is_production
 
     @property
     def dashboard_url(self) -> str:

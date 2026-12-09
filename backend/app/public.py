@@ -4,7 +4,8 @@
 
 Hosts:
   <custom subdomain>              live custom domain  -> canonical origin https://<host>
-  PREVIEW_URL_PATTERN (per slug)  platform preview    -> noindex; 301 to the custom domain once live
+  PREVIEW_URL_PATTERN (per slug)  platform preview    -> noindex unless the workspace may be indexed
+                                                         there (app.search); 301 to the custom domain once live
   anything else                   404
 
 Published bundles are immutable; this server only (a) fills in the origin, (b) adds
@@ -26,7 +27,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse, RedirectResponse, Response
 from sqlalchemy import select
 
-from app import db, storage
+from app import db, search, storage
 from app.config import get_settings
 from app.models import Domain, EdgeHit, Tenant, TenantSettings
 from app.render.site import ORIGIN_PLACEHOLDER, robots_txt
@@ -47,6 +48,8 @@ class Site:
     origin: str
     preview: bool
     redirect_to: str | None
+    # A preview (platform) site search engines may index (app.search.searchable_on_platform).
+    searchable: bool = False
 
 
 _HOST_CACHE: dict[str, tuple[float, Site | None]] = {}
@@ -73,7 +76,8 @@ def resolve_host(host: str) -> Site | None:
             if t is not None and t.status == "active":
                 live = s.scalars(select(Domain).where(Domain.tenant_id == t.id, Domain.status == "live")).first()
                 origin = f"{cfg.public_scheme}://{host}{cfg.public_port_suffix}"
-                site = Site(t.id, t.slug, origin, True, f"https://{live.hostname}" if live else None)
+                site = Site(t.id, t.slug, origin, True, f"https://{live.hostname}" if live else None,
+                            searchable=live is None and search.searchable_on_platform(s, t.id))
             elif t is None:
                 site = _renamed_site(s, m.group(1))
         else:
@@ -215,7 +219,8 @@ def site_by_slug(slug: str) -> Site | None:
         if t is not None and t.status == "active":
             live = s.scalars(select(Domain).where(Domain.tenant_id == t.id, Domain.status == "live")).first()
             site = Site(t.id, t.slug, get_settings().preview_origin(t.slug), True,
-                        f"https://{live.hostname}" if live else None)
+                        f"https://{live.hostname}" if live else None,
+                        searchable=live is None and search.searchable_on_platform(s, t.id))
         elif t is None:
             site = _renamed_site(s, slug.lower())
     _HOST_CACHE[key] = (time.monotonic(), site)
@@ -268,17 +273,21 @@ def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
     ua = request.headers.get("user-agent", "")
     headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin",
                "Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"}
+    # A platform site stays out of search unless its workspace may be indexed there (app.search).
+    hidden = site.preview and not site.searchable
     if site.preview:
-        headers["X-Robots-Tag"] = "noindex, nofollow"
         headers["Cache-Control"] = "no-cache"          # reviewers must always see the latest publish
+    if hidden:
+        headers["X-Robots-Tag"] = "noindex, nofollow"
     if ".." in req_path.split("/") or "\\" in req_path:
         return PlainTextResponse("Not found", status_code=404, headers=headers)
 
     manifest = load_manifest(site)
-    if req_path == "/robots.txt":
-        body = robots_txt("allow_all", preview=True) if site.preview else None
-        if body is not None:
-            return PlainTextResponse(body, headers=headers)
+    if req_path == "/robots.txt" and hidden:
+        return PlainTextResponse(robots_txt("allow_all", preview=True), headers=headers)
+    if not hidden and req_path == f"/{search.indexnow_key(site.origin)}.txt":
+        # IndexNow's proof that the list of changed pages came from this site
+        return PlainTextResponse(search.indexnow_key(site.origin), headers=headers)
     if manifest is None:
         _log_hit(site, host, req_path, None, 404, ua)
         return _not_found(headers, "Nothing has been published here yet.")
@@ -304,11 +313,14 @@ def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
     if ctype.startswith(("text/", "application/json", "application/xml")):
         text = data.decode("utf-8").replace(ORIGIN_PLACEHOLDER, site.origin)
         if ctype.startswith("text/html"):
-            if site.preview:
+            if hidden:
                 text = text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
             st = _settings(site.tenant_id)
             if st and st.ga4_measurement_id:
                 text = text.replace("</body>", ga_snippet(st.ga4_measurement_id, st.consent_banner_enabled) + "</body>", 1)
+        if req_path.endswith("/report.md") and req_path[: -len("report.md")] in manifest["paths"]:
+            # The Markdown copy is for AI tools; search engines are pointed at its web page.
+            headers["Link"] = f'<{site.origin}{req_path[: -len("report.md")]}>; rel="canonical"'
         return Response(text, media_type=ctype, headers=headers)
     if ctype == "application/pdf":
         headers["Content-Disposition"] = "inline"

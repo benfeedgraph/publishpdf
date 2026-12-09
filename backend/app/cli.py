@@ -162,7 +162,7 @@ def _seed_demo(admin_email: str) -> int:
 
     from sqlalchemy import select
 
-    from app import db, domain_jobs, jobs, pipeline  # noqa: F401 - registers handlers
+    from app import db, domain_jobs, jobs, pipeline, search  # noqa: F401 - registers handlers
     from app.config import get_settings
     from app.models import Membership, Report, ReportVersion, Tenant, User
     from app.reports import create_upload, publish

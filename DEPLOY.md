@@ -99,10 +99,15 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 | `RAZORPAY_RECONCILE_AFTER_MINUTES` | `15` | |
 | `PLAN_PRICE_INR_STARTER`, `PLAN_PRICE_INR_PRO` | none | that plan shows no price and can't be paid for; anything but a whole number of rupees stops the settings loading (migrate and the API refuse to start) |
 | `CREDIT_PACKS` | `""` | no packs on sale; a malformed value stops the settings loading |
+| `INDEXNOW` (**new**) | on with `APP_ENV=production`, off elsewhere | after each publish, search engines that use IndexNow (Bing, Yandex, Seznam, Naver and others) are sent the pages of an indexable site that are new, changed or gone. `false` turns it off. Only real https addresses are ever sent |
+| `INDEXNOW_ENDPOINT` (**new**) | `https://api.indexnow.org/indexnow` | never set in production (tests point it at a stand-in) |
 
-Nothing new is needed on Vercel. `COOKIE_SECURE`, CORS (none: the dashboard proxies `/api` and `/sites`
-on its own domain, `frontend/vercel.json`), the CSRF header rule and the public sites' CSP are
-unchanged; the only CSRF exemption is the signed Razorpay webhook.
+Nothing new is set on Vercel. `frontend/vercel.json` now also forwards `/robots.txt` and `/sitemap.xml`
+to the API (`/platform/robots.txt`, `/platform/sitemap.xml`), so deploy the API first: until it has
+those routes, the two addresses answer 404 on publishpdf.ai, which search engines treat as "no rules"
+and "no sitemap" (no harm, but nothing gained). `COOKIE_SECURE`, CORS (none: the dashboard proxies
+`/api` and `/sites` on its own domain), the CSRF header rule and the public sites' CSP are unchanged;
+the only CSRF exemption is the signed Razorpay webhook.
 
 ## 4. Background jobs (new, in the worker)
 
@@ -137,6 +142,23 @@ A v2 build names a new report's pages from the PDF's printed title (`metadata.si
 another report has it). A report that is **already published keeps its live address** on every
 rebuild (v2 or a corrected PDF), so its public URL, canonical link, sitemap entry and search engines'
 copies stay where they are; there is never a second copy at a new address.
+
+Which sites search engines may index (`app/search.py`):
+
+- A workspace's **own domain**, once it is live: as before.
+- The **platform address** (`publishpdf.ai/sites/<workspace>/`), while the workspace has no live
+  domain: only for a workspace on a paid plan (Starter, Pro, Enterprise; a paid month not yet ended,
+  or a plan a platform admin assigned) that isn't the shared demo workspace. Free and demo workspaces'
+  sites there stay `noindex`, as before: anyone can sign up for free and publish any PDF.
+- `publishpdf.ai/robots.txt` and `publishpdf.ai/sitemap.xml` (a sitemap index: the home page, then
+  each indexable workspace site's own sitemap) are made by the API. Each workspace's AI-crawler choice
+  (Settings) is written into `robots.txt` for its own `/sites/<workspace>/` path. Only indexable
+  workspaces are named there, so the list of all workspaces is never public. Both name only sites
+  served on the dashboard's own domain, so `DASHBOARD_BASE_URL` must be `https://publishpdf.ai` (the
+  address the sites use, `https://publishpdf.ai/sites/<workspace>`); with any other host they list
+  no workspace sites (nothing breaks, nothing is gained).
+- A report's `report.md` is no longer in its site's sitemap (it is in `llms.txt` for AI tools) and
+  answers with a canonical link to the report's page, so search engines index the page, not a copy.
 
 ## 7. Settings the PR was tested with (to make production behave like the local test)
 
