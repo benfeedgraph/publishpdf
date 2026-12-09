@@ -465,7 +465,14 @@ def _shape_rects(shown: list[Piece], gone: list[Piece], clip, pictures: bool = F
             continue
         r = (p.bbox[0] - 0.5, p.bbox[1] - 0.5, p.bbox[2] + 0.5, p.bbox[3] + 0.5)
         if p.kind == "drawing":
-            guards = [g for g in shown_draws if _area(_inter(g, r)) > 0 and not _inside(r, g, 0.0)]
+            # (a removed shape drawn with several paths — a legend mark, an arrow in its circle — owns
+            # the paths inside its box: a shown shape holding its own box is its ground, not a shape
+            # lying among it, though the half point the box is widened by reaches past the ground's edge
+            # (a mark set flush with the tiles' ground). A one-path shape owns no other path: what lies
+            # inside it on a ground it is flush with may be the ground's, and stays.)
+            many = (p.data.get("paths") or 1) > 1
+            guards = [g for g in shown_draws if _area(_inter(g, r)) > 0 and not _inside(r, g, 0.0)
+                      and not (many and _inside(p.bbox, g, 0.5))]
             out.append((r, [(g[0] - 0.5, g[1] - 0.5, g[2] + 0.5, g[3] + 0.5) for g in guards]))
         elif p.kind == "image" and pictures and _content(p) and not any(_centre_in(q, r) for q in things):
             out.append((r, []))

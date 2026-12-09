@@ -1017,12 +1017,60 @@ class Assembler:
                 lead = plan.content[:plan.title_at] if plan.title_at else []
                 prev = cur.parts[-1]
                 back = self._carried_over(prev[1], prev[0].n, lead, plan.n) if prev[0].n == plan.n - 1 else []
-                if back:
+                above = self._above_title(plan, lead, prev[1]) if prev[0].n == plan.n - 1 else []
+                if above:
+                    # (what the page prints above its own title, read before it, is the end of the
+                    # section before: it goes there, the page's own section starts at its title)
+                    cur.parts.append((plan, above, "above_title"))
+                    new(plan, [b for b in plan.content if not any(b is x for x in above)], "new_title_after_lead")
+                elif back:
                     cur.parts.append((plan, back, "lead"))
                     new(plan, [b for b in plan.content if not any(b is x for x in back)], "new_title_after_lead")
                 else:
                     new(plan, plan.content, "new_title")
         return secs
+
+    def _above_title(self, plan: _Plan, lead: list[dict], previous: list[dict]) -> list[dict]:
+        """The blocks read before the page's title and printed wholly above it (every piece of
+        them), when they hold more than one line of text (a kicker or a running line over the title
+        is one), hold no picture (a photo or an icon over a title may be the title's own), don't
+        open with a heading of their own (a passage headed at the page's top may be the new part's
+        preamble: a note's company information before its first policy) unless that heading is the
+        next numbered item of the page before (its "3." after the "2." there) and set nothing larger than
+        the title (a line larger than it opens a part of its own: a company's name over its tiles,
+        a principle's heading over the subtitle the page is labelled by): the end of the section
+        before, printed on this page above its new title. [] otherwise."""
+        pp = self.pages[plan.n]["pieces"]
+        tb = [pp[i].bbox for i in plan.title_ids if i in pp]
+        if not tb or not lead:
+            return []
+        if lead[0].get("type") == "heading":
+            k = self._item_number(lead[0], plan.n)
+            last = next((m for b in reversed(previous) if (m := self._item_number(b, plan.n - 1)) is not None), None)
+            if k is None or last is None or k != last + 1:
+                return []
+        top = min(b[1] for b in tb)
+        size = max(pp[i].size for i in plan.title_ids if i in pp)
+        out, lines = [], 0
+        for b in lead:
+            if b.get("source") == "picture" or b.get("type") == "image":
+                return []
+            ps = [pp[i] for i in block_ids(b) if i in pp]
+            texts = [p for p in ps if p.is_text]
+            if not texts or max(p.bbox[3] for p in ps) > top + 1.0 or max(p.size for p in texts) > size + 0.5:
+                return []
+            out.append(b)
+            lines += len(texts)
+        return out if lines > 1 else []
+
+    def _item_number(self, b: dict, n: int) -> int | None:
+        """The number a paragraph or a heading on page n opens with ("6.", "(3)"), None without one."""
+        if b.get("type") not in ("paragraph", "heading"):
+            return None
+        lines = self._texts_of(block_ids(b), n)
+        first = lines[0].text.split() if lines else []
+        m = _MARK.fullmatch(first[0]) if first else None
+        return int(m.group(1)) if m and m.group(1) else None
 
     def _carried_over(self, prev: list[dict], pn: int, lead: list[dict], n: int) -> list[dict]:
         """The blocks at the top of page n (before its title) that carry on the last block of page
@@ -1201,7 +1249,9 @@ class Assembler:
         queue = [b for b in blocks if b.get("source") == "picture" or any(i not in self.used for i in block_ids(b))]
         out = sec["blocks"]
         placed = False
-        if join in ("no_title", "same_title", "lead", "continues") and queue:
+        if join == "above_title":
+            self._lead_placed.add(n)
+        if join in ("no_title", "same_title", "lead", "continues", "above_title") and queue:
             try:
                 placed = self._continue(sec, out, queue, n, marker)
             except Exception as e:  # noqa: BLE001 - not joined; the page's blocks follow as they are

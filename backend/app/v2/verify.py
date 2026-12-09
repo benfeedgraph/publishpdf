@@ -506,11 +506,20 @@ def _marked(x: Any, n: int) -> bool:
     return False
 
 
+def _bottom(b: dict, pieces: dict, n: int) -> float | None:
+    """The lowest edge of a block's pieces on page n (every piece it references), None without any."""
+    ys = [pieces[i].bbox[3] for i in block_ids(b) if i in pieces and pieces[i].page == n]
+    return max(ys) if ys else None
+
+
 def check_own_titles(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
     """A page with its own new title is its own section: its content may sit under another page's
     title only as a marked continuation of a block begun on an earlier page."""
     pieces = {pid: p for pg in pages.values() for pid, p in pg["pieces"].items()}
     own = {p["page"] for p in doc["pages"] if p.get("title") and p.get("join") in ("first", "new_title", "split")}
+    # (the top of a page's own title, on a page whose top went to the section before)
+    above = {p["page"]: min((pieces[i].bbox[1] for i in p.get("title_ids") or [] if i in pieces), default=None)
+             for p in doc["pages"] if p.get("join") == "split"}
     problems: list[str] = []
     total = 0
     for sec in doc["sections"]:
@@ -524,6 +533,10 @@ def check_own_titles(doc: dict, pages: dict[int, dict], per_page: dict) -> dict:
                     continue
                 if first < n and _marked(b, n):
                     continue
+                if first == n and above.get(n) is not None and tpage is not None and tpage < n and (
+                        b["type"] == "page_marker"
+                        or (_bottom(b, pieces, n) is not None and _bottom(b, pieces, n) <= above[n] + 1.0)):
+                    continue            # (where the page begins, and what it prints above its own title: the end of the section before)
                 problems.append(f"page {n}'s {b['type']} {b['id']} sits under page {tpage}'s title ({sec['id']})")
                 row = per_page.setdefault(n, {"page": n, "problems": []})
                 row["problems"].append(f"content under page {tpage}'s title")
