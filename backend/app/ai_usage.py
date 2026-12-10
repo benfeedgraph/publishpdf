@@ -129,10 +129,14 @@ def draw_bought_credits(tenant_id: uuid.UUID, usage_id: int) -> float:
         return take
 
 
+# On the free trial (app.trial) the credits are counted from the trial's start, not the month's.
 _ALLOWANCE = text("""
-    SELECT t.ai_monthly_credit_limit AS lim, t.credit_balance AS bal,
+    SELECT t.ai_monthly_credit_limit AS lim, t.credit_balance AS bal, t.plan,
+           t.trial_started_at + make_interval(days => :trial_days) <= now() AS trial_over,
            (SELECT coalesce(sum(credits), 0) FROM ai_usage u
-             WHERE u.tenant_id = t.id AND u.created_at >= date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') AS used
+             WHERE u.tenant_id = t.id
+               AND u.created_at >= CASE WHEN :trial AND coalesce(t.plan, 'free') = 'free' THEN t.trial_started_at
+                                        ELSE date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' END) AS used
     FROM tenants t WHERE t.id = :tid
 """)
 
@@ -144,24 +148,37 @@ def balance_shown(credits) -> int:
 
 
 def allowance(ctx: Context) -> dict[str, Any]:
+    return _allowance(ctx)[0]
+
+
+def _allowance(ctx: Context) -> tuple[dict[str, Any], bool]:
     """This month's use against the limit. `remaining` (the month's credits left) and
     `available` (those plus the bought credits) are None when there is no limit.
     A paid plan month that has ended is closed first, so its allowance stops applying."""
-    from app import plans
+    from app import plans, trial
     plans.lapse_if_due(ctx.require_tenant())
+    cfg = get_settings()
     with db.session(ctx) as s:
-        row = s.execute(_ALLOWANCE, {"tid": ctx.require_tenant()}).one()
+        row = s.execute(_ALLOWANCE, {"tid": ctx.require_tenant(), "trial": trial.enabled(),
+                                     "trial_days": cfg.trial_days}).one()
+    on_trial = trial.applies(row.plan)
+    # The trial's credits are its own allowance; once it has ended, there are none left.
+    lim = cfg.trial_credits if on_trial else row.lim
     used = shown(float(row.used))
-    remaining = None if row.lim is None else max(0, row.lim - used)
+    remaining = None if lim is None else 0 if on_trial and row.trial_over else max(0, lim - used)
     balance = balance_shown(row.bal)
-    return {"limit": row.lim, "used": used, "remaining": remaining, "balance": balance,
-            "available": None if remaining is None else remaining + balance}
+    return {"limit": lim, "used": used, "remaining": remaining, "balance": balance,
+            "available": None if remaining is None else remaining + balance}, on_trial
 
 
 def check(ctx: Context, credits_needed: int) -> None:
-    a = allowance(ctx)
+    a, on_trial = _allowance(ctx)
     if a["available"] is not None and credits_needed > a["available"]:
         bought = f" and {a['balance']:,} bought credits" if a["balance"] else ""
+        if on_trial:
+            raise LimitReached(
+                f"This needs {credits_needed} credits, but your free trial has {a['remaining']} of its "
+                f"{a['limit']} AI credits left{bought}. Choose a plan to keep using AI.")
         raise LimitReached(
             f"This needs {credits_needed} credits, but your workspace has {a['remaining']} of its "
             f"{a['limit']} monthly AI credits left{bought}. Buy more credits on Usage, or ask your PublishPDF "

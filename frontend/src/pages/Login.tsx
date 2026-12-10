@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { post, type Me } from "../api";
-import { enterApp } from "../enter";
+import { useMe } from "../App";
+import { enterApp, workspacePath } from "../enter";
 import { IconCheckCircle } from "../components/Icons";
 import { Button, Spinner } from "../components/Spinner";
 
@@ -23,6 +24,11 @@ export default function Login() {
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // Already signed in (e.g. "Start free trial" on the website): straight to the dashboard.
+  const me = useMe().data;
+  useEffect(() => {
+    if (me?.fully_authenticated) navigate(workspacePath(me), { replace: true });
+  }, [me, navigate]);
 
   useEffect(() => {
     if (resendIn <= 0) return;

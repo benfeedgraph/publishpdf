@@ -12,14 +12,22 @@ import { ReportLink, useTenantId } from "../workspace";
 interface Plan {
   key: string; name: string; price_inr_month: number | null; credits: number | null; blurb: string; features: string[];
   payable: boolean; per_credit_inr: number | null; builds: number | null;
+  /** The Free plan while the free trial is on (backend/app/plans.py): its credits are for the trial. */
+  trial?: boolean;
 }
-export interface PlanLimit { key: string; name: string; limit: number; used: number; remaining: number; resets_at: string }
+export interface PlanLimit { key: string; name: string; limit: number; used: number; remaining: number; resets_at: string | null }
 export interface PlanState {
   plan: string | null; plan_info: Plan | null; requested: string | null; requested_at: string | null;
   paid_through: string | null; cancelled_at: string | null; month_start: string; renews_on: string; credit_usd: number;
   reference_pages: number; build_credits: number; payments_ready: boolean;
   allowance: { limit: number | null; used: number; remaining: number | null; balance: number; available: number | null };
   limits: PlanLimit[]; plans: Plan[];
+  /** The free trial (backend/app/trial.py), or null on a paid plan. */
+  trial?: TrialState | null;
+}
+export interface TrialState {
+  started_at: string; ends_at: string; ended: boolean; days: number; days_left: number;
+  daily_pdfs: number; pdfs_today: number; next_upload_at: string | null; pages: number; credits: number;
 }
 interface Payment {
   at: string; plan: string; plan_name: string; amount_paise: number; currency: string; credits: number;
@@ -195,11 +203,13 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
                 {canPick && <input type="radio" name="plan-choice" checked={on} disabled={busy} onChange={() => setSelected(p.key)} />}
                 {p.name}{isCurrent && <span className="badge info">Current</span>}
               </div>
-              {p.price_inr_month !== null
-                ? <div className="plan-price">{inr(p.price_inr_month)}<span className="muted small"> / month</span></div>
+              {p.trial ? <div className="plan-price">Free<span className="muted small"> for {data.trial?.days ?? 7} days</span></div>
+                : p.price_inr_month !== null
+                ? <div className="plan-price">{inr(p.price_inr_month)}<span className="muted small"> / month + GST</span></div>
                 : !p.payable && <div className="plan-price">Talk to us</div>}
-              <div className="plan-credits">{p.credits === null ? "Custom AI credits" : `${p.credits.toLocaleString()} AI credits a month`}</div>
-              {p.builds !== null && (
+              <div className="plan-credits">{p.credits === null ? "Custom AI credits"
+                : p.trial ? `${p.credits.toLocaleString()} AI credits for the trial` : `${p.credits.toLocaleString()} AI credits a month`}</div>
+              {p.builds !== null && !p.trial && (
                 <div className="muted small plan-unit">
                   {p.per_credit_inr !== null ? `${inr(p.per_credit_inr, 2)} per credit` : "Free credits"} · about {p.builds.toLocaleString()} AI
                   builds of a {data.reference_pages}-page report

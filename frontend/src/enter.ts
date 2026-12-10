@@ -12,17 +12,21 @@ export function workspacePath(me: Me): string {
   return PUBLIC_HOME;
 }
 
-/** Where the home page sends a visitor who is signed in, or null to show the home page. */
-export function homeRedirect(me: Me | null | undefined): string | null {
+/** Where the public pages' "Open dashboard" button leads a visitor who is signed in, or null
+ *  for everyone else (they see Sign in). The website itself never forwards anyone: a signed-in
+ *  visitor who goes back, or follows the logo, to the home page sees the home page. */
+export function dashboardPath(me: Me | null | undefined): string | null {
   if (!me?.fully_authenticated) return null;
   const path = workspacePath(me);
   return path === PUBLIC_HOME ? null : path;
 }
 
-/** Whether the app's first render at `pathname` is the prerendered landing page itself, so the
- *  app can take that HTML over in place: the home page, for a visitor not remembered as signed in. */
-export function firstRenderIsLanding(pathname: string, remembered: Me | null | undefined): boolean {
-  return (pathname === PUBLIC_HOME || pathname + "/" === PUBLIC_HOME) && !homeRedirect(remembered);
+/** Whether the app's first render is a prerendered public page it can take over in place: the
+ *  English home page and /pricing, which everyone sees as they are (the top bar's signed-in buttons
+ *  are drawn only after that first render, so it matches the prerendered HTML). */
+export function firstRenderIsPrerendered(pathname: string): boolean {
+  const home = pathname.endsWith("/") ? pathname : `${pathname}/`;
+  return home === PUBLIC_HOME || pathname === "/pricing";
 }
 
 /** `signedIn` is the sign-in response: it already says who is signed in, so no second call. */

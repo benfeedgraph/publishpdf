@@ -16,7 +16,7 @@ from collections.abc import Callable
 # dashboard's own static folders). A workspace is never given one of these.
 RESERVED_WORKSPACE_SLUGS = frozenset({
     "admin", "api", "app", "assets", "auth", "brand", "en-us", "healthz", "invite", "login", "logout",
-    "mfa", "signup", "sites", "static", "t",
+    "mfa", "pricing", "signup", "sites", "static", "t",
 })
 
 _UUID = re.compile(r"[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}")

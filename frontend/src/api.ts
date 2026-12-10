@@ -29,6 +29,10 @@ export const post = <T>(path: string, body?: unknown) =>
 
 export type Role = "client_admin" | "client_reviewer";
 
+/** The server's answer when the free trial doesn't allow something (backend/app/trial.py):
+ *  the dashboard then offers the plans. */
+export const isUpgradeNeeded = (e: unknown): e is ApiError => e instanceof ApiError && e.field === "upgrade";
+
 export interface Me {
   user: { id: string; email: string; name: string | null; is_platform_admin: boolean };
   mfa: { required: boolean; enrolled: boolean; verified: boolean };
@@ -62,7 +66,8 @@ export function formatDateTime(iso: string | null): string {
 export async function upload<T>(path: string, form: FormData): Promise<T> {
   const res = await fetch(path, { method: "POST", body: form, headers: { "X-PPDF-CSRF": "1" }, credentials: "same-origin" });
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, typeof body.detail === "string" ? body.detail : "Upload failed. Please try again.");
+  if (!res.ok) throw new ApiError(res.status, typeof body.detail === "string" ? body.detail : "Upload failed. Please try again.",
+    typeof body.field === "string" ? body.field : undefined);
   return body as T;
 }
 

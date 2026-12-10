@@ -1,6 +1,6 @@
-// The home page for a signed-in visitor: forwarded to their workspace, and the prerendered
-// landing page is only taken over in place when the app's first render is that same page
-// (otherwise it stayed on screen with the dashboard drawn below it). node --test; Vite compiles the TS.
+// The home page for a signed-in visitor: shown like everyone else's (so going back from the app
+// returns to the website), with a button to their workspace; the prerendered public pages are
+// taken over in place. node --test; Vite compiles the TS.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,23 +19,24 @@ const me = ({ full = true, tenants = [{ id: "t1", slug: "demo", name: "Demo", st
   mfa: { required: false, enrolled: false, verified: false }, fully_authenticated: full, tenants,
 });
 
-test("a signed-in visitor on the home page goes to their workspace", () => {
-  assert.equal(enter.homeRedirect(me()), "/demo/reports");
-  assert.equal(enter.homeRedirect(me({ tenants: [], admin: true })), "/admin/tenants");
+test("a signed-in visitor gets a dashboard button to their workspace", () => {
+  assert.equal(enter.dashboardPath(me()), "/demo/reports");
+  assert.equal(enter.dashboardPath(me({ tenants: [], admin: true })), "/admin/tenants");
 });
 
-test("everyone else sees the home page", () => {
-  assert.equal(enter.homeRedirect(undefined), null);
-  assert.equal(enter.homeRedirect(null), null);
-  assert.equal(enter.homeRedirect(me({ full: false })), null, "half signed in (MFA pending)");
-  assert.equal(enter.homeRedirect(me({ tenants: [] })), null, "no workspace and not an admin: nowhere else to go");
+test("everyone else sees Sign in", () => {
+  assert.equal(enter.dashboardPath(undefined), null);
+  assert.equal(enter.dashboardPath(null), null);
+  assert.equal(enter.dashboardPath(me({ full: false })), null, "half signed in (MFA pending)");
+  assert.equal(enter.dashboardPath(me({ tenants: [] })), null, "no workspace and not an admin: nowhere else to go");
 });
 
-test("the prerendered landing page is taken over in place only when the first render is that page", () => {
-  assert.equal(enter.firstRenderIsLanding("/en-us/", undefined), true, "a new visitor");
-  assert.equal(enter.firstRenderIsLanding("/en-us", me({ full: false })), true);
-  assert.equal(enter.firstRenderIsLanding("/en-us/", me()), false, "remembered as signed in: forwarded on the first render");
-  assert.equal(enter.firstRenderIsLanding("/", undefined), false, "the old homepage redirects");
-  assert.equal(enter.firstRenderIsLanding("/index.html", undefined), false, "any other address renders the app");
-  assert.equal(enter.firstRenderIsLanding("/demo/reports", undefined), false);
+test("the prerendered English home and pricing pages are taken over in place for everyone", () => {
+  assert.equal(enter.firstRenderIsPrerendered("/en-us/"), true);
+  assert.equal(enter.firstRenderIsPrerendered("/en-us"), true);
+  assert.equal(enter.firstRenderIsPrerendered("/pricing"), true);
+  assert.equal(enter.firstRenderIsPrerendered("/"), false, "the old homepage redirects");
+  assert.equal(enter.firstRenderIsPrerendered("/index.html"), false, "any other address renders the app");
+  assert.equal(enter.firstRenderIsPrerendered("/demo/reports"), false);
+  assert.equal(enter.firstRenderIsPrerendered("/demo/plans"), false);
 });

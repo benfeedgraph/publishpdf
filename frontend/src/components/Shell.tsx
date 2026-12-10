@@ -1,11 +1,12 @@
 import { forgetMe } from "../session";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
 import { post, ROLE_LABEL, type Me } from "../api";
 import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
-import { workspacePath } from "../paths";
+import TrialBanner from "./TrialBanner";
+import { PUBLIC_HOME, workspacePath } from "../paths";
 import { useWorkspace } from "../workspace";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -35,9 +36,11 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
     <div className={`shell ${collapsed ? "collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          {collapsed
-            ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="PublishPDF" width="26" height="26" />
-            : <img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="148" height="32" />}
+          <Link to={PUBLIC_HOME} className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
+            {collapsed
+              ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="" width="26" height="26" />
+              : <img src="/brand/publishpdf-logo-full-color.svg" alt="" width="148" height="32" />}
+          </Link>
           <button type="button" className="sidebar-toggle" onClick={toggle} aria-expanded={!collapsed}
             aria-label={collapsed ? "Open the sidebar" : "Fold the sidebar"} title={collapsed ? "Open the sidebar" : "Fold the sidebar"}><IconSidebar /></button>
         </div>
@@ -57,6 +60,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
             <NavLink to={workspacePath(slug, "analytics")} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
             <NavLink to={workspacePath(slug, "team")} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
             <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
+            <NavLink to={workspacePath(slug, "plans")} title={collapsed ? "Plans" : undefined}><IconSparkle /> <span className="nav-text">Plans</span></NavLink>
             <NavLink to={workspacePath(slug, "billing")} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
             <NavLink to={workspacePath(slug, "settings")} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
             {isAdmin && <NavLink to={workspacePath(slug, "audit-log")} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
@@ -79,7 +83,10 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
           <Button className="link" busy={leaving} busyLabel="Signing out" onClick={signOut} title="Sign out" aria-label="Sign out"><IconLogout /></Button>
         </div>
       </aside>
-      <main className="content">{children}</main>
+      <main className="content">
+        {tenantId && slug && <TrialBanner tenantId={tenantId} slug={slug} />}
+        {children}
+      </main>
     </div>
   );
 }

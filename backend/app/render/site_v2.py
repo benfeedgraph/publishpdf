@@ -2160,6 +2160,19 @@ def chart_colors(theme: dict) -> list[tuple[str, str]]:
 def chart_vars(theme: dict) -> str:
     return ":root{" + "".join(f"--ch-{i}:{col};--ch-ink-{i}:{ink};" for i, (col, ink) in enumerate(chart_colors(theme))) + "}"
 
+# A free-trial build's locked pages (app.trial): grey lines of text, blurred, under a note.
+LOCKED_CSS = """
+.v2-locked{position:relative;margin:clamp(26px,4vw,44px) auto;max-width:860px;border:1px solid var(--c-border);border-radius:14px;overflow:hidden;min-height:300px}
+.v2-locked-pages{filter:blur(5px);opacity:.7;padding:28px 32px;user-select:none;pointer-events:none}
+.v2-locked-pages i{display:block;height:11px;margin:0 0 13px;border-radius:6px;background:var(--c-border)}
+.v2-locked-pages i:nth-child(4n){width:62%;height:16px;margin-top:22px;background:var(--c-muted)}
+.v2-locked-pages i:nth-child(3n){width:88%}.v2-locked-pages i:nth-child(5n){width:74%}
+.v2-locked-note{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
+.v2-locked-note div{background:var(--c-bg,#fff);border:1px solid var(--c-border);border-radius:12px;padding:20px 24px;max-width:430px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+.v2-locked-note strong{display:block;font-size:1.08em;margin-bottom:.35em}
+.v2-locked-note p{margin:0;color:var(--c-muted);font-size:.95em;line-height:1.55}
+"""
+
 V2_CSS = """
 /* ---- v2: the report document drawn as web content (no picture cut-outs, no laid-over text) ---- */
 .v2 .web-body>*{max-width:860px;margin-left:auto;margin-right:auto}
@@ -4605,7 +4618,7 @@ def _replan(s: dict, back: set[str]) -> None:
 
 def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, logo_src: str | None = None,
                      images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None, pieces=None,
-                     text_as_path: bool = True) -> dict[str, bytes]:
+                     text_as_path: bool = True, locked: dict | None = None) -> dict[str, bytes]:
     """All files for one v2 report version, keyed by path relative to the site root (as
     site.render_report). `images`: the PDF's own picture files, by the keys the image and piece
     records name. With `pdf_bytes` and `pieces` (app/v2/pieces.py's pages, or the labelled pages
@@ -4668,7 +4681,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     href = lambda rel: f"{ORIGIN_PLACEHOLDER}{base}{rel}"  # noqa: E731
     front = front_section(doc)
     used: set[str] = set()          # each web page's description is its own sections' words, none repeated
-    css = Markup(page_css(theme) + WEB_CSS + "}" + chart_vars(theme) + V2_CSS)
+    css = Markup(page_css(theme) + WEB_CSS + "}" + chart_vars(theme) + V2_CSS + (LOCKED_CSS if locked else ""))
     inline = {p for s in sections for p in s["inline_pages"]}
     for s in sections:
         for b in s["blocks"]:
@@ -4712,6 +4725,8 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         # the hero doesn't show, the company's logo name over its title, is shown in its section)
         hero_heading_of=front["id"] if front_in_hero else in_hero[1] if in_hero else None, hero_anchor=hero_anchor,
         sections_by_id={s["id"]: s for s in sections},
+        # a free-trial build: the PDF's pages from locked.from_page on are shown blurred (app.trial)
+        locked=locked,
     )
     # a picture of one flat colour alone (a box or band whose words are elsewhere) isn't shown
     if images:
