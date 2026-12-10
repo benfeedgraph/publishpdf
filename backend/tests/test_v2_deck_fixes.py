@@ -145,3 +145,8 @@ def test_every_heading_printed_inside_a_cut_stays_a_heading():
     md = site_v2._md_block({"id": "s1b4", "type": "image", "files": [{"alt": "ITC FMCG", "file": "a.png"}], "alt": "ITC FMCG",
                             "caption": [], "overlay": [], "_cut_headings": heads}, {}, "/")
     assert md[:4] == ["### Branded Packaged Foods", "", "### Personal Care Products", ""], md
+
+
+def test_a_lone_picture_in_a_picture_card_fills_its_card():
+    # (photos printed the same size in a row are shown the same size, whatever their pixel sizes)
+    assert ".v2-card-fig .v2-img:not(.v2-img-many)>img{width:min(100%,var(--pw,100%))" in site_v2.V2_CSS

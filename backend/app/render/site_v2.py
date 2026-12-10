@@ -2273,6 +2273,7 @@ details:not([open])>:not(summary){display:none}
 .v2-card{flex:var(--w,1) 1 0%;min-width:min(100%,200px);box-sizing:border-box;padding:14px 16px;border:1px solid var(--c-border);border-radius:12px;background:var(--c-surface)}
 .v2-card>:first-child{margin-top:0}.v2-card>:last-child{margin-bottom:0}.v2-card .v2-img{margin:.8em 0}.v2-card .v2-gallery{margin:.8em 0}
 .v2-card-fig{min-width:min(100%,140px);padding:0;border:0;background:none;text-align:center}.v2-card-fig .v2-img{margin:0}
+.v2-card-fig .v2-img:not(.v2-img-many)>img{width:min(100%,var(--pw,100%));object-fit:contain}
 .v2-unit .v2c-note{margin:.5em 0 0;font-size:.82em;line-height:1.5;color:var(--c-muted)}
 .v2-unit .v2-far{margin:.35em 0;font-size:.9em;line-height:1.45}
 .v2-mark{display:inline-block;vertical-align:-.15em;margin-right:.3em}
