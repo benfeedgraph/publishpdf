@@ -30,7 +30,7 @@ const app = (
   </React.StrictMode>
 );
 const root = document.getElementById("root")!;
-// The home page and /pricing arrive prerendered: attach to that HTML instead of redrawing it.
+// The English home page (/en-us/) and /pricing arrive prerendered: attach to that HTML instead of redrawing it.
 // Any other first render replaces the prerendered HTML (React never removes HTML it didn't
 // attach to, so it would stay on screen with the app drawn below it).
 if (root.hasChildNodes() && firstRenderIsPrerendered(window.location.pathname)) ReactDOM.hydrateRoot(root, app);

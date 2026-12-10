@@ -6,7 +6,7 @@ import { post, ROLE_LABEL, type Me } from "../api";
 import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 import TrialBanner from "./TrialBanner";
-import { workspacePath } from "../paths";
+import { PUBLIC_HOME, workspacePath } from "../paths";
 import { useWorkspace } from "../workspace";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -36,7 +36,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
     <div className={`shell ${collapsed ? "collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          <Link to="/" className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
+          <Link to={PUBLIC_HOME} className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
             {collapsed
               ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="" width="26" height="26" />
               : <img src="/brand/publishpdf-logo-full-color.svg" alt="" width="148" height="32" />}

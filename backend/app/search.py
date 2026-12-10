@@ -174,7 +174,7 @@ def _post(url: str, body: dict) -> int:
 def indexnow_job(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     """Send IndexNow (Bing, Yandex, Seznam, Naver and others) the site's pages that are new,
     changed or gone since it was last told. Google reads the sitemap that robots.txt names."""
-    from app.render.site import ORIGIN_PLACEHOLDER
+    from app.render import public_urls
     from app.reports import SITE_INDEX_PREFIX
     cfg = get_settings()
     if not cfg.indexnow_on:
@@ -188,7 +188,7 @@ def indexnow_job(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     if not _public_address(origin):
         return {"skipped": "not a public address"}
     try:
-        xml = storage.get(ctx, SITE_INDEX_PREFIX + "sitemap.xml").decode().replace(ORIGIN_PLACEHOLDER, origin)
+        xml = public_urls.sitemap(storage.get(ctx, SITE_INDEX_PREFIX + "sitemap.xml").decode(), origin)
     except storage.StorageError:
         return {"skipped": "no sitemap yet"}
     now = _sitemap_urls(xml)

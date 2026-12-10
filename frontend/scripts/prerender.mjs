@@ -1,26 +1,32 @@
-// After `vite build`: write the public pages as prerendered HTML (dist/index.html, served for
-// "/"; dist/pricing.html, for "/pricing") and keep the plain app shell for every other route
+// After `vite build`: write the public pages as prerendered HTML (dist/en-us/index.html, served for
+// "/en-us/"; dist/pricing.html, for "/pricing") and keep the plain app shell for every other route
 // (dist/app.html, noindex).
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
-const { render } = await import(join(root, "dist-ssr", "entry-server.js"));
+const { render, PUBLIC_HOME } = await import(join(root, "dist-ssr", "entry-server.js"));
 
 const shell = readFileSync(join(dist, "index.html"), "utf8");
 writeFileSync(join(dist, "app.html"), shell);
 
 const description = "PublishPDF turns report PDFs into fast, on-brand web pages: every figure checked against the PDF, readable on any screen, found by search and AI.";
+const canonical = new URL(PUBLIC_HOME, "https://publishpdf.ai").href;
 const landing = shell
-  .replace('<div id="root"></div>', `<div id="root">${render("/")}</div>`)
+  .replace('<html lang="en">', '<html lang="en-US">')
+  .replace('<div id="root"></div>', `<div id="root">${render(PUBLIC_HOME)}</div>`)
   .replace('<meta name="robots" content="noindex, nofollow" />', '<meta name="robots" content="index, follow" />')
   .replace("<title>PublishPDF</title>",
     `<title>PublishPDF: report PDFs, rebuilt for the web</title>\n    <meta name="description" content="${description}" />` +
+    `\n    <link rel="canonical" href="${canonical}" />\n    <link rel="alternate" hreflang="en-US" href="${canonical}" />` +
+    `\n    <meta property="og:url" content="${canonical}" />\n    <meta property="og:locale" content="en_US" />` +
     `\n    <meta property="og:title" content="PublishPDF: report PDFs, rebuilt for the web" />\n    <meta property="og:description" content="${description}" />`);
 if (!landing.includes('class="lp"')) throw new Error("prerender produced no landing markup");
-writeFileSync(join(dist, "index.html"), landing);
+const landingDirectory = join(dist, PUBLIC_HOME);
+mkdirSync(landingDirectory, { recursive: true });
+writeFileSync(join(landingDirectory, "index.html"), landing);
 
 const pricingDescription = "PublishPDF plans: a 7-day free trial, then Starter at ₹2,499 or Pro at ₹7,999 a month, priced by the AI credits you use. Building pages and all nine figure checks are free.";
 const pricing = shell

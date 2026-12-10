@@ -188,10 +188,10 @@ def test_clean_pdf_goes_all_the_way_to_a_public_page(admin_client):
     page = pub.get("/fy2026/q2/results/", headers={"host": host})
     assert page.status_code == 200
     assert page.headers["x-robots-tag"].startswith("noindex")
-    assert f'<link rel="canonical" href="https://{host}/fy2026/q2/results/">' in page.text
+    assert f'<link rel="canonical" href="https://{host}/en-us/fy2026/q2/results/">' in page.text
     # web edition: every report is a page per chapter, so its figures are on one of the report's pages
     import re as _re
-    chapter_urls = sorted(set(_re.findall(r'href="(?:https?://[^/"]+)?(/fy2026/q2/results/[a-z0-9-]+/)"', page.text)))
+    chapter_urls = sorted(set(_re.findall(r'href="(?:https?://[^/"]+)?(/en-us/fy2026/q2/results/[a-z0-9-]+/)"', page.text)))
     site_text = " ".join([page.text] + [pub.get(u, headers={"host": host}).text for u in chapter_urls])
     assert 'class="web"' in page.text and ">1,234.56<" in site_text and ">(12.30)<" in site_text
     art = pub.get("/fy2026/q2/results/pages/p0001.webp", headers={"host": host})
@@ -226,7 +226,7 @@ def test_clean_pdf_goes_all_the_way_to_a_public_page(admin_client):
         assert client.get(f"/api/tenants/{t.id}/settings").json()["site_origin"] == base
         by_path = client.get(f"/sites/{t.slug}/fy2026/q2/results/")
         assert by_path.status_code == 200 and by_path.headers["x-robots-tag"].startswith("noindex")
-        assert f'<link rel="canonical" href="{base}/fy2026/q2/results/">' in by_path.text
+        assert f'<link rel="canonical" href="{base}/en-us/fy2026/q2/results/">' in by_path.text
         # the figures are on the report's chapter page, served by path the same way
         chapter = client.get(f"/sites/{t.slug}/fy2026/q2/results/statement-of-profit-and-loss/")
         assert "localhost" not in by_path.text and "localhost" not in chapter.text and ">1,234.56<" in chapter.text

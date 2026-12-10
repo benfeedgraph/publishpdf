@@ -7,6 +7,8 @@ import { StaticRouter } from "react-router-dom/server";
 import Landing from "./pages/Landing";
 import Pricing from "./pages/Pricing";
 
+export { PUBLIC_HOME } from "./paths";
+
 export function render(url: string): string {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
   return renderToString(

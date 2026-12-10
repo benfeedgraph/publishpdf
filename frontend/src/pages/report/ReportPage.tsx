@@ -287,7 +287,7 @@ function PublishStep({ tenantId, report, version, isAdmin, back, onGo }: { tenan
   const settings = useQuery({ queryKey: ["settings", tenantId], queryFn: () => api<{ site_origin: string }>(`/api/tenants/${tenantId}/settings`) });
   const ws = useWorkspaceSlug();
   const [copied, setCopied] = useState(false);
-  const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.path}` : null;
+  const liveUrl = version.is_live && settings.data?.site_origin ? `${settings.data.site_origin}${report.public_path ?? report.path}` : null;
   const overviewUrl = liveUrl && version.has_overview ? `${liveUrl}overview/` : null;
   const copy = async () => {
     if (!liveUrl) return;

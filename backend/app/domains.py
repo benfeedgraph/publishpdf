@@ -121,17 +121,13 @@ def txt_value(token: str) -> str:
 
 def records(hostname: str, token: str) -> list[dict]:
     cfg = get_settings()
+    relative = _EXTRACT(hostname).subdomain
     return [
-        {"type": "CNAME", "name": hostname, "host_label": hostname.split(".")[0],
+        {"type": "CNAME", "name": hostname, "host_label": relative,
          "value": cfg.platform_target_hostname, "ttl": 3600},
-        {"type": "TXT", "name": txt_name(hostname), "host_label": txt_name(hostname).rsplit(".", _depth(hostname))[0],
+        {"type": "TXT", "name": txt_name(hostname), "host_label": txt_name(relative),
          "value": txt_value(token), "ttl": 3600},
     ]
-
-
-def _depth(hostname: str) -> int:
-    ext = _EXTRACT(hostname)
-    return len(f"{ext.domain}.{ext.suffix}".split("."))
 
 
 PROVIDER_NOTES = {
@@ -189,6 +185,7 @@ class DnsView:
     cname_error: str | None             # 'nxdomain' | 'no_answer' | 'timeout' | None
     txt: list[str]
     caa: list[tuple[str, str]]          # (tag, value) of the closest CAA set, walking up the tree
+    unavailable_record: str | None = None  # TXT or CAA could not be checked this time
 
 
 Resolver = Callable[[str], DnsView]
@@ -217,8 +214,10 @@ def live_resolver(hostname: str) -> DnsView:
         ans = _q(txt_name(hostname), "TXT")
         for rr in ans.rrset or []:
             txt.append(b"".join(rr.strings).decode(errors="replace"))
-    except (dns.resolver.NXDOMAIN, dns.exception.Timeout, dns.resolver.NoNameservers):
+    except dns.resolver.NXDOMAIN:
         pass
+    except (dns.exception.Timeout, dns.resolver.NoNameservers):
+        return DnsView(cname, cname_err, txt, [], unavailable_record="TXT")
     caa: list[tuple[str, str]] = []
     labels = hostname.split(".")
     for i in range(len(labels) - 1):
@@ -228,8 +227,10 @@ def live_resolver(hostname: str) -> DnsView:
             if ans.rrset:
                 caa = [(rr.tag.decode(), rr.value.decode()) for rr in ans.rrset]
                 break
-        except (dns.resolver.NXDOMAIN, dns.exception.Timeout, dns.resolver.NoNameservers):
+        except dns.resolver.NXDOMAIN:
             continue
+        except (dns.exception.Timeout, dns.resolver.NoNameservers):
+            return DnsView(cname, cname_err, txt, caa, unavailable_record="CAA")
     return DnsView(cname, cname_err, txt, caa)
 
 
@@ -239,6 +240,7 @@ class CheckResult:
     failure_code: str | None = None
     failure_reason: str | None = None
     cert_expires_at: datetime | None = None
+    warn_from: datetime | None = None    # cert_expiring: when this certificate's renewal became overdue
 
 
 FAILURES = {
@@ -251,6 +253,7 @@ FAILURES = {
     "dns_timeout": "We couldn't reach your domain's DNS servers. We'll keep trying.",
     "cert_failed": "The SSL certificate couldn't be issued or has stopped working: {detail}",
     "cert_expiring": "The SSL certificate expires soon and hasn't renewed.",
+    "edge_unreachable": "We couldn't check the SSL certificate just now. The site stays up and we'll check again.",
 }
 
 
@@ -258,10 +261,16 @@ def _fail(code: str, **kw) -> CheckResult:
     return CheckResult("failed", code, FAILURES[code].format(**kw))
 
 
-TlsProbe = Callable[[str], tuple[bool, datetime | None, str | None]]
+# (valid, expires, error) or (valid, expires, error, issued): issued is the certificate's start.
+# valid is None when the edge didn't answer, which says nothing about the certificate.
+TlsProbe = Callable[[str], tuple]
+# An edge renews a certificate when a third of its lifetime is left; a certificate with less than
+# half of that left has missed its renewal. Long-lived certificates are flagged a week ahead.
+RENEWAL_MISSED = 1 / 6
+EXPIRY_NOTICE = timedelta(days=7)
 
 
-def live_tls_probe(hostname: str) -> tuple[bool, datetime | None, str | None]:
+def live_tls_probe(hostname: str) -> tuple[bool | None, datetime | None, str | None, datetime | None]:
     """Connect to the edge with SNI=hostname and validate the certificate."""
     cfg = get_settings()
     addr = cfg.edge_probe_address or f"{cfg.platform_target_hostname}:443"
@@ -272,9 +281,26 @@ def live_tls_probe(hostname: str) -> tuple[bool, datetime | None, str | None]:
             with ctx.wrap_socket(sock, server_hostname=hostname) as tls:
                 cert = tls.getpeercert()
         expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
-        return True, expires, None
-    except (ssl.SSLError, ssl.CertificateError, OSError) as e:
-        return False, None, str(e)[:200]
+        issued = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notBefore"]), tz=timezone.utc)
+        return True, expires, None, issued
+    except (ssl.SSLError, ssl.CertificateError) as e:
+        return False, None, str(e)[:200], None
+    except OSError as e:            # no answer from the edge (timeout, refused): the certificate is unknown
+        return None, None, str(e)[:200], None
+
+
+def renewal_notice(expires: datetime, issued: datetime | None) -> timedelta:
+    """How long before expiry a certificate that hasn't been renewed is flagged. Measured against
+    its own lifetime, so a short-lived certificate (hours or days) isn't flagged the moment it is issued."""
+    notice = EXPIRY_NOTICE
+    if issued is not None and expires > issued:
+        notice = min(notice, (expires - issued) * RENEWAL_MISSED)
+    return notice
+
+
+def renewal_missed(expires: datetime, issued: datetime | None, now: datetime) -> bool:
+    """True when the certificate should already have been renewed."""
+    return expires - now < renewal_notice(expires, issued)
 
 
 def evaluate(hostname: str, token: str, current_status: str, view: DnsView,
@@ -283,22 +309,27 @@ def evaluate(hostname: str, token: str, current_status: str, view: DnsView,
     cfg = get_settings()
     now = now or datetime.now(timezone.utc)
     expected = cfg.platform_target_hostname.lower().rstrip(".")
+    retry_dns = CheckResult(current_status, "dns_timeout", FAILURES["dns_timeout"])
     if view.cname_error == "timeout":
-        return CheckResult(current_status if current_status != "pending" else "pending", "dns_timeout",
-                           FAILURES["dns_timeout"])
+        return retry_dns
     if view.cname is None:
         return _fail("cname_missing", h=hostname)
     if view.cname != expected:
         if any(k in view.cname for k in ("cloudflare", "cdn", "akamai", "fastly")):
             return _fail("cname_proxied", h=hostname)
         return _fail("cname_elsewhere", h=hostname, target=view.cname, expected=expected)
+    if view.unavailable_record == "TXT":
+        return retry_dns
     want = txt_value(token)
     if not view.txt:
         return _fail("txt_missing", name=txt_name(hostname))
     if want not in [t.strip().strip('"') for t in view.txt]:
         return _fail("txt_mismatch", name=txt_name(hostname), value=want)
-    cas = [c.strip() for c in cfg.acme_ca_domains.split(",") if c.strip()]
-    issue = [v.split(";")[0].strip().lower() for tag, v in view.caa if tag in ("issue", "issuewild")]
+    if view.unavailable_record == "CAA":
+        return retry_dns
+    cas = [c.strip().lower() for c in cfg.acme_ca_domains.split(",") if c.strip()]
+    # We request a certificate for this single hostname. issuewild describes wildcard certificates.
+    issue = [v.split(";")[0].strip().lower() for tag, v in view.caa if tag.lower() == "issue"]
     if view.caa and issue and not any(ca in issue for ca in cas):
         return _fail("caa_blocks", cas=", ".join(cas))
 
@@ -306,11 +337,18 @@ def evaluate(hostname: str, token: str, current_status: str, view: DnsView,
     if cfg.tls_mode == "off":
         return CheckResult("live")                       # development only
     probe = tls or live_tls_probe
-    ok, expires, err = probe(hostname)
+    ok, expires, err, *rest = probe(hostname)
     if ok:
-        if expires and expires - now < timedelta(days=7):
-            return _fail("cert_expiring")
+        # The certificate is still valid, so the site stays up (and the edge stays allowed to
+        # renew it); a renewal that hasn't happened is a warning until the certificate fails.
+        issued = rest[0] if rest else None
+        if expires and renewal_missed(expires, issued, now):
+            return CheckResult("live", "cert_expiring", FAILURES["cert_expiring"], cert_expires_at=expires,
+                               warn_from=expires - renewal_notice(expires, issued))
         return CheckResult("live", cert_expires_at=expires)
+    if ok is None and current_status == "live":
+        # The edge didn't answer this probe: a live site keeps serving until a probe shows a bad certificate.
+        return CheckResult("live", "edge_unreachable", FAILURES["edge_unreachable"])
     if current_status in ("pending", "failed", "verified"):
         return CheckResult("ssl_issuing")                 # first probe triggers on-demand issuance
     if current_status == "ssl_issuing":

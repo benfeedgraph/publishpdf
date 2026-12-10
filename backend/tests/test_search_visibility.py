@@ -21,7 +21,7 @@ from tests.test_pipeline_e2e import admin_client, drain, upload  # noqa: F401
 pytestmark = pytest.mark.usefixtures("old_reader")
 
 PLATFORM = "https://dashboard.example.com"
-BASE = "/fy2026/q2/results/"
+BASE = "/en-us/fy2026/q2/results/"
 
 
 @pytest.fixture
@@ -123,9 +123,10 @@ def test_the_markdown_copy_points_search_engines_at_the_page(admin_client, platf
     assert md.status_code == 200 and md.headers["link"] == f'<{PLATFORM}{site}{BASE}>; rel="canonical"'
     sm = client.get(site + "/sitemap.xml").text
     assert "report.md" not in sm and f"<loc>{PLATFORM}{site}{BASE}</loc>" in sm
-    # the pages that change with every publish carry its date
-    for p in ("/", "/latest/", "/archive/"):
+    # the pages that change with every publish carry its date; /latest/ only redirects, so it isn't listed
+    for p in ("/", "/archive/"):
         assert re.search(rf"<loc>{re.escape(PLATFORM + site + p)}</loc><lastmod>\d{{4}}-\d\d-\d\d</lastmod>", sm), p
+    assert f"<loc>{PLATFORM}{site}/latest/</loc>" not in sm
     assert "report.md" in client.get(site + "/llms.txt").text       # still there for AI tools
 
 

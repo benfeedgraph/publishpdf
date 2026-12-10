@@ -1,6 +1,11 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "redirects": [
+    { "source": "/", "destination": "/en-us/", "permanent": true }
+  ],
   "rewrites": [
+    { "source": "/en-us/", "destination": "/en-us/index.html" },
+    { "source": "/en-us", "destination": "/en-us/index.html" },
     {
       "source": "/api/:path*/",
       "destination": "https://api.publishpdf.ai/api/:path*/"

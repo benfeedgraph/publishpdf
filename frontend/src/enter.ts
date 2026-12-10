@@ -1,15 +1,15 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { NavigateFunction } from "react-router-dom";
 import { api, type Me } from "./api";
-import { workspacePath as reportsPath } from "./paths";
+import { PUBLIC_HOME, workspacePath as reportsPath } from "./paths";
 
-/** Where a signed-in person should land. The public homepage stays at `/`. */
+/** Where a signed-in person should land. */
 export function workspacePath(me: Me): string {
   if (!me.fully_authenticated) return "/mfa";
   const first = me.tenants[0];
   if (first) return reportsPath(first.slug);
   if (me.user.is_platform_admin) return "/admin/tenants";
-  return "/";
+  return PUBLIC_HOME;
 }
 
 /** Where the public pages' "Open dashboard" button leads a visitor who is signed in, or null
@@ -18,14 +18,15 @@ export function workspacePath(me: Me): string {
 export function dashboardPath(me: Me | null | undefined): string | null {
   if (!me?.fully_authenticated) return null;
   const path = workspacePath(me);
-  return path === "/" ? null : path;
+  return path === PUBLIC_HOME ? null : path;
 }
 
 /** Whether the app's first render is a prerendered public page it can take over in place: the
- *  home page and /pricing, which everyone sees as they are (the top bar's signed-in buttons
+ *  English home page and /pricing, which everyone sees as they are (the top bar's signed-in buttons
  *  are drawn only after that first render, so it matches the prerendered HTML). */
 export function firstRenderIsPrerendered(pathname: string): boolean {
-  return pathname === "/" || pathname === "/pricing";
+  const home = pathname.endsWith("/") ? pathname : `${pathname}/`;
+  return home === PUBLIC_HOME || pathname === "/pricing";
 }
 
 /** `signedIn` is the sign-in response: it already says who is signed in, so no second call. */

@@ -4,6 +4,7 @@ rendered-page check, the DNS state machine, theme contrast, and RLS on report ta
 from __future__ import annotations
 
 import json
+import ssl
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -310,6 +311,8 @@ def test_records_and_it_email():
                      "value": "edge.platform.example.com", "ttl": 3600}
     assert rs[1]["name"] == "_ppdftest.investors.client.com" and rs[1]["value"] == "ppdftest-verify=abc"
     assert rs[1]["host_label"] == "_ppdftest.investors"
+    nested = domains.records("ir.annual.client.co.uk", "abc")
+    assert [r["host_label"] for r in nested] == ["ir.annual", "_ppdftest.ir.annual"]
     email = domains.it_email("Acme", "investors.client.com", "abc")
     assert "DNS only" in email and "ppdftest-verify=abc" in email
 
@@ -329,6 +332,8 @@ def test_dns_failures_have_specific_reasons(v, code):
 
 def test_caa_allowing_our_ca_passes():
     assert ev(view(caa=[("issue", "letsencrypt.org")])).status == "ssl_issuing"
+    assert ev(view(caa=[("issuewild", "wildcard-only.example")])).status == "ssl_issuing"
+    assert ev(view(caa=[("issue", "other.example"), ("issuewild", "letsencrypt.org")])).failure_code == "caa_blocks"
 
 
 def test_happy_path_pending_to_ssl_issuing_to_live():
@@ -342,13 +347,83 @@ def test_live_domain_breaks_when_cname_removed_or_cert_expiring():
     exp = datetime.now(timezone.utc) + timedelta(days=80)
     assert ev(view(cname=None), "live", tls=lambda h: (True, exp, None)).failure_code == "cname_missing"
     soon = datetime.now(timezone.utc) + timedelta(days=2)
-    assert ev(view(), "live", tls=lambda h: (True, soon, None)).failure_code == "cert_expiring"
+    late = ev(view(), "live", tls=lambda h: (True, soon, None))
+    # still valid: a warning, and the site stays up so the edge can still renew it
+    assert (late.status, late.failure_code, late.cert_expires_at) == ("live", "cert_expiring", soon)
     assert ev(view(), "live", tls=lambda h: (False, None, "expired")).failure_code == "cert_failed"
+
+
+@pytest.mark.parametrize("lifetime,left,code", [
+    (timedelta(hours=12), timedelta(hours=11, minutes=59), None),     # short-lived certificate, just issued
+    (timedelta(hours=12), timedelta(hours=1), "cert_expiring"),       # ... past its renewal point
+    (timedelta(days=6), timedelta(days=3), None),
+    (timedelta(days=90), timedelta(days=8), None),
+    (timedelta(days=90), timedelta(days=6), "cert_expiring"),
+])
+def test_certificate_expiry_is_judged_by_its_own_lifetime(lifetime, left, code):
+    now = datetime.now(timezone.utc)
+    cert = (True, now + left, None, now + left - lifetime)
+    for current in ("ssl_issuing", "live"):
+        r = domains.evaluate("investors.client.com", "tok", current, view(), lambda h: cert, now=now)
+        assert (r.status, r.failure_code) == ("live", code)
+
+
+def test_an_edge_that_does_not_answer_leaves_a_live_site_up():
+    silent = lambda h: (None, None, "timed out")
+    r = ev(view(), "live", tls=silent)
+    assert (r.status, r.failure_code) == ("live", "edge_unreachable") and r.failure_reason
+    # before it is live, no answer is treated like no certificate yet
+    assert ev(view(), "pending", tls=silent).status == "ssl_issuing"
+    assert ev(view(), "ssl_issuing", tls=silent).status == "ssl_issuing"
+    # a certificate the edge does present but that doesn't validate still fails the domain
+    assert ev(view(), "live", tls=lambda h: (False, None, "certificate verify failed")).failure_code == "cert_failed"
+
+
+@pytest.mark.parametrize("error,valid", [(TimeoutError("timed out"), None), (ConnectionRefusedError(), None),
+                                         (ssl.SSLCertVerificationError(1, "certificate verify failed"), False)])
+def test_the_certificate_probe_tells_no_answer_from_a_bad_certificate(monkeypatch, error, valid):
+    def connect(*a, **k):
+        raise error
+    monkeypatch.setattr(domains.socket, "create_connection", connect)
+    assert domains.live_tls_probe("investors.client.com")[0] is valid
+
+
+def test_a_missed_renewal_says_when_it_became_overdue():
+    now = datetime.now(timezone.utc)
+    cert = (True, now + timedelta(days=2), None, now - timedelta(days=88))
+    r = ev(view(), "live", tls=lambda h: cert)
+    assert r.failure_code == "cert_expiring" and r.warn_from == cert[1] - timedelta(days=7)
 
 
 def test_dns_timeout_keeps_state():
     r = ev(view(cname=None, err="timeout"), "live")
     assert r.status == "live" and r.failure_code == "dns_timeout"
+
+
+@pytest.mark.parametrize("unavailable", ["TXT", "CAA"])
+def test_temporary_record_lookup_failure_retries_without_withdrawing_a_live_domain(monkeypatch, unavailable):
+    from app import domains
+    import dns.resolver
+    from types import SimpleNamespace
+
+    def query(_name, kind):
+        if kind == unavailable:
+            raise dns.resolver.NoNameservers()
+        if kind == "CNAME":
+            return SimpleNamespace(rrset=[SimpleNamespace(target="edge.platform.example.com.")])
+        return SimpleNamespace(rrset=[SimpleNamespace(strings=[b"ppdftest-verify=tok"])])
+
+    monkeypatch.setattr(domains, "_q", query)
+    observed = domains.live_resolver("reports.example.com")
+    result = ev(observed, "live")
+    assert (result.status, result.failure_code) == ("live", "dns_timeout")
+    # An outage further down the chain cannot hide a DNS error already established.
+    observed.cname = None
+    assert ev(observed, "live").failure_code == "cname_missing"
+    if unavailable == "CAA":
+        observed.cname = "edge.platform.example.com"
+        observed.txt = []
+        assert ev(observed, "live").failure_code == "txt_missing"
 
 
 def test_domain_flow_through_api_to_live_https(client, monkeypatch):
@@ -385,20 +460,27 @@ def test_domain_flow_through_api_to_live_https(client, monkeypatch):
     assert client.post(f"/api/tenants/{t.id}/domain/check").json()["status"] == "ssl_issuing"
     clear_caches()
     pub = TestClient(public_app)
+    waiting = pub.get("/", headers={"host": host})
+    assert waiting.status_code == 404 and waiting.headers["x-robots-tag"] == "noindex, nofollow"
     assert pub.get("/internal/tls-ask", params={"domain": host, "token": "test-internal-token"}).status_code == 200
     assert pub.get("/internal/tls-ask", params={"domain": "evil.example.org", "token": "test-internal-token"}).status_code == 404
     assert pub.get("/internal/tls-ask", params={"domain": host, "token": "wrong"}).status_code == 403
+    # The positive certificate permission does not make this a publicly available site yet.
+    assert pub.get("/", headers={"host": host}).status_code == 404
     certs["ok"] = True
     assert client.post(f"/api/tenants/{t.id}/domain/check").json()["status"] == "live"
 
     clear_caches()
-    page = pub.get("/fy2026/q2/results/", headers={"host": host}).text
-    assert f'<link rel="canonical" href="https://{host}/fy2026/q2/results/">' in page
-    assert f"https://{host}/fy2026/q2/results/" in pub.get("/sitemap.xml", headers={"host": host}).text
+    path = "/en-us/fy2026/q2/results/"
+    page = pub.get(path, headers={"host": host}).text
+    assert f'<link rel="canonical" href="https://{host}{path}">' in page
+    assert f"https://{host}{path}" in pub.get("/sitemap.xml", headers={"host": host}).text
     assert "Allow: /" in pub.get("/robots.txt", headers={"host": host}).text
     moved = pub.get("/fy2026/q2/results/?x=1", headers={"host": f"{t.slug}.preview.platform.example.com"},
                     follow_redirects=False)
-    assert moved.status_code == 301 and moved.headers["location"] == f"https://{host}/fy2026/q2/results/?x=1"
+    assert moved.status_code == 301 and moved.headers["location"] == f"https://{host}{path}?x=1"
+    root = client.get(f"/sites/{t.slug}?a=1&a=2&label=x%2By", follow_redirects=False)
+    assert root.headers["location"] == f"/sites/{t.slug}/?a=1&a=2&label=x%2By"
 
     # monitoring: CNAME removed -> failed + alert email to client admins
     from app import emailer
@@ -406,6 +488,77 @@ def test_domain_flow_through_api_to_live_https(client, monkeypatch):
     state["view"] = domains.DnsView(None, "nxdomain", [], [])
     assert client.post(f"/api/tenants/{t.id}/domain/check").json()["status"] == "failed"
     assert any(m.to == u.email and "Action needed" in m.subject for m in emailer.OUTBOX[before:])
+
+    # A prior, expired issuance window cannot consume the grace period for this fresh attempt.
+    from app.models import Domain
+    from app.tenancy import worker_context
+    with db.session(worker_context(t.id)) as s:
+        s.scalars(select(Domain).where(Domain.hostname == host)).one().verified_at = exp - timedelta(days=100)
+    state["view"] = view(token=token)
+    certs["ok"] = False
+    for _ in range(2):
+        assert client.post(f"/api/tenants/{t.id}/domain/check").json()["status"] == "ssl_issuing"
+    with db.session(worker_context(t.id)) as s:
+        s.scalars(select(Domain).where(Domain.hostname == host)).one().verified_at = exp - timedelta(days=100)
+    state["view"].unavailable_record = "CAA"
+    delayed = client.post(f"/api/tenants/{t.id}/domain/check").json()
+    assert (delayed["status"], delayed["failure_code"]) == ("ssl_issuing", "dns_timeout")
+    state["view"].unavailable_record = None
+    certs["ok"] = True
+    assert client.post(f"/api/tenants/{t.id}/domain/check").json()["status"] == "live"
+
+    # A certificate that missed its renewal: admins are told once, the site keeps serving and the
+    # edge is still allowed to renew it.
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(domain_jobs, "TLS_PROBE", lambda h: (True, now + timedelta(days=2), None, now - timedelta(days=88)))
+    with db.session(worker_context(t.id)) as s:
+        s.scalars(select(Domain).where(Domain.hostname == host)).one().last_alert_at = None
+    before = len(emailer.OUTBOX)
+    for _ in range(2):
+        r = client.post(f"/api/tenants/{t.id}/domain/check").json()
+        assert (r["status"], r["failure_code"]) == ("live", "cert_expiring") and r["failure_reason"]
+    # DNS that doesn't answer in between doesn't send the same news again
+    state["view"].unavailable_record = "TXT"
+    assert client.post(f"/api/tenants/{t.id}/domain/check").json()["failure_code"] == "dns_timeout"
+    state["view"].unavailable_record = None
+    assert client.post(f"/api/tenants/{t.id}/domain/check").json()["failure_code"] == "cert_expiring"
+    told = [m for m in emailer.OUTBOX[before:] if m.to == u.email]
+    assert len(told) == 1 and "Certificate not renewed yet" in told[0].subject and "still up" in told[0].body
+    assert "DNS" not in told[0].body
+    clear_caches()
+    assert pub.get(path, headers={"host": host}).status_code == 200
+    assert pub.get("/internal/tls-ask", params={"domain": host, "token": "test-internal-token"}).status_code == 200
+
+
+@pytest.mark.parametrize("change", ["remove", "check_again"])
+def test_a_slow_domain_check_cannot_overwrite_a_completed_change(client, monkeypatch, change):
+    from app import domain_jobs
+    from app.tenancy import Role
+    from tests.conftest import add_member, make_tenant, make_user, sign_in
+
+    tenant, user = make_tenant(), make_user()
+    add_member(tenant, user, Role.client_admin)
+    sign_in(client, user)
+    url = f"/api/tenants/{tenant.id}/domain"
+    entry = client.post(url, json={"hostname": f"reports.{tenant.slug}.example.com"}).json()
+    txt = entry["records"][1]["value"]
+    monkeypatch.setattr(domain_jobs, "TLS_PROBE", lambda _: (False, None, "certificate pending"))
+
+    def lookup(_):
+        if change == "remove":
+            assert client.delete(url).status_code == 204
+        else:
+            monkeypatch.setattr(domain_jobs, "RESOLVER", lambda _: view(txt=[txt]))
+            assert client.post(url + "/check").json()["status"] == "ssl_issuing"
+        return view(cname=None)
+
+    monkeypatch.setattr(domain_jobs, "RESOLVER", lookup)
+    response = client.post(url + "/check")
+    current = client.get(url).json()["domain"]
+    if change == "remove":
+        assert response.status_code == 404 and current is None
+    else:
+        assert response.status_code == 200 and current["status"] == "ssl_issuing"
 
 
 # ------------------------------------------------------------------ theme

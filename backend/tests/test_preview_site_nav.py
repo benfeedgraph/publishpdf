@@ -58,7 +58,7 @@ def test_archive_endpoint_with_one_published_report(admin_client):
     q2 = _report(client, t, "q2", publish=False)
     nav = _nav(client, t, q2)
     assert [a["period_label"] for a in nav["archive"]] == ["Q1 FY2026"]
-    assert nav["archive"][0]["url"].endswith("/fy2026/q1/results/") and nav["archive"][0]["published_at"]
+    assert nav["archive"][0]["url"].endswith("/en-us/fy2026/q1/results/") and nav["archive"][0]["published_at"]
     # the published report itself: it is "latest" here, and a draft isn't in anyone's archive
     mine = _nav(client, t, q1)
     assert mine["latest"]["published"] is True and mine["archive"] == []

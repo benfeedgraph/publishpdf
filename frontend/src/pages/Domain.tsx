@@ -46,7 +46,7 @@ export default function Domain() {
   return (
     <>
       <h1>Custom domain</h1>
-      <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Until it's live, your site is at <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a>, a private preview address that search engines are told not to index.</p>
+      <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Your site's PublishPDF address is <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a>.</p>
       {!d && isAdmin && (
         <form className="card inline-form" onSubmit={submit}>
           <input required value={host} onChange={(e) => setHost(e.target.value)} placeholder="investors.yourcompany.com" aria-label="Subdomain" />
@@ -71,7 +71,7 @@ export default function Domain() {
               })}
             </ol>
             {d.failure_reason && <p className={`callout ${d.status === "failed" ? "bad" : "warn"}`} role="alert">{d.failure_reason}</p>}
-            {d.status === "live" && <p className="callout ok">Live at <a href={`https://${d.hostname}`} target="_blank" rel="noreferrer">https://{d.hostname}</a>. Canonical links and the sitemap now use this address, and the preview address redirects here.{d.cert_expires_at && ` Certificate renews automatically (current one valid until ${formatDateTime(d.cert_expires_at)}).`}</p>}
+            {d.status === "live" && <p className="callout ok">Live at <a href={`https://${d.hostname}`} target="_blank" rel="noreferrer">https://{d.hostname}</a>. Canonical links and the sitemap now use this address, and the preview address redirects here.{d.cert_expires_at && d.failure_code !== "cert_expiring" && ` Certificate renews automatically (current one valid until ${formatDateTime(d.cert_expires_at)}).`}</p>}
             <p className="muted small">Last checked {formatDateTime(d.last_checked_at)} · we re-check automatically.</p>
             {isAdmin && (
               <div className="btn-row">
