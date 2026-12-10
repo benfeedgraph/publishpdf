@@ -177,7 +177,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           </div>
 
           {!processing && open > 0 && (
-            <div className="callout bad next-step" role="status">
+            <div className="callout bad next-step" role="status" data-tour="step-next">
               <div>
                 <strong>Your turn: {open} item{open === 1 ? "" : "s"} need{open === 1 ? "s" : ""} a decision before this can be published.</strong>{" "}
                 Each one shows the exact spot in the PDF next to what we read. Confirm it, correct it, or mark it as not a figure.
@@ -187,7 +187,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           )}
           {/* (once Step 1 is finished, the one green "All figures are checked." below says it) */}
           {!processing && open === 0 && s.blocking === 0 && !finished && (
-            <div className="callout ok next-step" role="status">
+            <div className="callout ok next-step" role="status" data-tour="step-next">
               <div><strong>{allConfirmed ? "All checks passed." : "Nothing left to decide."}</strong>{" "}
                 {allConfirmed ? "Every figure matches the PDF."
                   : notConfirmed ? `${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you. Look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}
@@ -203,7 +203,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
       {s && (s.blocking > 0 || s.warnings > 0 || finished) && (
         <div id="review-items" style={{ scrollMarginTop: 16 }}>
           {finished && (
-            <div className="callout ok next-step" role="status">
+            <div className="callout ok next-step" role="status" data-tour="step-next">
               <div><strong>All figures are checked.</strong>
                 {notConfirmed ? ` ${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you. Look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}</div>
               <Button className="primary" onClick={onContinue}>Continue to {STEP.design.title} →</Button>

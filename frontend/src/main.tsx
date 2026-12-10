@@ -6,11 +6,17 @@ import { ApiError } from "./api";
 import App from "./App";
 import { firstRenderIsLanding } from "./enter";
 import { cachedMe } from "./session";
+import { bootTheme } from "./theme";
 import "./brand/brand-tokens.css";
 import "./styles.css";
 import "./theme-lavender.css";
 import "./ux-b.css";
 import "./billing.css";
+import "./theme-folio.css";
+import "./onboarding/onboarding.css";
+import "./theme-classic.css";
+
+bootTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {
