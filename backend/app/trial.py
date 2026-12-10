@@ -113,6 +113,85 @@ def locked_pages(pdf_bytes: bytes | None) -> dict[str, int] | None:
     return {"from_page": built + 1, "page_count": total} if total > built else None
 
 
+# The locked pages' note, in PublishPDF's own colours (as the web page's: site_v2.LOCKED_CSS).
+LOCK_BRAND, LOCK_SOFT, LOCK_BORDER, LOCK_INK = ((98, 70, 234), (238, 234, 254), (224, 217, 253), (23, 19, 46))
+
+
+def _rgb(c: tuple[int, int, int], over: tuple[int, int, int] | None = None, alpha: float = 1.0) -> tuple[float, ...]:
+    """A colour as PDF drawing takes it (0..1), optionally `alpha` of it over another."""
+    under = over or c
+    return tuple((alpha * a + (1 - alpha) * b) / 255 for a, b in zip(c, under))
+
+
+def _text_height(page, text: str, font: str, size: float, width: float) -> float:
+    """The height `text` takes at `size` in a box `width` wide, wrapped as insert_textbox wraps it
+    (set on a shape that is never committed: nothing is drawn)."""
+    import pymupdf
+    tall = 10_000.0
+    return tall - page.new_shape().insert_textbox(pymupdf.Rect(0, 0, width, tall), text, fontname=font, fontsize=size)
+
+
+def _lock_note(page, number: int, total: int) -> None:
+    """The note on a locked page: a lavender card centred on the blurred page, a padlock on a
+    brand-coloured disc at its top, then which page is locked and what converts it. The card is
+    at most 380pt wide (narrower on a narrow page, its words wrapped) and as tall as its words; on
+    a page too small for it (under 260pt wide, or short) the whole note is drawn smaller to fit."""
+    import pymupdf
+
+    rect = page.rect
+    title = f"Page {number} is locked on the free trial"
+    note = f"Upgrade PublishPDF to convert all {total} pages of this report."
+    # the card at full size, in points: padding, the padlock's disc, the title, the note
+    pad, side, disc, gap = 18, 16, 40, 12
+    w = max(220.0, min(rect.width - 40, 380.0))
+    head_h = _text_height(page, title, "hebo", 12, w - 2 * side - 1)
+    note_h = _text_height(page, note, "helv", 10.5, w - 2 * side - 1)
+    h = pad + disc + gap + head_h + 4 + note_h + pad
+    margin = min(20.0, rect.width / 20, rect.height / 20)
+    k = min(1.0, (rect.width - 2 * margin) / w, (rect.height - 2 * margin) / h)
+    if k <= 0:
+        return
+    x0, y0 = rect.x0 + (rect.width - w * k) / 2, rect.y0 + (rect.height - h * k) / 2
+    box = pymupdf.Rect(x0, y0, x0 + w * k, y0 + h * k)
+    page.draw_rect(box, color=_rgb(LOCK_BORDER), fill=_rgb(LOCK_SOFT), radius=0.08, width=k)
+
+    brand, white = _rgb(LOCK_BRAND), (1, 1, 1)
+    cx, cy = box.x0 + box.width / 2, box.y0 + (pad + disc / 2) * k
+
+    def at(dx: float, dy: float) -> tuple[float, float]:
+        return cx + dx * k, cy + dy * k
+
+    lock = page.new_shape()
+    lock.draw_circle((cx, cy), disc / 2 * k)
+    lock.finish(color=None, fill=brand)
+    # the shackle: an arch whose legs stand on the body
+    lock.draw_line(at(-5.5, -1), at(-5.5, -7.5))
+    lock.draw_curve(at(-5.5, -7.5), at(-5.5, -13), at(0, -13))
+    lock.draw_curve(at(0, -13), at(5.5, -13), at(5.5, -7.5))
+    lock.draw_line(at(5.5, -7.5), at(5.5, -1))
+    lock.finish(color=white, width=2.6 * k, lineCap=1, closePath=False)
+    lock.draw_rect(pymupdf.Rect(at(-9, -2), at(9, 12)), radius=0.22)
+    lock.finish(color=None, fill=white)
+    # the keyhole
+    lock.draw_circle(at(0, 3.8), 2.1 * k)
+    lock.finish(color=None, fill=brand)
+    lock.draw_rect(pymupdf.Rect(at(-0.9, 4.5), at(0.9, 8.6)))
+    lock.finish(color=None, fill=brand)
+    lock.commit()
+
+    def put(y: float, height: float, text: str, font: str, size: float, color) -> None:
+        area = pymupdf.Rect(box.x0 + side * k, y, box.x1 - side * k, y + height * k)
+        size *= k
+        # (measured to fit at this size; should rounding still say no, a little smaller)
+        while page.insert_textbox(area, text, fontsize=size, fontname=font, color=color,
+                                  align=pymupdf.TEXT_ALIGN_CENTER) < 0 and size > 1:
+            size *= 0.9
+
+    y = box.y0 + (pad + disc + gap) * k
+    put(y, head_h + 2, title, "hebo", 12, _rgb(LOCK_INK))
+    put(y + (head_h + 4) * k, note_h + 2, note, "helv", 10.5, _rgb(LOCK_INK, LOCK_SOFT, 0.75))
+
+
 def cut(data: bytes, pages: int) -> tuple[bytes, bytes]:
     """(the build PDF: the first `pages` pages, marked as a trial build; the PDF to download:
     those pages, then every later page blurred under a note to upgrade)."""
@@ -139,13 +218,7 @@ def cut(data: bytes, pages: int) -> tuple[bytes, bytes]:
             img.save(buf, "JPEG", quality=55)
             out = locked.new_page(width=rect.width, height=rect.height)
             out.insert_image(out.rect, stream=buf.getvalue())
-            w = min(rect.width - 40, 380)
-            box = pymupdf.Rect((rect.width - w) / 2, rect.height / 2 - 52, (rect.width + w) / 2, rect.height / 2 + 52)
-            out.draw_rect(box, color=(0.86, 0.86, 0.9), fill=(1, 1, 1), radius=0.08, width=0.8)
-            out.insert_textbox(box + (16, 18, -16, -10),
-                               f"Page {n + 1} is locked on the free trial\n\nUpgrade PublishPDF to convert all "
-                               f"{total} pages of this report.",
-                               fontsize=11, fontname="helv", align=pymupdf.TEXT_ALIGN_CENTER, color=(0.15, 0.15, 0.2))
+            _lock_note(out, n + 1, total)
         locked.set_metadata(meta)
         locked_bytes = locked.tobytes(garbage=3, deflate=True)
         build.close()

@@ -6,16 +6,20 @@
     text as text, tables as tables, charts drawn from their data — in the PDF's order. A long report
     is a home page (the cover and "In this report") and a web page per section, with the sidebar. -#}
 {% block content %}
-{#- A free-trial build (app.trial): the PDF's later pages, locked. Site chrome, not the PDF's text. -#}
+{#- A free-trial build (app.trial): the PDF's later pages, locked, under a padlock. Site chrome,
+    not the PDF's text. Its script (site_v2.LOCKED_JS) pops the padlock in and opens the plans when
+    the reader reaches it; with no script the notice reads the same. -#}
 {%- macro locked_notice() -%}
 {%- if locked %}
-<section class="v2-locked" aria-label="Locked pages" data-nocheck="locked">
+<section class="v2-locked" aria-label="Locked pages" data-nocheck="locked" data-from="{{ locked.from_page }}" data-total="{{ locked.page_count }}">
   <div class="v2-locked-pages" aria-hidden="true">{% for _ in range(18) %}<i></i>{% endfor %}</div>
-  <div class="v2-locked-note"><div>
+  <div class="v2-locked-note"><div class="v2-locked-card">
+    {{ lock_svg }}
     <strong>Pages {{ locked.from_page }}–{{ locked.page_count }} are locked</strong>
     <p>This web edition was made on the PublishPDF free trial, which converts the first {{ locked.from_page - 1 }} pages of a PDF. Upgrade to convert all {{ locked.page_count }} pages.</p>
   </div></div>
 </section>
+{{ locked_js }}
 {%- endif %}
 {%- endmacro -%}
 <article class="web v2" id="top">
