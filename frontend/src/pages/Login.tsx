@@ -2,7 +2,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, post, type Me } from "../api";
-import { enterApp } from "../enter";
+import { useMe } from "../App";
+import { enterApp, workspacePath } from "../enter";
 import { Button, Spinner } from "../components/Spinner";
 
 type Step = "email" | "code" | "profile";
@@ -29,6 +30,11 @@ export default function Login() {
   const navigate = useNavigate();
   // The name typed when creating an account; asked for later only when it wasn't.
   const typedName = mode === "signup" ? `${first.trim()} ${last.trim()}`.trim() : "";
+  // Already signed in (e.g. "Start free trial" on the website): straight to the dashboard.
+  const me = useMe().data;
+  useEffect(() => {
+    if (me?.fully_authenticated) navigate(workspacePath(me), { replace: true });
+  }, [me, navigate]);
 
   useEffect(() => {
     if (resendIn <= 0) return;

@@ -1,13 +1,14 @@
 import { forgetMe } from "../session";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { post, type Me } from "../api";
 import { KEEP_V1_PAGES, pageOf, workspacePath } from "../links";
 import Onboarding from "../onboarding/Onboarding";
 import { OnboardingProvider, useOnboarding } from "../onboarding/store";
 import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
+import TrialBanner from "./TrialBanner";
 import { useWorkspace } from "../workspace";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -56,14 +57,17 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
     navigate("/login");
   }
   const initial = (me.user.name || me.user.email).slice(0, 1).toUpperCase();
+  const banner = tenantId && slug ? <TrialBanner tenantId={tenantId} slug={slug} /> : null;
 
   return (
     <div className={`shell ${collapsed ? "collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          {collapsed
-            ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="PublishPDF" width="26" height="26" />
-            : <img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="148" height="32" />}
+          <Link to="/" className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
+            {collapsed
+              ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="" width="26" height="26" />
+              : <img src="/brand/publishpdf-logo-full-color.svg" alt="" width="148" height="32" />}
+          </Link>
           <button type="button" className="sidebar-toggle" onClick={toggle} aria-expanded={!collapsed}
             aria-label={collapsed ? "Open the sidebar" : "Fold the sidebar"} title={collapsed ? "Open the sidebar" : "Fold the sidebar"}><IconSidebar /></button>
         </div>
@@ -85,6 +89,7 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
             <div className="nav-label">Workspace</div>
             <NavLink to={workspacePath(slug, "team")} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
             <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
+            <NavLink to={workspacePath(slug, "plans")} title={collapsed ? "Plans" : undefined}><IconSparkle /> <span className="nav-text">Plans</span></NavLink>
             <NavLink to={workspacePath(slug, "billing")} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
             <NavLink to={workspacePath(slug, "settings")} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
             {isAdmin && <NavLink to={workspacePath(slug, "audit-log")} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
@@ -109,8 +114,8 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
         </div>
       </aside>
       {keepV1
-        ? <main className="content ui-v1">{children}</main>
-        : <main className="content"><div className="sheet">{children}</div></main>}
+        ? <main className="content ui-v1">{banner}{children}</main>
+        : <main className="content"><div className="sheet">{banner}{children}</div></main>}
       <Onboarding tenantId={tenantId} ws={slug} />
     </div>
   );

@@ -11,11 +11,11 @@ export const PUBLIC_HOME = "/en-us/";
 
 /** The workspace pages, by the name each has in the address. */
 export type WorkspacePage = "reports" | "upload" | "brand" | "domain" | "analytics" | "team" | "usage" | "billing"
-  | "settings" | "audit-log" | "jobs";
+  | "plans" | "settings" | "audit-log" | "jobs";
 
 /** The first part of an address that is a page of the app rather than a workspace (a
  *  workspace is never given one of these names; see backend/app/slugs.py). */
-export const APP_PAGES = new Set(["admin", "api", "auth", "invite", "login", "mfa", "t"]);
+export const APP_PAGES = new Set(["admin", "api", "auth", "invite", "login", "mfa", "pricing", "t"]);
 
 export const workspacePath = (ws: string, page: WorkspacePage = "reports"): string => `/${ws}/${page}`;
 

@@ -69,7 +69,7 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
             <div key={l.key} className="bp-limit">
               <div className="bp-limit-top">
                 <strong>{l.name}</strong>
-                <span className="muted small">Resets in {timeUntil(l.resets_at)}</span>
+                <span className="muted small">{l.resets_at ? `Resets in ${timeUntil(l.resets_at)}` : "For the whole free trial"}</span>
               </div>
               <div className="bp-limit-mid">
                 <span><strong>{left}% left</strong> <span className="muted small">· {l.remaining.toLocaleString()} of {l.limit.toLocaleString()} credits</span></span>

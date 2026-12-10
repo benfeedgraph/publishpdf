@@ -506,13 +506,14 @@ def _page_of_id(pid: str) -> int | None:
 
 def render_v2(schema: dict, *, theme: dict, disclaimer: str | None, logo_src: str | None,
               images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None,
-              pieces: list[dict] | None = None) -> tuple[dict[str, bytes], list[dict]]:
+              pieces: list[dict] | None = None, locked: dict | None = None) -> tuple[dict[str, bytes], list[dict]]:
     """(the v2 web edition's files, where each PDF page is on it). With the PDF and the pages'
     pieces (the labelled pages the extract stage kept), charts and diagrams are shown as the PDF
-    prints them."""
+    prints them. `locked`: a free-trial build's locked pages (app.trial.locked_pages), shown blurred
+    at the end."""
     from app.render import site
     files = site.render_report_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src, images=images,
-                                  pdf_bytes=pdf_bytes, pieces=pieces)
+                                  pdf_bytes=pdf_bytes, pieces=pieces, locked=locked)
     return files, page_map(schema)
 
 

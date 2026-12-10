@@ -196,3 +196,14 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
 .pay-choose { display: grid; gap: 14px; padding: 14px; border-radius: var(--radius-sm); border: 1px solid var(--accent); background: var(--surface); }
 .pay-choose .pay-actions { justify-content: flex-end; }
 .pay-choose .bp-paysum { margin: 0; }
+
+/* ---- the free trial (components/TrialBanner, pages/Plans, the upgrade dialog) ---- */
+.trial-banner { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 18px; padding: 10px 14px; border-radius: 12px; background: var(--lv-50, #f6f4ff); border: 1px solid var(--lv-200, #e3ddff); color: var(--text-2); font-size: 13.5px; }
+.trial-banner.ended { background: #FDF9F2; border-color: #f1dfbd; }
+.trial-banner .button { flex: none; }
+.trial-cut { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 14px; }
+.trial-cut > div { flex: 1 1 280px; }
+.upgrade-reason { margin: 0 0 14px; }
+.upgrade-more { margin: 12px 0 0; }
+.plans-foot { margin: 16px 0 0; }
+:root[data-theme="dark"] .trial-banner { background: var(--surface-2); border-color: var(--border-strong); }

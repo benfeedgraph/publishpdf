@@ -31,6 +31,10 @@
       "destination": "https://api.publishpdf.ai/platform/sitemap.xml"
     },
     {
+      "source": "/pricing",
+      "destination": "/pricing.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/app.html"
     }

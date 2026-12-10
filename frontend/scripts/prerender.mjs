@@ -1,4 +1,6 @@
-// Prerender the public English homepage. Dashboard routes use the noindex app shell.
+// After `vite build`: write the public pages as prerendered HTML (dist/en-us/index.html, the English
+// homepage; dist/pricing.html, for "/pricing") and keep the plain app shell for every other route
+// (dist/app.html, noindex).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,5 +27,15 @@ if (!landing.includes('class="lp"')) throw new Error("prerender produced no land
 const landingDirectory = join(dist, PUBLIC_HOME);
 mkdirSync(landingDirectory, { recursive: true });
 writeFileSync(join(landingDirectory, "index.html"), landing);
+
+const pricingDescription = "PublishPDF plans: a 7-day free trial, then Starter at ₹2,499 or Pro at ₹7,999 a month, priced by the AI credits you use. Building pages and all nine figure checks are free.";
+const pricing = shell
+  .replace('<div id="root"></div>', `<div id="root">${render("/pricing")}</div>`)
+  .replace('<meta name="robots" content="noindex, nofollow" />', '<meta name="robots" content="index, follow" />')
+  .replace("<title>PublishPDF</title>",
+    `<title>Pricing · PublishPDF</title>\n    <meta name="description" content="${pricingDescription}" />` +
+    `\n    <meta property="og:title" content="Pricing · PublishPDF" />\n    <meta property="og:description" content="${pricingDescription}" />`);
+if (!pricing.includes('class="lp pr"')) throw new Error("prerender produced no pricing markup");
+writeFileSync(join(dist, "pricing.html"), pricing);
 rmSync(join(root, "dist-ssr"), { recursive: true, force: true });
-console.log(`prerendered landing page: ${(landing.length / 1024).toFixed(1)} KB`);
+console.log(`prerendered landing page: ${(landing.length / 1024).toFixed(1)} KB, pricing page: ${(pricing.length / 1024).toFixed(1)} KB`);

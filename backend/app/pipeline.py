@@ -379,8 +379,9 @@ def _render_v2(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: byte
             images[k] = storage.get(ctx, v2build.image_key(v_sha, k.rsplit("/", 1)[-1]))
         except Exception:  # noqa: BLE001 - a picture not stored: the page shows its caption only
             log.warning("v2 picture %s not stored for version %s", k, vid)
+    from app import trial
     return v2build.render_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), images=images,
-                             pdf_bytes=pdf, pieces=_stored_pieces(ctx, vid))
+                             pdf_bytes=pdf, pieces=_stored_pieces(ctx, vid), locked=trial.locked_pages(pdf))
 
 
 def _stored_pieces(ctx: Context, vid: uuid.UUID) -> list[dict] | None:

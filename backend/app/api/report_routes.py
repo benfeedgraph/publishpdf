@@ -16,7 +16,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import defer
 
-from app import audit, db, storage
+from app import audit, db, storage, trial
 from app.api.deps import require
 from app.api.tenant_routes import job_json
 from app.config import get_settings
@@ -155,13 +155,16 @@ async def upload(file: UploadFile = File(...), company_name: str = Form(...), re
     limit = get_settings().max_upload_mb * 1024 * 1024
     data = await file.read(limit + 1)
     try:
+        with db.session(ctx) as s:
+            trial.check_upload(s, ctx)          # the free trial's days and daily PDFs
         # create_upload checks the file (store_source): an empty file, a renamed text file, a
         # damaged or locked PDF each get their own message from there.
         with db.session(ctx) as s:
             v = create_upload(s, ctx, data, file.filename or "report.pdf", {
                 "company_name": company_name, "report_type": report_type, "fiscal_year": fiscal_year,
                 "period": period, "currency": currency, "reporting_unit": reporting_unit,
-                "period_start": period_start, "period_end": period_end})
+                "period_start": period_start, "period_end": period_end},
+                limit_source=lambda src: trial.limit_source(s, ctx, src))
             return {"report_id": str(v.report_id), "report_slug": report_slugs(s, [v.report_id]).get(v.report_id),
                     "version": version_json(v)}
     except ReportError as e:
@@ -181,6 +184,11 @@ def upload_url(body: UploadUrlIn, ctx: Context = Depends(require("report.upload"
     limit = get_settings().max_upload_mb * 1024 * 1024
     if body.size_bytes > limit:
         raise HTTPException(413, f"The file is larger than the {get_settings().max_upload_mb} MB limit.")
+    try:
+        with db.session(ctx) as s:
+            trial.check_upload(s, ctx)          # asked to upgrade before the file is even sent
+    except ReportError as e:
+        raise _err(e) from e
     key = f"incoming/{uuid.uuid4().hex}.pdf"
     dest = storage.direct_upload(ctx, key, limit)
     if dest is None:
@@ -224,9 +232,10 @@ async def inspect(file: UploadFile | None = File(None), incoming: str | None = F
         data, name = _read_incoming(ctx, key), filename or name
     try:
         with db.session(ctx) as s:
+            trial_state = trial.check_upload(s, ctx)
             src = store_source(s, ctx, data, name)      # says why a file isn't a usable PDF
             out = {"source_file_id": str(src.id), "filename": src.original_filename, "page_count": src.page_count,
-                   "size_bytes": src.size_bytes}
+                   "size_bytes": src.size_bytes, "trial": trial_state}
     except ReportError as e:
         raise _err(e) from e
     finally:
@@ -242,7 +251,9 @@ async def inspect(file: UploadFile | None = File(None), incoming: str | None = F
         from app.extraction.detect import company_from_filename
         guess = company_from_filename(name)
         detected = {"company_name": guess, "confidence": {"company_name": "low"}} if guess else {}
-    return {**out, "detected": detected, "build_options": _build_options(ctx, out["page_count"], _checks_for_pdf(data))}
+    # (a trial converts only its first pages: the estimates are for those)
+    built = min(out["page_count"], trial_state["pages"]) if trial_state else out["page_count"]
+    return {**out, "detected": detected, "build_options": _build_options(ctx, built, _checks_for_pdf(data))}
 
 
 def _checks_for_pdf(data: bytes) -> dict | None:
@@ -303,6 +314,8 @@ def create_from_source(body: CreateIn, ctx: Context = Depends(require("report.up
             src = s.get(SourceFile, body.source_file_id)
             if src is None:
                 raise HTTPException(404, "Upload not found. Upload the PDF again.")
+            trial.check_upload(s, ctx)
+            src = trial.limit_source(s, ctx, src)      # a trial builds the first pages only
             _check_build_estimate(body.build_mode, src.page_count, body.credits_shown)
             from app import build_modes
             landing = body.landing and build_modes.landing_available(src.page_count)
@@ -655,11 +668,12 @@ def _pdf_response(ctx: Context, sha: str, filename: str) -> Response:
     one (a large PDF through the API would hit the host's response-size limit), else the
     bytes themselves."""
     from fastapi.responses import RedirectResponse
-    url = storage.direct_download_url(ctx, source_key(sha), filename=filename or "report.pdf")
+    key = trial.download_key(ctx, sha)     # a trial build hands out its locked copy
+    url = storage.direct_download_url(ctx, key, filename=filename or "report.pdf")
     if url:
         return RedirectResponse(url, status_code=302, headers={"Cache-Control": "private, no-store"})
     try:
-        data = storage.get(ctx, source_key(sha))
+        data = storage.get(ctx, key)
     except storage.StorageError as e:
         raise HTTPException(404, "The original PDF isn't available.") from e
     safe = re.sub(r'[^A-Za-z0-9 ._()-]+', "_", filename or "report.pdf")[:150]
