@@ -2,9 +2,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, del, post, put, useTenantRole } from "../api";
 import { useMe } from "../App";
+import { useLocation } from "react-router-dom";
 import {
-  BillingPage, BuyCreditsDialog, type CreditsState, Modal, PlansDialog, Row, Section, shortDate,
+  BillingPage, BuyCreditsDialog, type CreditsState, Modal, Row, Section, shortDate,
 } from "../components/BillingUi";
+import { PlanCards } from "../components/PlanCards";
 import { IconCard, IconChevronRight, IconMore } from "../components/Icons";
 import { Button, SkeletonRows } from "../components/Spinner";
 import { inr, type PlanState, utcDay } from "./Credits";
@@ -31,7 +33,7 @@ const STATUS: Record<Txn["status"], { label: string; cls: string }> = {
 };
 const PREVIEW = 5;
 
-/** Billing: the plan and when it ends, transaction history, billing details, the payment
+/** Billing: the plan and when it ends with the plans to move to, transaction history, billing details, the payment
  * methods Razorpay saved, and cancelling the plan. */
 export default function Billing() {
   const tenantId = useTenantId();
@@ -39,28 +41,36 @@ export default function Billing() {
   const { isAdmin } = useTenantRole(me, tenantId);
   const base = `/api/tenants/${tenantId}`;
   const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`${base}/plan`) });
-  const [dialog, setDialog] = useState<"plans" | "buy" | null>(null);
+  const [dialog, setDialog] = useState<"buy" | null>(null);
   const credits = useQuery({ queryKey: ["credits", tenantId], queryFn: () => api<CreditsState>(`${base}/credits`), enabled: dialog === "buy" });
   const p = plan.data;
+  // Links to the plans (the trial banner, the plan pop-ups, the Domain page) land on them.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === "#plans" && p) document.getElementById("plans")?.scrollIntoView({ block: "start" });
+  }, [hash, p]);
   return (
     <BillingPage title="Billing" intro="Review your subscription and payment details">
-      <Section title="Plan">
+      <Section title="Plan" id="plans">
         {plan.isError ? <p className="error small">{plan.error.message}</p> : !p ? <SkeletonRows rows={1} label="Loading your plan" /> : (
-          <Row label={<strong>{p.plan_info?.name ?? "No plan yet"}</strong>} detail={planEnd(p)}
-            action={<button type="button" className="secondary pill" onClick={() => setDialog("plans")}>View plans</button>} />
+          <>
+            <Row label={<strong>{p.plan_info?.name ?? "No plan yet"}</strong>} detail={planEnd(p)} />
+            <PlanCards tenantId={tenantId!} data={p} />
+          </>
         )}
       </Section>
       <Transactions tenantId={tenantId!} />
       <BillingInfo tenantId={tenantId!} isAdmin={isAdmin} />
       <PaymentMethods tenantId={tenantId!} isAdmin={isAdmin} onBuy={() => setDialog("buy")} />
       {p && <CancelPlan tenantId={tenantId!} plan={p} isAdmin={isAdmin} />}
-      {dialog === "plans" && p && <PlansDialog tenantId={tenantId!} plan={p} isAdmin={isAdmin} onClose={() => setDialog(null)} />}
       {dialog === "buy" && credits.data && <BuyCreditsDialog tenantId={tenantId!} credits={credits.data} onClose={() => setDialog(null)} />}
     </BillingPage>
   );
 }
 
 function planEnd(p: PlanState): string {
+  if (p.trial?.ended) return `Your free period is over. It ended on ${utcDay(p.trial.ends_at)}`;
+  if (p.trial) return `${p.trial.days_left} ${p.trial.days_left === 1 ? "day" : "days"} left. The free trial ends on ${utcDay(p.trial.ends_at)}`;
   if (p.paid_through && p.cancelled_at) return `Cancelled. Your plan ends on ${utcDay(p.paid_through)}`;
   if (p.paid_through) return `Your plan will expire on ${utcDay(p.paid_through)}`;
   if (p.plan_info?.price_inr_month === 0) return "Free plan, with no end date";

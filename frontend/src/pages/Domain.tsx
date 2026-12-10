@@ -3,7 +3,9 @@ import { useState, type FormEvent } from "react";
 import { api, del, formatDateTime, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button } from "../components/Spinner";
-import { useTenantId } from "../workspace";
+import { Link } from "react-router-dom";
+import { billingPlansPath } from "../links";
+import { useTenantId, useWorkspaceSlug } from "../workspace";
 
 interface DomainT {
   id: string; hostname: string; status: string; failure_code: string | null; failure_reason: string | null;
@@ -11,7 +13,11 @@ interface DomainT {
   records: { type: string; name: string; host_label: string; value: string; ttl: number }[];
   providers: Record<string, string[]>; it_email: string;
 }
-interface Resp { domain: DomainT | null; preview_origin: string; site_origin: string; custom_domain_live: boolean }
+interface Resp {
+  domain: DomainT | null; preview_origin: string; site_origin: string; custom_domain_live: boolean;
+  /** False on the Free plan: a domain comes with Starter, Pro and Enterprise (absent from an older API: allowed). */
+  custom_domain_allowed?: boolean;
+}
 
 const STEPS = ["pending", "verified", "ssl_issuing", "live"] as const;
 const STEP_LABEL: Record<string, string> = { pending: "Pending DNS", verified: "Verified", ssl_issuing: "Issuing SSL", live: "Live", failed: "Needs attention" };
@@ -24,6 +30,7 @@ function Copy({ text }: { text: string }) {
 
 export default function Domain() {
   const tenantId = useTenantId();
+  const ws = useWorkspaceSlug();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const qc = useQueryClient();
@@ -47,7 +54,13 @@ export default function Domain() {
     <>
       <h1>Custom domain</h1>
       <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Your site's PublishPDF address is <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a>.</p>
-      {!d && isAdmin && (
+      {!d && isAdmin && q.data.custom_domain_allowed === false && (
+        <div className="callout info" role="status">
+          Your own domain comes with the Starter, Pro and Enterprise plans. On the free plan, your reports publish to the
+          PublishPDF address above. <Link to={billingPlansPath(ws)}>See the plans</Link>
+        </div>
+      )}
+      {!d && isAdmin && q.data.custom_domain_allowed !== false && (
         <form className="card inline-form" onSubmit={submit}>
           <input required value={host} onChange={(e) => setHost(e.target.value)} placeholder="investors.yourcompany.com" aria-label="Subdomain" />
           <Button className="primary" busy={add.isPending} busyLabel="Connecting">Connect subdomain</Button>

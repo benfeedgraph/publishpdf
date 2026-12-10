@@ -6,7 +6,7 @@ import { post, type Me } from "../api";
 import { KEEP_V1_PAGES, pageOf, workspacePath } from "../links";
 import Onboarding from "../onboarding/Onboarding";
 import { OnboardingProvider, useOnboarding } from "../onboarding/store";
-import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
+import { IconBuilding, IconCard, IconChart, IconDesign, IconGauge, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 import TrialBanner from "./TrialBanner";
 import { useWorkspace } from "../workspace";
@@ -88,8 +88,7 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
             <NavLink to={workspacePath(slug, "analytics")} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
             <div className="nav-label">Workspace</div>
             <NavLink to={workspacePath(slug, "team")} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
-            <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
-            <NavLink to={workspacePath(slug, "plans")} title={collapsed ? "Plans" : undefined}><IconSparkle /> <span className="nav-text">Plans</span></NavLink>
+            <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconGauge /> <span className="nav-text">Usage</span></NavLink>
             <NavLink to={workspacePath(slug, "billing")} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
             <NavLink to={workspacePath(slug, "settings")} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
             {isAdmin && <NavLink to={workspacePath(slug, "audit-log")} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}

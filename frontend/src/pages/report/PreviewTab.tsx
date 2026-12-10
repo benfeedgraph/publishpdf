@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, formatDateTime, post, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
+import { PlansPopup, useFreeTrial } from "../../components/PlanCards";
 import RebuildCard from "../../components/RebuildCard";
 import { Button } from "../../components/Spinner";
 import ApprovalSummary from "./ApprovalSummary";
@@ -40,6 +41,8 @@ export default function PreviewTab({ tenantId, report, version, hidePublish = fa
     if (pane && el) pane.scrollTo({ top: el.offsetTop - 8, behavior: "smooth" });
   };
 
+  const lockShown = useRef(false);
+  const [locked, setLocked] = useState<{ from: number; total: number } | null>(null);
   useEffect(() => {
     function onMsg(ev: MessageEvent) {
       if (ev.source !== iframe.current?.contentWindow || !ev.data?.ppdf) return;
@@ -50,6 +53,10 @@ export default function PreviewTab({ tenantId, report, version, hidePublish = fa
       } else if (ev.data.ppdf === "page") {
         onPage(ev.data.page);
         if (followPdf.current) showPdfPage(ev.data.page);
+      } else if (ev.data.ppdf === "locked" && !lockShown.current) {
+        // The reader reached the pages the free trial locked: the plans, once while the preview is open.
+        lockShown.current = true;
+        setLocked({ from: Number(ev.data.from), total: Number(ev.data.total) });
       }
     }
     addEventListener("message", onMsg);
@@ -115,6 +122,12 @@ export default function PreviewTab({ tenantId, report, version, hidePublish = fa
       )}
 
       {!hidePublish && <PublishPanel tenantId={tenantId} report={report} version={version} isAdmin={isAdmin} siteOrigin={settings.data?.site_origin} />}
+      {locked && (
+        <PlansPopup tenantId={tenantId} title="Unlock every page" onClose={() => setLocked(null)}>
+          {locked.from >= locked.total ? `Page ${locked.total}` : `Pages ${locked.from} to ${locked.total}`} of this report{" "}
+          {locked.from >= locked.total ? "is" : "are"} locked on the free trial. Any plan converts every page of your PDFs.
+        </PlansPopup>
+      )}
     </div>
   );
 }
@@ -156,19 +169,31 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
   const qc = useQueryClient();
   const [confirmed, setConfirmed] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // On the free trial, every published report is followed by the plans.
+  const trial = useFreeTrial(tenantId);
+  const [plansAfter, setPlansAfter] = useState(false);
   const publish = useMutation({
     mutationFn: () => post(`/api/tenants/${tenantId}/reports/${report.id}/versions/${version.id}/publish`, { confirm_reviewed: confirmed }),
-    onSuccess: () => { ["report", "version", "reports"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); },
+    onSuccess: () => {
+      ["report", "version", "reports"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      if (trial) setPlansAfter(true);
+    },
     onError: (e: Error) => setErr(e.message),
   });
+  const plansPopup = plansAfter && trial ? (
+    <PlansPopup tenantId={tenantId} title="Your report is live" onClose={() => setPlansAfter(false)}>
+      Your report is published. On the free trial, the first {trial.pages} pages of each PDF are converted.
+      Choose a plan to convert every page and publish on your own domain.
+    </PlansPopup>
+  ) : null;
   if (version.is_live) {
     const liveUrl = siteOrigin && `${siteOrigin}${report.public_path ?? report.path}`;
     return (
-      <div className="callout ok">
+      <>{plansPopup}<div className="callout ok">
         <strong>This version is live.</strong> Published {formatDateTime(version.published_at)}.{" "}
         {liveUrl && <a href={liveUrl} target="_blank" rel="noreferrer">View the live page</a>}
         {liveUrl && version.has_overview && <>{" · "}<a href={`${liveUrl}overview/`} target="_blank" rel="noreferrer">View the overview page</a></>}
-      </div>
+      </div></>
     );
   }
   if (version.published_at) return <p className="callout info">This version was published earlier and has been replaced. You can roll back to it from Version history.</p>;
@@ -186,6 +211,7 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
   const why = !ready ? (reasons.length === 1 ? reasons[0] : "Sort the items listed above first.") : !confirmed ? "Tick the box above first." : null;
   return (
     <div className="card publish">
+      {plansPopup}
       <h2>Approve and publish</h2>
       {!isAdmin ? (
         <>{summary}<p className="muted">Only a workspace admin can publish. You can leave comments and flag issues.</p></>

@@ -3,6 +3,10 @@ import { APP_PAGES, type WorkspacePage } from "./paths";
 // The links the redesigned screens build: the readable addresses of paths.ts, plus the two
 // route checks the redesign needs (which page an address shows; which pages keep today's look).
 export { reportPath, workspacePath } from "./paths";
+import { workspacePath } from "./paths";
+
+/** The plans, on the Billing page (its Plan section). */
+export const billingPlansPath = (ws: string): string => `${workspacePath(ws, "billing")}#plans`;
 
 const PAGES: ReadonlySet<string> = new Set<WorkspacePage>(["reports", "upload", "brand", "domain", "analytics", "team",
   "usage", "billing", "settings", "audit-log", "jobs"]);

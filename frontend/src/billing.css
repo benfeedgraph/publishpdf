@@ -207,3 +207,32 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
 .upgrade-more { margin: 12px 0 0; }
 .plans-foot { margin: 16px 0 0; }
 :root[data-theme="dark"] .trial-banner { background: var(--surface-2); border-color: var(--border-strong); }
+
+/* ---- plan cards (Billing's Plan section and the plan pop-ups): the pricing page's cards ---- */
+.plan-cards { display: grid; gap: 14px; }
+.bp-section .plan-cards { padding: 4px 0 2px; }
+.pc-grid { display: grid; gap: 14px; align-items: stretch; padding-top: 10px; }
+.pc-grid.n4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pc-grid.n3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.pc-plan { position: relative; display: flex; flex-direction: column; gap: 9px; padding: 22px 18px 18px; border-radius: 20px; background: var(--surface);
+  border: 1px solid var(--border); box-shadow: var(--shadow-sm); min-width: 0; }
+.pc-plan.popular { border: 2px solid var(--lv-500); box-shadow: 0 24px 50px -34px rgba(98, 70, 234, .55); }
+.pc-plan.current { border: 2px solid var(--pp-verified); }
+.pc-badge { position: absolute; top: -11px; left: 18px; padding: 3px 10px; border-radius: 999px; background: var(--lv-grad); color: #fff; font-size: 11.5px; font-weight: 700; }
+.pc-plan.current .pc-badge { background: var(--pp-verified); }
+.pc-plan h3 { margin: 0; font-size: 1.15rem; letter-spacing: -.02em; }
+.pc-blurb { margin: 0; color: var(--text-2); font-size: .88rem; min-height: 2.8em; }
+.pc-price { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.pc-price strong { font-family: var(--font-heading); font-size: 1.8rem; letter-spacing: -.04em; color: var(--lv-ink); }
+.pc-price span { color: var(--muted); font-size: .84rem; }
+.pc-usd { margin: -6px 0 0; color: var(--muted); font-size: .8rem; }
+.pc-credits { margin: 2px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--lv-100); display: grid; gap: 2px; }
+.pc-credits strong { font-size: .9rem; }
+.pc-credits span { font-size: .8rem; color: var(--text-2); }
+.pc-plan ul { list-style: none; margin: 2px 0 6px; padding: 0; display: grid; gap: 7px; flex: 1; align-content: start; }
+.pc-plan li { display: flex; gap: 8px; align-items: flex-start; font-size: .86rem; color: var(--text-2); line-height: 1.4; }
+.pc-plan li svg { flex: none; margin-top: 2px; color: var(--lv-600); }
+.pc-plan > button { width: 100%; justify-content: center; }
+@media (max-width: 1180px) { .pc-grid.n4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 860px) { .pc-grid.n3 { grid-template-columns: 1fr; } }
+@media (max-width: 640px) { .pc-grid.n4 { grid-template-columns: 1fr; } .pc-blurb { min-height: 0; } }

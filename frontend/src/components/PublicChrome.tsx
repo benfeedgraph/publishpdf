@@ -23,7 +23,7 @@ export function PublicBar({ onHome = false }: { onHome?: boolean }) {
         {dashboard ? <Link className="button primary" to={dashboard}>Open dashboard</Link> : (
           <>
             <Link className="button secondary" to="/login">Sign in</Link>
-            <Link className="button primary" to="/login">Start free trial</Link>
+            <Link className="button primary" to="/login?new=1">Start free trial</Link>
           </>
         )}
       </div>

@@ -119,6 +119,7 @@ def _create_session(s: Session, user_id: uuid.UUID, ip: str | None, user_agent: 
 
 
 DEMO_EMAIL = "demo@publishpdf.ai"
+DEMO_SLUG = "demo"            # the demo account's workspace
 DEMO_RATE_LIMIT = 30          # sessions for the shared demo account per window
 
 
@@ -169,9 +170,9 @@ def sign_in_demo(ip: str | None, user_agent: str | None) -> tuple[str, dict]:
         if recent >= DEMO_RATE_LIMIT:
             raise AuthError("The demo is busy. Wait a few minutes and try again.")
         if members == 0:
-            tenant = s.scalars(select(Tenant).where(Tenant.slug == "demo")).first()
+            tenant = s.scalars(select(Tenant).where(Tenant.slug == DEMO_SLUG)).first()
             if tenant is None:
-                tenant = Tenant(slug="demo", name="PublishPDF Demo")
+                tenant = Tenant(slug=DEMO_SLUG, name="PublishPDF Demo")
                 s.add(tenant)
                 s.flush()
             s.add(Membership(tenant_id=tenant.id, user_id=user.id, role=Role.client_admin.value))

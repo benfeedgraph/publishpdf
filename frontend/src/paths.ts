@@ -11,7 +11,7 @@ export const PUBLIC_HOME = "/en-us/";
 
 /** The workspace pages, by the name each has in the address. */
 export type WorkspacePage = "reports" | "upload" | "brand" | "domain" | "analytics" | "team" | "usage" | "billing"
-  | "plans" | "settings" | "audit-log" | "jobs";
+  | "settings" | "audit-log" | "jobs";
 
 /** The first part of an address that is a page of the app rather than a workspace (a
  *  workspace is never given one of these names; see backend/app/slugs.py). */

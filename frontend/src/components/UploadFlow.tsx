@@ -3,7 +3,7 @@ import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, isUpgradeNeeded, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type ReportType } from "../api";
 import type { TrialState } from "../pages/Credits";
-import { UpgradeDialog } from "./BillingUi";
+import { UpgradeDialog } from "./PlanCards";
 import { IconCheck, IconClose, IconUpload } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 import BuildModePicker, { LandingOption, type BuildMode, type BuildOptions } from "./BuildModePicker";

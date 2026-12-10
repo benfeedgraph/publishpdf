@@ -43,7 +43,7 @@ export default function Pricing() {
               <p className="pr-usd">{p.usd ? `$${p.usd} / month for international customers` : p.inr === 0 ? `For ${TRIAL.days} days, no card needed` : "Priced for your allowance"}</p>
               <p className="pr-credits"><strong>{p.credits}</strong><span>{p.buys}</span></p>
               <ul>{p.features.map((f) => <li key={f}><IconCheckCircle size={16} />{f}</li>)}</ul>
-              <Link className={`button ${p.popular || p.key === "free" ? "primary" : "secondary"} lg`} to="/login">{p.cta}</Link>
+              <Link className={`button ${p.popular || p.key === "free" ? "primary" : "secondary"} lg`} to="/login?new=1">{p.cta}</Link>
             </div>
           ))}
         </section>
@@ -94,7 +94,7 @@ export default function Pricing() {
           <h2>Try it on your next report</h2>
           <p><IconShield size={16} /> {TRIAL.days} days free. No card needed.</p>
           <div className="lp-cta center-cta">
-            <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>
+            <Link className="button primary lg" to="/login?new=1">Start free trial <span aria-hidden>→</span></Link>
             <Link className="button secondary lg" to="/login">Sign in</Link>
           </div>
         </section>

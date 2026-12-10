@@ -115,37 +115,25 @@ function BalanceCard({ data }: { data: PlanState }) {
   );
 }
 
-type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
+export type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 
-export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
+/** Paying for a plan through Razorpay: the order, the checkout, the server's check of the payment,
+ *  and what to tell the person after. Shared by the plan picker and the plan cards. */
+export function usePlanCheckout(tenantId: string) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}`;
-  const [selected, setSelected] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice>(null);
   const [busy, setBusy] = useState(false);
-  // After picking a plan: choose how to pay, then pay.
-  const [choosing, setChoosing] = useState(false);
-  const [method, setMethod] = useState<PayMethod | null>("razorpay");
-  const [msg, setMsg] = useState<string | null>(null);
-  const ask = useMutation({
-    mutationFn: (key: string) => post(`${base}/plan/request`, { plan: key }),
-    onSuccess: () => { setMsg("Request sent. Your PublishPDF contact will switch the plan and let you know."); qc.invalidateQueries({ queryKey: ["plan", tenantId] }); },
-    onError: (e: Error) => setMsg(e.message),
-  });
-  const chosen = data.plans.find((p) => p.key === selected) ?? null;
-
   const refresh = () => {
     for (const k of ["payments", "transactions", "credits", "payment-methods"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
   };
-  const reset = () => { setSelected(null); setChoosing(false); setNotice(null); };
 
-  async function pay() {
-    if (!chosen || method !== "razorpay") return;
+  async function pay(key: string, onPaid?: () => void) {
     setNotice(null);
     setBusy(true);
     let order: Order;
     try {
-      order = await post<Order>(`${base}/plan/checkout`, { plan: chosen.key });
+      order = await post<Order>(`${base}/plan/checkout`, { plan: key });
     } catch (e) {
       setBusy(false);
       setNotice({ kind: "bad", body: (e as Error).message });
@@ -157,8 +145,7 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
         setBusy(false);
         qc.setQueryData(["plan", tenantId], out.plan_state);
         const p = out.payment;
-        setSelected(null);
-        setChoosing(false);
+        onPaid?.();
         setNotice({ kind: "ok", body: <>
           <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
           {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
@@ -178,6 +165,30 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
       },
       error: (m) => { setBusy(false); setNotice({ kind: "bad", body: m }); refresh(); },
     });
+  }
+  return { notice, setNotice, busy, pay };
+}
+
+export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
+  const qc = useQueryClient();
+  const base = `/api/tenants/${tenantId}`;
+  const [selected, setSelected] = useState<string | null>(null);
+  const { notice, setNotice, busy, pay: payPlan } = usePlanCheckout(tenantId);
+  // After picking a plan: choose how to pay, then pay.
+  const [choosing, setChoosing] = useState(false);
+  const [method, setMethod] = useState<PayMethod | null>("razorpay");
+  const [msg, setMsg] = useState<string | null>(null);
+  const ask = useMutation({
+    mutationFn: (key: string) => post(`${base}/plan/request`, { plan: key }),
+    onSuccess: () => { setMsg("Request sent. Your PublishPDF contact will switch the plan and let you know."); qc.invalidateQueries({ queryKey: ["plan", tenantId] }); },
+    onError: (e: Error) => setMsg(e.message),
+  });
+  const chosen = data.plans.find((p) => p.key === selected) ?? null;
+  const reset = () => { setSelected(null); setChoosing(false); setNotice(null); };
+
+  async function pay() {
+    if (!chosen || method !== "razorpay") return;
+    await payPlan(chosen.key, () => { setSelected(null); setChoosing(false); });
   }
 
   return (

@@ -214,7 +214,7 @@ export default function Landing() {
             <h1>Where your <span className="hl-box">reports</span> meet the web</h1>
             <p className="lp-lead">Upload a results PDF, annual report or investor deck. PublishPDF checks every figure against the PDF and publishes a page that looks like your report, readable on any screen and found by search and AI.</p>
             <div className="lp-cta">
-              <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>
+              <Link className="button primary lg" to="/login?new=1">Start free trial <span aria-hidden>→</span></Link>
               <a className="button secondary lg" href="#how">See how it works</a>
             </div>
             <p className="lp-trust"><IconShield size={16} /> The PDF stays the official document, and every page links back to it.</p>
@@ -275,7 +275,7 @@ export default function Landing() {
           <h2>See your own report as a web page</h2>
           <p>Start a 7-day free trial. No card needed.</p>
           <div className="lp-cta center-cta">
-            <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>
+            <Link className="button primary lg" to="/login?new=1">Start free trial <span aria-hidden>→</span></Link>
             <Link className="button secondary lg" to="/pricing">See pricing</Link>
           </div>
         </section>

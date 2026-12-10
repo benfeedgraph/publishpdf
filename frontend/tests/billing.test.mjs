@@ -52,7 +52,7 @@ const text = (html) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").re
 
 test("Usage shows the plan, its limit with reset time and % left, the balance and reload", () => {
   const t = text(usage("client_admin"));
-  for (const s of ["Track your usage and check your limits", "Overview", "Analytics", "Your plan", "Pro", "₹2,999 / month", "View plans",
+  for (const s of ["Track your usage and check your limits", "Overview", "Analytics", "Your plan", "Pro", "₹2,999 / month",
     "Plan limits", "Monthly AI credits", "75% left", "1,500 of 2,000 credits",
     "Credits", "120 credits remaining", "Current balance", "Add more", "Automatic reload",
     "Automatically buy more credits when your balance drops below the minimum you set",
@@ -79,6 +79,12 @@ test("Billing shows the plan's end, transactions with status pills, details, met
     "500 AI credits", "Paid", "Refunded", "Void", "Failed", "₹1,299", "₹2,999", "Billing information", "Edit", "accounts@example.com",
     "1 Test Road, Pune, Maharashtra, 411001 India", "Payment methods", "Add new", "Visa •••• 4242", "Default", "Expires 08/2029",
     "UPI · payer@okstandin", "Cancel plan", "If you cancel, access to your plan features ends on"]) assert.ok(t.includes(s), `missing: ${s}`);
+  // The plans are in Billing's Plan section (the Plans page and its View plans button are gone), the workspace's own marked.
+  for (const s of ["Free trial", "Starter", "Enterprise", "Your plan", "Your current plan"]) assert.ok(t.includes(s), `missing: ${s}`);
+  assert.ok(!t.includes("View plans"));
+});
+test("Usage has no View plans: the plans are in Billing only", () => {
+  assert.ok(!text(usage("client_admin")).includes("View plans"));
 });
 
 test("a cancelled plan says when it ends and offers no second cancel", () => {

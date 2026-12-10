@@ -57,6 +57,10 @@ export const IconClose = ({ size = 16 }: { size?: number }) => svg(<path d="M6 6
 export const IconSparkle = ({ size = 18 }: { size?: number }) => svg(<>
   <Tint d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />
   <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" /><path d="M19 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z" /></>, size);
+export const IconGauge = ({ size = 18 }: { size?: number }) => svg(<>
+  <Tint d="M4.2 17.5a9 9 0 1 1 15.6 0z" />
+  <path d="M4.2 17.5a9 9 0 1 1 15.6 0z" /><path d="M12 14.5l3.5-4.5" /><circle cx="12" cy="14.5" r="1.3" />
+  <path d="M7 9.8l.9.6M12 6.5v1.1M17 9.8l-.9.6" /></>, size);
 export const IconLogout = ({ size = 18 }: { size?: number }) => svg(<>
   <Tint d="M5 3h4v18H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
   <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></>, size);

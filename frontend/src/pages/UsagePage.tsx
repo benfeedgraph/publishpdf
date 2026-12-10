@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import {
-  BillingPage, BuyCreditsDialog, type CreditsState, PlansDialog, Row, Section, shortDate, timeUntil, Toggle,
+  BillingPage, BuyCreditsDialog, type CreditsState, Row, Section, shortDate, timeUntil, Toggle,
 } from "../components/BillingUi";
 import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
@@ -47,7 +47,7 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
   const credits = useQuery({ queryKey: ["credits", tenantId], queryFn: () => api<CreditsState>(`${base}/credits`) });
   const history = useQuery({ queryKey: ["credit-history", tenantId],
     queryFn: () => api<{ total: number; items: CreditUse[] }>(`${base}/credits/history?limit=20`) });
-  const [dialog, setDialog] = useState<"plans" | "buy" | null>(null);
+  const [dialog, setDialog] = useState<"buy" | null>(null);
 
   return (
     <>
@@ -55,8 +55,7 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
         {planError ? <p className="error small">{planError}</p> : !plan ? <SkeletonRows rows={1} label="Loading your plan" /> : (
           <Row label={<strong>{plan.plan_info?.name ?? "No plan yet"}</strong>}
             detail={plan.plan_info?.price_inr_month ? `${inr(plan.plan_info.price_inr_month)} / month`
-              : plan.plan_info?.price_inr_month === 0 ? "Free" : plan.plan_info ? "Set up by your PublishPDF contact" : "Your PublishPDF contact's limit applies"}
-            action={<button type="button" className="secondary pill" onClick={() => setDialog("plans")}>View plans</button>} />
+              : plan.plan_info?.price_inr_month === 0 ? "Free" : plan.plan_info ? "Set up by your PublishPDF contact" : "Your PublishPDF contact's limit applies"} />
         )}
       </Section>
 
@@ -110,7 +109,6 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
           )}
       </Section>
 
-      {dialog === "plans" && plan && <PlansDialog tenantId={tenantId} plan={plan} isAdmin={isAdmin} onClose={() => setDialog(null)} />}
       {dialog === "buy" && credits.data && <BuyCreditsDialog tenantId={tenantId} credits={credits.data} onClose={() => setDialog(null)} />}
     </>
   );

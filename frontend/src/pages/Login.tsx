@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { ApiError, post, type Me } from "../api";
 import { useMe } from "../App";
 import { enterApp, workspacePath } from "../enter";
@@ -10,7 +10,9 @@ type Step = "email" | "code" | "profile";
 type Mode = "signin" | "signup";
 
 export default function Login() {
-  const [mode, setMode] = useState<Mode>("signin");
+  // /login?new=1 (the website's "Start free trial" buttons) opens on Create an account.
+  const [params] = useSearchParams();
+  const [mode, setMode] = useState<Mode>(params.get("new") === "1" ? "signup" : "signin");
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
   const [first, setFirst] = useState("");
