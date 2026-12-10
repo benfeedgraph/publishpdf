@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import {
-  BillingPage, BuyCreditsDialog, type CreditsState, Meter, PlansDialog, Row, Section, shortDate, Stat, timeUntil, Toggle,
+  BillingPage, BuyCreditsDialog, type CreditsState, Meter, Row, Section, shortDate, Stat, timeUntil, Toggle,
 } from "../components/BillingUi";
 import { IconCard, IconChart, IconDocument, IconGauge, IconLayers, IconShield, IconSparkle } from "../components/Icons";
 import { Button, SkeletonRows } from "../components/Spinner";
@@ -64,7 +64,7 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
   const credits = useQuery({ queryKey: ["credits", tenantId], queryFn: () => api<CreditsState>(`${base}/credits`) });
   const history = useQuery({ queryKey: ["credit-history", tenantId],
     queryFn: () => api<{ total: number; items: CreditUse[] }>(`${base}/credits/history?limit=20`) });
-  const [dialog, setDialog] = useState<"plans" | "buy" | null>(null);
+  const [dialog, setDialog] = useState<"buy" | null>(null);
   const limit = plan?.limits[0];
   const left = limit && limit.limit > 0 ? Math.round((limit.remaining / limit.limit) * 100) : 0;
 
@@ -73,8 +73,7 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
       <div className="bp-stats" aria-label="Summary">
         {planError ? <p className="error small">{planError}</p> : !plan ? <SkeletonRows rows={2} label="Loading your plan" /> : (
           <>
-            <Stat icon={<IconLayers />} label="Your plan" value={plan.plan_info?.name ?? "No plan yet"} sub={planLine(plan)}
-              foot={<button type="button" className="secondary pill sm" onClick={() => setDialog("plans")}>View plans</button>} />
+            <Stat icon={<IconLayers />} label="Your plan" value={plan.plan_info?.name ?? "No plan yet"} sub={planLine(plan)} />
             {limit ? (
               <Stat icon={<IconGauge />} label={limit.name} tone="accent"
                 value={`${left}% left`}
@@ -140,7 +139,6 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
         </div>
       </div>
 
-      {dialog === "plans" && plan && <PlansDialog tenantId={tenantId} plan={plan} isAdmin={isAdmin} onClose={() => setDialog(null)} />}
       {dialog === "buy" && credits.data && <BuyCreditsDialog tenantId={tenantId} credits={credits.data} onClose={() => setDialog(null)} />}
     </>
   );

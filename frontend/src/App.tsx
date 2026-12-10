@@ -19,7 +19,6 @@ import AdminTenants from "./pages/AdminTenants";
 import AuditLog from "./pages/AuditLog";
 import Home from "./pages/Home";
 import Landing from "./pages/Landing";
-import Plans from "./pages/Plans";
 import Pricing from "./pages/Pricing";
 import InviteAccept from "./pages/InviteAccept";
 import Jobs from "./pages/Jobs";
@@ -122,7 +121,8 @@ function Authenticated() {
           <Route path="settings" element={<Settings />} />
           <Route path="usage" element={<UsagePage />} />
           <Route path="billing" element={<Billing />} />
-          <Route path="plans" element={<Plans />} />
+          {/* The plans are in Billing now; an old link to the Plans page lands on them. */}
+          <Route path="plans" element={<Navigate to="../billing#plans" replace />} />
           <Route path="team" element={<Team />} />
           <Route path="audit-log" element={<AuditLog />} />
           <Route path="jobs" element={<Jobs />} />

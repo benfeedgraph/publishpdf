@@ -288,6 +288,7 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
 .upgrade-reason { margin: 0 0 14px; }
 .upgrade-more { margin: 12px 0 0; }
 .plans-foot { margin: 16px 0 0; }
+.bp-plans { margin-bottom: 22px; }   /* the plans in Billing (was the Plans page), over the next cards */
 :root[data-theme="dark"] .trial-banner { background: var(--surface-2); border-color: var(--border-strong); }
 /* In the narrow column the billing details form is one field a line. */
 .bp-col .bp-form { grid-template-columns: 1fr; }

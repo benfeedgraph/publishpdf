@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { api, del, formatDateTime, post, useTenantRole } from "../api";
 import { useMe } from "../App";
+import { Link } from "react-router-dom";
 import { Button } from "../components/Spinner";
-import { useTenantId } from "../workspace";
+import { billingPlansPath } from "../paths";
+import { useTenantId, useWorkspaceSlug } from "../workspace";
 
 interface DomainT {
   id: string; hostname: string; status: string; failure_code: string | null; failure_reason: string | null;
@@ -11,7 +13,11 @@ interface DomainT {
   records: { type: string; name: string; host_label: string; value: string; ttl: number }[];
   providers: Record<string, string[]>; it_email: string;
 }
-interface Resp { domain: DomainT | null; preview_origin: string; site_origin: string; custom_domain_live: boolean }
+interface Resp {
+  domain: DomainT | null; preview_origin: string; site_origin: string; custom_domain_live: boolean;
+  /** Whether this workspace may connect a domain (Starter, Pro, Enterprise; the server says). */
+  custom_domain_allowed?: boolean;
+}
 
 const STEPS = ["pending", "verified", "ssl_issuing", "live"] as const;
 const STEP_LABEL: Record<string, string> = { pending: "Pending DNS", verified: "Verified", ssl_issuing: "Issuing SSL", live: "Live", failed: "Needs attention" };
@@ -26,6 +32,7 @@ export default function Domain() {
   const tenantId = useTenantId();
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
+  const ws = useWorkspaceSlug();
   const qc = useQueryClient();
   const key = ["domain", tenantId];
   const q = useQuery({ queryKey: key, queryFn: () => api<Resp>(`/api/tenants/${tenantId}/domain`),
@@ -40,14 +47,20 @@ export default function Domain() {
 
   if (q.isPending) return <><h1>Custom domain</h1><div className="sk sk-line" /><div className="sk sk-block" /></>;
   if (q.isError) return <p className="error">{q.error.message}</p>;
-  const { domain: d, preview_origin } = q.data;
+  const { domain: d, preview_origin, custom_domain_allowed: allowed } = q.data;
   function submit(e: FormEvent) { e.preventDefault(); add.mutate(); }
 
   return (
     <>
       <h1>Custom domain</h1>
       <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Your site's PublishPDF address is <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a>.</p>
-      {!d && isAdmin && (
+      {!d && isAdmin && allowed === false && (
+        <p className="callout info">
+          Your own domain comes with the Starter, Pro and Enterprise plans. On the free plan, your reports publish to the
+          PublishPDF address above. <Link to={billingPlansPath(ws)}>See the plans</Link>
+        </p>
+      )}
+      {!d && isAdmin && allowed !== false && (
         <form className="card inline-form" onSubmit={submit}>
           <input required value={host} onChange={(e) => setHost(e.target.value)} placeholder="investors.yourcompany.com" aria-label="Subdomain" />
           <Button className="primary" busy={add.isPending} busyLabel="Connecting">Connect subdomain</Button>
