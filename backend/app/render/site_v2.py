@@ -2200,9 +2200,9 @@ LOCK_SVG = ('<span class="v2-lock" aria-hidden="true"><svg viewBox="0 0 24 24" w
 # Emitted after the locked notice, which a page has once (the home page, the last section page or
 # a one-page report's page; the __v2Lock flag keeps the script to one run even so). The first time
 # the notice scrolls into view the padlock pops in, then: inside a frame (the dashboard's preview)
-# no pop-up, the parent is only told ({ppdf:'locked'}, as PREVIEW_SYNC tells it the section in
-# view); on the site itself a pop-up says why the rest is locked and links the plans. With no
-# script the notice is there as it is.
+# no pop-up here, the parent is told ({ppdf:'locked'}, as PREVIEW_SYNC tells it the section in
+# view) and the dashboard shows the plans; on the site itself a pop-up says why the rest is locked
+# and links the plans. With no script the notice is there as it is.
 LOCKED_JS = r"""<script>(function(){var el=document.querySelector('.v2-locked');
 if(window.__v2Lock||!el||!el.classList||!('IntersectionObserver' in window))return;window.__v2Lock=1;
 var from=+el.getAttribute('data-from'),total=+el.getAttribute('data-total'),seen=false;
