@@ -26,7 +26,6 @@ from app.extraction.dates import FiscalYearError, parse_date, parse_fiscal_year
 from app.extraction.numbers import try_parse_number
 from app.extraction.schema_builder import PIPELINE_VERSION, period_label, schema_sha256
 from app.models import (
-    AuditEntry,
     Domain,
     FigureReview,
     Job,
@@ -199,11 +198,12 @@ def pdf_design_override(proposal: dict) -> dict:
 
 
 def design_source(ctx: Context, report: Report, sha: str | None) -> str:
-    """Where the report's design comes from: "workspace" (no design of its own), "pdf" (its
-    colours and fonts are the ones read from its PDF) or "custom" (anything else)."""
+    """Where the report's design comes from: "pdf" (its colours and fonts are the ones read from
+    its PDF, or it has no design of its own yet: its next build takes its PDF's) or "custom"
+    (anything else). A report never takes the workspace's colours and fonts."""
     o = report.theme_override
     if not o:
-        return "workspace"
+        return "pdf"
     if not sha:
         return "custom"
     try:
@@ -219,29 +219,28 @@ def design_source(ctx: Context, report: Report, sha: str | None) -> str:
     return "pdf" if same else "custom"
 
 
-def design_from_pdf_for_new_report(s: Session, ctx: Context, report: Report, v: ReportVersion, pdf: bytes) -> bool:
-    """A new report starts in its own PDF's colours and fonts, set before its first page build so
-    no second build is needed. A design saved for the workspace (Brand & design) is not used for
-    it: another look reaches a report only when someone picks it in that report's Design step and
-    applies it. When the PDF can't be read, the report starts in the plain default colours and
-    fonts, never in a palette nobody chose for it. A report that already has a design keeps it,
-    and so does one whose design someone already chose (e.g. Brand & design, saved as no design
-    of its own) when its PDF is read again."""
-    if report.theme_override or v.version_no != 1:
-        return False
-    chosen = s.scalar(select(AuditEntry.id).where(AuditEntry.action == "theme.report_override_changed",
-                                                  AuditEntry.target_type == "report",
-                                                  AuditEntry.target_id == str(report.id)).limit(1))
-    if chosen is not None:
-        return False
-    source = "pdf"
+def pdf_or_default_design(ctx: Context, sha: str, pdf: bytes | None = None) -> tuple[dict, str]:
+    """(design, "pdf") read from the PDF: its colours and fonts; (the plain default colours and
+    fonts, "default") when the PDF can't be read, never a palette nobody chose."""
     try:
-        override = pdf_design_override(pdf_design_proposal(ctx, v.source_sha256, pdf))
+        override = pdf_design_override(pdf_design_proposal(ctx, sha, pdf))
         theming.validate(override)
+        return override, "pdf"
     except Exception:  # noqa: BLE001 - the plain default design is always a safe page
-        log.warning("couldn't read a design from the PDF of report %s", report.id, exc_info=True)
+        log.warning("couldn't read a design from the PDF %s", sha[:12], exc_info=True)
         d = theming.DEFAULT_THEME
-        override, source = {"colors": dict(d["colors"]), "typography": dict(d["typography"])}, "default"
+        return {"colors": dict(d["colors"]), "typography": dict(d["typography"])}, "default"
+
+
+def design_from_pdf(s: Session, ctx: Context, report: Report, sha: str, pdf: bytes | None = None) -> bool:
+    """A report with no design of its own is built in its own PDF's colours and fonts: a new
+    report before its first page build (so no second build is needed), and an older report saved
+    without one (it used to follow the workspace's Brand & design) at its next build. The
+    workspace's colours and fonts never reach a report: another look reaches it only when someone
+    picks it in that report's Design step and applies it. A report that has a design keeps it."""
+    if report.theme_override:
+        return False
+    override, source = pdf_or_default_design(ctx, sha, pdf)
     report.theme_override = override
     audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
                  before={"theme_override": None}, after={"theme_override": override, "source": source})
@@ -338,13 +337,17 @@ def apply_design(s: Session, ctx: Context, report: Report, override: dict | None
     Returns {version_id, job_id, rebuilt}."""
     if override:
         theming.validate(override)                  # ThemeError: the caller says what's wrong
+    latest = s.scalars(select(ReportVersion).where(ReportVersion.report_id == report.id)
+                       .order_by(ReportVersion.version_no.desc())).first()
     before = report.theme_override
+    if not override and latest is not None:
+        # No design given (an older dashboard's "Use your Brand & design"): the report's own PDF's,
+        # never the workspace's colours and fonts.
+        override, _ = pdf_or_default_design(ctx, latest.source_sha256)
     report.theme_override = override or None
     if before != report.theme_override:
         audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
                      before={"theme_override": before}, after={"theme_override": report.theme_override})
-    latest = s.scalars(select(ReportVersion).where(ReportVersion.report_id == report.id)
-                       .order_by(ReportVersion.version_no.desc())).first()
     if latest is None or not latest.schema_json:
         return {"version_id": None, "job_id": None, "rebuilt": False}
     # (Only a fresh read of the PDF has to finish first — it builds the page in the saved design.)
@@ -368,6 +371,43 @@ def apply_design(s: Session, ctx: Context, report: Report, override: dict | None
     waiting = [j for j in building if j.status == "queued"]
     job = waiting[-1] if waiting else enqueue_stage(s, ctx, latest, "render", force=True, design_only=True)
     return {"version_id": str(latest.id), "job_id": str(job.id), "rebuilt": True}
+
+
+def designs_for_older_reports() -> int:
+    """Reports saved before every report had a design of its own followed the workspace's Brand
+    & design colours and fonts. Each one now gets its own PDF's (the plain default when the PDF
+    can't be read); its latest draft is rebuilt in it (the design alone). A live version is never
+    changed in place: its next draft is built in the PDF's design. Run once as the worker starts;
+    once every report has a design, it finds nothing to do. Returns how many reports it set."""
+    from app import db
+    from app.tenancy import system_context, worker_context
+
+    with db.session(system_context()) as s:
+        # (read, then picked here: "no design" is a SQL NULL or a JSON null, as it was saved)
+        rows = [(rid, tid) for rid, tid, o in s.execute(select(Report.id, Report.tenant_id, Report.theme_override)
+                                                         .where(Report.deleted_at.is_(None))) if not o]
+    done = 0
+    for rid, tid in rows:
+        ctx = worker_context(tid)
+        try:
+            with db.session(ctx) as s:
+                report = s.get(Report, rid)
+                if report is None or report.theme_override:
+                    continue
+                latest = s.scalars(select(ReportVersion).where(ReportVersion.report_id == rid)
+                                   .order_by(ReportVersion.version_no.desc())).first()
+                if latest is None or not latest.schema_json:
+                    continue                        # (its first build reads its PDF's design)
+                if latest.published_at is not None:
+                    design_from_pdf(s, ctx, report, latest.source_sha256)
+                else:
+                    apply_design(s, ctx, report, None)
+                done += 1
+        except Exception:  # noqa: BLE001 - one report that can't be read leaves the others to go on
+            log.exception("couldn't give report %s its PDF's design", rid)
+    if done:
+        log.info("%d older report(s) now use their own PDF's design", done)
+    return done
 
 
 # Text that says it isn't finished. A small fixed list, agreed for this purpose only.

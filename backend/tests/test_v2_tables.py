@@ -357,3 +357,130 @@ def test_a_header_line_split_off_a_years_row_level_with_the_names_row_joins_it()
     got = tables.columns(block, page)
     assert got["header_tiers_split"] == 1
     assert block["header_rows"] == [[[], ["y1"], [], ["y2"], []], [["p1"], ["n1"], ["n2"], ["n3"], ["n4"]]]
+
+
+def test_a_years_header_centred_over_three_sub_columns_spans_all_three():
+    # (the AR's p15 operating-lease table: "As at 31st March, 2025" printed centred over Gross Block,
+    # Accumulated Depreciation and Net Block reaches over the first two only; "2025" heads the
+    # Depreciation Charge column alone)
+    t = lambda i, x0, x1, y, s="x": {**_t(i, x0, x1, y, s), "bbox": [x0, y, x1, y + 9]}  # noqa: E731
+    text = [t("y1", 222, 288, 621, "As at 31st March, 2025"), t("y2", 335, 349, 621, "2025"),
+            t("y3", 400, 466, 621, "As at 31st March, 2026"), t("y4", 513, 527, 621, "2026"),
+            t("n0", 55, 85, 658, "Particulars"), t("n1", 193, 228, 658, "Gross Block"), t("n2", 235, 272, 658, "Accumulated"),
+            t("n3", 289, 317, 658, "Net Block"), t("n4", 325, 361, 658, "Charge"), t("n5", 371, 406, 658, "Gross Block"),
+            t("n6", 413, 450, 658, "Accumulated"), t("n7", 467, 495, 658, "Net Block"), t("n8", 503, 539, 658, "Charge")]
+    rows = []
+    for r, (y, vals) in enumerate(((676, [(215, 228), (269, 272), (304, 317), (358, 361), (393, 406), (447, 450), (482, 495), (536, 539)]),
+                                   (690, [(208, 228), (260, 272), (301, 317), (349, 361), (390, 406), (438, 450), (479, 495), (527, 539)]))):
+        text.append(t(f"r{r}l", 55, 81, y, "Land"))
+        text += [t(f"r{r}v{c}", a, z, y, "1.48") for c, (a, z) in enumerate(vals)]
+        rows.append([[f"r{r}l"]] + [[f"r{r}v{c}"] for c in range(8)])
+    page = {"page": 15, "width": 595, "height": 842, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[[], ["y1"], [], [], ["y2"], ["y3"], [], [], ["y4"]], [[f"n{c}"] for c in range(9)]], "rows": rows}
+    tables.columns(block, page)
+    assert block["header_spans"] == [[0, 1, 3], [0, 5, 3]]
+    assert block["header_rows"][0] == [[], ["y1"], [], [], ["y2"], ["y3"], [], [], ["y4"]]
+
+
+def test_a_header_set_over_its_two_columns_spans_no_more():
+    # (a header centred over its own two columns keeps them, with a free named column beside it)
+    page = _page()
+    page["text"] = [x for x in page["text"] if x["id"] != "h2"]
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[[], ["h1"], [], [], []], [[], ["h3"], ["h4"], ["h5"], ["h6"]]],
+             "rows": [[["a1"], ["a2"], ["a3"], ["a4"], ["a5"]], [["b1"], ["b2"], ["b3"], ["b4"], ["b5"]]]}
+    tables.columns(block, page)
+    assert block["header_spans"] == [[0, 1, 2]]
+
+
+def test_a_sub_columns_name_read_in_the_cell_of_the_column_beside_it_goes_under_its_own_header():
+    # (the BRSR's p7 wages table: "No. (E)", printed under "Equal to Minimum Wage" level with "% (E/D)",
+    # read in one cell with "Total (D)" beside it: it is a sub-column's name, in the lower header row,
+    # not part of Total (D)'s wrapped header)
+    text = [_t("c0", 55, 94, 432, "Category"), _t("y", 359, 517, 432, "FY 2024-25 (Previous Financial Year)"),
+            _t("t1", 339, 360, 450, "Total"), _t("t2", 343, 356, 461, "(D)"),
+            _t("e1", 395, 431, 450, "Equal to"), _t("e2", 380, 446, 461, "Minimum Wage"),
+            _t("m1", 481, 521, 450, "More than"), _t("m2", 470, 532, 461, "Minimum Wage"),
+            _t("n1", 386, 401, 479, "No."), _t("n2", 387, 399, 490, "(E)"), _t("p1", 434, 442, 479, "%"), _t("p2", 427, 449, 490, "(E/D)"),
+            _t("n3", 475, 489, 479, "No."), _t("n4", 476, 488, 490, "(F)"), _t("p3", 522, 530, 479, "%"), _t("p4", 515, 537, 490, "(F/D)")]
+    rows = []
+    for r, (y, vals) in enumerate(((520, ["Permanent", "11,166", "0", "0%", "11,166", "100%"]),
+                                   (535, ["Other than", "1,038", "0", "0%", "1,038", "100%"]))):
+        spots = [(55, 103), (335, 364), (391, 396), (431, 445), (468, 496), (514, 537)]
+        text += [_t(f"r{r}c{c}", a, z, y, v) for c, ((a, z), v) in enumerate(zip(spots, vals))]
+        rows.append([[f"r{r}c{c}"] for c in range(6)])
+    page = {"page": 7, "width": 595, "height": 842, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "title_ids": [], "ids": [],
+             "header_rows": [[["c0"], ["y"]],
+                             [[], ["t1", "t2", "n1", "n2"], ["p1", "p2"], ["e1", "e2", "n3", "n4"], ["m1", "m2", "p3", "p4"]]],
+             "rows": rows}
+    tables.columns(block, page)
+    *_, upper, lower = block["header_rows"]
+    assert lower[2] == ["n1", "n2"] and lower[3] == ["p1", "p2"]
+    assert not {"n1", "n2"} & {i for c in upper for i in c}
+    assert ["t1", "t2"] in upper
+
+
+def _repeated_subcolumns(shift=0):
+    # Two repeated sets of five column names. Each upper heading reaches just the middle three.
+    centres = [100 + k * 40 for k in range(10)]
+    names = ["First", "Second", "Third", "Fourth", "Total"]
+    text = [_t("left", 10, 55, 30, "Item"),
+            _t("one", 137 + shift, 223 + shift, 10, "First period"),
+            _t("two", 337, 423, 10, "Second period")]
+    text.extend(_t(f"h{k}", x - 12, x + 12, 30, names[k % 5]) for k, x in enumerate(centres))
+    rows = []
+    for r, y in enumerate([60, 80]):
+        text.append(_t(f"r{r}", 10, 40, y, "Project"))
+        text.extend(_t(f"v{r}-{k}", x - 4, x + 4, y, "12") for k, x in enumerate(centres))
+        rows.append([[f"r{r}"]] + [[f"v{r}-{k}"] for k in range(len(centres))])
+    page = {"page": 1, "width": 500, "height": 120, "text": text, "images": [], "drawings": []}
+    block = {"type": "table", "header_rows": [[["one"], ["two"]], [["left"]] + [[f"h{k}"] for k in range(10)]], "rows": rows}
+    tables.columns(block, page)
+    return block
+
+
+def test_repeated_named_subcolumns_fill_the_whole_group_under_each_centred_header():
+    block = _repeated_subcolumns()
+    assert block["header_spans"] == [[0, 1, 5], [0, 6, 5]]
+    assert block["header_rows"][0] == [[], ["one"], [], [], [], [], ["two"], [], [], [], []]
+
+
+def test_repeated_subcolumn_names_alone_do_not_extend_an_off_centre_header():
+    block = _repeated_subcolumns(shift=20)
+    assert all(span < 5 for _, _, span in block["header_spans"])
+
+
+def _unequal_column_groups(group_shift=0, upper_y=10):
+    # Eight depreciation columns and two net values. The stored reading gives their
+    # column labels before the group names; their physical heights and centres disambiguate them.
+    centres = [100 + k * 36 for k in range(10)]
+    text = [_t("description", 12, 55, 30, "Particulars"),
+            _t("depreciation", 190 + group_shift, 262 + group_shift, upper_y, "Depreciation and Amortization"),
+            _t("net", 380, 432, upper_y, "Net Book Value")]
+    names = ["Upto 2024", "For year", "Withdrawals", "Transferred", "Upto 2025",
+             "For year", "Withdrawals", "Upto 2026", "As at 2026", "As at 2025"]
+    text += [_t(f"c{k}", x - 10, x + 10, 30, names[k]) for k, x in enumerate(centres)]
+    rows = []
+    for r, y in enumerate([70, 85]):
+        text.append(_t(f"r{r}", 10, 44, y, "Asset"))
+        text += [_t(f"v{r}-{k}", x - 4, x + 4, y, "12") for k, x in enumerate(centres)]
+        rows.append([[f"r{r}"]] + [[f"v{r}-{k}"] for k in range(10)])
+    block = {"type": "table", "rows": rows,
+             "header_rows": [[["description"]] + [[f"c{k}"] for k in range(10)], [["depreciation"], ["net"]]]}
+    tables.columns(block, {"width": 460, "height": 100, "text": text, "drawings": []})
+    return block
+
+
+def test_unequal_centred_groups_precede_the_column_labels_and_cover_each_named_column():
+    block = _unequal_column_groups()
+    assert block["header_rows"][0] == [[], ["depreciation"], [], [], [], [], [], [], [], ["net"], []]
+    assert block["header_spans"] == [[0, 1, 8], [0, 9, 2]]
+    assert block["header_rows"][1] == [["description"]] + [[f"c{k}"] for k in range(10)]
+
+
+def test_off_centre_or_lower_labels_do_not_become_a_parent_tier():
+    for block in (_unequal_column_groups(group_shift=11), _unequal_column_groups(upper_y=47)):
+        assert block["header_rows"][0][1] == ["c0"]
+        assert [0, 1, 8] not in block["header_spans"]

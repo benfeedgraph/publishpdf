@@ -152,7 +152,7 @@ def test_the_re_read_tries_a_wider_crop_before_disagreeing(monkeypatch):
     monkeypatch.setattr(ocr, "render", lambda page, dpi, clip=None: Image.new("L", (int(clip.width * 10), 50), 255))
     monkeypatch.setattr(ocr, "dark_on_light", lambda im: im)
     tight = (11 + 2 * 3) * 10
-    monkeypatch.setattr(ocr, "read_batch", lambda ims: ["7"] * len(ims))
+    monkeypatch.setattr(ocr, "read_batch", lambda ims, **how: ["7"] * len(ims))
     monkeypatch.setattr(ocr, "ocr_image", lambda im, psm=7, upscale=1: ("17" if im.width > tight + 5 else "7", 0.9))
     reads = validation.reextraction_reads([fig], doc, 1)["f1"]
     assert reads[-1] == "17" and all(r == "7" for r in reads[:-1])      # only the wide crop read it

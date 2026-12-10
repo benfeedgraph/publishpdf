@@ -33,6 +33,7 @@ WORD_MARK_SIZE = (0.4, 2.0)  # (and of the line of words it ends: an arrow after
 MARK_GAP = 1.0          # at most this many of the number's heights from it, along its line
 LINE_SHARE = 0.5        # and on its line: sharing at least this share of the smaller height
 SIGNED_KINDS = ("number", "percent", "bps")
+MARKER_SET = 3          # like shapes (one fill, one size) drawn this many times on a page, some pointing nowhere: a plot's markers
 
 
 def _hex_rgb(colour: Any) -> tuple[int, int, int] | None:
@@ -161,13 +162,31 @@ def find(page, pg: dict, words: list) -> list[dict]:
     if not texts:
         return []
     out: list[dict] = []
-    for d in pg.get("drawings") or []:
-        box = d.get("bbox")
-        if not d.get("fill") or not box or int(d.get("paths") or 0) > MARK_PATHS \
-                or not (_by_number(box, numbers) or _by_words(box, texts)):
+    shapes = [d for d in pg.get("drawings") or [] if d.get("fill") and d.get("bbox") and int(d.get("paths") or 0) <= MARK_PATHS]
+
+    def like(d) -> tuple:
+        b = d["bbox"]
+        return str(d["fill"]).lower(), round(2 * (b[2] - b[0])), round(2 * (b[3] - b[1]))
+    sets: dict[tuple, list[dict]] = {}
+    for d in shapes:
+        sets.setdefault(like(d), []).append(d)
+    ways: dict[str, str | None] = {}
+
+    def way_of(d) -> str | None:
+        if d["id"] not in ways:
+            ink = _ink(page, d["bbox"], d["fill"])
+            ways[d["id"]] = pointing(ink) if ink else None
+        return ways[d["id"]]
+    for d in shapes:
+        box = d["bbox"]
+        if not (_by_number(box, numbers) or _by_words(box, texts)):
             continue
-        ink = _ink(page, box, d["fill"])
-        way = pointing(ink) if ink else None
+        way = way_of(d)
+        # (one of a set of like shapes some of which point nowhere — a line's markers, squares that a
+        # line drawn through them can make look like a triangle — says no direction)
+        same = sets[like(d)]
+        if way and len(same) >= MARKER_SET and any(way_of(o) is None for o in same if o is not d):
+            continue
         if way:
             out.append({"id": d["id"], "bbox": list(box), "points": way, "colour": str(d["fill"]).lower()})
     for k, w in enumerate(words):

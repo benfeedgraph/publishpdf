@@ -369,13 +369,15 @@ def _marks(own: list[Piece]) -> list[Piece]:
     return things + [p for p in own if p.kind == "drawing" and not any(_on(q, p) for q in things)]
 
 
-def worth_cutting(own: list[Piece], clip, gone: list[Piece]) -> bool:
+def worth_cutting(own: list[Piece], clip, gone: list[Piece], grounds=()) -> bool:
     """A cut is worth showing when it has words or pictures of its own and they (with its own marks)
     cover at least as much of its area as the words and pictures that had to be taken out of it;
-    otherwise it is a shell (frames around holes) and the unit's pieces show as they are."""
+    otherwise it is a shell (frames around holes) and the unit's pieces show as they are. (The page's
+    ground picture left out of the cut, `grounds`: its ids, is the page's furniture, nothing of the
+    cut's area taken out.)"""
     if not clip or not any(_content(p) for p in own):
         return False
-    out = [p.bbox for p in gone if _content(p) and _area(_inter(p.bbox, clip)) > 0]
+    out = [p.bbox for p in gone if _content(p) and _area(_inter(p.bbox, clip)) > 0 and p.id not in grounds]
     return _union_area([p.bbox for p in _marks(own)], clip) >= _union_area(out, clip)
 
 
@@ -1053,7 +1055,7 @@ def mark_figures(svg: str, clip, figures: list[tuple[str, str, tuple]]) -> tuple
 
 
 def web_svg(svg: str, uid: str, w: float, h: float, title: str, desc: str, pictures_at: str,
-            clip=None, figures=None) -> tuple[str, dict]:
+            clip=None, figures=None, axis_ref: str | None = None) -> tuple[str, dict]:
     """The cut's SVG for an inline place in a page: its ids made unique to it, as wide as its
     column (never more than MAX_SCALE times its printed size), role="img" with a title and
     description, its pictures as files of their own. Returns (svg, {bundle path: bytes})."""
@@ -1079,8 +1081,9 @@ def web_svg(svg: str, uid: str, w: float, h: float, title: str, desc: str, pictu
         return svg, files
     tag = head.group(0)
     tag2 = re.sub(r'\s(width|height)="[^"]*"', "", tag)
+    axis_id = f" {axis_ref}" if axis_ref else ""
     tag2 = tag2[:-1] + (f' class="v2-cut" width="100%" style="max-width:{round(w * MAX_SCALE)}px" role="img" '
-                        f'aria-labelledby="{uid}-t {uid}-d" focusable="false">')
+                        f'aria-labelledby="{uid}-t{axis_id} {uid}-d" focusable="false">')
     def esc(s: str) -> str:
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
     svg = tag2 + f'<title id="{uid}-t">{esc(title)}</title><desc id="{uid}-d">{esc(desc)}</desc>' + svg[len(tag):]
@@ -1284,10 +1287,55 @@ def _picture(tmp: pymupdf.Document, clip, w: float, h: float) -> str:
             f'height="{h:.2f}" preserveAspectRatio="none" xlink:href="data:image/{kind};base64,{b64}"/></svg>')
 
 
+def mark_ink(svg: str | None) -> tuple | None:
+    """Visible RGBA pixels of the vector paths alone, at up to eight samples per PDF point."""
+    if not svg:
+        return None
+    with pymupdf.open(stream=svg.encode(), filetype="svg") as drawing:
+        page = drawing[0]
+        zoom = min(8, 96 / max(page.rect.width, page.rect.height, 1))
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=True)
+        return (pix.width, pix.height, pix.samples) if any(pix.samples_mv[3::4]) else None
+
+
+def mark_svg(src: pymupdf.Document, pno: int, mark: Piece, uid: str, height_em: float) -> str | None:
+    """A small mark printed among words (a legend's arrow in its circle, a target's rings) cut as
+    printed, for a place in their line: page `pno` (1-based) clipped to the mark's box, only the
+    paths lying within that box (the mark's own, SAME_SHAPE of slack) kept — no word, picture or
+    other shape, not the ground it is printed on — as an inline SVG `height_em` of the line's type
+    size tall. Decorative beside its words (aria-hidden): the words say what it stands for. None:
+    nothing of the mark's own drawn there."""
+    b = mark.bbox
+    clip = (b[0] - SAME_SHAPE, b[1] - SAME_SHAPE, b[2] + SAME_SHAPE, b[3] + SAME_SHAPE)
+    w, h = clip[2] - clip[0], clip[3] - clip[1]
+    if w <= 0 or h <= 0:
+        return None
+    own = (0.0, 0.0, w, h)
+    tmp = pymupdf.open()
+    tmp.insert_pdf(src, from_page=pno - 1, to_page=pno - 1)
+    try:
+        svg = _vector(tmp, clip, w, h, True, drop_glyph=lambda x, y: True,
+                      drop_shape=lambda box, tag="path": tag != "path" or not _inside(box, own, 0.0))
+    finally:
+        tmp.close()
+    svg = re.sub(r"<\?xml[^>]*\?>\s*", "", svg)
+    if not _PATH.search(svg):
+        return None
+    ids = set(_ID.findall(svg))
+    svg = _REFS.sub(lambda m: m.group(1) + (f"{uid}-{m.group(2)}" if m.group(2) in ids else m.group(2)) + m.group(3), svg)
+    head = re.match(r"<svg\b[^>]*>", svg)
+    if not head:
+        return None
+    tag = re.sub(r'\s(width|height)="[^"]*"', "", head.group(0))
+    tag = tag[:-1] + (f' class="v2-mark" style="height:{height_em:.2f}em;width:{height_em * w / h:.2f}em" '
+                      f'aria-hidden="true" focusable="false">')
+    return tag + svg[head.end():]
+
+
 def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], *, uid: str, title: str, desc: str,
         text_as_path: bool = True, pictures_at: str = "cuts/", figures: list | None = None,
         page: list[Piece] | None = None, content=None, hidden=None, used: set | None = None,
-        alts: dict[str, str] | None = None) -> Cut | None:
+        alts: dict[str, str] | None = None, grounds=(), axis_ref: str | None = None) -> Cut | None:
     """The block cut from its own page (see the module's docstring), or None: nothing to cut, or the
     cut would be a shell or show a light word on nothing — then the unit's pieces show as they are.
 
@@ -1319,7 +1367,7 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     clip = (max(page_rect[0], clip[0]), max(page_rect[1], clip[1]), min(page_rect[2], clip[2]), min(page_rect[3], clip[3]))
     if page is not None:
         clip = trim_slices(src, pno, clip, shown, gone, {p.id for p in own}, page)
-    if not worth_cutting(own, clip, gone) or unreadable(shown, {p.id for p in own}):
+    if not worth_cutting(own, clip, gone, grounds) or unreadable(shown, {p.id for p in own}):
         return None
     w, h = clip[2] - clip[0], clip[3] - clip[1]
     # (as outlines, the removed lines' letters are left out of the SVG one by one; as text, or drawn
@@ -1331,7 +1379,7 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
                  for p in shown if p.kind == "image" and alts and alts.get(p.id)]
         label = (lambda b: next((a for r, a in named if _same(b, r, 1.5)), None)) if named else None
         svg, files = web_svg(_vector(tmp, clip, w, h, text_as_path, drop, shape_dropper(shown, gone, clip, [p for p in shown if p.kind == "drawing" and p.id in ids_all], {p.id for p in own}), label),
-                             uid, w, h, title, desc, pictures_at, clip=clip, figures=None if text_as_path else figures)
+                             uid, w, h, title, desc, pictures_at, clip=clip, figures=None if text_as_path else figures, axis_ref=axis_ref)
         drawn = "vector"
     finally:
         tmp.close()
@@ -1339,7 +1387,7 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
         # (vector art too heavy for a web page: the same area as a picture, under the same text layer)
         tmp = cleaned_page(src, pno, clip, shown, gone, text_as_path=text_as_path, words=True, page_pieces=page)
         try:
-            svg, files = web_svg(_picture(tmp, clip, w, h), uid, w, h, title, desc, pictures_at)
+            svg, files = web_svg(_picture(tmp, clip, w, h), uid, w, h, title, desc, pictures_at, axis_ref=axis_ref)
         finally:
             tmp.close()
         files.pop("__missed__", None)

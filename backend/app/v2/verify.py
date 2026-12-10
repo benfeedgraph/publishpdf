@@ -744,7 +744,7 @@ def v1_view(doc: dict, pages: dict[int, dict]) -> dict:
         blocks = []
         for b in sec["blocks"]:
             if b["type"] == "table":
-                blocks += _v1_tables(b, keep)
+                blocks += _v1_tables(b, keep, doc["figures"])
                 continue
             for k, el in enumerate(elements(b)):
                 runs = keep((el.get("marker") or []) + el["runs"])
@@ -773,35 +773,21 @@ def v1_view(doc: dict, pages: dict[int, dict]) -> dict:
             "units_mentioned": doc.get("units_mentioned") or []}
 
 
-def _v1_tables(b: dict, keep) -> list[dict]:
+def _v1_tables(b: dict, keep, figures: dict) -> list[dict]:
     """A table's page groups as one v1 table when their columns' periods agree (totals over pages
     are then checked whole), else one v1 table per page group, each with its own columns."""
+    from app.v2.records import column_periods
     groups = b.get("page_groups") or []
-    keys = {tuple((p or {}).get("key") for p in (g.get("periods") or b.get("periods") or [])) for g in groups}
+    periods = [column_periods(g.get("periods") or b.get("periods") or [],
+                             g.get("col_labels") or b.get("col_labels") or [], g.get("header_rows") or [], figures)
+               for g in groups]
+    keys = {tuple((p or {}).get("key") for p in cols) for cols in periods}
     if len(keys) <= 1:
-        tables = [_v1_table(b, keep, groups)]
-    else:
-        tables = [_v1_table({**b, "id": f"{b['id']}g{k}", "col_labels": g.get("col_labels") or b.get("col_labels"),
-                             "periods": g.get("periods") or b.get("periods"), "changes": g.get("changes") or b.get("changes"),
-                             "source": g.get("source") or b["source"]}, keep, [g])
-                  for k, g in enumerate(groups)]
-    return [part for t in tables for part in _split_at_titles(t)]
-
-
-def _split_at_titles(t: dict) -> list[dict]:
-    """Notes of a statement set in one table ("3A. Property, …" … TOTAL, "3F. Intangible assets under
-    development", "3G. Right-of-use assets" … TOTAL): each numbered note's title row starts a part of
-    its own, so no total adds up another note's rows."""
-    rows = t["rows"]
-    cuts = [k for k, r in enumerate(rows) if r.get("title") and k > 0]
-    if not cuts:
-        return [t]
-    out, start = [], 0
-    for k in cuts + [len(rows)]:
-        if k > start:
-            out.append({**t, "id": f"{t['id']}n{len(out)}", "rows": rows[start:k]})
-        start = k
-    return out
+        return [_v1_table({**b, "periods": periods[0]} if periods else b, keep, groups)]
+    return [_v1_table({**b, "id": f"{b['id']}g{k}", "col_labels": g.get("col_labels") or b.get("col_labels"),
+                       "periods": cols, "changes": g.get("changes") or b.get("changes"),
+                       "source": g.get("source") or b["source"]}, keep, [g])
+            for k, (g, cols) in enumerate(zip(groups, periods))]
 
 
 def _v1_table(b: dict, keep, groups: list[dict]) -> dict:
@@ -830,6 +816,7 @@ def check_figures(doc: dict, pages: dict[int, dict], pdf_bytes: bytes | None, *,
                   threshold: float = 0.95) -> dict:
     from app import validation
     from app.extraction.jsonschema_check import schema_errors
+    from app.v2.build import same_basis_cross_tables
     view = v1_view(doc, pages)
     if pdf_bytes is not None:
         artifact = {"pages": [{"page": p["page"], "method": p["method"], "image_regions": [],
@@ -837,14 +824,15 @@ def check_figures(doc: dict, pages: dict[int, dict], pdf_bytes: bytes | None, *,
                                          for w in pages[p["page"]]["pieces"][pid].words] if p["method"] == "ocr" else []}
                               for p in view["pages"] if p["page"] in pages]}
         issues, summary = validation.run_all(view, pdf_bytes, artifact, None, threshold=threshold, reextract=reextract)
+        issues = [i for i in issues if i.check != "cross_table"]
         ran = [a["key"] for a in summary.get("agents") or [] if a.get("ran", True)]
     else:
         issues = [validation.Issue("schema", "blocking", f"Schema document invalid: {e}") for e in schema_errors(view)]
-        for fn in (validation.check_arithmetic, validation.check_cross_tables):
-            issues += fn(view)
+        issues += validation.check_arithmetic(view)
         issues += validation.check_period_unit(view)
         issues += validation.check_low_confidence(view, threshold)
         ran = ["schema", "arithmetic", "cross_table", "period_unit", "low_confidence"]
+    issues += same_basis_cross_tables(doc, view)
     by: dict[str, dict[str, int]] = {}
     for i in issues:
         d = by.setdefault(i.check, {"blocking": 0, "warning": 0})

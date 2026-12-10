@@ -46,7 +46,8 @@ function stageProgress(stage: string | null, status: string): { frac: number; la
   const r = s.match(/building page (\d+) of (\d+)/);
   if (r) return { frac: at("render", 0.40 + 0.40 * (Number(r[1]) / Number(r[2]))), label: `Building the web page: page ${r[1]} of ${r[2]}`, exact: true };
   const u = s.match(/saving file (\d+) of (\d+)/);
-  if (u) return { frac: at("render", 0.80 + 0.20 * (Number(u[1]) / Math.max(1, Number(u[2])))), label: `Saving the web page: file ${u[1]} of ${u[2]}`, exact: true };
+  // (files, not PDF pages: a 30-page report saves hundreds of picture and page files, so it says how far, not "file 77 of 109")
+  if (u) return { frac: at("render", 0.80 + 0.20 * (Number(u[1]) / Math.max(1, Number(u[2])))), label: `Saving the web page: ${Math.min(100, Math.round((100 * Number(u[1])) / Math.max(1, Number(u[2]))))}%`, exact: true };
   const v = s.match(/validate: (.+) \((\d+) of (\d+)\)/);
   if (v) return { frac: at("validate", Number(v[2]) / Number(v[3])), label: `Checking figures: ${v[1]}`, exact: true };
   const key = s.split(":")[0];

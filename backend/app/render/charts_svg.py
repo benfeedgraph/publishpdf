@@ -177,6 +177,16 @@ def model(b: dict, figures: dict) -> Model:
         si = p.get("series")
         if isinstance(si, bool) or si is None:
             si = 0
+            if (ci, si) in cells and not any(s["name"] for s in series):
+                # (a second value where the chart names no series: never one value over another —
+                # a point with no category name is the next point along, its own row; a named
+                # category's next value is its next series, as a bar and a line read without names)
+                if not cats[ci]["name"]:
+                    cats.append({"name": "", "runs": [], "figs": {}})
+                    ci = len(cats) - 1
+                else:
+                    while (ci, si) in cells:
+                        si += 1
         elif not isinstance(si, int):
             key = plain(as_runs(si), figures)
             if key not in by_name:
@@ -665,9 +675,10 @@ def chart_svg(b: dict, figures: dict, uid: str | None = None) -> Markup | None:
     else:
         body, h = _columns(m, uid)
     title = wordy(m.title + (f" ({m.unit})" if m.unit and m.unit not in m.title else ""))
+    axis_id = f" {_e(b['id'])}-axis" if b.get("axis_caption") else ""
     return Markup(
         f'<svg xmlns="http://www.w3.org/2000/svg" class="v2c v2c-{m.kind}" width="100%" height="{_n(h)}" role="img" '
-        f'aria-labelledby="{_e(uid)}-t {_e(uid)}-d" focusable="false">'
+        f'aria-labelledby="{_e(uid)}-t{axis_id} {_e(uid)}-d" focusable="false">'
         f'<title id="{_e(uid)}-t">{_e(title or KIND_NAME.get(m.kind, "Chart"))}</title>'
         f'<desc id="{_e(uid)}-d">{_e(describe(m))}</desc>'
         + "".join(body) + "</svg>")
@@ -698,5 +709,8 @@ def values_table(b: dict, figures: dict) -> dict:
             cells.append({"runs": cell.runs if cell else [], "picture": bool(cell and cell.picture and cell.runs)})
         if any(x["runs"] for x in cells):          # (a category with no value read is no row of values)
             rows.append({"label": c["runs"], "cells": cells})
-    return {"columns": cols, "rows": rows, "multi": len(m.series) > 1,
+    # A series the chart names no header for: its column is read as "Value", the word a
+    # single unnamed series already shows (no header text the page doesn't have).
+    reader_headers = [s["name"] or "Value" for s in m.series]
+    return {"columns": cols, "reader_headers": reader_headers, "rows": rows, "multi": len(m.series) > 1,
             "picture": any(c.picture for c in m.cells.values())}

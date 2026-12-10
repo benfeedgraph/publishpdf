@@ -202,10 +202,12 @@ def build_html(d: Path) -> Path:
         whys = [(k, detail(k, r[k])) for k in CHECKS]
         whys = [f"<li><b>{k}</b>: {t}</li>" for k, t in whys if t]
         title = (r.get("title") or {}).get("ref") or ""
+        sections = r["present"].get("sections") or [r["present"].get("html") or "—"]
+        locations = " + ".join("/" + html.escape(path) for path in sections)
         rows.append(
             f'<section class="card row {"ok" if ok else "bad"}" id="p{n}"><h2>Page {n}'
             f'{(" — " + html.escape(title[:110])) if title else ""}'
-            f'<span class="muted">web page: /{html.escape(r["present"].get("html") or "—")}{" (cut at 7000 px)" if r.get("cut") else ""}</span></h2>'
+            f'<span class="muted">web {"chapters" if len(sections) > 1 else "page"}: {locations}{" (cut at 7000 px)" if r.get("cut") else ""}</span></h2>'
             f'<div class="pair"><figure><figcaption>PDF page {n}</figcaption><img loading="lazy" src="pdf/page-{nn}.png" alt="PDF page {n}"></figure>'
             f'<figure><figcaption>Web, as the app shows it (1440 px)</figcaption>{web_html}</figure></div>{mob_html}'
             f'<div class="chips">{"".join(chip(k, r[k]) for k in CHECKS)}</div>'
@@ -284,7 +286,7 @@ def main():
     if a.index:
         build_index(Path(a.index))
         return
-    d = Path(a.run_dir)
+    d = Path(a.run_dir).resolve()
     rj = json.loads((d / "run.json").read_text())
     if not rj.get("status_ok"):
         sys.exit(f"{d.name}: no build to look at ({rj.get('status')}: {rj.get('error')})")

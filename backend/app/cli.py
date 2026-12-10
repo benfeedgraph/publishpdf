@@ -85,6 +85,17 @@ def main(argv: list[str] | None = None) -> int:
             logging.getLogger("app.cli").error(refusal)
             print(refusal, file=sys.stderr)
             return 2
+        # (once: older reports that followed the workspace's colours get their own PDF's, beside the job slots)
+        import threading
+
+        from app.reports import designs_for_older_reports
+
+        def older_designs() -> None:
+            try:
+                designs_for_older_reports()
+            except Exception:  # noqa: BLE001 - never stops the worker
+                logging.getLogger("app.cli").exception("older reports' designs weren't set")
+        threading.Thread(target=older_designs, name="older-report-designs", daemon=True).start()
         jobs.supervise(args.concurrency or get_settings().job_concurrency)
         return 0
 

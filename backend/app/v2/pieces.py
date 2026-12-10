@@ -43,6 +43,10 @@ MOSTLY_COVERED = 0.5
 # one flat colour or a smooth gradient: a backdrop, a fade or a glow, not a picture of anything.
 PLAIN_STEP = 1.5
 PLAIN_SIDE = 32
+# ... unless what it shows is cut out of a see-through ground: a one-colour logo or wordmark is
+# one flat colour too, but its see-through mask changes this much faster (the same measure, on the
+# mask) than a band's or a glow's soft edge does. It is a picture of something.
+PLAIN_OUTLINE = 15.0
 # A drawn shape covering this share of the page or more (a background, a large panel) is a piece of
 # its own: grouping it with its neighbours would swallow the page.
 BIG_SHAPE = 0.2
@@ -310,18 +314,31 @@ def _plain(data: bytes, files: dict, key: str) -> bool:
             from PIL import Image
             import io
             with Image.open(io.BytesIO(data)) as im:
-                g = im.convert("L").resize((PLAIN_SIDE, PLAIN_SIDE))
-                px_ = list(g.getdata())
-            S = PLAIN_SIDE
-
-            def at(r: int, c: int) -> int:
-                return px_[r * S + c]
-            across = [abs(at(r, c) - 2 * at(r, c + 1) + at(r, c + 2)) for r in range(S) for c in range(S - 2)]
-            down = [abs(at(r, c) - 2 * at(r + 1, c) + at(r + 2, c)) for r in range(S - 2) for c in range(S)]
-            memo[key] = max(sum(across) / len(across), sum(down) / len(down)) < PLAIN_STEP
+                memo[key] = _steady(im.convert("L")) < PLAIN_STEP and not cut_out(im)
         except Exception:  # noqa: BLE001 - can't tell: a picture like any other
             memo[key] = False
     return memo[key]
+
+
+def _steady(g) -> float:
+    """How unevenly a one-channel picture's values change, on a PLAIN_SIDE copy of it: the mean
+    second difference across and down (0 for one flat colour or a steady gradient)."""
+    px_ = list(g.resize((PLAIN_SIDE, PLAIN_SIDE)).getdata())
+    S = PLAIN_SIDE
+
+    def at(r: int, c: int) -> int:
+        return px_[r * S + c]
+    across = [abs(at(r, c) - 2 * at(r, c + 1) + at(r, c + 2)) for r in range(S) for c in range(S - 2)]
+    down = [abs(at(r, c) - 2 * at(r + 1, c) + at(r + 2, c)) for r in range(S - 2) for c in range(S)]
+    return max(sum(across) / len(across), sum(down) / len(down))
+
+
+def cut_out(im) -> bool:
+    """A picture (PIL) whose see-through mask draws something (letters, a mark: PLAIN_OUTLINE), so a
+    one-colour logo on a see-through ground is never taken for a plain shape."""
+    if "A" not in im.getbands() and not (im.mode == "P" and "transparency" in im.info):
+        return False
+    return _steady(im.convert("RGBA").getchannel("A")) >= PLAIN_OUTLINE
 
 
 def _covered(r: pymupdf.Rect, over: list[pymupdf.Rect]) -> bool:

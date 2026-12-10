@@ -93,12 +93,13 @@ export default function PreviewTab({ tenantId, report, version, hidePublish = fa
           )}
           <div className="frame-wrap">
             {width === "mobile" ? (
-              <iframe ref={iframe} title="Page preview" src={previewUrl} style={{ width: 390 }} />
+              <iframe key={version.bundle_sha256} ref={iframe} title="Page preview" src={previewUrl} style={{ width: 390 }} />
             ) : (
               <div className="frame-stage" ref={stage}>
                 {(() => {
                   const scale = stageW && stageW < DESKTOP_W ? stageW / DESKTOP_W : 1;
-                  return <iframe ref={iframe} title="Page preview" src={previewUrl}
+                  // (keyed by the built page: a page rebuilt in place, e.g. in a new design, loads again)
+                  return <iframe key={version.bundle_sha256} ref={iframe} title="Page preview" src={previewUrl}
                                  style={scale < 1 ? { width: DESKTOP_W, height: `calc(76vh / ${scale})`, transform: `scale(${scale})` } : { width: "100%" }} />;
                 })()}
               </div>

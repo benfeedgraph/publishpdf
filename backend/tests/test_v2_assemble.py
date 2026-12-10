@@ -502,6 +502,27 @@ def test_a_table_with_another_header_is_not_joined():
     assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [2]
 
 
+def test_a_table_with_a_header_of_its_own_over_other_columns_is_not_joined_when_the_labels_say_it_carries_on():
+    # (the AR's p15 operating-lease table, then p16's depreciation table, labelled as carrying on: it
+    # prints its own header over another number of columns, so it is a table of its own; the p15
+    # table's header kept its column count, not padded to p16's)
+    first = _table_page(1, "Property", ["Particulars", "Gross Block", "Net Block"], ["Land", "1.48", "1.48"])
+    second = _table_page(2, None, ["Particulars", "Upto 2024", "For the year", "Upto 2025"], ["Land", "1", "2", "3"])
+    second[1]["continues_previous"] = True
+    second[1]["blocks"][-1]["continues_previous"] = True
+    _, _, doc = _doc([first, second])
+    assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [1, 1]
+    # (a part with no header of its own, or the table's own header, still carries on when the labels say so)
+    for head in ([], ["Particulars", "Gross Block", "Net Block"]):
+        second = _table_page(2, None, head or ["x"], ["Buildings", "1.82", "0.75"])
+        if not head:
+            second[1]["blocks"][-1]["header_rows"] = []
+        second[1]["continues_previous"] = True
+        second[1]["blocks"][-1]["continues_previous"] = True
+        _, _, doc = _doc([first, second])
+        assert [len(t["page_groups"]) for t in _blocks(doc, "table")] == [2]
+
+
 def test_a_sentence_cut_at_the_page_end_is_joined(demo):
     _, _, doc = demo
     para = doc["sections"][0]["blocks"][1]
@@ -936,7 +957,9 @@ def test_a_chart_title_not_over_its_graphic_fails_verify():
     assert not fig["pass"] and any("not directly over its graphic" in p for p in fig["problems"])
 
 
-def test_a_title_over_two_graphics_alike_is_left_for_review_and_fails():
+def test_a_title_over_two_graphics_alike_is_their_groups_heading():
+    # (a title spanning two charts alike side by side is no one chart's title: it heads both, as one group;
+    # before chart groups this was left for review, as no chart could be given it)
     pieces, labels, _ = _doc([_page(1, "Two charts", [])])
     ps = pieces[0]["pieces"]
     ps += [{"id": "p1-t9", "text": "Both series", "bbox": [100, 80, 500, 93], "size": 13},
@@ -944,7 +967,12 @@ def test_a_title_over_two_graphics_alike_is_left_for_review_and_fails():
     labels[0]["blocks"] += [{"type": "chart", "chart_kind": "line", "title_ids": ["p1-t9"], "ids": ["p1-i1"], "points": []},
                             {"type": "chart", "chart_kind": "line", "ids": ["p1-i2"], "points": []}]
     doc = assemble(pieces, labels, META)
-    assert not _check(verify(doc, pieces, labels), "figure_text")["pass"]
+    head = [b for b in _blocks(doc, "heading") if b.get("chart_group_head")]
+    charts = _blocks(doc, "chart")
+    assert len(head) == 1 and "p1-t9" in head[0]["ids"]
+    assert [c.get("chart_group") for c in charts] == [head[0]["chart_group_head"]] * 2
+    assert not any((c.get("title") or {}).get("ids") for c in charts)
+    assert _check(verify(doc, pieces, labels), "figure_text")["pass"]
 
 
 def test_a_band_or_panel_behind_a_chart_title_is_not_its_graphic():

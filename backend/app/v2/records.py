@@ -52,7 +52,7 @@ import copy
 import re
 from typing import Any
 
-from app.extraction.dates import header_notes, parse_period
+from app.extraction.dates import Period, header_notes, parse_column_period, parse_period
 from app.extraction.schema_builder import _period_from_label
 from app.extraction.tokens import _UNIT_RE, CURRENCY_CODES, UNIT_CANON
 
@@ -260,16 +260,50 @@ def header_period(label: str):
     return None
 
 
-def _fill_periods(holder: dict, labels: list[str]) -> list:
-    """The table's (or page group's) column periods, each one its header doesn't give read as
-    header_period reads it."""
-    periods = list(holder.get("periods") or [])
-    periods += [None] * (len(labels) - len(periods))
-    for c, lab in enumerate(labels):
-        if c and periods[c] is None and (p := header_period(lab)):
-            periods[c] = p.as_json()
-    if "periods" in holder:
-        holder["periods"] = periods
+def _cell_periods(cell: dict, figures: dict) -> list[Period]:
+    """Periods printed in one header cell, excluding any following metric or footnote."""
+    runs = cell.get("runs") or []
+    timed = [i for i, run in enumerate(runs)
+             if (figures.get(run.get("f")) or {}).get("kind") in {"date", "period"}]
+    if len(timed) > 1:
+        return [p for i in timed if (p := parse_column_period(figures[runs[i]["f"]]["raw"]))]
+    if timed:
+        phrase = _text(runs[:timed[0] + 1], figures)
+        period = parse_column_period(phrase)
+        if period is None and re.match(r"^up\s*to\s+", phrase, re.I):
+            period = _period_from_label(phrase)
+        if period:
+            return [period]
+    text = _text(runs, figures)
+    period = _period_from_label(text) if re.fullmatch(r"(?:19|20)\d{2}", text) else parse_column_period(text)
+    return [period] if period else []
+
+
+def column_periods(stored: list, labels: list[str], header: list, figures: dict) -> list:
+    """Use a printed header cell only for columns its span covers and with one distinct period."""
+    periods = list(stored) + [None] * (len(labels) - len(stored))
+    if all(periods[1:]):
+        return periods
+    printed = [{} for _ in labels]
+    for row in header:
+        # The renderer wraps the saved cells with their leading empty-column count.
+        if isinstance(row, dict):
+            start, cells = row.get("pad", 0), _cells(row)
+        else:
+            start, cells = 0, row
+        for cell in cells:
+            end = start + cell.get("colspan", 1)
+            for p in _cell_periods(cell, figures):
+                for candidates in printed[start:end]:
+                    candidates[p.key] = p
+            start = end
+    for c, label in enumerate(labels[1:], 1):
+        if periods[c] is None:
+            candidates = printed[c]
+            if len(candidates) == 1:
+                periods[c] = next(iter(candidates.values())).as_json()
+            elif not candidates and (p := header_period(label)):
+                periods[c] = p.as_json()
     return periods
 
 
@@ -293,9 +327,12 @@ def _table(b: dict, title: str, above: str, figures: dict, boxes: dict | None, r
             tlevel += [("above the table", n) for n in notes(above) if is_unit_note(n, table_level=True)]
         col_unit = {c: next((n for n in notes(lab) if is_unit_note(n, table_level=True)), None)
                     for c, lab in enumerate(labels) if c}
-        periods = _fill_periods(g, labels)
-        if gi == 0:
-            _fill_periods(b, list(b.get("col_labels") or labels))
+        periods = column_periods(g.get("periods") or [], labels, g.get("header_rows") or [], figures)
+        if "periods" in g:
+            g["periods"] = periods
+        if gi == 0 and "periods" in b:
+            b["periods"] = column_periods(b["periods"] or [], b.get("col_labels") or labels,
+                                          g.get("header_rows") or [], figures)
         if tlevel and table_unit is None:
             table_unit = tlevel[0]
         heads: list[dict] = []                     # the label-only rows heading this row, outermost first

@@ -171,36 +171,66 @@ def ocr_page(page: pymupdf.Page) -> list[OcrWord]:
     return run_prepared(prepare_page(page))
 
 
-def read_batch(images: list[Image.Image]) -> list[str]:
-    """Read many figure crops with ONE Tesseract call: crops are stacked vertically with
-    wide white gaps and each output line is mapped back to its crop by position.
-    Tesseract's start-up dominates per-crop cost, so this is several times faster on
-    reports with thousands of figures. Crops it can't place come back as ''."""
+def read_batch(images: list[Image.Image], *, psm: int = 6, guide: Image.Image | None = None) -> list[str]:
+    """Read many figure crops with ONE Tesseract call, each crop on a page of its own (one
+    multi-page TIFF, each page the crop as it would be read alone: _page_alone). Tesseract
+    reads each page by itself, so a crop's reading never depends on which crops share its call
+    (stacked on one sheet, as before, the sheet's layout was found across all its crops, and a
+    figure's reading changed with its neighbours). Tesseract's start-up dominates per-crop cost,
+    so this is several times faster than a call per crop on reports with thousands of figures.
+    A crop Tesseract finds nothing on comes back as ''.
+
+    `psm`: how Tesseract finds the text on each page: 6, one block of lines; 11, sparse text,
+    each word found by itself (a figure set large beside smaller words, which a block reading
+    takes as one line and misreads). `guide`: under each crop, the same line of reference
+    figures rendered at the crop resolution; only the crop's words are
+    returned. A short line read on a page by itself is sometimes misread where the same line
+    read among other lines of figures is not; the guide line is the same on every page and in
+    every call, so a crop's reading still depends on nothing but the crop."""
     if not images:
         return []
-    gap = 60
-    prepped = [ImageOps.expand(ImageOps.autocontrast(im), border=12, fill=255) for im in images]
-    width = max(im.width for im in prepped) + 40
-    height = sum(im.height for im in prepped) + gap * (len(prepped) + 1)
-    sheet = Image.new("L", (width, height), 255)
-    spans = []
-    y = gap
-    for im in prepped:
-        sheet.paste(im, (20, y))
-        spans.append((y, y + im.height))
-        y += im.height + gap
-    tsv = _run(_png(sheet), "--psm", "6", "-c", f"tessedit_char_whitelist={CROP_WHITELIST}", "tsv", timeout=300)
+    pages, ends = [], []
+    for im in images:
+        page = _page_alone(im)
+        ends.append(page.height - 30)       # (halfway down the crop's bottom margin: its words lie above)
+        if guide is not None:
+            both = Image.new("L", (max(page.width, guide.width + 40), page.height + guide.height + 60), 255)
+            both.paste(page, (0, 0))
+            both.paste(guide, (20, page.height))
+            page = both
+        pages.append(page)
+    buf = io.BytesIO()
+    pages[0].save(buf, format="TIFF", save_all=True, append_images=pages[1:])
+    tsv = _run(buf.getvalue(), "--psm", str(psm), "-c", f"tessedit_char_whitelist={CROP_WHITELIST}", "tsv", timeout=300)
     out: list[list[tuple[int, str]]] = [[] for _ in images]
     for row in csv.DictReader(io.StringIO(tsv), delimiter="\t", quoting=csv.QUOTE_NONE):
         t = (row.get("text") or "").strip()
         if not t or row.get("level") != "5":
             continue
-        yc = int(row["top"]) + int(row["height"]) / 2
-        for i, (a, b) in enumerate(spans):
-            if a - 8 <= yc <= b + 8:
-                out[i].append((int(row["left"]), t))
-                break
+        n = int(row["page_num"]) - 1
+        if 0 <= n < len(out) and int(row["top"]) + int(row["height"]) / 2 < ends[n]:
+            out[n].append((int(row["left"]), t))
     return [" ".join(t for _, t in sorted(parts)) for parts in out]
+
+
+def _page_alone(im: Image.Image) -> Image.Image:
+    """A crop as one page: contrast stretched, a white border round it, set with the margins a
+    sheet of crops gave each one (20 px either side, 60 px over and under)."""
+    im = ImageOps.expand(ImageOps.autocontrast(im), border=12, fill=255)
+    page = Image.new("L", (im.width + 40, im.height + 120), 255)
+    page.paste(im, (20, 60))
+    return page
+
+
+GUIDE_LINE = "12,345.67  (8,901)  23.4%  5,678"   # every digit, a thousands comma, decimals, brackets, a percentage
+
+
+def reference_line(dpi: int) -> Image.Image:
+    """GUIDE_LINE as a report prints figures (Helvetica, 9 pt), rendered at `dpi`."""
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=300, height=40)
+        page.insert_text((10, 25), GUIDE_LINE, fontsize=9, fontname="helv")
+        return render(page, dpi, pymupdf.Rect(5, 12, 200, 30))
 
 
 CROP_WHITELIST = "0123456789.,()%-–—₹$€£xXbpsRs "

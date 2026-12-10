@@ -7,7 +7,7 @@ Writes /out/facts.json and /out/page-NN.png (each page rendered 1100 px wide, fo
 facts.json = {"pdf", "pages": [{"page", "w", "h", "lines": [...], "furniture": [line idx...]}]}
 Each line: text, bbox, size, bold, block, order (content-stream order) and gorder (top-to-bottom,
 left-to-right). Text a reader can't see (invisible render mode, fully transparent, under 1.5 pt)
-is left out. "furniture" = running headers/footers and page numbers: a line in the top or
+is left out, as is small white text on an entirely white printed patch. "furniture" = running headers/footers and page numbers: a line in the top or
 bottom 12% / 8% of the page (where the line starts / ends) whose text (digits ignored) repeats on at least 3 pages, or a bare page
 number there. No drawings are read (memory hazard).
 """
@@ -44,6 +44,19 @@ def is_bold(s):
     return bool(s["flags"] & 16) or bool(re.search(r"bold|black|heavy|semibold|demi", s["font"], re.I))
 
 
+def unpainted_white_text(page, span):
+    """A small white label on a uniformly white printed patch has no visible glyphs."""
+    if span["color"] != 0xffffff or span["size"] > 3:
+        return False
+    box = (pymupdf.Rect(span["bbox"]) + (-0.25, -0.25, 0.25, 0.25)) & page.rect
+    if box.is_empty:
+        return False
+    pixels = page.get_pixmap(matrix=pymupdf.Matrix(8, 8), clip=box, colorspace=pymupdf.csRGB, alpha=False)
+    # Include the entire glyph box and a margin. A single contrasting pixel preserves the span.
+    data = pixels.samples
+    return bool(data) and data.count(255) == len(data)
+
+
 def visible_lines(page):
     """(block index, visible spans) per text line of the page."""
     hidden, R = hidden_boxes(page), page.rect
@@ -53,7 +66,7 @@ def visible_lines(page):
             continue
         for ln in blk["lines"]:
             spans = [s for s in ln["spans"] if s["text"].strip() and s.get("alpha", 255) != 0 and s["size"] >= 1.5
-                     and pymupdf.Rect(s["bbox"]).intersects(R) and not inside(s["bbox"], hidden)]
+                     and pymupdf.Rect(s["bbox"]).intersects(R) and not inside(s["bbox"], hidden) and not unpainted_white_text(page, s)]
             if spans:
                 out.append((bi, spans))
     return out

@@ -139,13 +139,13 @@ export interface VersionDetail extends Version {
   design_source?: DesignSource | null;
 }
 
-export type DesignSource = "pdf" | "workspace" | "custom";
+export type DesignSource = "pdf" | "custom";
 
-export const DESIGN_SOURCE_LABEL: Record<DesignSource, string> = { pdf: "From your PDF", custom: "Custom design", workspace: "Workspace design" };
+export const DESIGN_SOURCE_LABEL: Record<DesignSource, string> = { pdf: "From your PDF", custom: "Custom design" };
 
 /** Where this version's design came from (an older API: a report design of its own is custom). */
 export const designSourceOf = (v: Pick<VersionDetail, "design_source"> | undefined, r: Pick<Report, "design_source" | "theme_override">): DesignSource =>
-  v?.design_source ?? r.design_source ?? (r.theme_override ? "custom" : "workspace");
+  v?.design_source ?? r.design_source ?? (r.theme_override ? "custom" : "pdf");
 
 export interface Report {
   id: string;

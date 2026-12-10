@@ -114,11 +114,12 @@ def columns(block: dict, page: dict) -> dict:
     """Set a table block's cells by its column bands (see the module's description), in place."""
     box = {t["id"]: t["bbox"] for t in page["text"]}
     size = {t["id"]: t["size"] or 1.0 for t in page["text"]}
+    words = {t["id"]: t["text"] or "" for t in page["text"]}
     head = [list(r) for r in block.get("header_rows") or []]
     tiled = _tile_rows(block, page, box)
     body = [list(r) for r in block.get("rows") or []]
     bands = _bands(body, box, size)
-    noted = _own_header_column(head, body, box, size, bands, {t["id"]: t["text"] for t in page["text"]}) if bands else None
+    noted = _own_header_column(head, body, box, size, bands, words) if bands else None
     if noted:
         bands = noted
     block.pop("note_columns", None)
@@ -133,6 +134,7 @@ def columns(block: dict, page: dict) -> dict:
     merged = _merge_under_headers(head, body, box, bands)
     if merged:
         bands = merged
+    head, groups = _centred_group_tier(head, box, bands)
     spans = []
 
     def rebuild(row: list[list[str]], r: int, header: bool) -> list[list[str]]:
@@ -140,12 +142,26 @@ def columns(block: dict, page: dict) -> dict:
         rest: list[str] = []
         # (a header line stacked on a line set over several columns is that header's: its band)
         stuck = _stuck(row, box, bands) if header else {}
+        # (the bands this row's lines stand over, and those the rows under it name: a line set over
+        # several columns, centred over more of them than it reaches, heads those: _centred)
+        taken = {k + j for c in row for i in c if i in box and i not in stuck
+                 for k, n in [_band_of(box[i], bands)] for j in range(n)} if header else set()
+        under = [i for x in head[r + 1:] for c in x for i in c if i in box and _band_of(box[i], bands)[1] == 1] if header else []
+        named = {_band_of(box[i], bands)[0] for i in under}
+        # (each column as printed: its band and the names over it)
+        extent = [(min([a] + [box[i][0] for i in under if _band_of(box[i], bands)[0] == k]),
+                   max([z] + [box[i][2] for i in under if _band_of(box[i], bands)[0] == k])) for k, (a, z) in enumerate(bands)]
+        repeated = _repeated_header_groups(row, head[r + 1:], box, words, bands, extent) if header and not stuck else {}
         for c in row:
             for i in c:
                 if i not in box:
                     rest.append(i)                  # (not a text line: kept, in the first cell)
                     continue
                 k, n = (stuck[i], 1) if i in stuck else _band_of(box[i], bands)
+                if header and n > 1 and i not in stuck:
+                    known = groups.get(i) or repeated.get(i)
+                    k, n = known or _centred(box[i], k, n, extent, (named - taken) - {0})
+                    taken |= set(range(k, k + n))
                 cells[k].append(i)
                 if header and n > 1 and [r, k, n] not in spans:
                     spans.append([r, k, n])
@@ -155,7 +171,6 @@ def columns(block: dict, page: dict) -> dict:
         return cells
     block["header_rows"] = [rebuild(row, r, True) for r, row in enumerate(head)]
     style = {t["id"]: (t["bold"], t["italic"], t["colour"]) for t in page["text"]}
-    words = {t["id"]: t["text"] for t in page["text"]}
     rows, split = [], 0
     for row in body:
         parts = _stacked(row, box, style, words)
@@ -179,6 +194,104 @@ def columns(block: dict, page: dict) -> dict:
             **({"note_column": note[0]} if note else {})}
 
 
+def _centred_group_tier(head: list, box: dict, bands: list) -> tuple[list, dict]:
+    """A tier of centred group names over individually named data columns. Accept a partition
+    only when each name admits one end column and together they account for every data column."""
+    if len(head) != 2:
+        return head, {}
+    ids = [[i for cell in row for i in cell if i in box] for row in head]
+    if not all(ids):
+        return head, {}
+    upper, lower = sorted(range(2), key=lambda r: min(box[i][1] for i in ids[r]))
+    parents = sorted(ids[upper], key=lambda i: box[i][0])
+    children = ids[lower]
+    if len(parents) < 2 or max(box[i][1] for i in parents) >= min(box[i][3] for i in parents) \
+            or max(box[i][3] for i in parents) > min(box[i][1] for i in children):
+        return head, {}
+    child_bands = {_band_of(box[i], bands) for i in children}
+    if any(n != 1 for _, n in child_bands) or not all((k, 1) in child_bands for k in range(1, len(bands))):
+        return head, {}
+    groups = {}
+    start = 1
+    for i in parents:
+        x0, y0, x1, y1 = box[i]
+        k, n = _band_of(box[i], bands)
+        if k < start or n < 2:
+            return head, {}
+        # Both edges are estimated from printed material inside the cells. Half a line height
+        # allows for the blank margins between the values and the cell boundaries.
+        ends = [end for end in range(k + n - 1, len(bands))
+                if abs((bands[start][0] + bands[end][1]) / 2 - (x0 + x1) / 2) <= (y1 - y0) / 2]
+        if len(ends) != 1:
+            return head, {}
+        end = ends[0]
+        groups[i] = start, end - start + 1
+        start = end + 1
+    if start != len(bands):
+        return head, {}
+    return [head[upper], head[lower]], groups
+
+
+def _repeated_header_groups(row: list, lower: list, box: dict, words: dict, bands: list,
+                            extent: list) -> dict[str, tuple[int, int]]:
+    """Spans proven by repeated sets of named subcolumns. Every upper line in the data columns
+    must be centred over one complete set, and every set must have an upper line of its own."""
+    parents = {i: _band_of(box[i], bands) for cell in row for i in cell if i in box}
+    parents = {i: (k, n) for i, (k, n) in parents.items() if k or n > 1}
+    if len(parents) < 2 or any(n < 2 for k, n in parents.values()):
+        return {}
+    for tier in lower:
+        children = {i: _band_of(box[i], bands) for cell in tier for i in cell if i in box and words[i].strip()}
+        if any(n != 1 for _, n in children.values()):
+            continue
+        names = [[] for _ in bands]
+        for i, (k, _) in children.items():
+            names[k].append(i)
+        labels = [tuple(" ".join(words[i].casefold().split()) for i in sorted(col, key=lambda j: (box[j][1], box[j][0])))
+                  for col in names[1:]]
+        if not labels or not all(labels):
+            continue
+        for width in range(2, len(labels) // 2 + 1):
+            if len(labels) % width or len(set(labels[:width])) < 2 or labels != labels[:width] * (len(labels) // width):
+                continue
+            spans = {}
+            for i, (k, n) in parents.items():
+                start = 1 + (k - 1) // width * width
+                end = start + width - 1
+                if start < 1 or k + n - 1 > end:
+                    break
+                middle = (extent[start][0] + extent[end][1]) / 2
+                if abs(middle - (box[i][0] + box[i][2]) / 2) > box[i][3] - box[i][1]:
+                    break
+                spans[i] = (start, width)
+            if len(spans) == len(parents) and len(set(spans.values())) == len(labels) // width:
+                return spans
+    return {}
+
+
+def _centred(b: list[float], k: int, n: int, bands: list, free: set[int]) -> tuple[int, int]:
+    """(first band, bands) of a header line set over several columns: the bands it reaches over,
+    grown by a free band beside them (one the rows under it name and no line of its row stands over)
+    while that sets the run's middle clearly nearer the line's own middle (by half at least): a
+    header is printed centred over the columns it heads ("As at 31st March, 2025" centred over
+    Gross Block, Accumulated Depreciation and Net Block reaches only over the first two). `bands`:
+    each column's extent as printed (its band and its names)."""
+    mid = (b[0] + b[2]) / 2
+
+    def off(a: int, z: int) -> float:
+        return abs((bands[a][0] + bands[z][1]) / 2 - mid)
+    a, z = k, k + n - 1
+    while True:
+        here = off(a, z)
+        steps = [(off(a2, z2), a2, z2) for a2, z2 in ((a - 1, z), (a, z + 1))
+                 if 0 <= a2 and z2 < len(bands) and (a2 if a2 < a else z2) in free]
+        best = min(steps, default=None)
+        if best is None or best[0] > 0.5 * here:
+            return a, z - a + 1
+        _o, a, z = best
+        free = free - {a, z}
+
+
 STAGGERED = 0.8              # sub-columns one header heads, filled one at a time in at least this share of rows
 
 
@@ -189,7 +302,9 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
     with another header row's column name under it is a column's name too, not the spanning line's
     unit (_stuck: `others`); and lines split off that stand level with the next header row's lines
     are that row's, as printed ("Number | (₹ in Crores)" under "As at 31st March, 2026"): they join
-    it (_carried). Returns (the rows, how many were split)."""
+    it (_carried). A column's own header wrapped over lines stays whole in the upper row, column by
+    column: lines of its cell printed in another column are no part of it. Returns (the rows, how
+    many were split)."""
     out, made = [], 0
     every = [i for r in head for c in r for i in c]
     carry: list[str] = []
@@ -207,11 +322,17 @@ def _tiers(head: list[list[list[str]]], box: dict, bands: list) -> tuple[list[li
             h = box[i][3] - box[i][1]
             return i not in wide and box[i][1] >= cut - 0.25 * h
         low = {i for i in ids if under(i)} - set(_stuck(row, box, bands, every))
-        # (a column's own header wrapped over lines, starting above the cut, stays whole in the upper row)
+        # (a column's own header wrapped over lines, starting above the cut, stays whole in the upper row;
+        # lines of the cell printed in another column are no part of it: "No. (E)", printed under "Equal
+        # to Minimum Wage" level with "% (E/D)", read in the cell of "Total (D)" beside it)
         for c in row:
             lines = [i for i in c if i in box]
-            if lines and not set(lines) & set(wide) and not all(i in low for i in lines):
-                low -= set(lines)
+            if not lines or set(lines) & set(wide):
+                continue
+            for k in {_band_of(box[i], bands)[0] for i in lines}:
+                own = [i for i in lines if _band_of(box[i], bands)[0] == k]
+                if not all(i in low for i in own):
+                    low -= set(own)
         if not low or len(low) == len(ids):
             out.append(row)
             continue

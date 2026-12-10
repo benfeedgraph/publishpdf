@@ -160,6 +160,10 @@ class Settings(BaseSettings):
     # changed. Unset: on in production only. The endpoint is never changed in production.
     indexnow: bool | None = Field(default=None, alias="INDEXNOW")
     indexnow_endpoint: str = Field(default="https://api.indexnow.org/indexnow", alias="INDEXNOW_ENDPOINT")
+    # PublishPDF's own Google Analytics 4 tag (G-XXXXXXXXXX), on every workspace's published report
+    # pages beside the workspace's own tag, so the platform sees the traffic of every site it built.
+    # It loads only after a visitor accepts the cookie banner. Unset: no platform tag.
+    platform_ga4_id: str = Field(default="", alias="PLATFORM_GA4_ID")
     # No longer printed on pages (issue #7: it went out as "DEVELOPMENT PLACEHOLDER. …"). A page
     # shows only the disclaimer its workspace saved; still read so an existing setting isn't an error.
     disclaimer_default_text: str | None = Field(default=None, alias="DISCLAIMER_DEFAULT_TEXT")
