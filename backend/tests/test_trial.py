@@ -296,3 +296,30 @@ def test_a_long_report_has_the_locked_notice_once_on_its_home_and_last_pages():
         assert h.count('<span class="v2-lock" aria-hidden="true">') == n, k
     last = (with_notice - {home}).pop()
     assert 'class="pn-next"' not in pages[last] and 'class="pn-prev"' in pages[last]     # (the last section page)
+
+
+def test_the_exact_edition_locks_its_pages_the_same_way():
+    # the exact look (site_exact) shares the notice's style, padlock and script with site_v2's
+    import json
+    from pathlib import Path
+
+    from app.render import site_exact
+    from app.render import theme as theming
+    deck = json.loads((Path(__file__).parent / "fixtures" / "v2" / "deck.json").read_text())
+    pdf = pymupdf.open()
+    for n in range(12):
+        pdf.new_page().insert_text((72, 72), f"Page {n + 1}")
+    data = pdf.tobytes()
+    pdf.close()
+    files = site_exact.render_report_exact(deck, theme=theming.validate({}), pdf_bytes=data,
+                                           locked={"from_page": 11, "page_count": 40})
+    pages = {k: v.decode() for k, v in files.items() if k.endswith("index.html")}
+    with_notice = [h for h in pages.values() if 'class="v2-locked"' in h]
+    assert with_notice
+    for h in with_notice:
+        assert 'data-from="11" data-total="40"' in h and '<div class="v2-locked-card">' in h
+        assert h.count('<span class="v2-lock" aria-hidden="true">') == 1 and h.count(site_v2.LOCKED_JS) == 1
+        assert ".v2-locked-card{" in h                     # styled by the same LOCKED_CSS
+    assert not any(site_v2.LOCKED_JS in h for h in pages.values() if 'class="v2-locked"' not in h)
+    plain = site_exact.render_report_exact(deck, theme=theming.validate({}), pdf_bytes=data)
+    assert not any("v2-locked" in v.decode() for k, v in plain.items() if k.endswith(".html"))
