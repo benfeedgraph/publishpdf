@@ -15,6 +15,7 @@ Checks
 from __future__ import annotations
 
 import html.parser
+import logging
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -31,6 +32,8 @@ from app.extraction.numbers import NIL_TOKENS, has_digit, try_parse_number
 from app.extraction.pdf import private_use
 from app.extraction.tokens import _split_punct
 from app.issue_filters import about_figure
+
+log = logging.getLogger(__name__)
 
 NUMERIC_KINDS = {"number", "percent", "bps", "multiple", "nil"}
 REEXTRACT_KINDS = NUMERIC_KINDS | {"date"}
@@ -236,9 +239,9 @@ def _ocr_workers() -> int:
 def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) -> dict[str, list[str]]:
     """Every OCR reading of each figure's region. Pass 1 reads crops in batches (one
     Tesseract call per ~40 figures); anything not confirmed is read again, batched at a
-    second resolution, then individually in several configurations. Figures go in page
-    order, so a batch's neighbours — which Tesseract's reading depends on — are always
-    the same for the same document."""
+    second resolution and two more ways, then individually in several configurations. Each
+    crop of a batch is read as a page of its own (ocr.read_batch), so a figure's readings
+    never depend on the figures batched with it."""
     figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
 
     def crop(f: dict, dpi: int, loose: bool = False, side: float = 0.0):
@@ -291,17 +294,22 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     reads: dict[str, list[str]] = {f["id"]: [] for f in figs}
     ok = lambda f: any(reextraction_matches(f["raw"], r, f["kind"]) for r in reads[f["id"]])  # noqa: E731
 
-    def batched(group: list[dict], dpi: int) -> None:
-        """One Tesseract call per BATCH crops. Crops are cut on this thread (the PDF
-        document isn't thread-safe) and each batch is read as soon as it's cut, so
-        cutting and reading overlap."""
+    def batched(group: list[dict], dpi: int, **how) -> None:
+        """One Tesseract call per BATCH crops (ocr.read_batch, read `how`). Crops are cut on
+        this thread (the PDF document isn't thread-safe) and each batch is read as soon as
+        it's cut, so cutting and reading overlap."""
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = []
             for i in range(0, len(group), BATCH):
                 b = group[i:i + BATCH]
-                futures.append((b, pool.submit(ocr.read_batch, [crop(f, dpi) for f in b])))
+                futures.append((b, pool.submit(ocr.read_batch, [crop(f, dpi) for f in b], **how)))
             for b, fut in futures:
-                for f, t in zip(b, fut.result()):
+                try:
+                    texts = fut.result()
+                except Exception as e:  # noqa: BLE001 — a failed or timed-out batch: its figures are read singly below
+                    log.warning("OCR batch of %d crops failed (%s); reading them one by one", len(b), type(e).__name__)
+                    texts = [""] * len(b)
+                for f, t in zip(b, texts):
                     reads[f["id"]].append(t)
 
     # Pass 1: every figure, batched.
@@ -309,6 +317,15 @@ def reextraction_reads(figs: list[dict], doc: pymupdf.Document, workers: int) ->
     # Pass 1b: what pass 1 didn't confirm, batched again at a different resolution — one
     # more independent reading configuration, far cheaper than a Tesseract start per figure.
     batched([f for f in figs if not ok(f)], REREAD_DPIS[0])
+    # Pass 1c, 1d: what's still unconfirmed, batched two more ways. Each crop is read alone, so a
+    # crop that only read right among the neighbours a shared sheet gave it is read under a line of
+    # reference figures that is the same for every crop; and a figure set large beside smaller
+    # words, which a block reading takes as one line, is read as sparse text (word by word).
+    pending = [f for f in figs if not ok(f)]
+    if pending:
+        # Generate the PDF reference image on the cropping thread before the OCR workers start.
+        batched(pending, ocr.CROP_DPI, guide=ocr.reference_line(ocr.CROP_DPI))
+    batched([f for f in figs if not ok(f)], ocr.CROP_DPI, psm=11)
     # Pass 2+: individual reads for anything not yet confirmed. Each attempt is a
     # different reading configuration; a figure passes only if one agrees exactly.
     attempts = [
@@ -480,8 +497,8 @@ def reread_chunks(figs: list[dict]) -> list[list[dict]]:
     """The figures in the chunks every OCR reading takes, however it runs: in page order, whole
     batches, REREAD_CHUNKS chunks on a report of PARALLEL_REREAD_MIN figures or more (else one).
     Each chunk is read on its own (its pass 1b and single reads take that chunk's unconfirmed
-    figures), so one process reading them in turn gets the same readings as a pool: the reading
-    of a figure depends on its batch's neighbours, and the batches are always the same."""
+    figures), so one process reading them in turn gets the same readings as a pool (a figure's
+    reading never depends on the figures batched with it: ocr.read_batch)."""
     figs = sorted(figs, key=lambda f: (f["source"]["page"], f["id"]))
     n = 1 if len(figs) < PARALLEL_REREAD_MIN else REREAD_CHUNKS
     size = max(BATCH, -(-(-(-len(figs) // n)) // BATCH) * BATCH) if figs else 1
@@ -719,7 +736,10 @@ def check_cross_tables(schema: dict, verified: set[str] | None = None, checked: 
         if f.get("role") != "cell" or f["kind"] != "number" or not f.get("period") or not f.get("row_label"):
             continue
         name = names.get((f.get("table_id"), f["row_label"])) or _norm_label(f["row_label"])
-        key = (name, f["period"].get("key"), f.get("unit"), f.get("currency"))
+        # A bare total names no measure of its own. Its printed table / row-group heading
+        # identifies what was added (e.g. asset costs vs a construction ageing schedule).
+        basis = " ".join((f.get("basis") or "").casefold().split()) if name in {"total", "subtotal", "grandtotal"} else None
+        key = (name, f["period"].get("key"), f.get("unit"), f.get("currency"), basis)
         if key[0] and key[1] and key[0] not in recurring.get(f.get("table_id"), ()):
             groups[key].append(f)
 
@@ -834,6 +854,20 @@ def _starts_group(rows: list[dict], ncols: int, start: int, i: int) -> bool:
     return False
 
 
+def _arithmetic_parts(blocks: list[dict]):
+    """A numbered note starts a new set of subtotals within the same printed table."""
+    for block in blocks:
+        if block["type"] != "table":
+            continue
+        rows = block["rows"]
+        start = 0
+        for i, row in enumerate(rows):
+            if row.get("title") and i > start:
+                yield {**block, "rows": rows[start:i]}
+                start = i
+        yield {**block, "rows": rows[start:]} if start else block
+
+
 def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: set[str] | None = None) -> list[Issue]:
     """`checked` gets every figure that took part in a comparison: a total and the rows it
     adds up, both sides of a balance sheet, a stated % change and the two values behind it.
@@ -842,9 +876,7 @@ def check_arithmetic(schema: dict, verified: set[str] | None = None, checked: se
     balance): of the two readings, that one is checked unless the plain one adds up in more columns."""
     issues: list[Issue] = []
     for sec in schema["sections"]:
-        for blk in sec["blocks"]:
-            if blk["type"] != "table":
-                continue
+        for blk in _arithmetic_parts(sec["blocks"]):
             rows = blk["rows"]
             ncols = len(blk["columns"])
             matrix = [[_val(schema, r["cells"][c]["runs"]) if c < len(r["cells"]) else (None, None)

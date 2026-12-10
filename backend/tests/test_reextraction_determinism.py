@@ -1,6 +1,7 @@
 """The OCR re-reading gives the same result for the same document, whichever way it runs: through
-the process pool on a large report, or in one process when the pool is skipped or fails. A
-figure's batch reading depends on its batch's neighbours, so both must cut the same batches."""
+the process pool on a large report, or in one process when the pool is skipped or fails. Both cut
+the same batches: even a batch reader whose reading of a figure depended on its batch's neighbours
+(as Tesseract's did on a shared sheet of crops) reads alike both ways."""
 
 from __future__ import annotations
 
@@ -27,12 +28,12 @@ def _doc_and_schema(n: int) -> tuple[bytes, dict]:
 
 @pytest.fixture
 def fake_ocr(monkeypatch):
-    # each figure's reading depends on its batch's neighbours, as Tesseract's does: in the first
+    # each figure's reading depends on its batch's neighbours, as Tesseract's did on a shared sheet: in the first
     # pass (the first crop size seen) a batch misreads its first crop; in the second pass (another
     # resolution) a batch reads right only when it holds an even number of crops; single reads fail
     first: list[int] = []
 
-    def read_batch(images):
+    def read_batch(images, **how):
         if not first:
             first.append(images[0].height)
         if images[0].height == first[0]:
