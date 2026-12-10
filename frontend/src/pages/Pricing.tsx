@@ -24,7 +24,7 @@ export default function Pricing() {
         <section className="lp-section pr-hero">
           <div className="lp-head">
             <p className="lp-kicker">Pricing</p>
-            <h1>Simple monthly plans, priced by the AI you use</h1>
+            <h1>Simple monthly plans, priced by the AI you use<span className="dot">.</span></h1>
             <p>Start with a {TRIAL.days}-day free trial on your own reports. Building pages and all nine figure checks are free on every plan; credits pay only for AI.</p>
           </div>
         </section>
@@ -49,7 +49,7 @@ export default function Pricing() {
         </section>
 
         <section className="lp-section pr-trial" aria-labelledby="pr-trial-h">
-          <div className="lp-head"><p className="lp-kicker">The free trial</p><h2 id="pr-trial-h">See your own report as a web page first</h2></div>
+          <div className="lp-head"><p className="lp-kicker">The free trial</p><h2 id="pr-trial-h">See your own report as a web page first<span className="dot">.</span></h2></div>
           <ol className="pr-steps">
             <li><strong>{TRIAL.days} days, no card</strong><span>Sign up with your email and upload right away.</span></li>
             <li><strong>{TRIAL.dailyPdfs} PDFs a day, {TRIAL.pages} pages each</strong><span>The first {TRIAL.pages} pages are converted and checked. Later pages are shown blurred.</span></li>
@@ -60,7 +60,7 @@ export default function Pricing() {
         <section className="lp-section pr-two">
           <div>
             <p className="lp-kicker">Top-ups</p>
-            <h2>Need more this month?</h2>
+            <h2>Need more this month?<span className="dot">.</span></h2>
             <p className="pr-note">Add credits on any paid plan. They don't expire and are used after your monthly credits.</p>
             <table className="pr-table">
               <thead><tr><th scope="col">Credits</th><th scope="col">Price (+ GST)</th><th scope="col">Per credit</th></tr></thead>
@@ -72,7 +72,7 @@ export default function Pricing() {
           </div>
           <div>
             <p className="lp-kicker">What a credit buys</p>
-            <h2>Credits for a 30-page PDF</h2>
+            <h2>Credits for a 30-page PDF<span className="dot">.</span></h2>
             <p className="pr-note">Measured on 23 real reports. Every upload shows its own estimate before it runs.</p>
             <table className="pr-table">
               <thead><tr><th scope="col">Type of PDF (30 pages)</th><th scope="col">Credits</th></tr></thead>
@@ -82,7 +82,7 @@ export default function Pricing() {
         </section>
 
         <section className="lp-section" id="faq">
-          <div className="lp-head"><p className="lp-kicker">FAQ</p><h2>Questions about plans</h2></div>
+          <div className="lp-head"><p className="lp-kicker">FAQ</p><h2>Questions about plans<span className="dot">.</span></h2></div>
           <div className="faq">
             {FAQS.map(([q, a], k) => (
               <details key={q} open={k === 0}><summary>{q}<span className="faq-x" aria-hidden /></summary><p>{a}</p></details>
@@ -91,7 +91,7 @@ export default function Pricing() {
         </section>
 
         <section className="lp-final">
-          <h2>Try it on your next report</h2>
+          <h2>Try it on your next report<span className="dot">.</span></h2>
           <p><IconShield size={16} /> {TRIAL.days} days free. No card needed.</p>
           <div className="lp-cta center-cta">
             <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>

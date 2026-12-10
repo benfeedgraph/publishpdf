@@ -1,6 +1,6 @@
 # PublishPDF
 
-> PublishPDF turns report PDFs (results, annual reports, investor decks) into fast, on-brand web pages: every figure checked against the PDF, readable on any screen, found by search and AI. The PDF stays the official document, and every page links back to it.
+> PublishPDF makes the data in report PDFs (results, annual reports, investor decks) readable by AI. It checks every figure against the PDF and publishes each report as an on-brand web page on the company's own domain, with structured data, Markdown, JSON and CSV copies and an llms.txt, so AI assistants and search engines can read, quote and link to the figures. The PDF stays the official document, and every page links back to it. PublishPDF is a product of Intelidex.
 
 ## Pages
 
