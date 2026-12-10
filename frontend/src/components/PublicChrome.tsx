@@ -1,9 +1,17 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useMe } from "../App";
+import { dashboardPath } from "../enter";
 
 /** The public pages' top bar (the landing page and /pricing). `onHome`: the section links are
  *  anchors on this page; elsewhere they lead back to the landing page's sections. */
 export function PublicBar({ onHome = false }: { onHome?: boolean }) {
   const at = (id: string) => (onHome ? `#${id}` : `/#${id}`);
+  const me = useMe();
+  // Signed-in buttons only after the first render, which must match the prerendered HTML.
+  const [mounted, setMounted] = useState(false);
+  useEffect(() => setMounted(true), []);
+  const dashboard = mounted ? dashboardPath(me.data) : null;
   return (
     <header className="lp-bar">
       <Link to="/" aria-label="PublishPDF home"><img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="148" height="32" /></Link>
@@ -12,8 +20,12 @@ export function PublicBar({ onHome = false }: { onHome?: boolean }) {
         <Link to="/pricing">Pricing</Link><a href={at("faq")}>FAQ</a>
       </nav>
       <div className="lp-bar-actions">
-        <Link className="button secondary" to="/login">Sign in</Link>
-        <Link className="button primary" to="/login">Start free trial</Link>
+        {dashboard ? <Link className="button primary" to={dashboard}>Open dashboard</Link> : (
+          <>
+            <Link className="button secondary" to="/login">Sign in</Link>
+            <Link className="button primary" to="/login">Start free trial</Link>
+          </>
+        )}
       </div>
     </header>
   );

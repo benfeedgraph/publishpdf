@@ -1,7 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Link, Navigate } from "react-router-dom";
-import { useMe } from "../App";
-import { homeRedirect } from "../enter";
+import { Link } from "react-router-dom";
 import {
   IconChart, IconCheckCircle, IconDesign, IconDocument, IconGlobe, IconList, IconReports, IconShield, IconSparkle, IconUpload, IconUsers,
 } from "../components/Icons";
@@ -201,12 +199,9 @@ function CreditEstimator() {
 }
 
 export default function Landing() {
-  // The landing page never waits for the server: it's prerendered HTML, shown at once.
-  // A signed-in visitor is forwarded to their workspace as soon as that's known.
-  const me = useMe();
+  // The landing page never waits for the server: it's prerendered HTML, shown at once, to
+  // everyone. A signed-in visitor gets "Open dashboard" in the top bar.
   useReveal(true);
-  const forward = homeRedirect(me.data);
-  if (forward) return <Navigate to={forward} replace />;
 
   return (
     <div className="lp">

@@ -5,7 +5,6 @@ import { BrowserRouter } from "react-router-dom";
 import { ApiError } from "./api";
 import App from "./App";
 import { firstRenderIsPrerendered } from "./enter";
-import { cachedMe } from "./session";
 import "./brand/brand-tokens.css";
 import "./styles.css";
 import "./theme-lavender.css";
@@ -31,10 +30,8 @@ const app = (
   </React.StrictMode>
 );
 const root = document.getElementById("root")!;
-// The landing page arrives prerendered: attach to that HTML instead of redrawing it, but only
-// when the first render is that same page. A visitor remembered as signed in is forwarded to
-// their workspace on that first render, and React never removes prerendered HTML it didn't
-// attach to, so the landing page would stay on screen with the dashboard drawn below it.
-// A fresh render replaces the prerendered HTML instead.
-if (root.hasChildNodes() && firstRenderIsPrerendered(window.location.pathname, cachedMe())) ReactDOM.hydrateRoot(root, app);
+// The home page and /pricing arrive prerendered: attach to that HTML instead of redrawing it.
+// Any other first render replaces the prerendered HTML (React never removes HTML it didn't
+// attach to, so it would stay on screen with the app drawn below it).
+if (root.hasChildNodes() && firstRenderIsPrerendered(window.location.pathname)) ReactDOM.hydrateRoot(root, app);
 else ReactDOM.createRoot(root).render(app);
