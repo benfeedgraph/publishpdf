@@ -1296,6 +1296,32 @@ def test_a_rule_under_a_row_of_charts_does_not_move_the_chart_it_was_given_to_th
     assert labelled["blocks"] == [left, right]
 
 
+def test_a_chart_read_before_the_table_printed_left_of_it_is_read_after_it():
+    # (the CMD deck's p13: "FMCG Per Capita Consumption", a chart whose title is all the labels gave
+    # it, read before the "% Penetration" table printed left of it in the same row)
+    t = lambda k, text, box: {"id": f"p13-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
+                              "bold": False, "italic": False, "colour": "#000000", "font": "F"}
+    d = lambda k, box: {"id": f"p13-d{k}", "bbox": box, "fill": "#002060", "stroke": None, "paths": 1}  # noqa: E731
+    page = {"page": 13, "width": 960, "height": 540, "images": [],
+            "text": [t(1, "FMCG Per Capita Consumption", [674, 346, 815, 357]), t(2, "% Penetration (All India Urban)", [480, 314, 640, 326]),
+                     t(3, "Facewash", [480, 340, 540, 352]), t(4, "24", [600, 340, 612, 352]),
+                     t(5, "Juices", [480, 460, 540, 472]), t(6, "6", [600, 460, 606, 472]),
+                     t(7, "Rapidly urbanising population", [187, 495, 362, 509])],
+            "drawings": [d(1, [672, 300, 900, 480])]}
+    chart = {"type": "chart", "chart_kind": "bar_vertical", "title_ids": ["p13-t1"], "ids": [], "points": []}
+    table = {"type": "table", "title_ids": ["p13-t2"], "ids": [], "header_rows": [],
+             "rows": [[["p13-t3"], ["p13-t4"]], [["p13-t5"], ["p13-t6"]]]}
+    caption = {"type": "caption", "ids": ["p13-t7"]}
+    labelled = {"page": 13, "title_ids": [], "blocks": [caption, chart, table]}
+    assert lb.panels_left_to_right(page, labelled) == 1
+    assert labelled["blocks"] == [caption, table, chart]
+    # (read left to right already, or one under the other: as they are)
+    assert lb.panels_left_to_right(page, labelled) == 0
+    below = {**chart, "title_ids": ["p13-t7"]}
+    labelled = {"page": 13, "title_ids": [], "blocks": [table, below]}
+    assert lb.panels_left_to_right(page, labelled) == 0
+
+
 def test_pictures_go_into_the_panel_of_their_own_heading():
     t = lambda k, text, box: {"id": f"p1-t{k}", "text": text, "bbox": box, "size": 10,  # noqa: E731
                               "bold": False, "italic": False, "colour": "#000000", "font": "F"}
@@ -2827,6 +2853,43 @@ def test_a_picture_read_with_another_block_goes_to_the_block_whose_caption_is_un
     assert labelled["blocks"][1]["caption_ids"] == ["p19-t10", "p19-t11"]
 
 
+def test_a_picture_read_with_another_whose_caption_is_read_with_the_picture_under_it_gets_that_caption():
+    # (the Q2 FY27 deck's p19 as labelled in ITC-Q2-FY27-pages-1-30: the Aashirvaad ghee jar read with
+    # Dark Fantasy's pouch (and the Engage caption from the row above), its caption "Aashirvaad /
+    # Uthukuli Ghee", printed right under the jar and over the nuggets, read with the nuggets: the jar
+    # is a picture of its own with that caption; the Engage caption goes to the Engage picture)
+    page = _q2_p19_page()
+    labelled = {"page": 19, "title_ids": [], "blocks": [
+        _pic([4], [6, 7]), _pic([6, 5], [10, 11]), _pic([7], []), _pic([15], [8, 9]), _pic([18], [14, 15]),
+        _pic([9, 8], [12, 13, 16, 17]), _pic([20, 21], [20, 21]), _pic([16], [24, 25]), _pic([12], [26, 27]),
+        _pic([13], [18, 19, 28, 29])]}
+    assert lb.pictures_cut_side_by_side(page, labelled) == 2
+    lb.captions_paired_again(page, labelled)
+    caps = {tuple(b["ids"]): b.get("caption_ids") for b in labelled["blocks"]}
+    assert caps[("p19-i9",)] == ["p19-t18", "p19-t19"] and caps[("p19-i13",)] == ["p19-t28", "p19-t29"]
+    assert caps[("p19-i8",)] == ["p19-t16", "p19-t17"] and caps[("p19-i7",)] == ["p19-t12", "p19-t13"]
+    assert caps[("p19-i15", "p19-i5")] == ["p19-t8", "p19-t9"] and caps[("p19-i6",)] == ["p19-t10", "p19-t11"]
+    assert sorted(i for b in labelled["blocks"] for i in b["caption_ids"]) == sorted(
+        f"p19-t{k}" for k in (6, 7, 10, 11, 12, 13, 8, 9, 14, 15, 16, 17, 18, 19, 20, 21, 24, 25, 26, 27, 28, 29))
+
+
+def test_a_picture_read_with_another_keeps_out_of_a_caption_under_it_on_a_page_captioned_from_above():
+    # (the same row, on a page that sets its captions over its pictures: the caption under the jar and
+    # over the nuggets is the nuggets' own; the jar is not cut out to take it)
+    T, I = _T, _I
+    page = {"page": 5, "width": 960, "height": 540, "drawings": [],
+            "text": [T(5, 1, "Pouch", [434, 362, 562, 376]), T(5, 2, "Bottle", [184, 205, 300, 219]),
+                     T(5, 3, "Box", [790, 205, 900, 219]), T(5, 4, "Nuggets", [638, 362, 703, 377])],
+            "images": [I(5, 8, [432, 231, 561, 360]), I(5, 9, [635, 234, 702, 359]), I(5, 1, [186, 234, 298, 350]),
+                       I(5, 2, [784, 231, 909, 364]), I(5, 13, [613, 394, 697, 505])]}
+    im = lambda ids, caps: {"type": "image", "image_kind": "product_photo", "ids": [f"p5-i{k}" for k in ids],  # noqa: E731
+                            "caption_ids": [f"p5-t{c}" for c in caps]}
+    labelled = {"page": 5, "title_ids": [], "blocks": [im([1], [2]), im([9, 8], [1]), im([2], [3]), im([13], [4])]}
+    lb.pictures_cut_side_by_side(page, labelled)
+    caps = {tuple(b["ids"]): b.get("caption_ids") for b in labelled["blocks"]}
+    assert caps[("p5-i13",)] == ["p5-t4"] and ("p5-i9",) not in caps
+
+
 def test_headings_printed_under_their_panels_are_those_panels_captions():
     # (CMD p13 as labelled: a grid of panels, each captioned by a pill under it; the labels read the
     # captions as headings, so each read as the title of the panel after it. Each heading right under
@@ -2844,14 +2907,57 @@ def test_headings_printed_under_their_panels_are_those_panels_captions():
 
 
 def test_the_captions_under_their_panels_are_read_after_them_through_the_whole_finish():
-    # (CMD p13 as labelled, through every finish step: each pill under a panel read right after it)
+    # (CMD p13 as labelled, through every finish step: each pill under a panel read right after it;
+    # the % Penetration table and the per-capita chart printed right of it are read left to right,
+    # then the pill under both)
     data = json.loads((Path(__file__).parent / "fixtures" / "v2" / "cmd_p13_page.json").read_text())
     page, labelled = data["page"], data["labelled"]
     lb.finish(labelled, page)
     order = [(b["type"], (b.get("ids") or b.get("title_ids") or [None])[0]) for b in labelled["blocks"]]
     for panel, caption in ((("table", "p13-d1"), "p13-t27"), (("table", "p13-i5"), "p13-t26"),
-                           (("diagram", "p13-i7"), "p13-t44"), (("table", "p13-d12"), "p13-t28")):
+                           (("diagram", "p13-i7"), "p13-t44")):
         assert order[order.index(panel) + 1] == ("caption", caption)
+    at = order.index(("table", "p13-d12"))
+    assert order[at + 1][0] == "chart" and order[at + 2] == ("caption", "p13-t28")
+
+
+def _cmd_framed_plot():
+    data = json.loads((Path(__file__).parent / "fixtures" / "v2" / "cmd_p13_page.json").read_text())
+    labelled = data["labelled"]
+    diagram = next(b for b in labelled["blocks"] if b["type"] == "diagram")
+    chart = next(b for b in labelled["blocks"] if b.get("title_ids") == ["p13-t24"])
+    # The saved focused chart read recognizes the four points. Its bars, axes and printed lines
+    # were read as part of the image-based diagram above it in the page read.
+    diagram["nodes"] = [[f"p13-t{i}"] for i in range(16, 24)]
+    chart["points"] = [{"label": name, "value": value, "value_id": None, "confirmed_by_second_read": True}
+                       for name, value in zip(("India", "Indonesia", "China", "Philippines"), ("X", "2X", "4X", "5x"))]
+    return data["page"], labelled, diagram, chart
+
+
+def test_a_chart_whose_printed_plot_was_assigned_to_a_neighbor_keeps_its_artwork_and_point_sources():
+    page, labelled, diagram, chart = _cmd_framed_plot()
+    lb.finish(labelled, page)
+    assert set(lb.block_ids(diagram)) == {"p13-i7", "p13-i8", "p13-d18", "p13-d22"}
+    assert set(lb.block_ids(chart)) == ({f"p13-t{i}" for i in range(16, 25)}
+                                       | {"p13-d9", "p13-d10", "p13-d11", "p13-d13"})
+    assert [point["value_id"] for point in chart["points"]] == [f"p13-t{i}" for i in range(16, 20)]
+    penetration = next(b for b in labelled["blocks"] if "p13-t43" in lb.block_ids(b))
+    assert labelled["blocks"].index(chart) == labelled["blocks"].index(penetration) + 1
+    assert lb.charts_reclaim_framed_plot(page, labelled) == 0
+
+
+def test_a_partial_value_match_or_a_frame_containing_the_diagram_picture_keeps_the_original_owners():
+    for mismatch in ("value", "picture"):
+        page, labelled, diagram, chart = _cmd_framed_plot()
+        if mismatch == "value":
+            chart["points"][0]["value"] = "a different reading"
+        else:
+            next(im for im in page["images"] if im["id"] == "p13-i7")["bbox"] = [690, 372, 890, 451]
+        before = lb.block_ids(diagram)
+        lb.finish(labelled, page)
+        assert set(lb.block_ids(diagram)) == set(before)
+        assert set(lb.block_ids(chart)) == {"p13-t24"}
+
 
 def test_a_heading_under_a_panel_that_heads_lines_of_its_own_stays_a_heading():
     # (a slide of charts captioned from below, and a heading under one of them over a paragraph of

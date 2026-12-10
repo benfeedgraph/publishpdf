@@ -31,6 +31,11 @@ the regression list; `$OUT/known.txt` lines show at the top of every gallery of 
 another reference (for example the v2 labelled pages), `--areas` another document for chart areas;
 `--mobile 1,4,9` picks the 390 px sample. Each PDF also gets `pairs/pair-NN.png` (PDF left, web right).
 
+PDF facts omit a white span of at most 3 pt only when its printed glyph area and surrounding
+quarter-point margin are entirely white at eight pixels per PDF point. Small dark type and white
+type on a contrasting background remain in the reader-visible reference. Regenerate existing
+facts into a new directory before rechecking a gallery that shares baseline files.
+
 ## Files
 
 | File | What it does | Runs on |
@@ -67,21 +72,25 @@ screen-reader-only text and transparent SVG text are "in the HTML, not shown".
 
 ### Charts and diagrams (placed as they are in the PDF)
 A chart or diagram is shown as a **cut**: an `<img>` (the PDF's own picture or a cut of the page)
-or an inline `<svg>` (a vector cut). The reference areas come from the v2 report document
+or an inline `<svg>` (a vector cut). Independently measured PDF figure bounds and values live in
+`figure_references/<source-pdf-sha256>.json`. A reviewed page and figure type use that reference
+on every build of the same PDF. Other reference areas come from the v2 report document
 (`~/Desktop/pp/v2/assembled/<pdf>/document.json`: page + bbox + points), else from the inventory
 (no area). Each cut under a page is placed on that PDF page: from `data-page` / `data-bbox`
 (PDF points) on the cut or an ancestor when the page declares it, else by matching its screenshot
 against the page (`locate.py`, normalised cross-correlation, dev image). A chart passes when
 (a) one cut covers ≥90% of its area and is at most 2.5× its size (else: split, partial, missing,
-or inside a bigger picture); (b) that cut is under its own page; (c) its numbers are in the cut's
+or inside a bigger picture). A measured figure may specify a tighter maximum size. A chart cut that also
+covers a disjoint reference plot cannot represent both charts. A reviewed part with its own PDF
+bounds is flagged if found again as a standalone cut. (b) that cut is under its own page; (c) its numbers are in the cut's
 SVG `<text>` or in its values `<table>` (inside the `<figure>`, or a `<details>`/`<table>` right
 after it); (d) none of the words printed inside its area show again elsewhere under the page.
 Diagrams: the same, with (c) = its words readable in the cut's SVG text or its figure.
 "Drawn as SVG" is reported as information only.
 
 ## Limits
-- Charts, tables and titles are checked against a model's reading of the PDF (`reference.py`), not
-  hand-made ground truth; a chart the reference misses is not checked.
+- Except for reviewed figure bounds and values, charts, tables and titles use the available
+  model reading of the PDF (`reference.py`). A chart absent from this reference is unchecked.
 - No OCR: words shown only inside a picture count as missing from the HTML (or as screen-reader
   only), and a picture of text shown next to the same HTML text is not caught as doubled.
 - Order is the DOM order (what crawlers and screen readers read), not the visual order of a

@@ -177,6 +177,9 @@ Also give not_chart_ids: the listed pictures and shapes that are part of NO char
 Use each listed id at most once, and only ids from the lists."""
 
 
+PARTS_SCHEMA = _obj({"diagrams": _arr(_obj({"diagram": _INT, "parts": _arr(_obj({"label_ids": _IDS,
+                                                                                    "items": _arr(_obj({"ids": _IDS}))}))}))})
+PARTS_PROMPT = """You read the diagrams of ONE page of a PDF (a framework, a cycle, a flow, a hub with its spokes, boxes joined by lines or arrows). Each diagram is listed below by its index, with its text lines (id | box | text); boxes are x0,y0,x1,y1 on a 0-1000 scale of the page. Look at the page picture and give, for EACH listed diagram, its parts in the order a reader follows it: its centre or first stage first, then around or along it as it is drawn (boxes in rows: row by row, left to right). A part is one box, shape, stage, segment or spoke of the diagram with the words that belong to it. label_ids = the line or lines that name the part (its heading, the words in its shape, pill or circle); items = what the part says about itself, each item one statement, bullet or figure printed as its own line or lines (ids in reading order), including a callout or text box joined to the part by a line or an arrow, or set right beside it; [] when it says nothing more. A part with no name of its own (a box of text only) has label_ids [] and its lines as items. The diagram's own title is no part. Use only the listed lines of that diagram, each line once, every listed line in some part."""
 PAIR_SCHEMA = _obj({"charts": _arr(_obj({"block": _INT, "title_ids": _IDS, "piece_ids": _IDS}))})
 PAIR_PROMPT = """You labelled the pieces of ONE page of a PDF. Its charts (listed below by block index, with their current title) were paired wrongly with their pictures. Look at the page picture and pair them again BY POSITION: a chart's title is printed directly above (or beside) its own picture, in the same column, with no other chart between them; its legend sits right under or beside it. For EACH listed chart give: block (its index), title_ids (its own title lines, from the listed lines) and piece_ids (the pictures and shapes that draw it: its bars or lines, its legend). Use every picture of bars, lines or numbers for some chart; a picture is never left out because it was in decoration. Use each id at most once."""
 
@@ -1721,11 +1724,16 @@ def finish(labelled: dict, page: dict) -> dict:
             "pictures_cut_at_their_captions": pictures_cut_at_captions(page, labelled),
             "pictures_cut_side_by_side": pictures_cut_side_by_side(page, labelled),
             "captions_paired_again": captions_paired_again(page, labelled),
+            "pictures_paired_in_their_grid": caption_grid(page, labelled),
             "headings_made_their_panels_captions": headings_under_panels(page, labelled),
             "pictures_in_page_order": pictures_in_page_order(page, labelled),
             # (fix3's two tidy steps after fixl3's: each repeats safely, finding nothing the other already did)
             "marked_lines_made_lists": marked_lines(page, labelled),
-            "top_headings_first": top_heading_first(page, labelled)}
+            "top_headings_first": top_heading_first(page, labelled),
+            # (after the headings under panels are made their captions: a caption read between two
+            # panels no longer parts them)
+            "framed_plots_returned_to_charts": charts_reclaim_framed_plot(page, labelled),
+            "panels_read_left_to_right": panels_left_to_right(page, labelled)}
     if any(tidy.values()):
         meta["tidy"] = {k: v for k, v in tidy.items() if v}
     again = settle(labelled, page)
@@ -1897,6 +1905,74 @@ def apply_footers(labelled: dict, page: dict, answer: dict | None, lone: list[st
         _insert(labelled, page, list(new.values()))
     labelled["blocks"] = [b for b in labelled["blocks"] if _kept(b)]
     return moved
+
+
+def _diagram_lines(page: dict, b: dict) -> list[str]:
+    """A diagram block's own text lines in its order (its nodes', then its other lines), its title not."""
+    texts = {t["id"] for t in page.get("text") or ()}
+    title = set(b.get("title_ids") or ())
+    out: list[str] = []
+    for node in b.get("nodes") or ():
+        out += [i for i in (node.get("ids") if isinstance(node, dict) else node) or () if isinstance(i, str)]
+    out += [i for i in b.get("ids") or () if isinstance(i, str)]
+    return [i for i in dict.fromkeys(out) if i in texts and i not in title]
+
+
+def parts_job(page: dict, labelled: dict) -> tuple[str, dict[int, list[str]]] | None:
+    """The request text naming each diagram of the page (two text lines or more, read from the text
+    layer) with its lines, and {block index: its lines}; None when the page has no such diagram."""
+    w, h = page["width"], page["height"]
+    texts = {t["id"]: t for t in page.get("text") or ()}
+    diags = {j: got for j, b in enumerate(labelled.get("blocks") or ()) if b.get("type") == "diagram"
+             and b.get("source") != "picture" for got in [_diagram_lines(page, b)] if len(got) >= 2}
+    if not diags:
+        return None
+    rows = [f"PAGE {page['page']} ({w:g} x {h:g} pt)."]
+    for j, ids in diags.items():
+        rows += ["", f"DIAGRAM {j} (id | box | text):"]
+        rows += [f"{i} | {_scale(texts[i]['bbox'], w, h)} | {texts[i]['text']}" for i in ids]
+    return "\n".join(rows), diags
+
+
+def apply_parts(labelled: dict, answer: dict | None, diags: dict[int, list[str]]) -> int:
+    """Each listed diagram's parts as the reading gives them (`parts`: label_ids and items, each
+    item's ids), its own lines only, each once; a line the reading left out is a part of its own
+    in its place. A diagram whose reading names under half of its lines keeps no parts (the page
+    shows its nodes as they are). Returns the diagrams given parts."""
+    done = 0
+    for d in (answer or {}).get("diagrams") or ():
+        j = d.get("diagram") if isinstance(d, dict) else None
+        if j not in diags or labelled["blocks"][j].get("parts"):
+            continue
+        own = diags[j]
+        used: set[str] = set()
+
+        def keep(ids) -> list[str]:
+            got = list(dict.fromkeys(i for i in ids or () if isinstance(i, str) and i in own and i not in used))
+            used.update(got)
+            return got
+        parts = []
+        for pt in d.get("parts") or ():
+            if not isinstance(pt, dict):
+                continue
+            label = keep(pt.get("label_ids"))
+            items = [got for it in pt.get("items") or () if isinstance(it, dict) for got in [keep(it.get("ids"))] if got]
+            if label or items:
+                parts.append({"label_ids": label, "items": [{"ids": x} for x in items]})
+        if len(used) * 2 < len(own):
+            continue
+        for i in own:
+            if i in used:
+                continue
+            # (a line left out: its own part, after the part holding the line before it)
+            k = own.index(i)
+            at = next((n + 1 for n in range(len(parts) - 1, -1, -1)
+                       if any(x in own[:k] for x in parts[n]["label_ids"] + [y for it in parts[n]["items"] for y in it["ids"]])), 0)
+            parts.insert(at, {"label_ids": [], "items": [{"ids": [i]}]})
+            used.add(i)
+        labelled["blocks"][j]["parts"] = parts
+        done += 1
+    return done
 
 
 def pairing_faults(page: dict, labelled: dict) -> list[int]:
@@ -3346,6 +3422,89 @@ def charts_in_rows(page: dict, labelled: dict) -> int:
         new[slot] = blocks[k]
     labelled["blocks"] = new
     return sum(1 for a, b in zip(slots, order) if a != b)
+
+
+SIDE_PANELS = ("chart", "table", "diagram")     # panels read left to right when set side by side
+
+
+def charts_reclaim_framed_plot(page: dict, labelled: dict) -> int:
+    """Return a chart's printed plot when its complete set of point labels and values was assigned
+    to a neighboring diagram. Require a drawing enclosing the chart title and all those lines,
+    separate from the diagram's actual images."""
+    blocks = labelled["blocks"]
+    charts = [b for b in blocks if b["type"] == "chart" and b.get("title_ids") and len(b.get("points") or ()) >= 2
+              and set(block_ids(b)) == set(b["title_ids"])]
+    diagrams = [b for b in blocks if b["type"] == "diagram" and b.get("nodes") and not b.get("edges")]
+    if not charts or not diagrams:
+        return 0
+    boxes = {i: pymupdf.Rect(box) for i, box in _boxes(page).items()}
+    text = {t["id"]: _norm(t["text"]) for t in page["text"]}
+    moved = 0
+    for chart in charts:
+        expected = [_norm("" if pt.get(key) is None else str(pt[key]))
+                    for pt in chart["points"] for key in ("label", "value")]
+        # Each printed point can be linked to one original line without guessing among duplicates.
+        if "" in expected or len(set(expected)) != len(expected):
+            continue
+        for diagram in diagrams:
+            owned = block_ids(diagram)
+            node_ids = {i for node in diagram["nodes"] for i in node}
+            if node_ids != {i for i in owned if i in text} or len(node_ids) != len(expected):
+                continue
+            by_text = {text[i]: i for i in node_ids}
+            if set(by_text) != set(expected):
+                continue
+            plot_ids = set(chart["title_ids"]) | node_ids
+            if not plot_ids <= boxes.keys():
+                continue
+            ink = _union([boxes[i] for i in plot_ids])
+            photos = [boxes[i] for i in owned if "-i" in i and i in boxes]
+            drawings = [i for i in owned if "-d" in i and i in boxes]
+            frames = [boxes[i] for i in drawings if boxes[i].contains(ink)
+                      and not any(boxes[i].intersects(photo) for photo in photos)
+                      and not any(_inside(boxes[t], boxes[i]) for t in text.keys() - plot_ids)]
+            if not photos or not frames:
+                continue
+            frame = max(frames, key=lambda box: box.get_area())
+            take = node_ids | {i for i in drawings if frame.contains(boxes[i])}
+            _drop(diagram, take)
+            diagram["nodes"] = [node for node in diagram["nodes"] if node]
+            chart.setdefault("ids", []).extend(i for i in owned if i in take)
+            for pt in chart["points"]:
+                pt["value_id"] = by_text[_norm(str(pt["value"]))]
+            moved += 1
+            break
+    return moved
+
+
+def panels_left_to_right(page: dict, labelled: dict) -> int:
+    """Two panels (charts, tables, diagrams) read one right after the other, set side by side in one
+    row (their printed lines share half the smaller one's height, the two apart across), the later
+    read standing wholly left of the earlier: they are read left to right, as printed (CMD p13: the
+    per-capita chart was read before the penetration table printed left of it). Where a panel is
+    printed: its own text lines (a shape the labels gave it may reach under its neighbour: a
+    title's rule drawn with the next one's), else its pictures and shapes. Returns how many pairs
+    were turned round."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+
+    def where(b: dict) -> pymupdf.Rect | None:
+        ids = [i for i in block_ids(b) if i in box]
+        return _union([box[i] for i in ids if _is_text(i)]) or _union([box[i] for i in ids])
+    turned, k = 0, 0
+    while k + 1 < len(blocks):
+        a, b = blocks[k], blocks[k + 1]
+        if a["type"] in SIDE_PANELS and b["type"] in SIDE_PANELS and a.get("source") != "picture" \
+                and b.get("source") != "picture":
+            ra, rb = where(a), where(b)
+            if ra is not None and rb is not None and rb.x1 <= ra.x0 and \
+                    _overlap(ra.y0, ra.y1, rb.y0, rb.y1) >= 0.5 * min(ra.height, rb.height):
+                blocks[k], blocks[k + 1] = b, a
+                turned += 1
+                k += 2
+                continue
+        k += 1
+    return turned
 
 
 TEXT_TYPES = ("heading", "paragraph", "list", "note", "footnote", "quote", "label", "caption", "disclaimer")
@@ -4935,6 +5094,158 @@ def _caps(b: dict) -> list[str]:
     return [i for i in b.get("caption_ids") or () if _is_text(i)]
 
 
+GRID_CAPTIONS = 3           # a grid of captioned pictures: a row of this many captions or more, each under its own pictures
+GRID_WIDEST = 1.5           # a decoration picture standing in the grid is no wider than this many of its widest shots
+
+
+def _grid_captions(page: dict, lines: list[str]) -> list[list[str]]:
+    """Caption lines in units, as caption_units sets them, also when a line's box reaches up into the
+    one above it by under half its height (tight leading)."""
+    box = _boxes(page)
+    units: list[list[str]] = []
+    for i in sorted((i for i in lines if i in box), key=lambda i: (box[i][1], box[i][0])):
+        b = box[i]
+        h = b[3] - b[1]
+        for u in units:
+            last = box[u[-1]]
+            if -0.5 * min(h, last[3] - last[1]) <= b[1] - last[3] <= max(h, last[3] - last[1]) and \
+                    _overlap(b[0], b[2], last[0], last[2]) >= 0.5 * min(b[2] - b[0], last[2] - last[0]):
+                u.append(i)
+                break
+        else:
+            units.append([i])
+    return units
+
+
+def caption_grid(page: dict, labelled: dict) -> int:
+    """A grid of captioned pictures — product shots set in rows, each named by the caption printed
+    under it — pairs every picture with the caption printed under it by the page's geometry, the
+    labels' pairing aside: they can deal a row out wrong (two products' captions in one block, a shot
+    under its neighbour's name, a shot left in the page's decoration). The captions are the units
+    (_grid_captions) of the page's picture blocks' caption lines; a row of the grid is the captions
+    whose lines share height (one reaching into the next), and one row holds GRID_CAPTIONS or more. A
+    picture's caption is in the nearest row of captions below its middle: the one whose middle is
+    nearest its own (no further off than the wider of the two). The grid's pictures are those of its
+    captioned blocks; an uncaptioned picture block, or a picture the labels left in the page's
+    decoration (no copy covered or hidden or set where a shot is, no wider than GRID_WIDEST of its
+    widest shots), standing in a row's band (from the top of its captioned shots down to its
+    captions, within the captions' width) is a shot of it too. Done only when every caption gets a
+    picture, every captioned block's picture has a caption, those blocks hold no other words, and
+    nothing else of the page is read among them; the grid is then one block per caption, read row by
+    row, in the place of the first of them. Returns how many pictures changed block."""
+    blocks = labelled["blocks"]
+    box = _boxes(page)
+    imgs = {im["id"]: im for im in page["images"]}
+
+    def pics(b) -> list[str]:
+        return [i for i in b.get("ids") or () if i in imgs and i in box and not imgs[i].get("hidden")]
+    shots = [k for k, b in enumerate(blocks) if b["type"] == "image" and b.get("source") != "picture"]
+    capd = [k for k in shots if _caps(blocks[k])]
+    lines = list(dict.fromkeys(i for k in capd for i in _caps(blocks[k]) if i in box))
+    units = _grid_captions(page, lines)
+    if len(units) < GRID_CAPTIONS:
+        return 0
+    if any(_is_text(i) and i not in lines for k in capd for i in blocks[k].get("ids") or ()):
+        return 0
+    ub = [_union([box[i] for i in u]) for u in units]
+    rows: list[list[int]] = []
+    for x in sorted(range(len(units)), key=lambda x: (ub[x].y0, ub[x].x0)):
+        near = [r for r in rows if any(min(ub[x].y1, ub[y].y1) > max(ub[x].y0, ub[y].y0) for y in r)]
+        for r in near:
+            rows.remove(r)
+        rows.append([x] + [y for r in near for y in r])
+    rows.sort(key=lambda r: min(ub[y].y0 for y in r))
+    if max(len(r) for r in rows) < GRID_CAPTIONS:
+        return 0
+    tops = [min(ub[x].y0 for x in r) for r in rows]
+    x0, x1 = min(u.x0 for u in ub), max(u.x1 for u in ub)
+
+    def row_of(i: str) -> int | None:
+        cy = (box[i][1] + box[i][3]) / 2
+        below = [r for r, t in enumerate(tops) if t >= cy]
+        return min(below, key=lambda r: tops[r]) if below else None
+    where: dict[str, int] = {}
+    for k in capd:
+        for i in pics(blocks[k]):
+            r = row_of(i)
+            if r is None:
+                return 0
+            where[i] = r
+    if not where:
+        return 0
+    band = {r: min(box[i][1] for i, q in where.items() if q == r) for r in set(where.values())}
+    widest = max(box[i][2] - box[i][0] for i in where)
+
+    def in_band(i: str) -> int | None:
+        r = row_of(i)
+        cx, cy = (box[i][0] + box[i][2]) / 2, (box[i][1] + box[i][3]) / 2
+        return r if r in band and cy >= band[r] and x0 <= cx <= x1 else None
+    joined = [k for k in shots if k not in capd and pics(blocks[k]) and all(in_band(i) is not None for i in pics(blocks[k]))]
+    for k in joined:
+        for i in pics(blocks[k]):
+            where[i] = in_band(i)
+    deco = {}
+    for k, b in enumerate(blocks):
+        if b["type"] != "decoration":
+            continue
+        for i in b.get("ids") or ():
+            im = imgs.get(i)
+            if im is None or i not in box or im.get("hidden") or im.get("covered_copy") or im.get("plain"):
+                continue
+            if any(all(abs(box[i][c] - box[j][c]) <= 1.0 for c in range(4)) for j in where):
+                continue                          # (a copy set where a shot is)
+            if box[i][2] - box[i][0] <= GRID_WIDEST * widest and in_band(i) is not None:
+                deco[i] = k
+                where[i] = in_band(i)
+    # each picture to the caption of its row nearest its middle
+    got: dict[int, list[str]] = {x: [] for x in range(len(units))}
+    for i, r in where.items():
+        cx = (box[i][0] + box[i][2]) / 2
+        x = min(rows[r], key=lambda y: abs((ub[y].x0 + ub[y].x1) / 2 - cx))
+        if abs((ub[x].x0 + ub[x].x1) / 2 - cx) > max(ub[x].width, box[i][2] - box[i][0]):
+            return 0
+        got[x].append(i)
+    if any(not v for v in got.values()):
+        return 0
+    used = sorted(capd + joined)
+    hidden = ("header_footer", "decoration")
+    if any(blocks[k]["type"] not in hidden for k in range(used[0], used[-1] + 1) if k not in used):
+        return 0
+    holder = {i: k for k in used for i in pics(blocks[k])}
+    new = []
+    for r in rows:
+        for x in sorted(r, key=lambda y: ub[y].x0):
+            ids = sorted(got[x], key=lambda i: (box[i][1], box[i][0]))
+            olds = Counter(holder[i] for i in ids if i in holder).most_common()
+            src = blocks[olds[0][0]] if olds else {}
+            kinds = Counter(blocks[holder[i]].get("image_kind") for i in ids if i in holder and blocks[holder[i]].get("image_kind"))
+            nb = {"type": "image", "image_kind": kinds.most_common(1)[0][0] if kinds else "product_photo",
+                  "ids": ids, "caption_ids": list(units[x])}
+            if src.get("description"):
+                nb["description"] = src["description"]
+            new.append(nb)
+    # (the blocks' other pieces — a drawn mark among the shots — go with the shot they lie on, else the first)
+    for k in used:
+        for i in blocks[k].get("ids") or ():
+            if i in where or _is_text(i) or i not in box:
+                continue
+            c = ((box[i][0] + box[i][2]) / 2, (box[i][1] + box[i][3]) / 2)
+            nb = next((nb for nb in new if any(box[j][0] <= c[0] <= box[j][2] and box[j][1] <= c[1] <= box[j][3]
+                                               for j in nb["ids"] if j in where)), new[0])
+            nb["ids"].append(i)
+    old = [(sorted(pics(blocks[k])), sorted(_caps(blocks[k]))) for k in used if _caps(blocks[k])]
+    if old == [(sorted(i for i in nb["ids"] if i in where), sorted(nb["caption_ids"])) for nb in new] and not deco and not joined:
+        return 0
+    moved = sum(1 for nb in new for i in nb["ids"] if i in where and (i not in holder or set(_caps(blocks[holder[i]])) != set(nb["caption_ids"])))
+    for i, k in deco.items():
+        blocks[k]["ids"] = [j for j in blocks[k]["ids"] if j != i]
+    keep = [b for k, b in enumerate(blocks) if k not in used]
+    at = sum(1 for k in range(used[0]) if k not in used)
+    emptied = {id(blocks[k]) for k in set(deco.values()) if not blocks[k]["ids"]}
+    blocks[:] = [b for b in keep[:at] + new + keep[at:] if id(b) not in emptied]
+    return moved
+
+
 def caption_under_two(page: dict, labelled: dict) -> int:
     """A caption printed under two picture blocks read one after the other (the second has no
     caption; one caption unit of the first stands right under both blocks' pictures, within a chart
@@ -5020,16 +5331,30 @@ def pictures_cut_at_captions(page: dict, labelled: dict) -> int:
     return made
 
 
+def _sets_captions_under(page: dict, blocks: list[dict]) -> bool:
+    """Does the page set its pictures' captions under them: CAPTION_SIDE_PAGE of its picture blocks'
+    caption units stand under their pictures, and at least CAPTION_SIDE_SHARE of those set under or
+    over them (_captions_by_side)?"""
+    under, over = _captions_by_side(page, [b for b in blocks if b["type"] == "image" and b.get("source") != "picture"])
+    return under >= CAPTION_SIDE_PAGE and under >= CAPTION_SIDE_SHARE * (under + over)
+
+
 def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
     """A picture block whose pictures stand in groups side by side, parted by a gap wider than its
     caption lines' height, every caption of it printed under one group (its middle within the
     group's width): one picture per group, each with its own caption lines in reading order
     (Nimyle and Nimwash with "Nimyle / Floor Cleaner" and "Nimwash / Fruits & Veggie Cleaner",
     read as one picture under one scrambled caption). A group with no caption of its own that stands
-    over another picture block's caption (that caption under it across half its width: the second
-    Mangaldeep pack, read with Sunrise's) goes to that block. A caption between two groups, or a
-    group with no caption under it, leaves the block as it is. Returns how many blocks were cut or
-    gave pictures away."""
+    over another picture block's caption (that caption under it across half its width) goes to that
+    block when the caption is printed under that block's own pictures too (the second Mangaldeep
+    pack, read with Sunrise's); when it is printed over them, under the group only, on a page that
+    sets its captions under its pictures (_sets_captions_under), it is the group's own caption: the
+    group is a picture of its own, with that caption (the Aashirvaad ghee jar, read with Dark
+    Fantasy's pouch, its caption given to the nuggets under it). A caption of the block printed under
+    none of its groups (one the labels gave it from another picture) goes with the group it stands
+    over (else the first), for the caption pairing to place. A caption between two groups, or a group
+    with no caption under it, leaves the block as it is. Returns how many blocks were cut or gave
+    pictures away."""
     blocks = labelled["blocks"]
     box = _boxes(page)
     made, k = 0, 0
@@ -5051,37 +5376,60 @@ def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
             k += 1
             continue
         spans = [(min(box[i][0] for i in g), max(box[i][2] for i in g), max(box[i][3] for i in g)) for g in groups]
+
+        def set_under(r, x0: float, x1: float, y1: float) -> bool:     # (a caption unit printed right under a span)
+            return _overlap(r.x0, r.x1, x0, x1) >= 0.5 * (x1 - x0) and y1 - 0.5 * r.height <= r.y0 <= y1 + 2 * r.height
         home: dict[str, int] = {}
+        stray: list[str] = []
         for u in caption_units(page, caps):
             r = _union([box[i] for i in u])
             mid = (r.x0 + r.x1) / 2
             at = [n for n, (x0, x1, y1) in enumerate(spans) if x0 <= mid <= x1 and r.y0 >= y1 - 0.5 * r.height]
+            if not at and all(r.y0 < y1 - 0.5 * r.height for _x0, _x1, y1 in spans):
+                stray.append(u)             # (printed under none of them: the caption pairing places it)
+                continue
             if len(at) != 1:
                 home = {}
                 break
             home.update({i: at[0] for i in u})
-        if not home or len(home) < len(caps):
+        if not home or len(home) + sum(len(u) for u in stray) < len(caps):
             k += 1
             continue
         given: dict[int, int] = {}          # (a group with no caption: the block whose caption is under it)
+        own_caps: dict[int, tuple[int, list[str]]] = {}
         for n in sorted(set(range(len(groups))) - set(home.values())):
             x0, x1, y1 = spans[n]
             under = []
             for j, x in enumerate(blocks):
                 if j == k or x["type"] != "image" or x.get("source") == "picture":
                     continue
+                own = [box[i] for i in x.get("ids") or () if i in box and not _is_text(i)]
                 for u in caption_units(page, [i for i in _caps(x) if i in box]):
                     r = _union([box[i] for i in u])
-                    if _overlap(r.x0, r.x1, x0, x1) >= 0.5 * (x1 - x0) and y1 - 0.5 * r.height <= r.y0 <= y1 + 2 * r.height:
-                        under.append((r.y0 - y1, j))
+                    if set_under(r, x0, x1, y1):
+                        under.append((r.y0 - y1, j, u, any(set_under(r, o[0], o[2], o[3]) for o in own)))
             if not under:
                 break
-            given[n] = min(under)[1]
-        if len(set(home.values())) + len(given) < len(groups):
+            _gap, j, u, theirs = min(under, key=lambda x: (x[0], x[1]))
+            if theirs:
+                given[n] = j
+            elif _sets_captions_under(page, blocks) and not any(set(u) & set(v) for _j, v in own_caps.values()):
+                own_caps[n] = (j, u)        # (printed under the group only, over that block's pictures: its own)
+            else:
+                break
+        if len(set(home.values())) + len(given) + len(own_caps) < len(groups):
             k += 1
             continue
         for n, j in given.items():
             blocks[j]["ids"] = list(blocks[j].get("ids") or ()) + groups[n]
+        for n, (j, u) in own_caps.items():
+            blocks[j]["caption_ids"] = [i for i in blocks[j].get("caption_ids") or () if i not in u]
+            home.update({i: n for i in u})
+        for u in stray:                     # (with the group it stands over, else the first)
+            r = _union([box[i] for i in u])
+            reach = sorted((-_overlap(r.x0, r.x1, x0, x1), n) for n, (x0, x1, _y1) in enumerate(spans) if n not in given)
+            home.update({i: reach[0][1] if reach and reach[0][0] < 0 else -1 for i in u})
+        caps = caps + [i for _j, u in own_caps.values() for i in u]
         kept = [g for n, g in enumerate(groups) if n not in given]
         if len(kept) < 2:
             gone = {i for n in given for i in groups[n]}
@@ -5090,6 +5438,7 @@ def pictures_cut_side_by_side(page: dict, labelled: dict) -> int:
             k += 1
             continue
         order = {n: m for m, n in enumerate(n for n in range(len(groups)) if n not in given)}
+        order[-1] = 0
         parts = []
         for m, g in enumerate(kept):
             part = {x: v for x, v in b.items() if x not in ("ids", "caption_ids", "description")}
@@ -6431,6 +6780,29 @@ def label(pdf_bytes: bytes, pieces: list[dict], *, n_pages: int | None = None, p
                                "tokens_in": usage["in"], "tokens_out": usage["out"]}
             if answer is None:
                 meta.setdefault("review", []).append("an item read under another column's heading could not be checked")
+            for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
+                meta[key] += usage[u]
+    # every diagram's parts, each part's name and what it says: one targeted call per page with a
+    # diagram, so the web page carries a diagram shown as printed as text too
+    pj = {k: got for k, lp in enumerate(pages) if not lp["meta"].get("error") and not lp.get("read_from_picture")
+          for got in [parts_job(pieces[k], lp)] if got}
+
+    def ask_parts(k: int):
+        text = pj[k][0]
+        img = {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(jpegs[k]).decode()}}
+        try:
+            resp, cached, prov = _call_chain(cache_dir, (sha, pieces[k]["page"], "parts", PARTS_PROMPT + text),
+                                             [{"text": PARTS_PROMPT}, {"text": text}, img], PARTS_SCHEMA,
+                                             provider=provider, call=call)
+            return k, _answer(resp), _usage(resp), cached, prov.name
+        except LabelError as e:
+            return k, None, dict(_NO_USE), False, str(e)[:120]
+
+    with cf.ThreadPoolExecutor(max(1, provider.in_flight)) as ex:
+        for k, answer, usage, cached, by in ex.map(ask_parts, sorted(pj)):
+            meta = pages[k]["meta"]
+            meta["diagram_parts"] = {"diagrams": len(pj[k][1]), "given": apply_parts(pages[k], answer, pj[k][1]),
+                                     "cached": cached, "by": by}
             for key, u in (("tokens_in", "in"), ("tokens_out", "out"), ("tokens_thinking", "thinking")):
                 meta[key] += usage[u]
     # (after every call: signatories set side by side, read column by column)

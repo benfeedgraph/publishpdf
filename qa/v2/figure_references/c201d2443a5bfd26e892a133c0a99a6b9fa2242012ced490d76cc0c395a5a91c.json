@@ -1,0 +1,16 @@
+{
+  "pdf": "CMD presentation, pages 1–30",
+  "units": "PDF points from the top-left. Page 14 includes the four quadrants, four callout panels and the bottom strategy banner.",
+  "pages": {
+    "14": {
+      "diagrams": [
+        {
+          "kind": "hub_and_spoke",
+          "title": "Strategic directions – ITC FMCG",
+          "bbox": [56.16, 76.32, 825.90, 510.96],
+          "max_area_ratio": 1.25
+        }
+      ]
+    }
+  }
+}

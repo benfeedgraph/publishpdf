@@ -39,6 +39,7 @@ from app.render.site import (ORIGIN_PLACEHOLDER, REPORT_TYPE_TITLE, WEB_CSS, dis
                              page_css, powered_by_html, report_base_path)
 from app.render import theme as theming
 from app.v2 import docmeta
+from app.v2.pieces import cut_out
 
 log = logging.getLogger(__name__)
 
@@ -53,6 +54,7 @@ GALLERY_KINDS = ("logo", "icon", "product_photo", "photo", "illustration", "qr_c
 # the same picture file printed on this many pages or more is page furniture (a running logo, a
 # footer band): it is shown nowhere, as the page's header and footer aren't
 RUNNING_PICTURE_PAGES = 3
+RUNNING_SIZE_SLACK = 0.05  # ... at one size: its width and height within this share (or 2 points) of each other
 LIGHT_PICTURE = 0.8       # a picture whose drawn pixels average this light (0-1), on a see-through
 LIGHT_SEE_THROUGH = 0.05  # ground covering at least this share of it, is drawn on the dark hero colour
 
@@ -146,15 +148,21 @@ def _overlap(a, b) -> bool:
 
 
 def running_pictures(doc: dict) -> set[str]:
-    """Picture files the document shows on RUNNING_PICTURE_PAGES pages or more."""
-    pages: dict[str, set] = {}
+    """Picture files the document shows on RUNNING_PICTURE_PAGES pages or more at one size (within
+    RUNNING_SIZE_SLACK): a running logo, a footer band — page furniture, printed alike on every page.
+    A photo printed again at other sizes — a business's picture on the overview page, in a column of
+    the strategy page and full size on its own page — is that page's content each time, never furniture.
+    (A placement whose box isn't known counts at any size.)"""
+    places: dict[str, list[tuple]] = {}
 
     def walk(x, page):
         if isinstance(x, dict):
             for im in x.get("images") or []:
                 f = im.get("file") if isinstance(im, dict) else im
                 if f:
-                    pages.setdefault(str(f), set()).add(page)
+                    bb = im.get("bbox") if isinstance(im, dict) else None
+                    size = (float(bb[2]) - float(bb[0]), float(bb[3]) - float(bb[1])) if bb and len(bb) == 4 else None
+                    places.setdefault(str(f), []).append((page, size))
             for v in x.values():
                 if isinstance(v, (dict, list)):
                     walk(v, page)
@@ -164,7 +172,16 @@ def running_pictures(doc: dict) -> set[str]:
     for s in doc.get("sections") or []:
         for b in s.get("blocks") or []:
             walk(b, _page_of(b))
-    return {f for f, ps in pages.items() if len(ps) >= RUNNING_PICTURE_PAGES}
+
+    def alike(a, b) -> bool:
+        return a is None or b is None or all(abs(u - v) <= max(RUNNING_SIZE_SLACK * max(u, v), 2.0) for u, v in zip(a, b))
+    out = set()
+    for f, ps in places.items():
+        if len({p for p, _ in ps}) < RUNNING_PICTURE_PAGES:
+            continue
+        if any(len({p for p, s in ps if alike(s, size)}) >= RUNNING_PICTURE_PAGES for _, size in ps):
+            out.add(f)
+    return out
 
 
 # The PDF's own logo, for the site header when the workspace uploaded none. A mark sits in the top
@@ -279,7 +296,10 @@ def plain_picture(data: bytes) -> bool:
             alpha = im.getchannel("A")
             grey = im.convert("L")
             stat = ImageStat.Stat(grey, mask=alpha.point(lambda a: 255 if a > 128 else 0))
-            return bool(stat.count and stat.count[0] > 0 and stat.stddev[0] < PLAIN_PICTURE)
+            if not (stat.count and stat.count[0] > 0 and stat.stddev[0] < PLAIN_PICTURE):
+                return False
+        with Image.open(io.BytesIO(data)) as im:
+            return not cut_out(im)        # (a one-colour logo on a see-through ground is a picture)
     except Exception:  # noqa: BLE001 - an unreadable picture is shown as it is
         return False
 
@@ -622,6 +642,10 @@ def _diagram(b: dict) -> dict:
     b["edge_list"] = edges if edges and (any(e["label"] for e in edges) or not chain) else []
     b["title"] = _runs(b.get("title"))
     b["texts"] = [_runs(t) for t in b.get("texts") or []]
+    # (its words as its parts, each part's name and what it says: the text a cut diagram carries)
+    b["parts"] = [{"label": _runs(p.get("label")), "text": [x for x in (_runs(t) for t in p.get("text") or []) if x]}
+                  for p in b.get("parts") or [] if isinstance(p, dict)]
+    b["parts"] = [p for p in b["parts"] if p["label"] or p["text"]]
     return b
 
 
@@ -653,6 +677,30 @@ def _edge_tree(nodes: list[dict], edges: list[dict]) -> list[dict] | None:
     return [build(k) for k in range(len(nodes)) if k not in parent]
 
 
+def _chart_axis_caption(b: dict, figures: dict) -> str:
+    """Identify an untitled group's member by its one identifier centered below its category labels."""
+    if b["title"] or not b.get("chart_group") or not b.get("points") or len(b["texts"]) != 1:
+        return ""
+
+    def figure(runs):
+        return figures.get(runs[0].get("f"), {}) if len(runs) == 1 else {}
+
+    caption = figure(b["texts"][0])
+    if caption.get("kind") != "identifier" or caption.get("role") != "chart_axis":
+        return ""
+    src = caption.get("source") or {}
+    label = src.get("bbox")
+    categories = [(figure(_runs(c)).get("source") or {}) for c in b.get("categories") or []]
+    boxes = [c["bbox"] for c in categories if c.get("page") == src.get("page") and c.get("bbox")]
+    if not label or len(boxes) < 2 or len(boxes) != len(b["categories"]):
+        return ""
+    left, right = min(r[0] for r in boxes), max(r[2] for r in boxes)
+    bottom = max(r[3] for r in boxes)
+    height = max(r[3] - r[1] for r in boxes)
+    centered = abs((label[0] + label[2] - left - right) / 2) <= height
+    return caption["raw"] if centered and 0 <= label[1] - bottom <= 2 * height else ""
+
+
 def _chart(b: dict, figures: dict) -> dict:
     b["title"] = _runs(b.get("title"))
     b["unit"] = _runs(b.get("unit"))
@@ -661,6 +709,7 @@ def _chart(b: dict, figures: dict) -> dict:
     b["notes"] = [{"runs": _runs(n), "start": _start_page(n) if isinstance(n, dict) else None, "anchor": None,
                    "page": _page_of(n) if isinstance(n, dict) else None} for n in b.get("notes") or []]
     b["texts"] = [_runs(t) for t in b.get("texts") or []]
+    b["axis_caption"] = _chart_axis_caption(b, figures)
     pics = _pics(b)
     key = b.get("image") or b.get("file") or (pics[0]["key"] if pics else None)
     b["image_key"] = key
@@ -744,7 +793,7 @@ def place_captions(doc: dict, pp: dict, units: dict) -> None:
     for s in doc.get("sections") or []:
         blocks = s.get("blocks") or []
         for c in [b for b in blocks if (b.get("type") in CAPTION_TYPES or b.get("role") in CAPTION_TYPES)
-                  and not b.get("taken_into") and b.get("type") != "page_marker"]:
+                  and not b.get("taken_into") and b.get("type") != "page_marker" and not b.get("chart_group_head")]:
             n = _page_of(c)
             if n not in pp:
                 continue
@@ -786,6 +835,497 @@ def place_captions(doc: dict, pp: dict, units: dict) -> None:
             blocks.remove(c)
             j = blocks.index(u)
             blocks.insert(j + 1 if below else j, c)
+
+
+# ------------------------------------------------------------------ cards: groups printed side by side
+#
+# A page that sets its groups side by side — a heading over its words and pictures in a column of its
+# own (a business per column), or pictures each over its caption (a grid of products) — is shown so:
+# each group one card, the cards of a printed row in one row, as wide as printed, in the page's order
+# (fewer to a row only where the screen is narrower). card_groups() (before normalise) finds them in
+# the blocks; plan_cards() (after the reading plan is made) lays the plan's items out in those rows.
+
+CARD_PROSE = 90           # a card holds at most this many words of running text (a column of prose is no card)
+CARD_ALONG = 0.5          # cards side by side share at least this much of the shorter one's height
+CARD_SLACK = 2.0          # points: a picture this little past its heading's top still lies above it
+CARD_OVER = 0.1           # a photo the labels set aside overlaps another card by at most this share of itself
+CARD_NEAR = 2.0           # ... and ends at most this many of its heading's heights above the heading
+
+
+def _block_box(b: dict, on_page: dict, units: dict) -> tuple | None:
+    """Where a block is printed on its page: its cut's pieces, else its own."""
+    u = units.get(b["id"])
+    ps = u["own"] if u else [on_page[i] for i in b.get("ids") or [] if i in on_page]
+    return cutouts._union([p.bbox for p in ps]) if ps else None
+
+
+def _side_by_side(a, b) -> bool:
+    """Box `b` stands right of box `a`, in one row with it: each one's middle lies beyond the other's
+    edge (pictures' boxes reach a little into their neighbours'), and they share CARD_ALONG of the
+    shorter one's height."""
+    along = min(a[3], b[3]) - max(a[1], b[1])
+    return (b[0] + b[2]) / 2 > a[2] and (a[0] + a[2]) / 2 < b[0] and along >= CARD_ALONG * min(a[3] - a[1], b[3] - b[1])
+
+
+def _card_rows(boxes: list) -> list[list[int]]:
+    """Consecutive boxes in rows: each box right of the one before it starts or joins that row."""
+    rows: list[list[int]] = []
+    for k, bx in enumerate(boxes):
+        if rows and bx and boxes[rows[-1][-1]] and _side_by_side(boxes[rows[-1][-1]], bx):
+            rows[-1].append(k)
+        else:
+            rows.append([k])
+    return rows
+
+
+UNSEEN_DIFF = 24          # a pixel changes when a picture is taken away: one of its colours moves this much (0-255)
+UNSEEN_SHARE = 0.05       # a picture whose place changes in less than this share when it is taken away shows nothing
+
+
+def _translucent_contrast(pdf, xref: int) -> int | None:
+    """Colour-change threshold for a picture whose painted pixels are all translucent."""
+    import pymupdf
+    try:
+        kind, ref = pdf.xref_get_key(xref, "SMask")
+        if kind != "xref":
+            return None
+        # Sample the mask at a fixed size, including any PDF colour decoding, without constructing
+        # a full-resolution pixmap. The page is appended only to this temporary in-memory document.
+        page = pdf.new_page(width=64, height=64)
+        page.insert_image(page.rect, xref=int(ref.split()[0]), keep_proportion=False)
+        mask = page.get_pixmap(colorspace=pymupdf.csGRAY).samples
+    except Exception:  # noqa: BLE001 - no reliable mask: retain the usual opaque-picture threshold
+        return None
+    peak = max(mask, default=0)
+    if not 0 < peak <= WASH_OPAQUE:
+        return None
+    painted = len(mask) - mask.count(0)
+    return round(UNSEEN_DIFF * sum(mask) / (255 * painted))
+
+
+_RGB_HISTOGRAM_BATCH_PIXELS = 65_536
+
+
+def _rgb_change_counts(was: bytes, now: bytes) -> list[int]:
+    """Histogram of the largest absolute RGB-channel difference at each pixel."""
+    from PIL import Image, ImageChops
+
+    # A histogram ignores pixel position. Bounded strips keep temporary images small even when
+    # a PDF placement spans an unusually large page. Unchanged strips go straight into bin zero.
+    step = 3 * _RGB_HISTOGRAM_BATCH_PIXELS
+    counts = [0] * 256
+    for start in range(0, len(was), step):
+        before, after = was[start:start + step], now[start:start + step]
+        pixels = len(before) // 3
+        if before == after:
+            counts[0] += pixels
+            continue
+        size = (pixels, 1)
+        a = Image.frombytes("RGB", size, before)
+        b = Image.frombytes("RGB", size, after)
+        red, green, blue = ImageChops.difference(a, b).split()
+        batch = ImageChops.lighter(ImageChops.lighter(red, green), blue).histogram()
+        if len(was) <= step:
+            return batch
+        for delta, count in enumerate(batch):
+            counts[delta] += count
+    return counts
+
+
+def picture_seen(pdf_bytes: bytes | None, n: int, p) -> bool:
+    """Whether page `n` shows picture piece `p`: its place drawn with it and drawn without it (its file
+    blanked) differ in UNSEEN_SHARE of it or more. A picture the page clips away shows nothing (a
+    form's frame can hold a picture wider than itself, or packs stacked one behind the other: only
+    what lies inside it is printed). Can't tell (no PDF at hand, a turned page): seen."""
+    xref = int((p.data or {}).get("xref") or 0)
+    if not pdf_bytes or not xref:
+        return True
+    try:
+        import pymupdf
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as a, pymupdf.open(stream=pdf_bytes, filetype="pdf") as b:
+            if a[n - 1].rotation:
+                return True
+            clip = pymupdf.Rect(p.bbox) & a[n - 1].rect
+            if clip.is_empty:
+                return False
+            was = a[n - 1].get_pixmap(clip=clip, dpi=72, alpha=False).samples
+            cutouts._blank_image(b, xref)
+            now = b[n - 1].get_pixmap(clip=clip, dpi=72, alpha=False).samples
+            if len(was) != len(now) or len(was) < 3:
+                return True
+            if was == now:
+                return False
+            counts = _rgb_change_counts(was, now)
+            total = len(was) // 3
+            if sum(counts[UNSEEN_DIFF + 1:]) >= UNSEEN_SHARE * total:
+                return True
+            # A printed reflection can be faint everywhere. Calibrate its colour change to the
+            # opacity of its ink, keeping the same minimum area so a clipped edge stays out.
+            contrast = _translucent_contrast(a, xref)
+            return contrast is not None and sum(counts[contrast + 1:]) >= UNSEEN_SHARE * total
+    except Exception:  # noqa: BLE001 - can't tell: seen
+        return True
+
+
+def unseen_pictures(doc: dict, pp: dict, pdf_bytes: bytes | None, units: dict | None = None) -> list[str]:
+    """Pictures of image blocks the page clips away (picture_seen) are shown nowhere: a block of only
+    such pictures is no block. Only a picture a clip of its page cuts across is tried; a block cut
+    from its page (`units`, or taken into one) shows what the page prints already. Returns their ids."""
+    if not pdf_bytes or not pp:
+        return []
+    import pymupdf
+    pages: dict[int, list] = {}
+    for s in doc.get("sections") or []:
+        for b in s.get("blocks") or []:
+            if b.get("type") == "image" and _page_of(b) in pp and b.get("images") and b["id"] not in (units or {}) \
+                    and not b.get("taken_into"):
+                pages.setdefault(_page_of(b), []).append(b)
+    gone: list[str] = []
+    try:
+        src = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+    except Exception:  # noqa: BLE001 - can't tell: all seen
+        return []
+    with src:
+        for n, bs in sorted(pages.items()):
+            if n - 1 >= len(src) or src[n - 1].rotation:
+                continue
+            clips: list = []
+
+            def remember_clip(drawing: dict) -> None:
+                if drawing.get("type") == "clip" and drawing.get("scissor"):
+                    clips.append(pymupdf.Rect(drawing["scissor"]))
+
+            try:
+                src[n - 1].get_cdrawings(callback=remember_clip, extended=True)
+            except Exception:  # noqa: BLE001
+                continue
+            on_page = {p.id: p for p in pp[n]}
+            for b in bs:
+                out = set()
+                for im in b["images"]:
+                    p = on_page.get(im.get("id")) if isinstance(im, dict) else None
+                    if p is None or p.kind != "image":
+                        continue
+                    r = pymupdf.Rect(p.bbox)
+                    if any(c.intersects(r) and not (c + (-1, -1, 1, 1)).contains(r) for c in clips) and not picture_seen(pdf_bytes, n, p):
+                        out.add(p.id)
+                if out:
+                    b["images"] = [im for im in b["images"] if not (isinstance(im, dict) and im.get("id") in out)]
+                    b["ids"] = [i for i in b.get("ids") or [] if i not in out]
+                    gone += sorted(out)
+    if gone:
+        for s in doc.get("sections") or []:
+            s["blocks"] = [b for b in s.get("blocks") or [] if not (b.get("type") == "image" and not b.get("images")
+                                                                     and not b.get("caption") and not b.get("ids"))]
+    return gone
+
+
+def card_groups(doc: dict, pp: dict, units: dict, pdf_bytes: bytes | None = None) -> None:
+    """Groups printed side by side on a page, marked `_card` {"row", "w"} on the block that leads each
+    (cards of one row share a row id; `w` is the card's printed width, in points):
+      - heading groups: a heading (not the page's title) and the blocks read after it on its page up
+        to the next heading, two or more set side by side (_side_by_side), none holding more than
+        CARD_PROSE words of running text. A block read under one heading but printed in the column
+        of a heading set before it, under that heading, is that heading's; a card's photo the labels
+        set aside (_orphans), printed in its column just above its heading, is shown in it; a heading
+        of no blocks of its own, set in a frame (a drawn shape) round two cards or more, names those
+        cards: it is read first, they are its subheadings.
+      - figure rows: picture blocks read one after another, two or more side by side, at least one
+        with a caption (the grid of products, each over its name)."""
+    hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
+    titles = {i for p in doc.get("pages") or [] for i in p.get("title_ids") or []}
+    titles |= {i for s in doc.get("sections") or [] for i in s.get("heading_ids") or []}
+    running = frozenset(running_pictures(doc))
+    blocks_all = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
+    rid = 0
+    for s in doc.get("sections") or []:
+        for n in sorted({_page_of(b) for b in s.get("blocks") or []} - {None}):
+            if n not in pp:
+                continue
+            on_page = {p.id: p for p in pp[n]}
+            page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
+            for pg in doc.get("pages") or []:
+                if pg.get("page") == n and pg.get("width"):
+                    page_rect = (0.0, 0.0, float(pg["width"]), float(pg["height"]))
+            mine = [b for b in s["blocks"] if _page_of(b) == n and b.get("type") != "page_marker" and not b.get("taken_into")]
+            rid = _heading_cards(s, n, mine, on_page, units, pp, blocks_all, page_rect, titles, running, rid, hf.get(n, set()),
+                                 pdf_bytes)
+            mine = [b for b in s["blocks"] if _page_of(b) == n and b.get("type") != "page_marker" and not b.get("taken_into")]
+            rid = _figure_cards(mine, on_page, units, rid)
+
+
+def set_aside_files(doc: dict, pdf_bytes: bytes | None, images: dict) -> None:
+    """The files of the photos a card shows that the labels had set aside (card_groups): no block of
+    the document named them, so the pictures at hand lack them; `images` gains them from the PDF."""
+    want = {f["key"]: f for s in doc["sections"] for b in s["blocks"] if b.get("_set_aside") for f in b.get("files") or []
+            if f.get("key") and f["key"] not in images}
+    xrefs = {im.get("file"): im.get("xref") for s in doc["sections"] for b in s["blocks"] if b.get("_set_aside")
+             for im in b.get("images") or []}
+    if not want or not pdf_bytes:
+        return
+    import pymupdf
+    from app.v2 import pieces as v2pieces
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
+        for key in want:
+            got = v2pieces._image_file(src, int(xrefs.get(key) or 0)) if xrefs.get(key) else None
+            if got:
+                images[key] = got[0]
+
+
+def _figure_cards(mine: list, on_page: dict, units: dict, rid: int) -> int:
+    """Picture blocks read one after another, printed side by side (two or more, one with a caption at
+    least): a row of figure cards each."""
+    k = 0
+    while k < len(mine):
+        j = k
+        while j < len(mine) and mine[j].get("type") == "image" and not mine[j].get("_in_card") and mine[j]["id"] not in units:
+            j += 1
+        run = mine[k:j]
+        k = max(j, k + 1)
+        if len(run) < 2:
+            continue
+        boxes = [_block_box(b, on_page, units) for b in run]
+        for row in _card_rows(boxes):
+            if len(row) < 2 or not any(run[x].get("caption") for x in row):
+                continue
+            rid += 1
+            for x in row:
+                run[x]["_card"] = {"row": rid, "w": round(boxes[x][2] - boxes[x][0], 2), "figure": True}
+    return rid
+
+
+def _heading_cards(s: dict, n: int, mine: list, on_page: dict, units: dict, pp: dict, blocks_all: list,
+                   page_rect, titles: set, running, rid: int, hidden: set, pdf_bytes: bytes | None = None) -> int:
+    def groups_of(mine_):
+        hs = [k for k, b in enumerate(mine_) if b.get("type") == "heading" and b["id"] not in units
+              and not set(b.get("ids") or []) & titles and not b.get("_names")]
+        return [mine_[a:b] for a, b in zip(hs, hs[1:] + [len(mine_)])]
+
+    def box(b):
+        return _block_box(b, on_page, units)
+
+    def box_of(g):
+        return cutouts._union([box(b) for b in g])
+
+    def live():
+        return [b for b in s["blocks"] if _page_of(b) == n and b.get("type") != "page_marker" and not b.get("taken_into")]
+    groups = groups_of(mine)
+    if len(groups) < 2:
+        return rid
+    # (a heading of no blocks of its own, in a frame drawn round two cards or more, names them)
+    for g in [g for g in groups if len(g) == 1]:
+        hb = box(g[0])
+        others = [o for o in groups if len(o) > 1]
+        named = None
+        for f in sorted((p for p in pp[n] if p.kind == "drawing" and p.id not in hidden and hb and cutouts._inside(hb, p.bbox, 0.5)),
+                        key=lambda p: cutouts._area(p.bbox)):
+            placed = [(o, ob) for o in others if (ob := box_of(o)) and
+                      cutouts._inside(((ob[0] + ob[2]) / 2, (ob[1] + ob[3]) / 2) * 2, f.bbox, 0.0)]
+            # A banner below every group closes the panel. A divider crossing an earlier row's
+            # column names the groups below it. A name between columns can span the whole frame.
+            below = [o for o, ob in placed if ob[3] + CARD_SLACK >= hb[1]]
+            if not below:
+                continue
+            # A composite illustration in an earlier panel may stretch past the divider, even
+            # though that panel's own printed heading is clearly above it in the same column.
+            heads = [(o, box(o[0])) for o, _ in placed]
+            splits_rows = any(h and h[3] + CARD_SLACK < hb[1] and min(h[2], hb[2]) > max(h[0], hb[0]) for _, h in heads)
+            held = [o for o, h in heads if h and h[3] + CARD_SLACK >= hb[1]] if splits_rows else [o for o, _ in placed]
+            if len(held) >= 2:
+                named = held
+                break
+        if not named:
+            continue
+        h = g[0]
+        s["blocks"].remove(h)
+        s["blocks"].insert(s["blocks"].index(min(named, key=lambda o: s["blocks"].index(o[0]))[0]), h)
+        h["_names"] = True
+        for o in named:
+            # (one level under the heading that names them: two such headings in one frame, or a
+            # heading naming cards already under it, never push a card further down — no level skipped)
+            o[0]["level"] = min(max(int(o[0].get("level") or 2), int(h.get("level") or 2) + 1), 6)
+    groups = groups_of(live())
+    if len(groups) < 2:
+        return rid
+    # (a block read under one heading but printed under another set in a row of headings, in its
+    # column — the nearest heading above it whose width holds its middle, its own heading holding it
+    # not or standing higher — and reaching across no middle of a heading beside that one, is that
+    # heading's: a photo the reading put before the next card's heading, a card's list read before
+    # the row)
+    heads = [box(g[0]) for g in groups]
+
+    def beside(j: int, h) -> bool:
+        return h is not None and heads[j] is not None and min(h[3], heads[j][3]) >= max(h[1], heads[j][1])
+    for k, g in enumerate(groups):
+        for b in list(g[1:]):
+            bb = box(b)
+            if not bb or not heads[k] or b.get("role") == "footnote":
+                continue
+            if b.get("type") == "image" and cutouts._area(cutouts._inter(bb, heads[k])) > 0:
+                continue  # A panel can have its heading printed over its artwork.
+            cx = (bb[0] + bb[2]) / 2
+            to = max((j for j, h in enumerate(heads) if h and h[0] <= cx <= h[2] and h[1] <= bb[1]),
+                     key=lambda j: heads[j][1], default=None)
+            if to is None or to == k or (heads[k][0] <= cx <= heads[k][2] and heads[to][1] <= heads[k][1]):
+                continue
+            # A short, left-aligned heading can span an entire later section. A picture printed
+            # under it stays there even if it lines up with a column in a row above that section.
+            if heads[to][3] < heads[k][1] and bb[1] >= heads[k][1]:
+                continue
+            row = [h for j, h in enumerate(heads) if j != to and beside(to, h)]
+            if not row or any(bb[0] <= (h[0] + h[2]) / 2 <= bb[2] for h in row):
+                continue
+            s["blocks"].remove(b)
+            s["blocks"].insert(s["blocks"].index(groups[to][0]) + 1, b)
+            g.remove(b)
+            groups[to].insert(1, b)
+    groups = groups_of(live())
+    # A complete image panel can already contain its heading in the cut. When that heading is
+    # beside the preceding card heading, the panel starts its own column.
+    inside = {}
+    for b in s["blocks"]:
+        if b.get("type") == "heading" and b.get("taken_into") in units and not set(b.get("ids") or []) & titles:
+            inside.setdefault(b["taken_into"], []).append(b)
+    headed = {}
+    columns = []
+    for g in groups:
+        columns.append([g[0]])
+        hb = box(g[0])
+        for b in g[1:]:
+            labels = inside.get(b["id"], [])
+            pb = box(b) if b.get("type") == "image" and len(labels) == 1 else None
+            th = box(labels[0]) if pb else None
+            if hb and th and _side_by_side(hb, th) and pb[0] >= hb[2] - CARD_SLACK:
+                columns.append([])
+                headed[b["id"]] = hb = th
+                b["_panel_heading_id"] = labels[0]["id"]
+            columns[-1].append(b)
+    groups = columns
+    # (a card is its heading and the blocks read after it in its column: a block reaching across under
+    # a heading set beside its own — a source line under the whole row — and the blocks after it are
+    # the page's, read after the cards)
+    heads = [headed.get(g[0]["id"]) or box(g[0]) for g in groups]
+    cores = []
+    for k, g in enumerate(groups):
+        core = [g[0]]
+        beside = [h for j, h in enumerate(heads) if j != k and h and heads[k]
+                  and min(h[3], heads[k][3]) >= max(h[1], heads[k][1])]
+        for j, b in enumerate(g[1:], 1):
+            bb = box(b)
+            if bb and any(min(bb[2], h[2]) > max(bb[0], h[0]) and bb[1] >= h[1] for h in beside):
+                # A note spanning columns can enter the reading before its own column's list and
+                # illustration. Collect those blocks first when they are printed above the note.
+                later = g[j + 1:]
+                if later and b.get("type") == "paragraph" and heads[k]:
+                    centres = [(h[0] + h[2]) / 2 for h in [heads[k], *beside]]
+                    spans = sum(bb[0] <= cx <= bb[2] for cx in centres)
+                    own_centre = centres[0]
+                    def above_in_column(item):
+                        b2 = box(item)
+                        if not b2 or b2[3] > bb[1] + CARD_SLACK:
+                            return False
+                        cx = (b2[0] + b2[2]) / 2
+                        return all(abs(cx - own_centre) < abs(cx - other) and not b2[0] <= other <= b2[2]
+                                   for other in centres[1:])
+                    if spans >= 2 and all(above_in_column(item) for item in later):
+                        core.extend(later)
+                        g.append(g.pop(j))
+                break
+            core.append(b)
+        cores.append(core)
+    def card_box(core):
+        if core[0]["id"] not in headed:
+            return box_of(core)
+        # A panel with its heading already painted inside the cut can be followed by the
+        # repeated page logo. That logo is dropped in normalise and cannot widen the panel.
+        def hidden_logo(b):
+            return (b.get("type") == "image" and b["id"] not in units and b.get("images")
+                    and not (b.get("caption") or b.get("overlay") or b.get("file") or b.get("image"))
+                    and all((im.get("file") if isinstance(im, dict) else im) in running for im in b["images"]))
+        return box_of([b for b in core if not hidden_logo(b)])
+
+    boxes = [card_box(c) for c in cores]
+    rows = []
+    for r in _card_rows(boxes):
+        # A shared note can be read between columns. If it is printed below the columns it spans,
+        # keep the row whole and read the note after its last card.
+        notes = []
+        for x in r[:-1]:
+            tail = groups[x][len(cores[x]):]
+            if len(tail) != 1 or tail[0].get("type") != "paragraph" or not (nb := box(tail[0])):
+                continue
+            spans = [boxes[y] for y in r if nb[0] <= (boxes[y][0] + boxes[y][2]) / 2 <= nb[2]]
+            if len(spans) >= 2 and all(nb[1] >= b[3] - CARD_SLACK for b in spans):
+                notes.append(groups[x].pop())
+        if notes:
+            for note in notes:
+                s["blocks"].remove(note)
+            at = s["blocks"].index(cores[r[-1]][-1]) + 1
+            s["blocks"][at:at] = notes
+        # (a card with blocks of the page after it ends its row)
+        while r:
+            k = next((j for j, x in enumerate(r) if len(cores[x]) < len(groups[x])), len(r) - 1)
+            rows.append(r[:k + 1])
+            r = r[k + 1:]
+    shown = {i for o in blocks_all if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
+    for row in [r for r in rows if len(r) >= 2]:
+        if any(sum(_words_of(b) for b in cores[x] if b.get("type") in ("paragraph", "list")) > CARD_PROSE for x in row):
+            continue
+        # (a card's photo the labels set aside, printed in its column just above its heading)
+        orph = sorted(_orphans(pp[n], blocks_all, page_rect, running), key=lambda p: -p.bbox[3])
+        for x in row:
+            g, hb = cores[x], box(cores[x][0])
+            if not hb or not boxes[x] or g[0]["id"] in headed:
+                continue
+            for p in orph:
+                if p.id in shown or not boxes[x][0] <= (p.bbox[0] + p.bbox[2]) / 2 <= boxes[x][2] \
+                        or not 0 <= hb[1] + CARD_SLACK - p.bbox[3] <= CARD_NEAR * (hb[3] - hb[1]) + CARD_SLACK:
+                    continue
+                if any(boxes[y] and cutouts._area(cutouts._inter(p.bbox, boxes[y])) > CARD_OVER * cutouts._area(p.bbox)
+                       for y in range(len(boxes)) if y != x) or not picture_seen(pdf_bytes, n, p):
+                    continue
+                pic = {"id": f"{g[0]['id']}p", "type": "image", "image_kind": "photo", "ids": [p.id],
+                       "images": [{"id": p.id, "file": p.data.get("file"), "bbox": list(p.bbox), "xref": p.data.get("xref")}],
+                       "caption": [], "source": {"page": n, "bbox": list(p.bbox)}, "_set_aside": True}
+                s["blocks"].insert(s["blocks"].index(g[0]) + 1, pic)
+                g.insert(1, pic)
+                shown.add(p.id)
+                boxes[x] = cutouts._union([boxes[x], p.bbox])
+                break
+        # Headings printed above a shared illustration can be read after it. Keep a trailing
+        # photo with its preceding heading when none of the proposed cards has content to show.
+        if all(len(cores[x]) == 1 and cores[x][0]["type"] == "heading" for x in row):
+            continue
+        rid += 1
+        for x in row:
+            for b in cores[x]:
+                b["_in_card"] = rid
+            cores[x][0]["_card"] = {"row": rid, "w": round(boxes[x][2] - boxes[x][0], 2),
+                                    "order": [b["id"] for b in _column_order(cores[x], box)]}
+    return rid
+
+
+def _column_order(blocks: list, box) -> list:
+    """A card's blocks in reading order, except that a block printed above another in the same
+    column (sharing some of its width) comes first. Blocks side by side inside the card (a goal,
+    its status and its tiles in one sub-column, the next goal in the next) keep their reading order,
+    so a card's own columns are never interleaved by height."""
+    boxes = [box(b) for b in blocks]
+
+    def above(i: int, j: int) -> bool:
+        a, b = boxes[i], boxes[j]
+        return bool(a and b and min(a[2], b[2]) > max(a[0], b[0]) and a[3] <= b[1] + CARD_SLACK
+                    and a[1] < b[1])
+    n = len(blocks)
+    before = {j: {i for i in range(n) if i != j and above(i, j)} for j in range(n)}
+    out: list[int] = []
+    left = set(range(n))
+    while left:
+        ready = [j for j in sorted(left) if not (before[j] & left)]
+        k = ready[0] if ready else min(left)       # (no order fits: the reading's own)
+        out.append(k)
+        left.remove(k)
+    return [blocks[k] for k in out]
 
 
 FADED = 1.4               # words printed at a contrast below this against the ground under them are faded into it
@@ -907,6 +1447,152 @@ def place_icons(doc: dict, pp: dict) -> None:
             blocks.remove(b)
             k = blocks.index(near)
             blocks.insert(k if (bb[0] + bb[2]) / 2 < box(near)[0] else k + 1, b)
+
+
+MARK_LINE = (0.6, 1.6)    # a mark among words is this many times as tall as the line it sits on
+MARK_WIDE = 2.0           # and at most this many times as wide as it is tall (a rule or a bar is no mark)
+MARK_BEFORE = 0.6         # it ends at most this many of the line's heights before the word it goes with
+MARK_INTO = 0.5           # (or runs at most this many points into it)
+
+
+def _letters(runs: list[dict], figures: dict) -> list[tuple[str, int, int]]:
+    """The paragraph's letters (spaces not counted), each with its run index and its offset in that
+    run's text; a figure's letters all point at its start (a figure is never split)."""
+    out: list[tuple[str, int, int]] = []
+    for k, r in enumerate(runs):
+        if "f" in r:
+            out += [(ch, k, 0) for ch in "".join(str((figures.get(r["f"]) or {}).get("raw") or "").split())]
+        elif "t" in r and "pa" not in r and "mk" not in r:
+            out += [(ch, k, i) for i, ch in enumerate(r["t"]) if not ch.isspace()]
+    return out
+
+
+def _word_starts(runs: list[dict], figures: dict, words: list) -> dict[str, int]:
+    """{text piece id: the letter (spaces not counted) its words begin at in the runs}: the pieces, in
+    the paragraph's reading order, found one after another (a line printed twice — the same footnote
+    under both halves of a spread — is each its own place)."""
+    flat = "".join(ch for ch, _, _ in _letters(runs, figures))
+    out: dict[str, int] = {}
+    at = 0
+    for w in words:
+        key = "".join(str(w.data.get("text") or "").split())[:12]
+        k = flat.find(key, at) if key else -1
+        if k >= 0:
+            out[w.id] = k
+            at = k + len(key)
+    return out
+
+
+def _repeated_legend_marks(src, paragraphs, blocks) -> None:
+    """A repeated label can locate a mark that was grouped into neighbouring drawings. Use the
+    candidate's own vector cut only if its rendered paths match the known mark exactly."""
+    references = {}
+    marked = set()
+    for _, n, _, found in paragraphs:
+        for _, _, mark, word in found:
+            references.setdefault((n, word.data["text"]), []).append((word, mark))
+            marked.add(word.id)
+
+    cuts = {}
+    for block in blocks:
+        cut = block.get("cutout") or {}
+        if cut.get("bbox"):
+            cuts.setdefault(cut.get("page") or _page_of(block), []).append(tuple(map(float, cut["bbox"].split(","))))
+
+    reference_ink = {}
+    for block, n, words, found in paragraphs:
+        for word in words:
+            if word.id in marked:
+                continue
+            for original, mark in references.get((n, word.data["text"]), ()):
+                dx, dy = word.bbox[0] - original.bbox[0], word.bbox[1] - original.bbox[1]
+                if abs(word.bbox[2] - original.bbox[2] - dx) > cutouts.SAME_SHAPE or \
+                        abs(word.bbox[3] - original.bbox[3] - dy) > cutouts.SAME_SHAPE:
+                    continue
+                box = (mark.bbox[0] + dx, mark.bbox[1] + dy, mark.bbox[2] + dx, mark.bbox[3] + dy)
+                if any(cutouts._area(cutouts._inter(box, clip)) > 0 for clip in cuts.get(n, ())):
+                    continue
+                candidate = cutouts.Piece(word.id + "-mark", "drawing", box)
+                if mark.id not in reference_ink:
+                    reference_ink[mark.id] = cutouts.mark_ink(cutouts.mark_svg(src, n, mark, "known", 1))
+                expected = reference_ink[mark.id]
+                if expected and cutouts.mark_ink(cutouts.mark_svg(src, n, candidate, "candidate", 1)) == expected:
+                    found.append((block["ids"].index(word.id), box[0], candidate, word))
+                    marked.add(word.id)
+                    break
+
+
+def inline_marks(doc: dict, pp: dict, units: dict, pdf_bytes: bytes) -> None:
+    """A mark printed before a paragraph's words — a legend's arrow in its circle, a target's rings —
+    is shown before those words, cut as printed (cutouts.mark_svg), as it explains the same marks
+    in the tiles or charts nearby. A mark is a shape drawn with several paths (a one-path dot or
+    square before words is a bullet, which the page's own styling stands for), about as tall as the
+    line it sits on (MARK_LINE), no wider than MARK_WIDE times its height, set on that line and
+    ending at most MARK_BEFORE of the line's height before the paragraph's word; no other block names it, no
+    cut shows it (a legend's marks are taken out of the tiles' cut, plan_panels: they go with the
+    legend's words) and it is no part of the page's header or footer."""
+    import pymupdf
+    figures = doc.get("figures") or {}
+    hf = {p.get("page"): set(p.get("header_footer_ids") or []) for p in doc.get("pages") or []}
+    shown: dict = {}
+    for u in units.values():
+        shown.setdefault(u.get("page"), set()).update(u.get("shown") or ())
+    blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or []]
+    owners: dict[str, set] = {}
+    for b in blocks:
+        for i in b.get("ids") or []:
+            owners.setdefault(i, set()).add(b["id"])
+    todo = []
+    for b in blocks:
+        n = _page_of(b)
+        if b.get("type") != "paragraph" or b.get("cutout") or b.get("taken_into") or n not in pp or not b.get("runs"):
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        ids = b.get("ids") or []
+        words = [on_page[i] for i in ids if i in on_page and on_page[i].kind == "text" and cutouts._content(on_page[i])]
+        found = []
+        for m in pp[n]:
+            if m.kind != "drawing" or (m.data.get("paths") or 1) < 2 or m.id in shown.get(n, ()) or m.id in hf.get(n, ()) \
+                    or owners.get(m.id, set()) - {b["id"]}:
+                continue
+            mw, mh = m.bbox[2] - m.bbox[0], m.bbox[3] - m.bbox[1]
+            if mh <= 0 or mw > MARK_WIDE * mh:
+                continue
+            best = None
+            for w in words:
+                wh = w.bbox[3] - w.bbox[1]
+                share = min(m.bbox[3], w.bbox[3]) - max(m.bbox[1], w.bbox[1])
+                gap = w.bbox[0] - m.bbox[2]
+                if MARK_LINE[0] * wh <= mh <= MARK_LINE[1] * wh and share >= 0.5 * min(mh, wh) \
+                        and -MARK_INTO <= gap <= MARK_BEFORE * wh and (best is None or gap < best[0]):
+                    best = (gap, w)
+            if best:
+                found.append((ids.index(best[1].id), m.bbox[0], m, best[1]))
+        if words:
+            todo.append((b, n, words, found))
+    if not any(found for _, _, _, found in todo):
+        return
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
+        _repeated_legend_marks(src, todo, blocks)
+        for b, n, words, found in todo:
+            if not found:
+                continue
+            runs = list(b["runs"])
+            starts = _word_starts(runs, figures, words)
+            for k, (_, _, m, w) in enumerate(sorted(found, key=lambda x: (x[0], x[1]))):
+                size = float(w.data.get("size") or 0) or (w.bbox[3] - w.bbox[1])
+                if w.id not in starts:
+                    continue
+                svg = cutouts.mark_svg(src, n, m, f"{b['id']}-mk{k}", (m.bbox[3] - m.bbox[1]) / size)
+                if not svg:
+                    continue
+                _, r, off = _letters(runs, figures)[starts[w.id]]
+                mark = {"t": "", "mk": Markup(svg)}
+                if off and "t" in runs[r]:
+                    runs[r:r + 1] = [{**runs[r], "t": runs[r]["t"][:off]}, mark, {**runs[r], "t": runs[r]["t"][off:]}]
+                else:
+                    runs.insert(r, mark)
+            b["runs"] = runs
 
 
 def _normalise(doc: dict) -> dict:
@@ -1106,6 +1792,7 @@ def _plan(s: dict, anchored: set[int]) -> None:
         if (b and b["type"] == "image" and not it["marker"] and prev and prev["b"] and prev["page"] == it["page"]
                 and prev["b"]["type"] == "image" and b.get("image_kind") in GALLERY_KINDS
                 and not b.get("_collage_lead") and not prev["b"].get("_collage_lead")
+                and not b.get("_card") and not prev["b"].get("_card")
                 and prev["b"].get("image_kind") == b.get("image_kind") and not b["caption"] and not prev["b"]["caption"]):
             prev.setdefault("gallery", [prev["b"]]).append(b)
             continue
@@ -1149,7 +1836,10 @@ def _scan_plan(s: dict, scanned: dict) -> None:
 
 
 def content_blocks(s: dict) -> list[dict]:
-    return [b for b in s["blocks"] if b["type"] not in ("heading", "page_marker")]
+    """A section's blocks that show content: not its headings and page markers — except a heading
+    carrying a cut (plan_panels leads a panel's cut with its first block, a heading printed on the
+    panel: the cut holds the panel's tiles and words, taken into it)."""
+    return [b for b in s["blocks"] if b["type"] not in ("heading", "page_marker") or b.get("cutout")]
 
 
 # ------------------------------------------------------------------ chapters (web pages)
@@ -1315,7 +2005,7 @@ def render_markdown_v2(doc: dict, base: str) -> str:
     for s in doc["sections"]:
         out += [f"## {_md(s['heading'], f) or 'Section'}", ""]      # (a slug may hold a page number: no number of our own)
         for it in s["plan"]:
-            for b in (it.get("gallery") or it.get("row") or ([it["b"]] if it["b"] else [])) + list(it.get("scan") or []):
+            for b in _item_blocks(it):
                 out += _md_block(b, f, base)
     return "\n".join(out) + "\n"
 
@@ -1382,6 +2072,14 @@ def _md_block(b: dict, f: dict, base: str) -> list[str]:
         lines = []
         if b["title"]:
             lines += [f"**{_md(b['title'], f)}**", ""]
+        matrix = b.get("matrix")
+        if matrix:
+            lines.append("|  | " + " | ".join(_md(c, f) for c in matrix["columns"]) + " |")
+            lines.append("|" + "---|" * (1 + len(matrix["columns"])))
+            for row in matrix["rows"]:
+                cells = ["<br>".join(_md(item, f) for item in cell) for cell in row["cells"]]
+                lines.append("| " + " | ".join([_md(row["label"], f)] + cells) + " |")
+            return lines + [""]
         for k, n in enumerate(b["nodes"]):
             bits = [x for x in (_md(n["title"], f), _md(n["runs"], f)) if x]
             lines.append("- " + ": ".join(bits))
@@ -1395,6 +2093,17 @@ def _md_block(b: dict, f: dict, base: str) -> list[str]:
         if b["caption"]:
             out.append(f"_{_md(b['caption'], f)}_")
         out += [_md(o, f) for o in b["overlay"]]
+        # Headings printed inside a panel's cut are part of its vector artwork. Markdown emits
+        # image links instead of that artwork, so retain each heading here if absent.
+        words = [im["alt"] for im in b["files"]] or [b["alt"]]
+        words += [_md(b["caption"], f), *(_md(o, f) for o in b["overlay"])]
+        lead = []
+        for heading in b.get("_cut_headings") or ():
+            label = _md(heading["runs"], f).strip()
+            match = re.compile(r"(?<!\w)" + re.escape(" ".join(label.split())) + r"(?!\w)", re.I)
+            if label and not any(match.search(" ".join(text.split())) for text in words):
+                lead += _md_block(heading, f, base)
+        out = lead + out
         return out + [""]
     if t == "kpi_tiles":
         return [f"- **{_md(x['value'], f)}** {_md(x['label'], f)}" + (f" · {_md(x['change'], f)}" if x["change"] else "")
@@ -1531,6 +2240,7 @@ V2_CSS = """
 .v2-data{grid-area:data;margin:.7em 0 0}
 .v2-data>summary{cursor:pointer;font-weight:650;color:var(--c-link);font-size:.88em}
 .v2-data .table-wrap{margin:.6em 0 0;box-shadow:none;border-radius:10px}
+.v2-parts{margin:.6em 0 0;padding-left:1.4em;font-size:.92em;line-height:1.55}.v2-parts>li{margin:.35em 0}.v2-part-l{font-weight:650}.v2-part-t{display:block}.v2-parts ul{margin:.15em 0 0;padding-left:1.1em}
 .v2-chart-pic .v2-data>summary{display:none}
 .pic-mark{color:var(--c-muted);font-size:.78em;margin-left:2px;vertical-align:super}
 .v2-pic-note{font-size:.8em;color:var(--c-muted);margin:.45em 0 0}
@@ -1555,9 +2265,18 @@ details:not([open])>:not(summary){display:none}
 .v2-cut-box{min-width:0}
 .v2-cut{display:block;height:auto;margin:0}
 .v2-cut-box{width:var(--share,100%);min-width:min(100%,300px);max-width:100%}
+.v2-group{margin:1.2em 0;container-type:inline-size}.v2-group>.v2-h{margin-top:0}.v2-group-grid{display:grid;grid-template-columns:repeat(var(--gc,2),minmax(0,1fr));gap:16px;align-items:start;max-width:var(--gw,none)}.v2-group-cell{min-width:0}.v2-group-cell .v2-unit{margin:0}.v2-group-cell .v2-cut-box{width:100%;min-width:0}
+@container (max-width:640px){.v2-group-grid{grid-template-columns:repeat(var(--gm,1),minmax(0,1fr))}}
+@container (max-width:400px){.v2-group-grid{grid-template-columns:minmax(0,1fr)}}
 .v2-row{display:flex;flex-wrap:wrap;gap:16px;align-items:flex-start;justify-content:space-between;max-width:var(--rw,none);margin:1.2em 0}.v2-row-cell{flex:var(--w,1) 1 0%;min-width:min(100%,220px,var(--m,220px));max-width:var(--m,none)}.v2-row-cell .v2-unit{margin:0}.v2-row-cell .v2-cut-box{width:100%;min-width:0}
+.v2-cards{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch;margin:1.4em 0}
+.v2-card{flex:var(--w,1) 1 0%;min-width:min(100%,200px);box-sizing:border-box;padding:14px 16px;border:1px solid var(--c-border);border-radius:12px;background:var(--c-surface)}
+.v2-card>:first-child{margin-top:0}.v2-card>:last-child{margin-bottom:0}.v2-card .v2-img{margin:.8em 0}.v2-card .v2-gallery{margin:.8em 0}
+.v2-card-fig{min-width:min(100%,140px);padding:0;border:0;background:none;text-align:center}.v2-card-fig .v2-img{margin:0}
 .v2-unit .v2c-note{margin:.5em 0 0;font-size:.82em;line-height:1.5;color:var(--c-muted)}
 .v2-unit .v2-far{margin:.35em 0;font-size:.9em;line-height:1.45}
+.v2-mark{display:inline-block;vertical-align:-.15em;margin-right:.3em}
+.v2-mark-word{white-space:nowrap}
 /* diagrams: steps in order, or boxes, in reading order (nothing placed over anything) */
 .v2-diagram{margin:1.5em 0}
 .v2-d-title{display:block;font-family:var(--font-heading);font-weight:700;margin:0 0 .7em}
@@ -1926,6 +2645,181 @@ def plan_panels(doc: dict, pp: dict, units: dict, used: set | None = None) -> No
         units[lead["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content,
                                   hf.get(n, set()) | taken_heads, used if used is not None else set())
         units[lead["id"]]["page_w"] = page_rect[2] - page_rect[0]
+    show_strays(blocks, pp, units, strays, doc.get("figures") or {}, doc.get("pages") or [])
+
+
+def show_strays(blocks: list, pp: dict, units: dict, strays: dict, figures: dict, pages: list) -> None:
+    """Each stray line (_stray_words) of a tiles block cut as a panel is shown all the same. When no
+    cut shows it already (in a cut's area, not taken out of it), it shows
+      - in the cut of another panel whose area holds it, whichever of the two was cut first (the panel
+        cut before its block was took it out as another block's word);
+      - else with the tiles it is printed among (the tiles block whose words are nearest it) when those
+        show as themselves: a tile of its own, after their tile nearest it;
+      - else beside its own block's cut, as text (above it when printed over it, else under it).
+    Never nothing: the right-hand panel's "Achieved" tag the labels gave a left-hand tile, the
+    right-hand tiles not cut, was on no web page."""
+    bounds = {p["page"]: (0, 0, p["width"], p["height"]) for p in pages if p.get("width") and p.get("height")}
+    for o in blocks:
+        lead = o["id"] if o["id"] in units else o.get("taken_into")
+        n = _page_of(o)
+        if not strays.get(o["id"]) or lead not in units or n not in pp:
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        page_rect = bounds.get(n) or (0, 0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
+        clips = {k: cutouts.area_of(u["own"], page_rect) for k, u in units.items() if u["page"] == n}
+        # A cut that returns an image file cannot display PDF text printed over the photo.
+        panels = {k: clip for k, clip in clips.items() if clip and
+                  not ((pic := cutouts.picture_of(units[k]["own"], clip)) and pic.data.get("file"))}
+        for i in sorted(strays[o["id"]], key=lambda i: (on_page[i].bbox[1], on_page[i].bbox[0])):
+            w = on_page[i]
+            holds = [(k, units[k]) for k, clip in panels.items() if cutouts._inside(w.bbox, clip)
+                     and i not in units[k]["hidden"]]
+            if any(i not in u["content"] and all(p.id != i for p in u["others"]) for _k, u in holds):
+                continue
+            home = next((u for k, u in holds if k != lead), None)
+            if home is not None:
+                home["content"].discard(i)
+                home["others"] = [p for p in home["others"] if p.id != i]
+                continue
+            near = sorted((min(cutouts._gap(w.bbox, on_page[j].bbox) for j in ws), k, x)
+                          for k, x in enumerate(blocks) if x is not o and x.get("type") == "kpi_tiles" and _page_of(x) == n
+                          for ws in [[j for j in x.get("ids") or [] if j in on_page and on_page[j].kind == "text" and j != i]]
+                          if ws)
+            runs = _piece_runs(w, figures, n)
+            if near and near[0][2]["id"] not in units and near[0][2].get("taken_into") not in units:
+                x = near[0][2]
+                tiles = x.setdefault("tiles", [])
+                gaps = [min((cutouts._gap(w.bbox, on_page[j].bbox) for j in _tile_ids(t) if j in on_page), default=1e9)
+                        for t in tiles]
+                at = min(range(len(tiles)), key=lambda k: gaps[k]) + 1 if tiles else 0
+                tiles.insert(at, {"label": {"ids": [i], "runs": runs}})
+                x["ids"] = list(x.get("ids") or []) + [i]
+                continue
+            b = next(x for x in blocks if x["id"] == lead)
+            clip = clips[lead]
+            cy = (w.bbox[1] + w.bbox[3]) / 2
+            up = w.bbox[3] <= clip[1] or (w.bbox[2] <= clip[0] and cy <= (clip[1] + clip[3]) / 2)
+            b.setdefault("far_text", {"before": [], "after": []})["before" if up else "after"].append(runs)
+
+
+def _tile_ids(t: dict) -> list[str]:
+    return [i for part in t.values() if isinstance(part, dict) for i in part.get("ids") or []]
+
+
+def _piece_runs(p, figures: dict, n: int) -> list[dict]:
+    """A word's runs as the document writes them: its text, each figure printed in it as that figure
+    (bold when the word is)."""
+    text = str(p.data.get("text") or "")
+    figs = sorted((f["source"]["bbox"][0], fid, str(f["raw"])) for fid, f in figures.items()
+                  if (f.get("source") or {}).get("page") == n and f.get("raw") and f["source"].get("bbox")
+                  and cutouts._centre_in(cutouts.Piece(fid, "text", tuple(f["source"]["bbox"])), p.bbox))
+    runs, at = [], 0
+    for _x, fid, raw in figs:
+        k = text.find(raw, at)
+        if k < 0:
+            continue
+        if k > at:
+            runs.append({"t": text[at:k]})
+        runs.append({"f": fid})
+        at = k + len(raw)
+    if at < len(text):
+        runs.append({"t": text[at:]})
+    return [{**r, "b": True} for r in runs] if p.data.get("bold") else runs
+
+
+def _framework_captions(words: list[cutouts.Piece]) -> list[list[cutouts.Piece]] | None:
+    """Group consecutive, centred printed caption lines within one framework cell."""
+    groups = []
+    for word in sorted(words, key=lambda p: (p.bbox[1], p.bbox[0])):
+        box = word.bbox
+        matches = []
+        for group in groups:
+            prev = group[-1].bbox
+            height = min(prev[3] - prev[1], box[3] - box[1])
+            centres = abs((prev[0] + prev[2]) - (box[0] + box[2])) / 2
+            if 0 < box[1] - prev[1] <= 1.25 * height and centres <= height:
+                matches.append(group)
+        if len(matches) > 1:
+            return None
+        if matches:
+            matches[0].append(word)
+        else:
+            groups.append([word])
+    return groups
+
+
+def _framework_matrix(pieces: list[cutouts.Piece], figures: dict, n: int) -> dict | None:
+    """A cut's labelled row and column bands, with the captions printed at their intersections.
+    Require a unique source band for each label and a unique cell for every other printed line."""
+    words = [p for p in pieces if p.kind == "text" and str(p.data.get("text") or "").strip()]
+    side = [p for p in words if p.data.get("turned") and abs((p.data.get("dir") or (1, 0))[1]) > 0.9]
+    if len(side) < 2:
+        return None
+    fills = [p for p in pieces if p.kind == "drawing" and p.data.get("fill")]
+
+    def band(word, vertical):
+        options = []
+        for shape in fills:
+            box = shape.bbox
+            width, height = box[2] - box[0], box[3] - box[1]
+            long_side, short_side = (height, width) if vertical else (width, height)
+            if long_side > 2 * short_side and cutouts._inside(word.bbox, box):
+                options.append(box)
+        options = sorted(set(options), key=cutouts._area)
+        if len(options) > 1 and cutouts._area(options[0]) == cutouts._area(options[1]):
+            return None
+        return options[0] if options else None
+
+    side.sort(key=lambda p: p.bbox[1])
+    rows = [band(word, True) for word in side]
+    if any(box is None for box in rows) or len(set(rows)) != len(rows):
+        return None
+    if max(b[0] for b in rows) >= min(b[2] for b in rows):
+        return None
+    # Column headers occupy the horizontal strip immediately above the first row.
+    headers = [p for p in words if p.bbox[3] <= rows[0][1] + 2 and p.bbox[0] >= max(b[2] for b in rows) - 2]
+    columns = {}
+    for word in headers:
+        box = band(word, False)
+        if not box or abs(box[3] - rows[0][1]) > 2:
+            return None
+        columns.setdefault(box, []).append(word)
+    cols = sorted(columns)
+    if len(cols) < 2 or any(a[2] > b[0] + 2 for a, b in zip(cols, cols[1:])):
+        return None
+
+    cells = [[[] for _ in cols] for _ in rows]
+    labels = {p.id for p in side + headers}
+    for word in words:
+        if word.id in labels:
+            continue
+        places = [(ri, ci) for ri, row in enumerate(rows) for ci, col in enumerate(cols)
+                  if cutouts._inside(word.bbox, (col[0], row[1], col[2], row[3]))]
+        if len(places) != 1:
+            return None
+        ri, ci = places[0]
+        cells[ri][ci].append(word)
+
+    # Each source number must retain its figure ID in this additional representation.
+    source_runs = {p.id: _piece_runs(p, figures, n) for p in words}
+    if any(re.search(r"\d", run["t"]) for line in source_runs.values() for run in line if "t" in run):
+        return None
+
+    def runs(lines):
+        result = []
+        for line in lines:
+            if result:
+                result.append({"t": " "})
+            result.extend(source_runs[line.id])
+        return result
+
+    result = []
+    for row, label in zip(cells, side):
+        captions = [_framework_captions(cell) for cell in row]
+        if not all(captions):
+            return None
+        result.append({"label": runs([label]), "cells": [[runs(item) for item in groups] for groups in captions]})
+    return {"columns": [runs(sorted(columns[c], key=lambda p: (p.bbox[1], p.bbox[0]))) for c in cols], "rows": result}
 
 
 COLLAGE_PICTURES = 3      # a panel holding at least this many pictures (photos, logos, packs) ...
@@ -1954,9 +2848,11 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         such band across it, or to the foot of the page's content;
       - a grid of pictures set edge to edge (_picture_grids), which grows to the blocks it touches;
       - diagrams dealt each other's pictures (_interleaved);
+      - a frame drawn round a group of pictures (_frames), the frame its ground (before the grids
+        inside it: the frame's group is cut whole);
       - a row of logos with logos drawn as shapes among its pictures (_logo_rows).
     Each is (box, the ground's shapes, kind: False for a ground, "band", True for a grid, "cards",
-    "logos", and for a band the id of its heading)."""
+    "logos", "frame", and for a band the id of its heading)."""
     on_page = {p.id: p for p in pp[n]}
     area = cutouts._area(page_rect)
     content = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
@@ -1998,9 +2894,28 @@ def _collage_regions(n: int, pp: dict, blocks: list, page_rect, running: frozens
         below = [c[1] for c, _h in bands if c is not b and c[1] >= b[3] - ABUT and min(b[2], c[2]) - max(b[0], c[0]) > 0]
         under.append(((b[0], b[3], b[2], min(below + [foot])), [], "band", head))
     return [(*r, False, None) for r in grounds] + sorted(under, key=lambda r: (r[0][1], r[0][0])) \
+        + [(f.bbox, [f], "frame", None) for f in _frames(pp[n], blocks, area, running)] \
         + [(r, [], True, None) for r in _picture_grids(pp[n], running, area)] \
         + [(r, [], "cards", None) for r in _interleaved(blocks, on_page)] \
         + [(r, [], "logos", None) for r in _logo_rows(blocks, pp[n], area)]
+
+
+def _frames(page: list, blocks: list, area: float, running: frozenset | set = frozenset()) -> list:
+    """The page's frames: a drawn outline (a line, no fill — a dotted box round a group of logos) that
+    no block shows, less than a ground of the page, round COLLAGE_PICTURES real pictures or more and
+    no picture block with a caption (pictures each over its name show as cards: card_groups),
+    smallest first."""
+    shown = {i for o in blocks if o.get("type") not in SHOWN_NOWHERE for i in o.get("ids") or []}
+    pics = [p for p in page if p.kind == "image" and _real(p) and not p.data.get("covered_copy")
+            and str(p.data.get("file") or "") not in running]
+    on_page = {p.id: p for p in page}
+    named = [cutouts._union([on_page[i].bbox for i in o.get("ids") or [] if i in on_page])
+             for o in blocks if o.get("type") == "image" and o.get("caption")]
+    out = [f for f in page if f.kind == "drawing" and not f.data.get("fill") and f.data.get("stroke") and f.id not in shown
+           and cutouts._area(f.bbox) < cutouts.GROUND_SHARE * area
+           and sum(cutouts._centre_in(p, f.bbox) for p in pics) >= COLLAGE_PICTURES
+           and not any(b and cutouts._inside(b, f.bbox) for b in named)]
+    return sorted(out, key=lambda f: (cutouts._area(f.bbox), f.bbox))
 
 
 def _interleaved(blocks: list, on_page: dict) -> list[tuple]:
@@ -2295,6 +3210,12 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             # (a grid of pictures found by their gutters holds no heading: pictures under two headings
             # set side by side are two panels; and a panel is read in one go: its blocks follow one
             # another in the reading, nothing of the page's between them)
+            # (a grid of pictures each over its own caption shows as cards, a picture and its name each:
+            # card_groups)
+            named = [o for o in touching if o.get("type") == "image"]
+            if grows is True and len(named) >= COLLAGE_SPLIT and len(named) == len(touching) and all(o.get("caption") for o in named):
+                log.debug("collage p%s %s: pictures each with its caption", n, box)
+                continue
             heads_in = [o for o in touching if o.get("type") == "heading"]
             if heads_in and (grows is True or not _header_row(heads_in, [o for o in touching if o not in heads_in], pieces)):
                 log.debug("collage p%s %s: headings of panels of their own", n, box)
@@ -2312,7 +3233,7 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
             pics += [p for p in orph if p not in pics]
             kind = "diagram" if grows == "cards" else "image"
             split = [o for o in touching if o.get("type") == kind and any(p.kind == "image" and _real(p) for p in pieces(o))]
-            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < (1 if grows == "logos" else COLLAGE_SPLIT):
+            if len(pics) < (COLLAGE_SPLIT if grows == "band" else COLLAGE_PICTURES) or len(split) + bool(orph) < (1 if grows in ("logos", "frame") else COLLAGE_SPLIT):
                 log.debug("collage p%s %s: %s pictures in %s blocks", n, box, len(pics), len(split))
                 continue
             group = sorted(touching, key=lambda o: order[o["id"]])
@@ -2347,7 +3268,56 @@ def plan_collages(doc: dict, pp: dict, units: dict, used: set) -> None:
                     o["_collage"] = lead["id"]
             units[lead["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
             units[lead["id"]].update(page_w=page_rect[2] - page_rect[0], collage=[o["id"] for o in group],
-                                     region=grows if grows in ("cards", "band", "logos") else "grid" if grows else "ground")
+                                     region=grows if grows in ("cards", "band", "logos", "frame") else "grid" if grows else "ground")
+
+
+def split_tabs(doc: dict, pp: dict, units: dict) -> bool:
+    """A heading's tab printed at the top of a panel of pictures, which the labels gave the panel's
+    first picture block, is cut on its own, before that block (as a tab the labels read as a block of
+    its own is): a picture of a block cut as printed (not one of PICTURE_FILES), on which a heading's
+    words lie and none of the block's own, with every other piece of the block below it (their
+    centres under its foot), and the block keeping a picture besides. Cut with the block, the tab —
+    as wide as the whole panel — widens the block's cut over the panel's other columns, so the cuts
+    printed side by side under it can't stand in one row (_rows). The heading, printed on the tab,
+    goes into the tab's cut as its lettering. Returns whether a block was split."""
+    split = False
+    for s in doc.get("sections") or []:
+        out = []
+        for b in s.get("blocks") or []:
+            n = _page_of(b)
+            if b.get("type") != "image" or b.get("image_kind") in PICTURE_FILES or b["id"] in units \
+                    or b.get("taken_into") or n not in pp:
+                out.append(b)
+                continue
+            on_page = {p.id: p for p in pp[n]}
+            own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+            heads = [on_page[i] for o in s.get("blocks") or [] if o.get("type") == "heading" and _page_of(o) == n
+                     for i in o.get("ids") or [] if i in on_page and on_page[i].kind == "text"]
+            tab = None
+            for p in own:
+                rest = [q for q in own if q is not p]
+                if p.kind == "image" and any(cutouts._on(h, p) for h in heads) \
+                        and not any(q.kind == "text" and cutouts._on(q, p) for q in rest) \
+                        and any(q.kind == "image" for q in rest) \
+                        and all((q.bbox[1] + q.bbox[3]) / 2 > p.bbox[3] for q in rest):
+                    tab = p
+                    break
+            if tab is None:
+                out.append(b)
+                continue
+            ims = b.get("images") or []
+            mine = [im for im in ims if im.get("id") == tab.id]
+            out.append({"id": f"{b['id']}t", "type": "image", "image_kind": b.get("image_kind"), "images": mine,
+                        "description": "", "alt": b.get("alt") or "", "ids": [tab.id],
+                        "source": {"page": n, "bbox": list(tab.bbox)}})
+            b["images"] = [im for im in ims if im.get("id") != tab.id]
+            b["ids"] = [i for i in b.get("ids") or [] if i != tab.id]
+            rest = [on_page[i] for i in b["ids"] if i in on_page]
+            b["source"] = {**(b.get("source") or {}), "bbox": list(cutouts._union([q.bbox for q in rest]))}
+            out.append(b)
+            split = True
+        s["blocks"] = out
+    return split
 
 
 def _words_on_own_picture(b: dict, page: list | None) -> bool:
@@ -2361,6 +3331,34 @@ def _words_on_own_picture(b: dict, page: list | None) -> bool:
     pics = [p for p in own if p.kind == "image"]
     words = [p for p in own if p.kind == "text" and str(p.data.get("text") or "").strip()]
     return len(pics) >= 2 and any(any(cutouts._centre_in(w, p.bbox) for w in words) for p in pics)
+
+
+CARD_TEXT = 6             # words of running text (a paragraph, a list) printed on a pale card make it their card
+
+
+def _text_card(b: dict, page: list | None, blocks: list, images: dict | None) -> bool:
+    """An image block of nothing but pale cards with no detail in them (light_card), each carrying
+    another block's running text — a paragraph or a list of CARD_TEXT words or more — over CARD_WORDS
+    of its area: the cards are those words' backdrop (a text box), never a picture cut with its
+    words. The words show as text; the cards, their ground, aren't shown (band_under_words)."""
+    if not page or not images:
+        return False
+    on_page = {p.id: p for p in page}
+    own = [on_page[i] for i in b.get("ids") or [] if i in on_page]
+    pics = [p for p in own if p.kind == "image"]
+    if not pics or any(p.kind == "text" and _real(p) for p in own):
+        return False
+    n = _page_of(b)
+    prose = {i for o in blocks if o is not b and _page_of(o) == n and o.get("type") in ("paragraph", "list")
+             and _words_of(o) >= CARD_TEXT for i in o.get("ids") or []}
+    for p in pics:
+        data = images.get(str(p.data.get("file") or ""))
+        if not data or not light_card(data):
+            return False
+        words = [q for q in page if q.kind == "text" and q.id in prose and cutouts._centre_in(q, p.bbox)]
+        if cutouts._union_area([q.bbox for q in words], tuple(p.bbox)) / max(cutouts._area(p.bbox), 1e-9) < CARD_WORDS:
+            return False
+    return True
 
 
 INNER_SHARE = 2 / 3      # a diagram this much of whose area lies within a larger one's can be a part of it
@@ -2753,7 +3751,7 @@ def far_text(b: dict, far: set, on_page: dict, clip) -> dict:
     return {"before": before, "after": after}
 
 
-def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
+def plan_units(doc: dict, pp: dict, images: dict | None = None) -> dict[str, dict]:
     """{block id: {"page", "own", "others"}} for every chart, diagram and picture table — every
     picture with words laid on it, and KPI tiles set on panels of their own — cut from its page
     (cutouts): its own pieces on its page (its title, callouts and notes printed there included),
@@ -2770,6 +3768,8 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     used: set[str] = set()
     plan_collages(doc, pp, units, used)
     plan_panels(doc, pp, units, used)
+    if split_tabs(doc, pp, units):
+        blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     # a diagram whose pieces all lie within another diagram's area on its page is a part of that
     # composition (a label split one model into its parts): the enclosing one is planned first and
     # takes it in whole; a part not taken in is planned after, as itself
@@ -2780,6 +3780,9 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     # (a chart or diagram whose labelled pieces span other blocks keeps its own graphic: its far
     # words are shown beside its cut, a part of a neighbour goes to that neighbour)
     regrouped = regroup_units(blocks, pp, {n: hf.get(n, set()) | heads for n in pp}, inner, units)
+    grounds = page_grounds(doc, pp)
+    running_files = running_pictures(doc)
+    mixed_logo_groups = set()
     for b in [b for b in blocks if b["id"] not in inner] + [b for b in blocks if b["id"] in inner]:
         n = _page_of(b)
         if b.get("taken_into") or b["id"] in units:
@@ -2789,7 +3792,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         # (assemble's "cut": false — other blocks' words fill much of its area — is advice only: those
         # words are removed from the cut, and the cut's own checks, here and in cutouts, decide)
         picture = b.get("type") == "image" and (b.get("image_kind") not in PICTURE_FILES or _words_on_own_picture(b, pp.get(n)))
-        if b.get("type") == "image" and not picture:
+        if b.get("type") == "image" and (not picture or _text_card(b, pp.get(n), blocks, images)):
             continue
         tiles = b.get("type") == "kpi_tiles"
         if not n or n not in pp:
@@ -2807,14 +3810,25 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         if not crop and _stepped_table(b):
             crop = cutouts._union([p.bbox for p in own if p.kind == "text"])
         own, _strays = cutouts.trim(own, crop)
-        own = _off_grounds(own, crop, b, on_page, titles.get(n))
+        own0 = own
+        own = _off_grounds(own, crop, b, on_page, titles.get(n), sorted(hf.get(n, set())))
+        running = [on_page[i] for i in hf.get(n, set()) if i in on_page and on_page[i].kind == "text"]
+        run_bands = {p.id for p in own0 if p not in own and any(cutouts._centre_in(q, p.bbox) for q in running)}
         # (the parts of a composition its labels split off — diagrams lying mostly within it — are its own)
         merged = [o for o in blocks if inner.get(o["id"]) == b["id"] and not o.get("taken_into") and o["id"] not in units]
         for o in merged:
             own += cutouts.trim([on_page[i] for i in o.get("ids") or [] if i in on_page], o.get("crop_bbox"))[0]
         rg = regrouped.get(b["id"])
         if rg:
-            own = list(rg["own"])
+            # (a band behind the running header or footer, given up above, stays given up)
+            own = [p for p in rg["own"] if p.id not in run_bands]
+        # (the picture the page is printed on — the slides' template with its header band — is the
+        # page's furniture: it never stretches the cut over the page, and the cut doesn't draw it,
+        # unless the unit's own white lettering is printed on it alone)
+        ground_n = grounds.get(n, set())
+        if ground_n:
+            own = [p for p in own if p.id not in ground_n] or own
+            ground_n = {g for g in ground_n if g in on_page and not _ground_needed(own, on_page[g], pp[n], ground_n)}
         if not own:
             continue
         # (a diagram of boxes: its pictures printed outside every box are a row of their own — the
@@ -2850,11 +3864,20 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             # the lead's decision; one crossing its edge or outside stays its own picture file)
             all_ids = o.get("ids") or []
             if all_ids and all(_id_page(i) == n for i in all_ids):
-                cand[o["id"]] = [on_page[i] for i in all_ids if i in on_page]
+                pieces = [on_page[i] for i in all_ids if i in on_page]
+                if b["type"] == "diagram" and o.get("type") == "image" and o.get("image_kind") == "logo":
+                    # A label can group a diagram's brand with the slide's recurring header logo.
+                    # Only the displayed pieces belong in the containment test, as in _pics().
+                    displayed = [p for p in pieces if p.kind != "image" or p.data.get("file") not in running_files]
+                    if displayed and len(displayed) < len(pieces):
+                        mixed_logo_groups.add((b["id"], o["id"]))
+                    pieces = displayed
+                if pieces:
+                    cand[o["id"]] = pieces
         if rg:
             # (its pieces now shown by a neighbour's cut: not in its cut)
             content.update(rg["moved_out"])
-        hidden_n = hf.get(n, set()) | taken_heads
+        hidden_n = hf.get(n, set()) | taken_heads | ground_n
 
         def attempt(own_try, content_try):
             """(clip, taken, frames) of the unit's cut with these pieces, or None: no cut to make."""
@@ -2883,7 +3906,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
             # cut showing a light word with nothing behind it isn't cut (cutouts measures both; the shell
             # decision is the cut module's)
             shown, gone, _ = cutouts.split(pp[n], whole, clip, content_try, hidden_n, used)
-            if not cutouts.worth_cutting(whole, clip, gone) or cutouts.unreadable(shown, {p.id for p in whole}):
+            if not cutouts.worth_cutting(whole, clip, gone, ground_n) or cutouts.unreadable(shown, {p.id for p in whole}):
                 return None
             return clip, taken, frames
 
@@ -2925,12 +3948,13 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
                             far_text=far_text(b, set(rg["far"]), on_page, clip_a))
         units[b["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
         units[b["id"]]["page_w"] = page_rect[2] - page_rect[0]
+        units[b["id"]]["grounds"] = set(ground_n)
         if alt and alt[2]:
+            alt_unit["grounds"] = set(ground_n)
             units[b["id"]]["alt"] = alt_unit
         if far:
             b["far_text"] = far_text(b, set(far), on_page, clip)
     # each row of pictures a diagram's boxes left out stands after it, cut as printed
-    running = frozenset(running_pictures(doc))
     for b, row in strays:
         if b["id"] not in units:
             continue
@@ -2938,7 +3962,7 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
         page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
         tall = max(p.bbox[3] - p.bbox[1] for p in row)
         loose = [p for p in pp[n] if p.kind == "image" and p not in row and _beside_row(p, row)
-                 and p.bbox[3] - p.bbox[1] <= 2 * tall and str(p.data.get("file") or "") not in running
+                 and p.bbox[3] - p.bbox[1] <= 2 * tall and str(p.data.get("file") or "") not in running_files
                  and not any(p.id in (o.get("ids") or []) for o in blocks)]
         row = sorted(row + loose, key=lambda p: (p.bbox[0], p.bbox[1]))
         rid = f"{b['id']}r"
@@ -2958,30 +3982,49 @@ def plan_units(doc: dict, pp: dict) -> dict[str, dict]:
     for o in blocks:
         t = o.get("taken_into")
         if t in units and o.get("type") == "image":
-            alt = charts_svg.wordy(o.get("alt") or "")
-            for i in o.get("ids") or []:
-                units[t].setdefault("alts", {})[i] = alt
+            if (t, o["id"]) in mixed_logo_groups:
+                # A name for the group can describe the omitted header or the whole slide.
+                # A specific placement may still carry its own source label.
+                for im in o.get("images") or []:
+                    if isinstance(im, dict) and im.get("alt") and im.get("id") and im.get("file") not in running_files:
+                        units[t].setdefault("alts", {})[im["id"]] = charts_svg.wordy(im["alt"])
+            else:
+                alt = charts_svg.wordy(o.get("alt") or "")
+                for i in o.get("ids") or []:
+                    units[t].setdefault("alts", {})[i] = alt
     return units
 
 
-def _off_grounds(own: list, crop, b: dict, on_page: dict, title_ids=()) -> list:
+def _off_grounds(own: list, crop, b: dict, on_page: dict, title_ids=(), running_ids=()) -> list:
     """A unit's pieces less the page's panel behind its title: a filled shape the labels gave the unit
     that lies behind the page's own title, which the unit's graphic area (`crop`, assemble's) leaves
     out, is the page's panel, not the unit's graphic (a page's title is never in a unit's cut): it
     doesn't stretch the cut, it stays the backdrop, drawn where it reaches the cut, clipped at its edge
     (as a shared ground in plan_panels); and the unit's shapes printed off that panel, while all its
     words lie on it, are the panel's ornaments (a mark at the page's edge by its title), not the
-    unit's. Without a crop, or with the title within it (a slide cut whole): as it is."""
+    unit's. Without a crop, or with the title within it (a slide cut whole): as it is.
+    So, too, a filled shape of the unit's behind the page's running header or footer (`running_ids`:
+    its words), which the crop leaves out: one of its paths is the header's band (a white pill under
+    the running line, painted with the graphic's own white shapes as one piece), and the header is
+    never in a cut — it doesn't stretch the cut over the page's top, and stays drawn where it reaches
+    the cut."""
     if not crop:
         return own
     mine = set(b.get("ids") or [])
-    title = [on_page[i] for i in title_ids or () if i in on_page and i not in mine and on_page[i].kind == "text"
-             and not cutouts._centre_in(on_page[i], crop)]
-    grounds = [p for p in own if p.kind == "drawing" and p.data.get("fill")
-               and not cutouts._inside(p.bbox, crop) and any(cutouts._centre_in(q, p.bbox) for q in title)]
+
+    def off_crop(ids):
+        return [on_page[i] for i in ids or () if i in on_page and i not in mine and on_page[i].kind == "text"
+                and not cutouts._centre_in(on_page[i], crop)]
+
+    def behind(ws):
+        return [p for p in own if p.kind == "drawing" and p.data.get("fill")
+                and not cutouts._inside(p.bbox, crop) and any(cutouts._centre_in(q, p.bbox) for q in ws)]
+    title = off_crop(title_ids)
+    grounds = behind(title)
+    bands = [p for p in behind(off_crop(running_ids)) if p not in grounds]
     if not grounds:
-        return own
-    kept = [p for p in own if p not in grounds]
+        return [p for p in own if p not in bands] or own
+    kept = [p for p in own if p not in grounds and p not in bands]
     words = [p for p in kept if p.kind == "text"]
     for g in grounds:
         if words and all(cutouts._centre_in(p, g.bbox) for p in words):
@@ -3122,6 +4165,62 @@ def _heads_taken(doc: dict, pp: dict) -> set[str]:
     return heads - kept
 
 
+def page_grounds(doc: dict, pp: dict) -> dict[int, set[str]]:
+    """{page: the ids of the pictures it is printed on}: a picture covering GROUND_SHARE of its page
+    or more, the same picture (by its digest, else its file) printed so on RUNNING_PICTURE_PAGES
+    pages or more — the slides' template, its header band, logo dots and footer band drawn in one
+    picture. It is the pages' furniture, as their running header and footer are: no block's own
+    piece, never part of what a cut or a picture of the page shows."""
+    sizes = {p.get("page"): float(p.get("width") or 0) * float(p.get("height") or 0) for p in doc.get("pages") or []}
+    found: dict[str, dict[int, set[str]]] = {}
+    for n, ps in pp.items():
+        area = sizes.get(n) or cutouts._area((0.0, 0.0, max((p.bbox[2] for p in ps), default=0.0),
+                                             max((p.bbox[3] for p in ps), default=0.0)))
+        for p in ps:
+            key = str(p.data.get("sha1") or p.data.get("file") or "") if p.kind == "image" else ""
+            if key and area > 0 and cutouts._area(p.bbox) >= cutouts.GROUND_SHARE * area:
+                found.setdefault(key, {}).setdefault(n, set()).add(p.id)
+    out: dict[int, set[str]] = {}
+    for by_page in found.values():
+        if len(by_page) >= RUNNING_PICTURE_PAGES:
+            for n, ids in by_page.items():
+                out.setdefault(n, set()).update(ids)
+    return out
+
+
+def drop_grounds(doc: dict, pp: dict) -> None:
+    """A picture block shows no picture its page is printed on (page_grounds): a strip of product
+    photos the labels gave the slide's template ground with is those photos, laid out as they sit,
+    without the page's header band and footer band around them."""
+    grounds = page_grounds(doc, pp)
+    if not grounds:
+        return
+    for s in doc.get("sections") or []:
+        for b in s.get("blocks") or []:
+            g = grounds.get(_page_of(b) or 0)
+            if b.get("type") != "image" or not g or b.get("cutout") or len(b.get("images") or []) < 2:
+                continue
+            keep = [im for im in b["images"] if not (isinstance(im, dict) and im.get("id") in g)]
+            if keep and len(keep) < len(b["images"]):
+                b["images"] = keep
+
+
+def _ground_needed(own: list, ground, page: list, grounds: set[str]) -> bool:
+    """The unit's own light words (white lettering) are printed on the page's ground picture with
+    nothing else of the page under them (no other picture, no dark shape): the ground is what makes
+    them readable, so their cut keeps it as their backdrop."""
+    backs = [q for q in page if q.id not in grounds and (
+        (q.kind == "image" and not q.data.get("hidden"))
+        or (q.kind == "drawing" and str(q.data.get("fill") or "").startswith("#") and cutouts._lum(q.data["fill"]) < cutouts.LIGHT))]
+    for t in own:
+        col = str(t.data.get("colour") or "")
+        if t.kind != "text" or not cutouts._content(t) or not col.startswith("#") or cutouts._lum(col) < cutouts.LIGHT:
+            continue
+        if cutouts._centre_in(t, ground.bbox) and not any(cutouts._centre_in(t, b.bbox) for b in backs):
+            return True
+    return False
+
+
 def _unit(n: int, own: list, page: list, clip, content, hidden_ids: set, used: set) -> dict:
     """A unit's pieces and the pieces removed from its cut: other content blocks' pieces and the
     page's header, footer and heading; a loose word or picture the cut's edge would slice through
@@ -3196,6 +4295,8 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
     claimed: set[str] = set()      # pictures and loose frames an earlier cut shows (each shown once)
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as src:
         for s in doc["sections"]:
+            # (a group's chart with no title of its own is named by its group's heading, its title in the PDF)
+            heads = {b["chart_group_head"]: _plain(b.get("runs"), figures) for b in s["blocks"] if b.get("chart_group_head")}
             for b in s["blocks"]:
                 u = units.get(b["id"])
                 if not u:
@@ -3208,7 +4309,8 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                 # (an SVG's <title> and <desc> carry no number: one there couldn't be marked as the
                 # document's figure; the numbers are the cut's own text and the values table)
                 if b["type"] == "chart":
-                    title = charts_svg.wordy(_plain(b["title"], figures)) or charts_svg.wordy(s["heading_plain"])
+                    title = charts_svg.wordy(_plain(b["title"], figures)) \
+                        or charts_svg.wordy(heads.get(b.get("chart_group"), "")) or charts_svg.wordy(s["heading_plain"])
                     desc = charts_svg.describe(charts_svg.model(b, figures))
                 elif b["type"] == "diagram":
                     title = charts_svg.wordy(_plain(b["title"], figures) or s["heading_plain"])
@@ -3218,18 +4320,19 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                 n = u["page"]
                 figs = [(fid, f["raw"], tuple(f["source"]["bbox"])) for fid, f in figures.items()
                         if (f.get("source") or {}).get("page") == n and f.get("raw") and f["source"].get("bbox")]
-                c = cutouts.cut(src, n, u["own"], u["others"], uid=f"{b['id']}-cut", title=title, desc=desc,
+                axis_ref = f"{b['id']}-axis" if b.get("axis_caption") else None
+                c = cutouts.cut(src, n, u["own"], u["others"], uid=f"{b['id']}-cut", title=title, desc=desc, axis_ref=axis_ref,
                                 text_as_path=text_as_path, figures=figs, page=u.get("pieces"),
                                 content=u.get("content"), hidden=u.get("hidden"), used=claimed,
-                                alts=u.get("alts") or {})
+                                alts=u.get("alts") or {}, grounds=u.get("grounds") or ())
                 if c is None and u.get("alt"):
                     # (the cut stretched by its far words is refused: cut without them, the words
                     # shown beside it; a block only the stretched cut took in shows as itself)
                     a = u["alt"]
-                    c = cutouts.cut(src, n, a["own"], a["others"], uid=f"{b['id']}-cut", title=title, desc=desc,
+                    c = cutouts.cut(src, n, a["own"], a["others"], uid=f"{b['id']}-cut", title=title, desc=desc, axis_ref=axis_ref,
                                     text_as_path=text_as_path, figures=figs, page=a.get("pieces"),
                                     content=a.get("content"), hidden=a.get("hidden"), used=claimed,
-                                    alts=u.get("alts") or {})
+                                    alts=u.get("alts") or {}, grounds=a.get("grounds") or ())
                     if c is not None:
                         u = a
                         b["far_text"] = a["far_text"]
@@ -3243,6 +4346,17 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                     continue
                 if c.missed:
                     log.warning("v2 render: %s numbers in the cut of %s found no figure", c.missed, b["id"])
+                units[b["id"]]["shown"] = set(c.shown)      # (what the page shows in a cut: inline_marks)
+                # (headings printed inside the cut — a panel's own name bars — stay headings of the
+                # page, read before the picture; one only repeating the cut's own name is said once)
+                said = {" ".join(t.split()).casefold() for t in (title, s["heading_plain"])}
+                b["_cut_headings"] = [h for h in s.get("_taken", ()) if h.get("type") == "heading"
+                                      and h.get("taken_into") == b["id"] and h.get("ids") and set(h["ids"]) <= c.shown
+                                      and " ".join(charts_svg.wordy(_plain(h.get("runs"), figures)).split()).casefold() not in said | {""}]
+                if b.get("diagram_kind") == "framework_boxes" and u.get("collage") and not b.get("edge_list"):
+                    printed = [p for p in u["pieces"] if p.id in c.shown]
+                    if any(p.kind == "text" and p.id not in b.get("ids", []) for p in printed):
+                        b["matrix"] = _framework_matrix(printed, figures, n)
                 words = charts_svg.wordy(" ".join(p.data.get("text", "") for p in u["own"] if p.kind == "text"))
                 b["cutout"] = {"kind": c.kind, "svg": signed_layer(c.svg, figures), "w": c.width, "h": c.height, "title": title, "desc": desc,
                             "missed": c.missed, "alt": words[:300] or title, "page": n,
@@ -3260,6 +4374,60 @@ ROW_SIDE = 1 / 3          # two cuts side by side may overlap left to right by t
 ROW_GAP = 16              # CSS px between two cuts of a row (the .v2-row gap)
 
 
+CHART_ROW_W = 960         # CSS px: the report's column at its widest, which a group's charts share in a row
+CHART_SCALE = 1.0         # a group's charts are set no smaller than this many CSS px per PDF point, rows allowing
+
+
+def _chart_groups(s: dict) -> None:
+    """Sibling charts printed under one title (assemble's `chart_group`, its heading's
+    `chart_group_head`) are one item (`group`): the heading, then the charts in the PDF's order in a
+    grid of equal cells, as many to a row as fit in the report's column at their printed size
+    (CHART_SCALE), the rows filled evenly (8 charts: two rows of 4; 5: rows of 3 and 2)
+    (`group_cols`); on a narrower screen two to a row when they pair up evenly (`group_cols_m`), then
+    one. The grid is no wider than its cells at the scale cuts show at most (`group_max`)."""
+    out: list[dict] = []
+    for it in s.get("plan") or []:
+        b = it.get("b")
+        key = b.get("chart_group") if b else None
+        prev = out[-1] if out else None
+        if key and prev is not None and prev.get("group_key") == key and not it.get("marker") \
+                and not it.get("gallery") and not it.get("scan"):
+            prev["group"].append(b)
+            continue
+        if b and b.get("chart_group_head") and not it.get("gallery") and not it.get("scan"):
+            it = {**it, "group_key": b["chart_group_head"], "group": []}
+        elif key and not it.get("gallery") and not it.get("scan"):
+            it = {**it, "b": None, "group_key": key, "group": [b]}
+        out.append(it)
+    plan = []
+    for it in out:
+        g = it.get("group")
+        if g is None:
+            plan.append(it)
+            continue
+        if len(g) < 2:
+            # (a heading left with one chart or none: each shows as itself)
+            base = {k: v for k, v in it.items() if k not in ("group", "group_key")}
+            if base.get("b"):
+                plan.append(base)
+                base = {"b": None, "marker": None, "anchor": False, "title": [], "page": base.get("page")}
+            plan += [{**base, "b": c} for c in g]
+            continue
+        k = len(g)
+        widths = sorted(float((c.get("cutout") or {}).get("w") or 0) for c in g)
+        w = widths[len(widths) // 2] * CHART_SCALE
+        fit = max(1, int((CHART_ROW_W + ROW_GAP) // (w + ROW_GAP))) if w > 0 else k
+        rows = -(-k // min(fit, k))
+        cols = -(-k // rows)
+        it["group_cols"] = cols
+        it["group_cols_m"] = 2 if cols >= 2 and k % 2 == 0 else 1
+        maxes = [c["cutout"]["max"] for c in g if (c.get("cutout") or {}).get("max")]
+        if len(maxes) == k:
+            it["group_max"] = cols * min(maxes) + ROW_GAP * (cols - 1)
+        plan.append(it)
+    s["plan"] = plan
+
+
 def _rows(s: dict) -> None:
     """Cuts printed side by side — consecutive in reading order, on one page, their heights on the
     page overlapping, each to the right of the last (overlapping it by at most ROW_SIDE) — are one
@@ -3269,7 +4437,7 @@ def _rows(s: dict) -> None:
     each cut's cell is no wider than its cut, and the room left over goes between them."""
     def box(it):
         b = it.get("b")
-        if not b or it.get("gallery") or not b.get("cutout") or not b["cutout"].get("bbox"):
+        if not b or it.get("gallery") or it.get("group") or not b.get("cutout") or not b["cutout"].get("bbox"):
             return None
         return tuple(float(v) for v in b["cutout"]["bbox"].split(","))
     out: list[dict] = []
@@ -3277,7 +4445,7 @@ def _rows(s: dict) -> None:
         prev = out[-1] if out else None
         bx = box(it)
         last = None
-        if prev is not None and bx and not it.get("marker"):
+        if prev is not None and bx and not it.get("marker") and not it["b"].get("_card"):
             members = prev.get("row") or ([prev["b"]] if box(prev) else [])
             if members and members[-1]["cutout"].get("page") == it["b"]["cutout"].get("page"):
                 last = tuple(float(v) for v in members[-1]["cutout"]["bbox"].split(","))
@@ -3299,6 +4467,87 @@ def _rows(s: dict) -> None:
             it["row_max"] = max(math.ceil(span * cutouts.MAX_SCALE),
                                 sum(c.get("max") or 0 for c in cs) + ROW_GAP * (len(cs) - 1))
     s["plan"] = out
+
+
+def _item_blocks(it: dict) -> list[dict]:
+    """The blocks a plan item shows (a gallery's, a row's, its block; a row of cards', theirs)."""
+    if it.get("cards"):
+        return [b for c in it["cards"] for x in c["items"] for b in _item_blocks(x)]
+    blocks = it.get("gallery") or it.get("row") or ([it["b"]] if it.get("b") else [])
+    return list(blocks) + list(it.get("group") or []) + list(it.get("scan") or [])
+
+
+CARD_SHRINK = 0.8         # a cut a row of cards would show at less than this share of its size in the page's column
+
+
+def _cards_shrink_cuts(items: list, row_w: float) -> bool:
+    """Would laying these plan items out as a row of cards (together `row_w` points wide, printed)
+    show a cut in them smaller than CARD_SHRINK of its size in the page's column? A card is its
+    printed share of the row, so a cut in it is its width's share of the row; in the column it is
+    its share of the page it is printed on. Two pages' columns side by side (a spread's) would
+    halve every tile and table in them: such a row is read down the column instead."""
+    if not row_w:
+        return False
+    for it in items:
+        for b in _item_blocks(it):
+            cut = b.get("cutout") or {}
+            if cut.get("w") and cut.get("share") and cut["w"] / row_w < CARD_SHRINK * cut["share"] / 100:
+                return True
+    return False
+
+
+def plan_cards(s: dict) -> None:
+    """The section's reading plan with each row of cards (card_groups) as one item, `cards`: a card
+    each, its plan items inside it (a heading card's in the order printed, top down), as wide as
+    printed (`w`). An item between them that belongs to no card goes with the card before it; the
+    page's marker of the first card stands before the row. A row whose cards don't all show in the
+    plan (one cut into another) stays as it was."""
+    plan = s.get("plan") or []
+    rows: dict[int, list] = {}
+    for b in s.get("blocks") or []:
+        if b.get("_card"):
+            rows.setdefault(b["_card"]["row"], []).append(b)
+    for rid, leads in rows.items():
+        members = []
+        for b in leads:
+            ids = set(b["_card"].get("order") or [b["id"]])
+            members.append(ids)
+        where = []
+        for k, it in enumerate(plan):
+            ids = {x["id"] for x in _item_blocks(it)}
+            hit = [c for c, m in enumerate(members) if ids & m]
+            if len(hit) > 1:
+                where = None
+                break
+            if hit:
+                where.append((k, hit[0]))
+        if not where or {c for _k, c in where} != set(range(len(leads))):
+            continue
+        first, last = where[0][0], where[-1][0]
+        if [c for _k, c in where] != sorted(c for _k, c in where) or plan[first] is not next(
+                (it for it in plan if leads[0]["id"] in {x["id"] for x in _item_blocks(it)}), None):
+            continue
+        cards = [{"w": b["_card"]["w"], "figure": bool(b["_card"].get("figure")), "items": []} for b in leads]
+        if _cards_shrink_cuts(plan[first:last + 1], sum(c["w"] for c in cards)):
+            continue
+        at = dict(where)
+        c = 0
+        for k in range(first, last + 1):
+            c = at.get(k, c)
+            cards[c]["items"].append(plan[k])
+        out = []
+        lead = plan[first]
+        if lead.get("marker"):
+            out.append({"b": None, "marker": lead["marker"], "anchor": lead.get("anchor"), "title": lead.get("title") or [],
+                        "page": lead.get("page")})
+            cards[0]["items"][0] = {**lead, "marker": None, "anchor": False}
+        for card, b in zip(cards, leads):
+            order = {i: k for k, i in enumerate(b["_card"].get("order") or [])}
+            if order:
+                card["items"].sort(key=lambda it: min((order.get(x["id"], len(order)) for x in _item_blocks(it)), default=len(order)))
+        out.append({"b": None, "marker": None, "anchor": False, "title": [], "page": lead.get("page"), "cards": cards})
+        plan[first:last + 1] = out
+    s["plan"] = plan
 
 
 def release_taken(doc: dict) -> list[str]:
@@ -3371,20 +4620,28 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     if pdf_bytes and pieces:
         doc = copy.deepcopy(doc)
         pp = cutouts.page_pieces(pieces)
-        units = plan_units(doc, pp)
+        units = plan_units(doc, pp, images)
+        drop_grounds(doc, pp)
+        unseen_pictures(doc, pp, pdf_bytes, units)
         place_icons(doc, pp)
         faded_blocks(doc, pp, pdf_bytes, units)
         place_captions(doc, pp, units)
+        card_groups(doc, pp, units, pdf_bytes)
     doc = normalise(doc)
     cut_files = make_cuts(doc, units, pdf_bytes, text_as_path=text_as_path) if units else {}
     for s_ in doc["sections"]:
         # (a row of pictures set apart from its boxes shows only as its cut)
         s_["blocks"] = [b for b in s_["blocks"] if not (b.get("_row_of") and not b.get("cutout"))]
     release_taken(doc)
+    if pdf_bytes and pp:
+        inline_marks(doc, pp, units, pdf_bytes)
     for s_ in doc["sections"]:
+        _chart_groups(s_)
         _rows(s_)
+        plan_cards(s_)
     if pp:
         images = dict(images or {})
+        set_aside_files(doc, pdf_bytes, images)
         join_pictures(doc, pp, pdf_bytes, images)
         frame_pictures(doc, pp, images)
     if pdf_bytes:

@@ -1,0 +1,108 @@
+{
+  "pdf": "ITC JP Morgan India Investor Summit 2020",
+  "units": "PDF points, top-left origin. Bounds enclose the printed graphic, including its own axes and legends. A separate heading and slide furniture are outside the graphic.",
+  "pages": {
+    "3": {
+      "diagrams": [
+        {
+          "kind": "hub_and_spoke",
+          "title": "Strategic directions – ITC FMCG",
+          "bbox": [14, 65, 885, 437],
+          "max_area_ratio": 1.25
+        }
+      ]
+    },
+    "6": {
+      "charts": [
+        {
+          "kind": "combo_bar_line",
+          "title": "Q1",
+          "bbox": [28, 325, 240, 510],
+          "max_area_ratio": 1.25,
+          "points": [
+            {"label": "FY17", "value": "58"},
+            {"label": "FY17", "value": "2.4%"},
+            {"label": "FY18", "value": "69"},
+            {"label": "FY18", "value": "2.6%"},
+            {"label": "FY19", "value": "128"},
+            {"label": "FY19", "value": "4.5%"},
+            {"label": "FY20", "value": "181"},
+            {"label": "FY20", "value": "5.9%"},
+            {"label": "FY21", "value": "257"},
+            {"label": "FY21", "value": "7.6%"}
+          ]
+        },
+        {
+          "kind": "combo_bar_line",
+          "title": "Q2",
+          "bbox": [272, 333, 473, 509],
+          "max_area_ratio": 1.25,
+          "points": [
+            {"label": "FY17", "value": "65"},
+            {"label": "FY17", "value": "2.4%"},
+            {"label": "FY18", "value": "90"},
+            {"label": "FY18", "value": "3.2%"},
+            {"label": "FY19", "value": "159"},
+            {"label": "FY19", "value": "5.0%"},
+            {"label": "FY20", "value": "221"},
+            {"label": "FY20", "value": "6.7%"}
+          ]
+        },
+        {
+          "kind": "combo_bar_line",
+          "title": "Q3",
+          "bbox": [505, 328, 697, 508],
+          "max_area_ratio": 1.25,
+          "points": [
+            {"label": "FY17", "value": "49"},
+            {"label": "FY17", "value": "1.9%"},
+            {"label": "FY18", "value": "122"},
+            {"label": "FY18", "value": "4.3%"},
+            {"label": "FY19", "value": "173"},
+            {"label": "FY19", "value": "5.4%"},
+            {"label": "FY20", "value": "256"},
+            {"label": "FY20", "value": "7.7%"}
+          ]
+        },
+        {
+          "kind": "combo_bar_line",
+          "title": "Q4",
+          "bbox": [731, 322, 922, 509],
+          "max_area_ratio": 1.25,
+          "points": [
+            {"label": "FY17", "value": "93"},
+            {"label": "FY17", "value": "3.2%"},
+            {"label": "FY18", "value": "175"},
+            {"label": "FY18", "value": "5.7%"},
+            {"label": "FY19", "value": "228"},
+            {"label": "FY19", "value": "7.0%"},
+            {"label": "FY20", "value": "256"},
+            {"label": "FY20", "value": "8.1%"}
+          ]
+        }
+      ]
+    },
+    "8": {
+      "diagrams": [
+        {
+          "kind": "pyramid",
+          "title": "Annual Consumer Spends",
+          "bbox": [21, 68, 525, 508],
+          "max_area_ratio": 1.25
+        },
+        {
+          "kind": "other_diagram",
+          "title": "Market Standing",
+          "bbox": [537, 133, 940, 491],
+          "max_area_ratio": 1.25,
+          "parts": [
+            {
+              "title": "Classmate logo beside the Notebooks rank",
+              "bbox": [748.56, 143.16, 817.68, 185.64]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

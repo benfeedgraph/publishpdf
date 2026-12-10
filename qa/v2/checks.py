@@ -20,7 +20,8 @@ Per PDF page ("region" = the web content from the page's anchor #pN to the next 
   visual     no text overlapping text, no white box on a non-white page (1440 px and 390 px)
 Site checks (JavaScript off): numbers %, one h1 per page and titles as headings, JSON-LD valid,
 Dataset links resolve, canonical, image alt filled.
-Charts, tables and titles use a model's reading of the PDF (reference.py), not ground truth.
+Charts, tables and titles use the available PDF inventory. Source-reviewed geometry and values
+are used where available (reference.py).
 """
 import argparse
 import json
@@ -34,7 +35,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import reference  # noqa: E402
+import reference
+from section_regions import split_page_text  # noqa: E402
 
 ANCH = re.compile(r"^p(\d+)$")
 NUM = re.compile(r"(?<![\w.])\d[\d,]*(?:\.\d+)?")
@@ -108,6 +110,27 @@ def count_seq(hay: str, seq: list[str]) -> int:
 
 
 # ------------------------------------------------------------------ the PDF side
+def printed_column_text(pages: list[dict]) -> str:
+    """Include complete printed cells that wrap over furniture-classified lines in one column."""
+    tokens = []
+    for page in pages:
+        previous = None
+        for line in sorted(page["lines"], key=lambda line: line["order"]):
+            b = line["bbox"]
+            if previous:
+                a = previous
+                overlap = min(a[2], b[2]) - max(a[0], b[0])
+                height = min(a[3] - a[1], b[3] - b[1])
+                wrapped = (height > 0 and overlap >= 0.5 * min(a[2] - a[0], b[2] - b[0])
+                           and 0.25 * height <= b[1] - a[1] <= 1.55 * height)
+                if not wrapped:
+                    tokens.append("\0")
+            tokens.extend(toks(line["text"]))
+            previous = b
+        tokens.append("\0")
+    return " " + " ".join(tokens) + " "
+
+
 def pdf_pages(facts: dict) -> dict[int, dict]:
     out = {}
     for p in facts["pages"]:
@@ -139,6 +162,7 @@ class Static(HTMLParser):
         self.all_text, self.headings, self.jsonld, self.canonical, self.imgs, self.ids = [], [], [], [], [], set()
         self._h = None
         self._script = None
+        self.section_pages = {}
 
     def _hidden(self):
         return any(t in self.HIDE for t in self.stack)
@@ -148,6 +172,8 @@ class Static(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag == "section" and a.get("data-section") and self._in("main"):
+            self.section_pages[a["data-section"]] = [int(n) for n in a.get("data-pages", "").split() if n.isdecimal()]
         if a.get("id"):
             self.ids.add(a["id"])
             m = ANCH.match(a["id"])
@@ -296,12 +322,24 @@ def unit_orders(lines: list[dict]) -> dict[str, list[dict]]:
 
 
 # ------------------------------------------------------------------ checks
-def check_order(lines: list[dict], hay: str) -> dict:
+ORDER_TOKEN = re.compile(r"[~≈]\s*\d+|[^\W_]+")
+
+
+def order_tokens(text: str) -> list[str]:
+    """An approximate chart callout and an exact number in a paragraph mark different positions."""
+    if "~" not in text and "≈" not in text:
+        return toks(text)
+    return ["~" + t[1:].lstrip() if t.startswith(("~", "≈")) else t
+            for t in ORDER_TOKEN.findall(norm(text))]
+
+
+def check_order(lines: list[dict], text: str) -> dict:
+    hay = " " + " ".join(order_tokens(text)) + " "
     best = None
     for key, seq in unit_orders(lines).items():
         pos, used, last = [], [], -1
         for l in seq:
-            t = toks(l["text"])
+            t = order_tokens(l["text"])
             if len(t) < 2:
                 continue
             s = " " + " ".join(t) + " "
@@ -323,10 +361,36 @@ def check_order(lines: list[dict], hay: str) -> dict:
     return best
 
 
+MULTIPLIER = re.compile(r"(?<![\w.])(?:\d+(?:\.\d+)?\s*)?[x×](?!\w)", re.I)
+
+
+def multiplier(text: str) -> str:
+    return "".join(text.lower().split()).replace("×", "x")
+
+
+def repeated_heading_content(lines: list[dict], section_headings: set[str], page_title: str) -> tuple[Counter, set[str]]:
+    """A section title already shown can carry its own numbers. Body values still need page evidence."""
+    heading_words, heading_numbers, body_numbers = Counter(), set(), set()
+    title = " ".join(toks(page_title))
+    numeric_title = title in section_headings and bool(nums(page_title))
+    for line in lines:
+        text = line["text"]
+        key = " ".join(toks(text))
+        if key in section_headings:
+            heading_words.update(words(text))
+        if numeric_title:
+            target = heading_numbers if key == title else body_numbers
+            target.update(nums(text))
+    return heading_words, heading_numbers - body_numbers
+
+
 def chart_values(points: list[dict]) -> list[str]:
     out = []
     for p in points:
-        v = norm(str(p.get("value", ""))).replace(",", "")
+        v = norm(str(p.get("value", ""))).replace(",", "").strip()
+        if MULTIPLIER.fullmatch(v):
+            out.append(multiplier(v))
+            continue
         m = re.search(r"-?\d+(?:\.\d+)?", v)
         if m:
             out.append(m.group(0).lstrip("-"))
@@ -396,14 +460,31 @@ def check_figures(kind: str, items: list[dict], R: dict, n: int, loc: dict, line
         chosen = None
         if bb:
             cov = [(c, _inter(cb, bb) / max(_area(bb), 1e-6), _area(cb) / max(_area(bb), 1e-6), cb, how, sc) for c, cb, sc, how in cuts]
-            whole = [x for x in cov if x[1] >= 0.9 and x[2] <= 2.5]
-            big = [x for x in cov if x[1] >= 0.9 and x[2] > 2.5]
+            max_area_ratio = it.get("max_area_ratio", 2.5)
+            whole = [x for x in cov if x[1] >= 0.9 and x[2] <= max_area_ratio]
+            big = [x for x in cov if x[1] >= 0.9 and x[2] > max_area_ratio]
             parts = [x for x in cov if x[1] >= 0.05]
             union = _union_cover(bb, [x[3] for x in parts])
+            # Diagram references may describe parts of the same composition. A plotted chart
+            # needs its own cut when another distinct plot is printed beside it.
+            merged = [x for x in whole if kind == "chart" and any(other is not it and other.get("bbox")
+                      and _area(other["bbox"]) > 0 and _inter(bb, other["bbox"]) == 0
+                      and _inter(x[3], other["bbox"]) >= 0.9 * _area(other["bbox"])
+                      for other in items)]
+            whole = [x for x in whole if x not in merged]
             if whole:
                 x = min(whole, key=lambda x: x[2])
                 chosen = x[0]
                 row["a"] = {"pass": True, "cover": round(x[1], 2), "size": round(x[2], 2), "how": x[4], "ncc": x[5]}
+                # Even a full-size outer cut can leave a labelled part in another standalone image.
+                for part in it.get("parts", []):
+                    box = part["bbox"]
+                    for other, cb, _, _ in cuts:
+                        if other is not chosen and _inter(cb, box) >= 0.85 * max(_area(cb), _area(box)):
+                            row["a"].update({"pass": False, "why": f"{part['title']} is shown in a separate cut"})
+                            break
+            elif merged:
+                row["a"] = {"pass": False, "why": "merged with a separate reference chart", "cover": round(max(x[1] for x in merged), 2)}
             elif big:
                 x = min(big, key=lambda x: x[2])
                 row["a"] = {"pass": False, "why": f"inside a picture {x[2]:.1f}x its size", "cover": round(x[1], 2)}
@@ -428,7 +509,9 @@ def check_figures(kind: str, items: list[dict], R: dict, n: int, loc: dict, line
             vals = chart_values(it.get("points") or [])
             txt = (chosen.get("svgText") or "") + " " + (chosen.get("tableText") or "")
             ns, ts = num_set(txt), set(toks(txt))
-            found = sum(present(v, ns, ts) for v in vals)
+            multiples = {multiplier(m[0]) for m in MULTIPLIER.finditer(txt)}
+            multiples.update(multiplier(v) for v in chosen.get("tableMultipliers", []))
+            found = sum(v in multiples if v.endswith("x") else present(v, ns, ts) for v in vals)
             row["c"] = {"pass": not vals or found >= 0.9 * len(vals), "found": found, "of": len(vals),
                         "in_details": chosen.get("inDetails"), "why": f"numbers readable {found}/{len(vals)}"}
         else:
@@ -673,6 +756,7 @@ def main():
         for n, parts in statics[path].regions.items():
             if n not in static_region:
                 static_region[n] = " ".join(parts)
+    static_region.update(split_page_text(statics))
 
     cookie = {"Cookie": f"ppdf_session={run.get('token')}", "x-ppdf-csrf": "1"}
 
@@ -723,7 +807,10 @@ def main():
         return " ".join(toks("\n".join(l["text"] for l in seq)))
     pdf_alls = [" " + " ".join(page_stream(P, k) + " \u0000" for _, P in sorted(pdf.items())) + " "
                 for k in ("order", "gorder", "xy")]
-    pdf_all = pdf_alls[0]
+    pdf_alls.append(printed_column_text(facts["pages"]))
+    # Repeated lines near a page edge are classified as furniture for reading-order checks.
+    # A signature or date printed there still counts when comparing how often the site shows it.
+    printed_lines = Counter(" ".join(toks(line["text"])) for page in facts["pages"] for line in page["lines"])
     pdf_line_counts = {}
 
     # presence and order of pages across the site
@@ -740,16 +827,19 @@ def main():
     for n in range(1, N + 1):
         P, R, rf = pdf[n], regions.get(n), ref.get(n, {"title": "", "charts": [], "tables": [], "diagrams": []})
         row = {"page": n}
-        row["present"] = {"pass": R is not None and flat.count(n) <= 1 and not (R or {}).get("dupAnchor"),
-                          "html": (R or {}).get("html"), "why": "" if R else "no anchor #p%d on the site" % n}
+        anchors = (R or {}).get("anchorCount", 1 if R else 0)
+        duplicate = flat.count(n) > 1 or (R or {}).get("dupAnchor") or anchors > 1
+        row["present"] = {"pass": anchors == 1 and not duplicate, "html": (R or {}).get("html"),
+                          "why": f"duplicate anchor #p{n}" if duplicate else ("" if anchors else f"no anchor #p{n} on the site")}
+        if R and R.get("fragments"):
+            row["present"]["sections"] = [part["html"] for part in R["fragments"]]
         if R is None:
             for k in ("title", "order", "misplaced", "missing", "doubled", "charts", "diagrams", "tables", "crawl", "visual"):
                 row[k] = {"pass": False, "why": "page not on the site"}
             pages_out[n] = row
             continue
-        hay = " " + " ".join(toks(R.get("text", ""))) + " "
         row["title"] = title_check(rf.get("title", ""), R, pmap.get(n), regions, P["all_text"])
-        row["order"] = check_order(P["lines"], hay)
+        row["order"] = check_order(P["lines"], R.get("text", ""))
         mis = {}
         for m, tk in region_toks.items():
             if m != n:
@@ -769,10 +859,7 @@ def main():
         shown_heads = {" ".join(toks(h["text"])) for m, Rm in regions.items() if m < n and (
             Rm.get("html") == R.get("html") or (Rm.get("section") and Rm.get("section") == R.get("section")))
             for h in Rm.get("headings") or []}
-        repeated = Counter()
-        for l in P["lines"]:
-            if " ".join(toks(l["text"])) in shown_heads:
-                repeated.update(words(l["text"]))
+        repeated, heading_numbers = repeated_heading_content(P["lines"], shown_heads, (pmap.get(n) or {}).get("title", ""))
         pc = pc - repeated
         # a PDF page whose text layer has no spaces ("thecompanyisrequired") is matched letters-only
         web_letters = "".join(rt)
@@ -785,7 +872,7 @@ def main():
         tot_w = sum(pc.values())
         web_nums, hid_nums = num_set(R.get("text", "")), num_set(R.get("hidden", ""))
         pdf_nums = set(nums(P["text"]))
-        miss_n = sorted(v for v in pdf_nums if not present(v, web_nums | hid_nums, set()))
+        miss_n = sorted(v for v in pdf_nums if v not in heading_numbers and not present(v, web_nums | hid_nums, set()))
         hid_n = sorted(v for v in pdf_nums if not present(v, web_nums, set()) and present(v, hid_nums, set()))
         row["missing"] = {"words_missing": miss_w_n, "words": tot_w, "pct": round(miss_w_n / tot_w, 3) if tot_w else 0,
                           "numbers_missing": len(miss_n), "numbers": len(pdf_nums),
@@ -813,7 +900,7 @@ def main():
             if len(t) >= 4:
                 key = " ".join(t)
                 if key not in pdf_line_counts:
-                    pdf_line_counts[key] = max(count_seq(pa, t) for pa in pdf_alls)
+                    pdf_line_counts[key] = max(printed_lines[key], *(count_seq(pa, t) for pa in pdf_alls))
                 c_web, c_pdf = count_seq(web_all, t), pdf_line_counts[key]
                 if c_web > c_pdf:
                     dbl.append(f"{l['text'][:60]} (x{c_web}, PDF x{c_pdf})")

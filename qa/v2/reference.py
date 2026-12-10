@@ -6,11 +6,13 @@ Two input formats are read:
     out-perpage-q2.json): pages[].blocks[] with category/kind/title/data/rows/cols/n_nodes;
   - the v2 labelled pages (SPEC "Labelled page"): one JSON per page or a list, blocks[] with
     type/chart_kind/points/header_rows/rows/nodes.
+Reviewed source PDFs may also have measured areas and values in figure_references/<sha256>.json.
 The result is {page: {"title", "charts": [{kind, title, points: [{label, series, value}]}],
 "tables": [{rows, cols}], "diagrams": [{kind, nodes}]}}. It is a model's reading, not ground truth:
 the checks say so where they use it.
 """
 import json
+import re
 from pathlib import Path
 
 INVENTORY = Path("/Users/diyavirmani/Desktop/pp/itc-qa/inventory")
@@ -128,4 +130,12 @@ def load_areas(path: Path | None) -> dict[int, dict]:
             else:
                 e["diagrams"].append({"kind": b.get("diagram_kind"), "title": _runs_text(b.get("title")), "bbox": src["bbox"],
                                       "nodes": len(b.get("nodes") or []), "id": b.get("id")})
+    # Hand-reviewed PDF geometry is independent of a particular build's inferred ownership.
+    # Other pages and figure types retain their usual assembled references.
+    digest = ((d.get("metadata") or {}).get("source_pdf") or {}).get("sha256", "")
+    if isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest):
+        reviewed = Path(__file__).with_name("figure_references") / (digest + ".json")
+        if reviewed.is_file():
+            for n, types in json.loads(reviewed.read_text())["pages"].items():
+                out.setdefault(int(n), {"charts": [], "diagrams": []}).update(types)
     return out

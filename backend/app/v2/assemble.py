@@ -89,6 +89,10 @@ HEADER_GAP = 2.0              # two columns' headers on one line: their gap is a
 GROUND_SHARE = 0.5            # a picture or shape covering this share of the page is its ground, not its content
 HEADING_SIZE = 1.2            # a shown line this many times the page's usual type size is a heading
 OTHER_SHARE = 0.1             # a cut whose area other blocks' words and pictures fill more than this share of is not cut
+GROUP_OVER = 0.25             # a group's title spans at least this share of each of two charts side by side under it
+GROUP_REACH = 4               # ... its foot within this many of its type sizes over their tops
+GROUP_ALIKE = 0.6             # sibling charts: each one's width and height at least this share of the group's usual
+GROUP_NEAR = 3                # a chart's own area: its printed values and its pieces within this many of their lines
 
 
 # a title's joining mark at a line's end: the phrase goes on ("Paperboards, Paper &", "Growth -")
@@ -531,6 +535,56 @@ def title_over(t: tuple, size: float, g: tuple, others: list) -> float | None:
     return max(gap, 0.0)
 
 
+def chart_body(b: dict, pp: dict, leave=frozenset()) -> tuple | None:
+    """A chart's own area on its page, to tell it from its siblings: where its printed values stand
+    and its pieces lying within GROUP_NEAR of their lines of them (its bars, its own title, its
+    labels), never a far word or a shape a label gave it from elsewhere on the page. A chart with
+    fewer than two values printed: its graphic (chart_graphic). `leave`: pieces not counted."""
+    ids = [i for i in block_ids(b) if i in pp and i not in leave]
+    vals = []
+    for pt in b.get("points") or []:
+        v = pp.get(str(pt.get("value_id") or "")) if isinstance(pt, dict) else None
+        if v is not None and v.is_text and v.id not in leave and v not in vals:
+            vals.append(v)
+    if len(vals) < 2:
+        return chart_graphic(ids, pp)
+    core = union([v.bbox for v in vals])
+    m = GROUP_NEAR * statistics.median(v.bbox[3] - v.bbox[1] for v in vals)
+    reach = (core[0] - m, core[1] - m, core[2] + m, core[3] + m)
+    near = [pp[i].bbox for i in ids if reach[0] <= pp[i].bbox[0] and pp[i].bbox[2] <= reach[2]
+            and reach[1] <= pp[i].bbox[1] and pp[i].bbox[3] <= reach[3]]
+    return union([core] + near)
+
+
+def _across(a: tuple, b: tuple) -> float:
+    """How far two boxes overlap left to right (negative: the gap between them)."""
+    return min(a[2], b[2]) - max(a[0], b[0])
+
+
+def _down(a: tuple, b: tuple) -> float:
+    """How far two boxes overlap top to bottom (negative: the gap between them)."""
+    return min(a[3], b[3]) - max(a[1], b[1])
+
+
+def _alike(a: tuple, b: tuple) -> bool:
+    """Two charts' areas of a size: each one's width and height at least GROUP_ALIKE of the other's."""
+    wa, ha, wb, hb = a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1]
+    return min(wa, wb) >= GROUP_ALIKE * max(wa, wb) and min(ha, hb) >= GROUP_ALIKE * max(ha, hb)
+
+
+def _in_lines(ps: list) -> list:
+    """Pieces in reading order: line by line (sharing half the smaller height), left to right."""
+    lines: list[list] = []
+    for p in sorted(ps, key=lambda p: (p.bbox[1], p.bbox[0])):
+        ln = next((ln for ln in lines if _down(ln[0].bbox, p.bbox) >= 0.5 * min(ln[0].bbox[3] - ln[0].bbox[1],
+                                                                                 p.bbox[3] - p.bbox[1])), None)
+        if ln is None:
+            lines.append([p])
+        else:
+            ln.append(p)
+    return [p for ln in lines for p in sorted(ln, key=lambda p: p.bbox[0])]
+
+
 def title_within(t: tuple, g: tuple, slack: float = 1.0) -> bool:
     """A title printed inside its chart's own graphic (a picture whose top band carries the chart's
     name): it is on its graphic, as a title set over it is."""
@@ -765,6 +819,8 @@ class Assembler:
         if not lp.get("read_from_picture"):
             blocks = self._unhide(n, blocks, moves)
         problems["chart_pairing"] = self._pair_charts(n, blocks, moves)
+        if self._group_charts(n, blocks, moves, set(_ids_of(lp.get("title_ids")))):
+            problems["chart_pairing"] = self._pair_charts(n, blocks, moves)     # (each chart's own title, again)
         self._chart_numbers(n, blocks, moves)
         self._photo_text(n, blocks, moves)
         title_ids = [i for i in dict.fromkeys(_ids_of(lp.get("title_ids")))
@@ -930,6 +986,131 @@ class Assembler:
             g["ids"] = [i for i in g["ids"] if i not in tids] + old
             moves.append(f"{', '.join(tids)}: chart title moved to the chart whose graphic is under it")
         return problems
+
+    def _group_charts(self, n: int, blocks: list[dict], moves: list[str], page_title: set[str]) -> bool:
+        """Sibling charts printed under one title are one group. A chart title set over two charts or
+        more side by side (across GROUP_OVER of each, its foot within GROUP_REACH of its type sizes
+        over their tops, no other chart between, no sibling's own title on its line), the charts alike
+        in size (GROUP_ALIKE), is no chart's own title: it is the group's heading, with the words a
+        group chart has on its line over the group (its unit, "(₹ cr.)"); the band or banner it is
+        printed on is decoration. The group is those charts and the charts alike under the title with
+        no other block's words between: in the PDF's order (row by row) right after their heading,
+        each keeping its own title and words. Heading and charts carry the group's key
+        (`chart_group`, the heading's `chart_group_head`) for the page to set them as one. Returns
+        whether a group was made."""
+        pp = self.pages[n]["pieces"]
+        charts = [b for b in blocks if b.get("type") == "chart" and b.get("source") != "picture"]
+        if len(charts) < 2:
+            return False
+        tids = {id(b): [i for i in _ids_of(b.get("title_ids")) if i in pp and pp[i].is_text] for b in charts}
+        found = 0
+        grouped: set[int] = set()
+        cands = sorted({i for b in charts for i in tids[id(b)] if i not in page_title and not self.running.running(pp[i])},
+                       key=lambda i: (pp[i].bbox[1], pp[i].bbox[0]))
+        for tid in cands:
+            t = pp[tid]
+            if not any(tid in tids[id(b)] for b in charts):
+                continue                            # (already its group's heading)
+            size = t.size or (t.bbox[3] - t.bbox[1]) or 1.0
+            free = [b for b in charts if id(b) not in grouped]
+            body = {id(b): chart_body(b, pp, {tid}) for b in free}
+            body = {k: v for k, v in body.items() if v}
+            under = []
+            for c in free:
+                g = body.get(id(c))
+                if not g or not (-0.5 * size <= g[1] - t.bbox[3] <= GROUP_REACH * size):
+                    continue
+                if _across(t.bbox, g) < GROUP_OVER * min(t.bbox[2] - t.bbox[0], g[2] - g[0]):
+                    continue
+                if any(o is not c and body.get(id(o)) and body[id(o)][1] >= t.bbox[3] - 0.5 * size
+                       and body[id(o)][3] <= g[1] + 0.5 * size and _across(body[id(o)], g) > 0
+                       and _across(body[id(o)], t.bbox) > 0 for o in free):
+                    continue                        # (another chart between the title and it)
+                under.append(c)
+            if len(under) < 2 or not all(_alike(body[id(a)], body[id(c)]) for a in under for c in under):
+                continue
+            # (a row of charts each with its own title on this line: the line is their titles, not one)
+            if any(i != tid and _down(pp[i].bbox, t.bbox) >= 0.5 * min(pp[i].bbox[3] - pp[i].bbox[1], t.bbox[3] - t.bbox[1])
+                   for c in under for i in tids[id(c)]):
+                continue
+            # the group: those charts and the charts alike under the title, no other block's words between
+            members = list(under)
+            mine = {i for c in charts for i in block_ids(c)}
+            foreign = [p for b in blocks if b.get("type") not in HIDDEN and not any(b is c for c in charts)
+                       for i in block_ids(b) if (p := pp.get(i)) is not None and p.is_text and i not in page_title
+                       and i not in mine]
+            for c in free:
+                g = body.get(id(c))
+                if any(c is m for m in members) or not g or g[1] < t.bbox[3] - 0.5 * size \
+                        or not all(_alike(g, body[id(m)]) for m in under):
+                    continue
+                band = (g[0], t.bbox[3], g[2], g[1])
+                if any(inside(p.center, band, 0.0) for p in foreign):
+                    continue
+                members.append(c)
+            top = min(body[id(m)][1] for m in members)
+            # (its other lines: title lines of a chart's set right over or under it, over the group)
+            heads = [t]
+            grown = True
+            while grown:
+                grown = False
+                for i in [i for c in charts for i in tids[id(c)]]:
+                    q = pp[i]
+                    if q in heads or q.bbox[3] > top:
+                        continue
+                    if any(max(q.bbox[1] - h.bbox[3], h.bbox[1] - q.bbox[3]) <= 0.6 * size
+                           and _across(q.bbox, h.bbox) >= 0.5 * min(q.bbox[2] - q.bbox[0], h.bbox[2] - h.bbox[0]) for h in heads):
+                        heads.append(q)
+                        grown = True
+            lines = list(heads)
+            # (the words a group chart prints on the title's line, over the group: the group's unit)
+            for m in members:
+                for i in block_ids(m):
+                    q = pp.get(i)
+                    if q is None or not q.is_text or q in heads or i in tids[id(m)] or q.bbox[3] > top:
+                        continue
+                    if any(h.bbox[1] - 0.5 * size <= q.center[1] <= h.bbox[3] + 0.5 * size for h in lines):
+                        heads.append(q)
+            head_ids = [p.id for p in _in_lines(heads)]
+            # (the band or banner the title is printed on: decoration, now the heading shows the title)
+            bands = [i for c in charts for i in block_ids(c) if i in pp and not pp[i].is_text
+                     and any(inside(h.center, pp[i].bbox, 0.0) for h in lines)
+                     and pp[i].bbox[3] - pp[i].bbox[1] <= 3 * (max(h.bbox[3] for h in lines) - min(h.bbox[1] for h in lines))
+                     and not any(inside(((body[id(m)][0] + body[id(m)][2]) / 2, (body[id(m)][1] + body[id(m)][3]) / 2),
+                                        pp[i].bbox, 0.0) for m in members)]
+            gone = set(head_ids) | set(bands)
+            for c in charts:
+                for k in list(c):
+                    if (k == "ids" or k.endswith("_ids")) and isinstance(c[k], list):
+                        c[k] = [i for i in c[k] if not (isinstance(i, str) and i in gone)]
+                for pt in c.get("points") or []:
+                    if isinstance(pt, dict) and str(pt.get("value_id") or "") in gone:
+                        pt["value_id"] = None
+            found += 1
+            key = f"p{n}g{found}"
+            rows: list[list[dict]] = []
+            for m in sorted(members, key=lambda m: (body[id(m)][1], body[id(m)][0])):
+                g = body[id(m)]
+                row = next((r for r in rows if _down(body[id(r[0])], g) >= 0.5 * min(g[3] - g[1], body[id(r[0])][3] - body[id(r[0])][1])), None)
+                if row is None:
+                    rows.append([m])
+                else:
+                    row.append(m)
+            ordered = [m for r in rows for m in sorted(r, key=lambda m: body[id(m)][0])]
+            at = min(k for k, b in enumerate(blocks) if any(b is m for m in ordered))
+            rest = [b for b in blocks if not any(b is m for m in ordered)]
+            at = sum(1 for b in blocks[:at] if not any(b is m for m in ordered))
+            for m in ordered:
+                m["chart_group"] = key
+                grouped.add(id(m))
+            head = {"type": "heading", "level": 2, "ids": head_ids, "chart_group_head": key}
+            blocks[:] = rest[:at] + [head] + ordered + rest[at:]
+            if bands:
+                blocks.append({"type": "decoration", "ids": bands})
+            for c in charts:
+                tids[id(c)] = [i for i in tids[id(c)] if i not in gone]
+            moves.append(f"{', '.join(head_ids)}: the title over {len(ordered)} sibling charts, set as their group's heading")
+        return bool(found)
 
     def _region(self, b: dict, n: int, kinds: tuple[str, ...]) -> tuple | None:
         ids = block_ids(b)
@@ -1562,14 +1743,18 @@ class Assembler:
     def _table_continues(self, tbl: dict, nxt: dict, n: int) -> bool:
         """The next page's first table goes on with this one: its caption, if it prints one, says
         nothing new (_captions_agree), and its printed header agrees with the table's
-        (_heads_agree), or it prints none and has the same number of columns."""
+        (_heads_agree), or it prints none and has the same number of columns. The labels' word that
+        the page carries on is taken, unless the table prints a header of its own that is not this
+        one's, over another number of columns: that is another table (the AR's p16 depreciation
+        table under p15's operating-lease table)."""
         ncols, head, head0 = self._table_shape(nxt, n)
         # what the table has printed to name itself: its captions and its header's words (a note's
         # name set in the header's first cell)
         prev_cap = " ".join(self._text(g["caption"]["ids"], g["page"]) for g in tbl["page_groups"] if g.get("caption"))
         prev_cap += " " + " ".join(self._text(c.get("ids") or [], g["page"]) for g in tbl["page_groups"]
                                    for r in g.get("header_rows") or [] for c in r)
-        if nxt.get("continues_previous") is True:
+        if nxt.get("continues_previous") is True and (not head or ncols == tbl.get("columns") or self._heads_agree(
+                head, tbl.get("_head") or Counter(), head0, tbl.get("_head0") or Counter())):
             return True                                  # (the label says so)
         carry = self._rows_carry_on(tbl, nxt, n)
         if carry and (not head or self._heads_agree(head, tbl.get("_head") or Counter(), head0, tbl.get("_head0") or Counter())):
@@ -1647,6 +1832,9 @@ class Assembler:
             return None
         if b.get("role") == "unlabelled":
             out["role"] = "unlabelled"
+        for k in ("chart_group", "chart_group_head"):
+            if b.get(k):
+                out[k] = b[k]
         out.setdefault("_last_page", n)
         out.setdefault("_tail", b)
         out.setdefault("_tail_page", n)
@@ -2655,6 +2843,57 @@ class Assembler:
                 return p
         return None
 
+    def _combo_bar_labels(self, chart: dict, texts: list[dict]) -> list[dict]:
+        """Promote a complete row of printed bar values aligned to the categories of a combo chart.
+
+        Some readings place the line's percentages in points and leave the amounts inside the bars
+        as loose words. Require a distinct category under every amount and a percentage above it in
+        the same column. Leave incomplete or ambiguous rows as printed text.
+        """
+        cats, points = chart["categories"], chart["points"]
+        if chart["chart_kind"] != "combo_bar_line" or chart["series"] or len(cats) < 2 or len(points) != len(cats):
+            return texts
+        lines = {p["category"]: p for p in points if p.get("source") == "text_layer"
+                 and self.b.figures.get(p.get("figure"), {}).get("kind") == "percent"}
+        if len(lines) != len(cats) or any(len(c.get("ids", [])) != 1 for c in cats):
+            return texts
+        axes = [self.pieces[c["ids"][0]].bbox for c in cats]
+        bars = {}
+        for text in texts:
+            runs = text["runs"]
+            if len(runs) != 1 or len(text["ids"]) != 1:
+                continue
+            fid = runs[0].get("f")
+            figure = self.b.figures.get(fid, {})
+            if figure.get("kind") != "number":
+                continue
+            pid = text["ids"][0]
+            box = self.pieces[pid].bbox
+            x = (box[0] + box[2]) / 2
+            matches = [i for i, axis in enumerate(axes) if axis[0] <= x <= axis[2] and box[3] <= axis[1]]
+            if len(matches) != 1 or matches[0] in bars:
+                return texts
+            i = matches[0]
+            line_box = self.b.figures[lines[i]["figure"]]["source"]["bbox"]
+            line_x = (line_box[0] + line_box[2]) / 2
+            if not (axes[i][0] <= line_x <= axes[i][2] and line_box[3] <= box[1]):
+                return texts
+            bars[i] = (box, {"category": i, "series": 0, "value": figure["raw"], "figure": fid,
+                             "source": "text_layer", "value_id": pid, **text})
+        if len(bars) != len(cats):
+            return texts
+        boxes = [box for box, _ in bars.values()]
+        if max(box[1] for box in boxes) >= min(box[3] for box in boxes):
+            return texts
+        chart["series"] = [{"name": "", "runs": [], "kind": kind} for kind in ("bar", "line")]
+        chart["points"] = []
+        for i, category in enumerate(cats):
+            amount = bars[i][1]
+            self.b.figures[amount["figure"]].update(role="chart_label", row_label=category["name"])
+            chart["points"].extend([amount, {**lines[i], "series": 1}])
+        promoted = {p["value_id"] for _, p in bars.values()}
+        return [text for text in texts if text["ids"][0] not in promoted]
+
     def _chart(self, b: dict, n: int, sec_id: str, bid: str) -> dict | None:
         ids = block_ids(b)
         region = self._region(b, n, ("drawing", "image")) or union(
@@ -2766,6 +3005,7 @@ class Assembler:
                 texts.append(el)
                 all_ids += el["ids"]
                 pieces.append(p)
+        texts = self._combo_bar_labels(out, texts)
         if texts:
             out["texts"] = texts
         _, others = self.take_all(ids, n, bid)
@@ -2831,7 +3071,85 @@ class Assembler:
         self._decor(out, others)
         out["source"] = self._source(n, pieces + others)
         out["crop_bbox"], out["cut"] = self._cut(out["ids"], n)
+        parts = self._parts(b, out, n, sec_id)
+        if parts:
+            out["parts"] = parts
         return out
+
+    def _parts(self, b: dict, out: dict, n: int, sec_id: str) -> list[dict]:
+        """A diagram's words as its parts, in reading order, for the page to carry as text: each
+        part's name (`label`) and what it says (`text`, one entry per item), as runs of its own lines.
+        The reading's parts (label.apply_parts) where it gave them for at least half of the diagram's
+        lines; else its nodes as read: a node whose first lines are bold and the rest plain is named by
+        those lines, any other node is its words. Its numbers are the figures its nodes and words
+        already show (never new ones); [] when one can't be matched."""
+        own = [i for nd in out.get("nodes") or [] for i in nd.get("ids") or []
+               if i in self.pieces and self.pieces[i].is_text and self.pieces[i].page == n]
+        loose = [i for t in out.get("texts") or [] for i in t.get("ids") or []]
+        mine = set(own) | set(loose)
+        given: list[tuple[list[str], list[list[str]]]] = []
+        seen: set[str] = set()
+        for pt in b.get("parts") or []:
+            if not isinstance(pt, dict):
+                continue
+            label = [i for i in _ids_of(pt.get("label_ids")) if i in mine and i not in seen]
+            seen.update(label)
+            items = []
+            for it in pt.get("items") or []:
+                ids = [i for i in _ids_of(it) if i in mine and i not in seen]
+                seen.update(ids)
+                if ids:
+                    items.append(ids)
+            if label or items:
+                given.append((label, items))
+        if not given or 2 * len(seen) < len(mine):
+            given = []
+            for nd in out.get("nodes") or []:
+                ids = [i for i in nd.get("ids") or [] if i in mine]
+                if not ids:
+                    continue
+                # (a line is bold when every word of it is; a plain line has no bold word)
+                style = [{bool(w.style[0]) for w in self.pieces[i].words} for i in ids]
+                k = next((j for j, x in enumerate(style) if x != {True}), len(ids))
+                if 0 < k < len(ids) and all(x == {False} for x in style[k:]):
+                    given.append((ids[:k], [ids[k:]]))
+                else:
+                    given.append(([], [ids]))
+            given += [([], [[i]]) for i in loose]
+        parts = []
+        for label, items in given:
+            lr = self._runs_again(label, n, sec_id) if label else []
+            tr = [self._runs_again(ids, n, sec_id) for ids in items]
+            if lr is None or any(r is None for r in tr):
+                return []
+            if lr or any(tr):
+                parts.append({"label": lr, "text": [r for r in tr if r]})
+        return parts if len(parts) >= 2 else []
+
+    def _runs_again(self, ids: list[str], n: int, sec_id: str) -> list[dict] | None:
+        """Runs of lines a block already shows, for its text once more: each number in them the
+        figure already made for it (the same raw, the same place), no new figure and no figure's
+        number used up (None when a number has no figure yet)."""
+        words = [w for i in ids for w in self.pieces[i].words]
+        if not words:
+            return []
+        count = self.b._counter.get(n)
+        before = set(self.b.figures)
+        runs = self.b.emphasised_runs(words, n, emphasis=False, section_id=sec_id, role="text")
+        made = {f: self.b.figures.pop(f) for f in [f for f in self.b.figures if f not in before]}
+        if count is None:
+            self.b._counter.pop(n, None)
+        else:
+            self.b._counter[n] = count
+        swap: dict[str, str] = {}
+        for fid, f in made.items():
+            box = f["source"]["bbox"]
+            old = next((g for g, e in self.b.figures.items() if e["source"].get("page") == n and e.get("raw") == f.get("raw")
+                        and all(abs(a - c) <= 1.0 for a, c in zip(e["source"].get("bbox") or (), box))), None)
+            if old is None:
+                return None
+            swap[fid] = old
+        return [{**r, "f": swap[r["f"]]} if "f" in r and r["f"] in swap else r for r in runs]
 
     def _crop(self, ids: list[str], n: int) -> list[float]:
         """The area of the page a table's part is cut from: every piece of its own on this page, but

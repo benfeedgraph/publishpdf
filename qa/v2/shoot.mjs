@@ -5,6 +5,7 @@
 // (web/w390-pNN.jpg). Writes <run-dir>/dom.json: per page the region's visible text in DOM order,
 // its text boxes (for the overlap check), pictures, SVGs (charts), tables, headings, white boxes.
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
+import { joinSections } from "./section_regions.mjs";
 import { chromium } from "/Users/diyavirmani/Desktop/pp/apply19-qa/browser/node_modules/playwright-core/index.mjs";
 
 const args = process.argv.slice(2);
@@ -12,6 +13,7 @@ const dir = args[0];
 const opt = (k, d) => { const i = args.indexOf(k); return i > 0 ? args[i + 1] : d; };
 const siteKind = opt("--site", "preview");
 const run = JSON.parse(readFileSync(`${dir}/run.json`, "utf8"));
+const apiOrigin = new URL(run.api);
 const facts = JSON.parse(readFileSync(`${dir}/pdf/facts.json`, "utf8"));
 const nPages = facts.pages.length;
 const mobile = new Set((opt("--mobile", "") || "").split(",").filter(Boolean).map(Number));
@@ -19,17 +21,28 @@ if (!mobile.size) for (let n = 1; n <= nPages; n += 6) mobile.add(n);
 const root = siteKind === "published" ? run.published_root : run.preview_root;
 const pages = (siteKind === "published" ? run.published_pages : run.preview_pages).filter((p) => p.file);
 mkdirSync(`${dir}/web`, { recursive: true });
+const mainSchema = existsSync(dir + "/schema.json") ? JSON.parse(readFileSync(dir + "/schema.json", "utf8")) : {};
+const sectionOrder = new Map((mainSchema.sections || []).map((s, i) => [s.id, i]));
+const owners = new Map();
+for (const section of mainSchema.sections || []) for (const n of section.pages || []) {
+  if (!owners.has(n)) owners.set(n, new Set());
+  owners.get(n).add(section.id);
+}
+const shared = [...owners].filter(([, sections]) => sections.size > 1).map(([n]) => n);
+
 
 // Runs in the page: everything the checks need about each PDF page's web region.
-function extract() {
+function extract(sharedPages = []) {
+  const split = new Set(sharedPages);
   const ANCH = /^p(\d+)$/;
   const main = document.querySelector("main") || document.body;
-  const SKIP = "script,style,noscript,template,nav,[data-nocheck],.to-top";
+  const SKIP = "script,style,noscript,template,nav,[data-nocheck],.to-top" + (split.size ? ",footer" : "");
   const near = (c) => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(",").map(Number); return { r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1 }; };
   const white = (c) => c && c.a >= 0.9 && c.r >= 242 && c.g >= 242 && c.b >= 242;
   const effBg = (el) => { for (let e = el; e; e = e.parentElement) { const c = near(getComputedStyle(e).backgroundColor); if (c && c.a > 0.05) return c; } return { r: 255, g: 255, b: 255, a: 1 }; };
   const box = (r) => ({ x: Math.round(r.left), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) });
-  const regions = new Map();   // page -> region
+  const regions = new Map();   // page/section -> region
+  const anchors = [];
   const blank = () => ({ text: [], chunkEls: [], nodes: [], hidden: [], rects: [], imgs: [], svgs: [], cuts: [], tables: [], headings: [], whiteBoxes: [], dupAnchor: false });
   // A chart or diagram placed as it is in the PDF (a vector cut or the PDF's picture) = a "cut":
   // an <img> or an inline <svg>. Its container is its <figure> (or itself), plus a <details> or
@@ -62,6 +75,8 @@ function extract() {
       declared: bb && bb.length === 4 && bb.every(Number.isFinite) ? { page: +(dec.getAttribute("data-page") || 0) || null, bbox: bb } : null,
       svgText: kind === "svg" ? [...el.querySelectorAll("text")].map((t) => t.textContent.trim()).filter(Boolean).join(" ").slice(0, 4000) : "",
       tableText: tables.map((t) => t.textContent.replace(/\s+/g, " ").trim()).join(" | ").slice(0, 6000),
+      tableMultipliers: tables.flatMap(t => [...t.querySelectorAll("td")].map(cell => cell.textContent.trim())
+        .filter(value => /^(?:\d+(?:\.\d+)?\s*)?[x×]$/i.test(value))),
       tableNumeric: tables.reduce((a, t) => a + [...t.querySelectorAll("td")].filter((c) => /\d/.test(c.textContent)).length, 0),
       inDetails: tables.some((t) => !!t.closest("details")),
       figText: conts.map((c) => c.textContent.replace(/\s+/g, " ").trim()).join(" ").slice(0, 6000),
@@ -70,13 +85,41 @@ function extract() {
   };
   // content before the first anchor (the web page's own title) belongs to the first page on it
   let pre = blank(), cur = pre, order = 0;
-  const reg = (n, el) => {
-    if (regions.has(n)) { regions.get(n).dupAnchor = true; return regions.get(n); }
-    const R = pre || blank(); pre = null;
-    Object.assign(R, { page: n, order: order++, anchorY: visible(el) ? Math.round(el.getBoundingClientRect().top + scrollY) : null,
-      section: (el.closest("[data-section]") || el.nextElementSibling?.closest?.("[data-section]") || el.nextElementSibling?.querySelector?.("[data-section]"))?.getAttribute("data-section") || null,
-      anchorTag: el.tagName, anchorInTable: !!el.closest("table") });
-    regions.set(n, R); return R;
+  const ownerOf = el => {
+    const owner = el.closest("section[data-section][data-pages]");
+    if (owner) return owner;
+    // The renderer places the chapter's first page marker and its h1 immediately before the section.
+    let next = el.closest("p.v2-pm,h1.web-sec-title")?.nextElementSibling;
+    if (next?.matches("h1.web-sec-title")) next = next.nextElementSibling;
+    return next?.matches("section[data-section][data-pages]") ? next : null;
+  };
+  const sectionOf = el => ownerOf(el)?.dataset.section || null;
+  const keyFor = (n, section) => split.has(n) ? n + "/" + (section || "") : String(n);
+  const reg = (n, el, anchor) => {
+    const section = sectionOf(el), key = keyFor(n, section);
+    if (regions.has(key)) {
+      const R = regions.get(key);
+      if (anchor) R.dupAnchor = ++R.anchorCount > 1;
+      return R;
+    }
+    const R = (!split.has(n) && pre) || blank(); pre = null;
+    Object.assign(R, {page:n, section, order:order++, anchorCount:anchor ? 1 : 0,
+      anchorY:visible(el) ? Math.round(el.getBoundingClientRect().top + scrollY) : null,
+      anchorTag:el.tagName, anchorInTable:!!el.closest("table")});
+    regions.set(key, R); return R;
+  };
+  // Continuation markers identify the physical page without duplicating its one #pN link.
+  const continuation = el => {
+    if (!el.matches("section[data-section][data-pages],h1.web-sec-title,p.v2-pm,tbody[data-page]")) return null;
+    const owner = ownerOf(el);
+    if (!owner) return null;
+    const pages = owner.getAttribute("data-pages").split(/\s+/).map(Number);
+    let n = null;
+    if (el === owner || el.matches("h1.web-sec-title")) n = pages[0];
+    else if (el.matches('p.v2-pm[data-nocheck="page"]')) n = Number(/^\s*Page\s+(\d+)\b/.exec(el.textContent)?.[1]);
+    else if (el.matches("tbody[data-page]")) n = Number(el.dataset.page);
+    if (n && !pages.includes(n)) return -1;
+    return split.has(n) ? n : null;
   };
   // shown to a reader: not display:none / hidden / transparent, and not the screen-reader-only
   // pattern (a 1 px box with its overflow clipped), which only assistive tech and crawlers read
@@ -92,7 +135,7 @@ function extract() {
   };
   const tw = document.createTreeWalker(main, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => {
-      if (n.nodeType !== 1 || ANCH.test(n.id || "")) return NodeFilter.FILTER_ACCEPT;
+      if (n.nodeType !== 1 || ANCH.test(n.id || "") || (n.matches("p.v2-pm") && continuation(n))) return NodeFilter.FILTER_ACCEPT;
       if (n.matches(SKIP)) return NodeFilter.FILTER_REJECT;
       if (visible(n)) return NodeFilter.FILTER_ACCEPT;
       const s = getComputedStyle(n);   // screen-reader-only text, a closed <details>: kept apart (in the HTML, not shown as text)
@@ -108,7 +151,18 @@ function extract() {
     if (node.nodeType === 1) {
       const el = node;
       const m = el.id && el.id.match(ANCH);
-      if (m) { cur = reg(+m[1], el); continue; }
+      if (m) {
+        const n = Number(m[1]);
+        anchors.push(n);
+        const owner = split.size ? ownerOf(el) : null;
+        const outside = owner && !owner.dataset.pages.split(/\s+/).map(Number).includes(n);
+        cur = outside ? blank() : reg(n, el, true);
+        continue;
+      }
+      const sourcePage = split.size && continuation(el);
+      if (sourcePage === -1) cur = blank();
+      else if (sourcePage) cur = reg(sourcePage, el, false);
+      if (split.has(cur.page) && sectionOf(el) !== cur.section) continue;
       const tag = el.tagName;
       const r = el.getBoundingClientRect();
       if (tag === "IMG" && r.width >= 40 && r.height >= 30) {
@@ -178,7 +232,7 @@ function extract() {
             cols: Math.max(0, ...pt.rows.map((x) => x.cells.length)), caption: i === 0 ? (el.caption?.textContent?.trim() || "") : "",
             cells: pt.rows.slice(0, 400).map((x) => [...x.cells].map(ctext)), el };
           if (i === 0 && pt.page == null) cur.tables.push(rec);
-          else (later[pt.page] ||= []).push(rec);
+          else (later[keyFor(pt.page, sectionOf(el))] ||= []).push(rec);
         });
       } else if (/^H[1-6]$/.test(tag)) {
         cur.headings.push({ level: +tag[1], text: el.textContent.replace(/\s+/g, " ").trim() });
@@ -188,6 +242,7 @@ function extract() {
         if (white(c) && !white(effBg(el.parentElement))) cur.whiteBoxes.push({ kind: "element", tag, cls: String(el.className).slice(0, 80), box: box(r) });
       }
     } else {
+      if (split.has(cur.page) && sectionOf(node.parentElement) !== cur.section) continue;
       const t = node.textContent;
       if (!t.trim()) continue;
       if (node.parentElement.closest("[data-nocheck]")) continue;   // e.g. a page marker "Page 4" that is also the anchor
@@ -209,7 +264,10 @@ function extract() {
       for (const x of rs) cur.rects.push({ id, ...box(x), t: t.trim().slice(0, 40) });
     }
   }
-  for (const [n, parts] of Object.entries(later)) { const R = regions.get(+n) || cur; R.tables.push(...parts); }
+  for (const [key, parts] of Object.entries(later)) {
+    const R = regions.get(key) || (!split.size && cur);
+    if (R) R.tables.push(...parts);
+  }
   // pictures with a white border on a non-white page = a white cut-out box
   const cv = document.createElement("canvas"); cv.width = cv.height = 48; const cx = cv.getContext("2d", { willReadFrequently: true });
   for (const R of regions.values()) {
@@ -250,7 +308,7 @@ function extract() {
     R.hidden = R.hidden.join(" ");
     R.text = R.text.join(" ").replace(/\s+/g, " ").trim();
   }
-  return { title: document.title, pageBg, pageWhite, height: document.documentElement.scrollHeight, regions: [...regions.values()] };
+  return { title: document.title, pageBg, pageWhite, height: document.documentElement.scrollHeight, anchors, regions: [...regions.values()] };
 }
 
 async function loadAll(page) {
@@ -263,11 +321,17 @@ async function loadAll(page) {
   });
 }
 
-const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" });
+const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  args: ["--disable-background-networking"] });
 const out = { site: siteKind, root, width: 1440, pages: {}, htmlPages: [] };
 async function pass(width, want) {
   const ctx = await b.newContext({ viewport: { width, height: 1000 }, deviceScaleFactor: 1 });
   await ctx.addCookies([{ name: "ppdf_session", value: run.token, url: run.api }]);
+  if (["localhost", "127.0.0.1", "[::1]"].includes(apiOrigin.hostname)) {
+    // A local report can link external fonts and tags. Keep local QA traffic on the local stack.
+    await ctx.route("**/*", route => new URL(route.request().url()).origin === apiOrigin.origin
+      ? route.continue() : route.abort());
+  }
   if (siteKind === "published") {     // the published pages link their own origin, which is read via /sites/<slug>/ here
     for (const h of run.published_hosts || []) await ctx.route(`http://${h}/**`, async (rt) => {
       const u = new URL(rt.request().url()); const r = await ctx.request.get(`${run.api}${root}${u.pathname}${u.search}`);
@@ -275,14 +339,14 @@ async function pass(width, want) {
     });
   }
   const page = await ctx.newPage();
-  const seen = new Set();
+  const seen = new Set(), captures = new Map();
   // the report's own pages first; the site root repeats the landing page
   const ordered = pages.filter((p) => p.path !== "").concat(pages.filter((p) => p.path === ""));
   for (const p of ordered) {
-    if (want && ![...want].some((n) => !seen.has(n))) break;
+    if (!shared.length && want && [...want].every(n => seen.has(String(n)))) break;
     await page.goto(`${run.api}${root}/${p.path}`, { waitUntil: "load", timeout: 90000 }).catch(() => {});
     await loadAll(page);
-    const info = await page.evaluate(extract);
+    const info = await page.evaluate(extract, shared);
     // the site's fixed / sticky bars (header, back-to-top) would cover the top of each clipped region
     await page.evaluate(() => {
       const main = document.querySelector("main") || document.body;
@@ -296,13 +360,16 @@ async function pass(width, want) {
       }
     });
     if (width === 1440) out.htmlPages.push({ path: p.path, title: info.title, pageBg: info.pageBg, pageWhite: info.pageWhite, height: info.height,
-      anchors: info.regions.map((r) => r.page) });
+      anchors: info.anchors });
     for (const R of info.regions) {
-      if (seen.has(R.page) || (want && !want.has(R.page))) continue;
-      seen.add(R.page);
+      const sharedPage = shared.includes(R.page);
+      const key = sharedPage ? R.page + "/" + R.section : String(R.page);
+      if (seen.has(key) || (want && !want.has(R.page))) continue;
+      seen.add(key);
       const nn = String(R.page).padStart(2, "0");
+      const fragment = sharedPage ? "-part" + (sectionOrder.get(R.section) ?? seen.size) : "";
       const top = Math.max(0, R.top - 12), h = Math.min(Math.max(40, R.bottom - top + 12), 7000);
-      const file = `web/w${width}-p${nn}.jpg`;
+      const file = `web/w${width}-p${nn}${fragment}.jpg`;
       const x = Math.max(0, R.left - 16), w = Math.max(200, Math.min(width - x, R.right - R.left + 32));
       // (scrolled to the region first: from the page's top, Chrome's full-page capture of a region starting
       // in the first screen may repeat that screen down the shot — the hero under the words below it)
@@ -312,15 +379,22 @@ async function pass(width, want) {
       if (width === 1440) {
         for (const c of R.cuts) {
           if (c.declared || c.box.w < 40 || c.box.h < 30) continue;
-          c.shot = `web/cut-p${nn}-${c.i}.png`;
+          c.shot = `web/cut-p${nn}${fragment}-${c.i}.png`;
           await page.evaluate((t) => window.scrollTo(0, t), c.box.y);
           await page.screenshot({ path: `${dir}/${c.shot}`, fullPage: true, clip: { x: c.box.x, y: c.box.y, width: Math.min(c.box.w, width - c.box.x), height: Math.min(c.box.h, 4000) }, timeout: 60000 })
             .catch(() => { c.shot = null; });
         }
-        out.pages[R.page] = { ...R, html: p.path, shot: file, clip: { x, y: top }, cut: R.bottom - top + 12 > 7000 };
       }
-      else if (out.pages[R.page]) out.pages[R.page].mobile = { shot: file, overlaps: R.overlaps, whiteBoxes: R.whiteBoxes };
+      if (!captures.has(R.page)) captures.set(R.page, []);
+      captures.get(R.page).push({...R, html:p.path, shot:file, clip:{x, y:top}, cut:R.bottom - top + 12 > 7000});
     }
+  }
+  for (const [number, parts] of captures) {
+    parts.sort((a, b) => (sectionOrder.get(a.section) ?? 0) - (sectionOrder.get(b.section) ?? 0));
+    const canonical = `web/w${width}-p${String(number).padStart(2, "0")}.jpg`;
+    const R = await joinSections(page, parts, canonical, dir);
+    if (width === 1440) out.pages[number] = R;
+    else if (out.pages[number]) out.pages[number].mobile = {shot:R.shot, overlaps:R.overlaps, whiteBoxes:R.whiteBoxes};
   }
   await ctx.close();
 }

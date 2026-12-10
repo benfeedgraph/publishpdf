@@ -653,6 +653,32 @@ _URL_START = re.compile(r"^(https?://|www\.)", re.I)
 _URL_CONT = re.compile(r"^[A-Za-z0-9\-._~/%#?=&+:]+$")
 
 
+def _keep_mark_words(runs: list[dict]) -> list[dict]:
+    """End each legend mark's nowrap span at its first word boundary, even across styled runs."""
+    if not any("mk" in run for run in runs):
+        return runs
+    out = []
+    after_mark = False
+    for run in runs:
+        if after_mark:
+            if "f" in run or "a" in run:
+                out.append(run)  # A figure or printed URL is one indivisible inline item.
+                continue
+            text = run.get("t", "")
+            first = re.match(r"\S+", text)
+            if first:
+                out.append({**run, "t": first[0]})
+                if first.end() == len(text):
+                    continue  # The word may continue in the next styled run.
+                run = {**run, "t": text[first.end():]}
+            out[-1] = {**out[-1], "mark_end": True}
+        after_mark = "mk" in run
+        out.append(run)
+    if after_mark:
+        out[-1] = {**out[-1], "mark_end": True}
+    return out
+
+
 def linkify(runs: list[dict], figures: dict) -> list[dict]:
     """Web addresses printed in the PDF become links. A link that the PDF wrapped onto the
     next line (…/quarterly-results- ⏎ 2026-2027/…) is re-joined, dropping only the wrap
@@ -665,18 +691,21 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
         style = {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}  # emphasis stays with its words
         if "pa" in r:
             toks.append({"pa": r["pa"], "s": "", "st": {}, "keep": {k: r[k] for k in ("rep", "na") if k in r}})   # a page's anchor (_join_across_pages)
+        elif "mk" in r:
+            toks.append({"mk": r["mk"], "s": "", "st": {}})     # a mark printed among the words (site_v2.inline_marks)
         elif "f" in r:
             toks.append({"f": r["f"], "s": figures[r["f"]]["raw"], "st": style})
         else:
             toks += [{"t": p, "s": p, "st": style} for p in re.split(r"(\s+)", r["t"]) if p]
     if not any(_URL_START.match(t["s"]) for t in toks):
-        return runs
+        return _keep_mark_words(runs)
     out: list[dict] = []
     i = 0
     while i < len(toks):
         t = toks[i]
         if not _URL_START.match(t["s"]):
-            out.append({"t": "", "pa": t["pa"], **t["keep"]} if "pa" in t else {"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
+            out.append({"t": "", "pa": t["pa"], **t["keep"]} if "pa" in t else {"t": "", "mk": t["mk"]} if "mk" in t
+                       else {"f": t["f"], **t["st"]} if "f" in t else {"t": t["s"], **t["st"]})
             i += 1
             continue
         group, href, j = [t], t["s"], i + 1
@@ -712,12 +741,13 @@ def linkify(runs: list[dict], figures: dict) -> list[dict]:
     def style(r: dict) -> dict:
         return {k: r[k] for k in ("b", "i", "em", "c") if r.get(k)}
     for r in out:
-        if "t" in r and "pa" not in r and merged and "t" in merged[-1] and "pa" not in merged[-1] \
+        if "t" in r and "pa" not in r and "mk" not in r and merged and "t" in merged[-1] and "pa" not in merged[-1] \
+                and "mk" not in merged[-1] \
                 and style(r) == style(merged[-1]):
             merged[-1] = {**merged[-1], "t": merged[-1]["t"] + r["t"]}
         else:
             merged.append(r)
-    return merged
+    return _keep_mark_words(merged)
 
 
 def _words(s: str) -> set[str]:

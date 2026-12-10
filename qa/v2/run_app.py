@@ -235,7 +235,7 @@ def run_one(qa, api: str, pdf: Path, out: Path, publish: bool, again: bool) -> d
     tenant = c.me["tenants"][0]
     tid = tenant["id"]
     R = f"/api/tenants/{tid}/reports"
-    row = {"api": api, "pdf": str(pdf), "pdf_name": pdf.name, "email": email, "tid": tid,
+    row = {"api": api, "pdf": str(pdf.resolve()), "pdf_name": pdf.name, "email": email, "tid": tid,
            "slug": tenant.get("slug"), "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     # 1. upload-url (the dashboard asks where to put the file; locally the answer is "form")
     dest = c.call("POST", f"{R}/upload-url", {"filename": pdf.name, "size_bytes": pdf.stat().st_size})
