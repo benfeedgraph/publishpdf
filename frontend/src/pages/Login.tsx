@@ -4,6 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { post, type Me } from "../api";
 import { useMe } from "../App";
 import { enterApp, workspacePath } from "../enter";
+import { Logo } from "../components/Brand";
 import { IconCheckCircle } from "../components/Icons";
 import { Button, Spinner } from "../components/Spinner";
 
@@ -128,14 +129,14 @@ export default function Login() {
   return (
     <div className="auth">
       <aside className="auth-art">
-        <div className="brand"><img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="157" height="34" /></div>
+        <div className="brand" role="img" aria-label="PublishPDF"><Logo size={22} /></div>
         <div>
-          <h1>Turn dense report PDFs into web pages people actually read.</h1>
-          <p>Upload a results PDF, annual report or investor deck. We extract every figure, check each one against the PDF with independent validation agents, and build a clear, on-brand page for you to approve.</p>
+          <h1>Make AI know the data in your PDFs<span className="dot">.</span></h1>
+          <p>Results, annual reports and investor decks hold your most important numbers, locked in PDFs that AI and search can't read reliably. PublishPDF checks every figure against the PDF and publishes it as a page people and AI can read.</p>
           <ul>
             <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Zero-tolerance figures.</b> Every number traced to its place in the PDF and re-checked independently.</span></li>
             <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Your brand.</b> Match your website, a palette, or your PDF.</span></li>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Readable by people and AI.</b> Clean pages, tables, Markdown and data downloads.</span></li>
+            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Readable by AI.</b> Real HTML, structured data, llms.txt, Markdown and data downloads.</span></li>
           </ul>
         </div>
         <p className="small foot">The PDF stays the official document; your page links back to it.</p>

@@ -7,9 +7,9 @@ import App from "./App";
 import { firstRenderIsPrerendered } from "./enter";
 import "./brand/brand-tokens.css";
 import "./styles.css";
-import "./theme-lavender.css";
 import "./ux-b.css";
 import "./billing.css";
+import "./theme-intelidex.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {

@@ -1,6 +1,6 @@
-/* The list-style building blocks of the Usage and Billing pages: a titled section with a thin
- * rule under its title, rows with a right-aligned action, a switch, a dialog, and the two
- * dialogs both pages open (the plans, and buying a credit pack through Razorpay). */
+/* The building blocks of the Usage, Plans and Billing pages: summary tiles with a meter, titled
+ * card sections, rows with a right-aligned action, a switch, a dialog, and the two dialogs the
+ * pages open (the plans, and buying a credit pack through Razorpay). */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -11,7 +11,6 @@ import { useWorkspaceSlug } from "../workspace";
 import { type Order, payOrder } from "../checkout";
 import { ChangePlanCard, inr, type PlanState } from "../pages/Credits";
 import { IconClose } from "./Icons";
-import { type PayMethod, PayMethodChooser } from "./PayMethodChooser";
 import { Button } from "./Spinner";
 
 export interface Pack { credits: number; price_inr: number; per_credit_inr: number }
@@ -30,18 +29,45 @@ export function BillingPage({ title, intro, children }: { title: string; intro: 
   );
 }
 
-export function Section({ title, action, children, id }: { title: string; action?: ReactNode; children: ReactNode; id?: string }) {
+/** A titled card. `icon` sits in a tinted chip before the title; `sub` is a line under it. */
+export function Section({ title, sub, icon, action, children, id, className = "" }: {
+  title: string; sub?: ReactNode; icon?: ReactNode; action?: ReactNode; children: ReactNode; id?: string; className?: string;
+}) {
   const auto = useId();
   const hid = id ?? auto;
   return (
-    <section className="bp-section" aria-labelledby={hid}>
+    <section className={`bp-section ${className}`} aria-labelledby={hid}>
       <div className="bp-section-head">
-        <h2 id={hid}>{title}</h2>
-        {action}
+        {icon && <span className="bp-chip" aria-hidden>{icon}</span>}
+        <div className="bp-section-title">
+          <h2 id={hid}>{title}</h2>
+          {sub && <p className="muted">{sub}</p>}
+        </div>
+        {action && <div className="bp-section-action">{action}</div>}
       </div>
-      {children}
+      <div className="bp-section-body">{children}</div>
     </section>
   );
+}
+
+/** A summary tile: what it is, the figure, a line under it, and an action or meter at the foot. */
+export function Stat({ icon, label, value, unit, sub, foot, tone }: {
+  icon: ReactNode; label: string; value: ReactNode; unit?: ReactNode; sub?: ReactNode; foot?: ReactNode; tone?: "accent";
+}) {
+  return (
+    <div className={`bp-stat${tone ? ` ${tone}` : ""}`}>
+      <div className="bp-stat-head"><span className="bp-chip" aria-hidden>{icon}</span><span className="bp-stat-label">{label}</span></div>
+      <div className="bp-stat-value">{value}{unit && <span className="bp-stat-unit">{unit}</span>}</div>
+      {sub && <div className="bp-stat-sub">{sub}</div>}
+      {foot && <div className="bp-stat-foot">{foot}</div>}
+    </div>
+  );
+}
+
+/** How much of an allowance is left, coloured as it runs low (under 50% amber, under 20% red). */
+export function Meter({ left, label }: { left: number; label: string }) {
+  const tone = left < 20 ? "low" : left < 50 ? "mid" : "";
+  return <div className={`bp-bar ${tone}`} role="img" aria-label={label}><span style={{ width: `${Math.max(0, Math.min(100, left))}%` }} /></div>;
 }
 
 /** One line of a section: what it is on the left, its action on the right. */
@@ -120,15 +146,13 @@ export function UpgradeDialog({ tenantId, reason, onClose }: { tenantId: string;
 type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 interface PackPaid { counted: boolean; credits: CreditsState; plan_state: PlanState }
 
-/** Pick a credit pack, choose how to pay, and pay for it with Razorpay. The server prices the
+/** Pick a credit pack and pay for it: Continue opens Razorpay's checkout straight away. The server prices the
  * pack; the credits are added only after it has checked Razorpay's signature. A failed or
  * closed checkout says so, adds nothing, and Pay tries again with a new order. */
 export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: string; credits: CreditsState; onClose: () => void }) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}`;
   const [pick, setPick] = useState<number | null>(credits.packs[0]?.credits ?? null);
-  const [step, setStep] = useState<"pack" | "method">("pack");
-  const [method, setMethod] = useState<PayMethod | null>("razorpay");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
   const chosen = credits.packs.find((p) => p.credits === pick) ?? null;
@@ -137,7 +161,7 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
   };
 
   async function pay() {
-    if (!chosen || method !== "razorpay") return;
+    if (!chosen) return;
     setNotice(null);
     setBusy(true);
     let order: Order;
@@ -171,23 +195,6 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
     });
   }
 
-  if (step === "method" && chosen) {
-    return (
-      <Modal title="Buy credits" onClose={onClose}>
-        <p className="bp-paysum"><strong>{chosen.credits.toLocaleString()} credits</strong><span>{inr(chosen.price_inr)}</span></p>
-        <PayMethodChooser value={method} onChange={setMethod} disabled={busy} />
-        {notice && <div className={`callout ${notice.kind} small`} role="status" style={{ margin: "14px 0 0" }}>{notice.body}</div>}
-        <div className="bp-dialog-foot">
-          <button type="button" className="secondary pill" disabled={busy} onClick={() => { setStep("pack"); setNotice(null); }}>Back</button>
-          <Button className="primary pill" busy={busy} busyLabel="Opening Razorpay checkout" disabled={method !== "razorpay" || !credits.payments_ready}
-            onClick={() => { void pay(); }}>
-            {`Pay ${inr(chosen.price_inr)}`}
-          </Button>
-        </div>
-      </Modal>
-    );
-  }
-
   return (
     <Modal title="Buy credits" onClose={onClose}>
       <p className="muted small" style={{ marginTop: 0 }}>
@@ -200,7 +207,7 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
         <div className="bp-packs" role="radiogroup" aria-label="Credit packs">
           {credits.packs.map((p) => (
             <label key={p.credits} className={`bp-pack${pick === p.credits ? " on" : ""}`}>
-              <input type="radio" name="pack" checked={pick === p.credits} onChange={() => setPick(p.credits)} />
+              <input type="radio" name="pack" checked={pick === p.credits} disabled={busy} onChange={() => { setPick(p.credits); setNotice(null); }} />
               <span className="bp-pack-n">{p.credits.toLocaleString()} credits</span>
               <span className="bp-pack-p">{inr(p.price_inr)}</span>
               <span className="muted small">{inr(p.per_credit_inr, 2)} per credit</span>
@@ -208,11 +215,13 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
           ))}
         </div>
       )}
+      {notice && <div className={`callout ${notice.kind} small`} role="status" style={{ margin: "14px 0 0" }}>{notice.body}</div>}
       <div className="bp-dialog-foot">
-        <button type="button" className="secondary pill" onClick={onClose}>Close</button>
-        <button type="button" className="primary pill" disabled={!chosen || !credits.payments_ready} onClick={() => setStep("method")}>
-          Continue
-        </button>
+        <button type="button" className="secondary pill" disabled={busy} onClick={onClose}>Close</button>
+        <Button className="primary pill" busy={busy} busyLabel="Opening Razorpay checkout" disabled={!chosen || !credits.payments_ready}
+          onClick={() => { void pay(); }}>
+          {chosen ? `Continue to pay ${inr(chosen.price_inr)}` : "Continue"}
+        </Button>
       </div>
       {!credits.payments_ready && <p className="muted small" style={{ margin: "8px 0 0" }}>Payments aren't set up on this platform yet.</p>}
     </Modal>

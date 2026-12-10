@@ -6,8 +6,9 @@ import AiUsagePanel, { type AiUsageSummary } from "../components/AiUsage";
 import { Button, SkeletonRows } from "../components/Spinner";
 import Usage from "../components/Usage";
 import { type Order, payOrder } from "../checkout";
-import { type PayMethod, PayMethodChooser } from "../components/PayMethodChooser";
 import { ReportLink, useTenantId } from "../workspace";
+import { IconCheck } from "../components/Icons";
+import { planCopy } from "../pricing";
 
 interface Plan {
   key: string; name: string; price_inr_month: number | null; credits: number | null; blurb: string; features: string[];
@@ -117,48 +118,56 @@ function BalanceCard({ data }: { data: PlanState }) {
 
 type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 
+/** A plan card's words: the pricing page's (src/pricing.ts), so the dashboard and the website say the
+ * same thing. The server's plan still decides the price charged, the credits and what can be bought;
+ * a plan the website doesn't describe (the old Free plan, with the trial off) keeps the server's words. */
+function cardCopy(p: Plan, trial: TrialState | null | undefined) {
+  const site = planCopy(trial ? { days: trial.days, dailyPdfs: trial.daily_pdfs, pages: trial.pages, credits: trial.credits } : undefined)
+    .find((c) => c.key === p.key && (p.key !== "free" || p.trial));
+  const credits = p.credits === null ? "Custom AI credits"
+    : p.trial ? `${p.credits.toLocaleString()} AI credits for the trial` : `${p.credits.toLocaleString()} AI credits a month`;
+  return {
+    name: site?.name ?? p.name, blurb: site?.blurb ?? p.blurb, features: site?.features ?? p.features, credits,
+    buys: site?.buys ?? null, popular: !!site?.popular, cta: site?.cta ?? `Choose ${p.name}`,
+    /** The price shown: the server's, else (a paid plan whose price isn't set here) the website's. */
+    price: p.price_inr_month ?? (p.payable ? site?.inr ?? null : null),
+  };
+}
+
 export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; data: PlanState; isAdmin: boolean }) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}`;
-  const [selected, setSelected] = useState<string | null>(null);
+  const [paying, setPaying] = useState<string | null>(null);     // the plan whose Razorpay checkout is opening or open
   const [notice, setNotice] = useState<Notice>(null);
-  const [busy, setBusy] = useState(false);
-  // After picking a plan: choose how to pay, then pay.
-  const [choosing, setChoosing] = useState(false);
-  const [method, setMethod] = useState<PayMethod | null>("razorpay");
   const [msg, setMsg] = useState<string | null>(null);
   const ask = useMutation({
     mutationFn: (key: string) => post(`${base}/plan/request`, { plan: key }),
     onSuccess: () => { setMsg("Request sent. Your PublishPDF contact will switch the plan and let you know."); qc.invalidateQueries({ queryKey: ["plan", tenantId] }); },
     onError: (e: Error) => setMsg(e.message),
   });
-  const chosen = data.plans.find((p) => p.key === selected) ?? null;
 
   const refresh = () => {
     for (const k of ["payments", "transactions", "credits", "payment-methods"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
   };
-  const reset = () => { setSelected(null); setChoosing(false); setNotice(null); };
 
-  async function pay() {
-    if (!chosen || method !== "razorpay") return;
+  /** Choosing a plan opens Razorpay's checkout for one month of it straight away. */
+  async function pay(plan: Plan) {
     setNotice(null);
-    setBusy(true);
+    setPaying(plan.key);
     let order: Order;
     try {
-      order = await post<Order>(`${base}/plan/checkout`, { plan: chosen.key });
+      order = await post<Order>(`${base}/plan/checkout`, { plan: plan.key });
     } catch (e) {
-      setBusy(false);
+      setPaying(null);
       setNotice({ kind: "bad", body: (e as Error).message });
       return;
     }
     // The same Checkout path as credit packs: verified on the server, a close recorded as void.
     await payOrder<Verified>(base, order, {
       paid: (out) => {
-        setBusy(false);
+        setPaying(null);
         qc.setQueryData(["plan", tenantId], out.plan_state);
         const p = out.payment;
-        setSelected(null);
-        setChoosing(false);
         setNotice({ kind: "ok", body: <>
           <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
           {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
@@ -168,15 +177,15 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
       failed: (why) => {
         setNotice({ kind: "bad", body: <>
           <strong>The payment didn't go through.</strong> {why} Your plan hasn't changed. If money left your account, Razorpay
-          refunds it automatically. You can pick a plan and try again.
+          refunds it automatically. You can choose a plan and try again.
         </> });
       },
       closed: (afterFailure) => {
-        setBusy(false);
-        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; pick a plan to try again." });
+        setPaying(null);
+        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; choose a plan to try again." });
         refresh();
       },
-      error: (m) => { setBusy(false); setNotice({ kind: "bad", body: m }); refresh(); },
+      error: (m) => { setPaying(null); setNotice({ kind: "bad", body: m }); refresh(); },
     });
   }
 
@@ -184,7 +193,7 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
     <div className="card change-plan">
       <div className="card-head">
         <h2>Change plan</h2>
-        <span className="muted small">Prices in INR, charged monthly by Razorpay</span>
+        <span className="muted small">Prices in INR before 18% GST · one month at a time, through Razorpay</span>
       </div>
       {notice && <div className={`callout ${notice.kind} small notice`} role="status">{notice.body}</div>}
       {!data.plan && <p className="muted small">Your workspace isn't on a plan yet, so the limit your PublishPDF contact set applies.</p>}
@@ -194,70 +203,53 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
       )}
       <div className="plans">
         {data.plans.map((p) => {
+          const c = cardCopy(p, data.trial);
           const isCurrent = p.key === data.plan;
-          const canPick = isAdmin && p.payable && !isCurrent;
-          const on = selected === p.key;
-          const body = (
-            <>
-              <div className="plan-name">
-                {canPick && <input type="radio" name="plan-choice" checked={on} disabled={busy} onChange={() => setSelected(p.key)} />}
-                {p.name}{isCurrent && <span className="badge info">Current</span>}
+          const buyable = p.payable && !!p.price_inr_month && data.payments_ready;
+          return (
+            <div key={p.key} className={`plan${isCurrent ? " current" : ""}${c.popular ? " popular" : ""}${paying === p.key ? " selected" : ""}`}>
+              {c.popular && !isCurrent && <span className="plan-badge">Most popular</span>}
+              <div className="plan-name"><h3>{c.name}</h3>{isCurrent && <span className="badge info">Current</span>}</div>
+              <p className="plan-blurb">{c.blurb}</p>
+              <div className="plan-price">
+                {p.trial ? <><strong>Free</strong><span>for {data.trial?.days ?? 7} days</span></>
+                  : c.price === 0 ? <strong>Free</strong>
+                  : c.price !== null ? <><strong>{inr(c.price)}</strong><span>/ month + GST</span></>
+                  : <strong>Custom</strong>}
               </div>
-              {p.trial ? <div className="plan-price">Free<span className="muted small"> for {data.trial?.days ?? 7} days</span></div>
-                : p.price_inr_month !== null
-                ? <div className="plan-price">{inr(p.price_inr_month)}<span className="muted small"> / month + GST</span></div>
-                : !p.payable && <div className="plan-price">Talk to us</div>}
-              <div className="plan-credits">{p.credits === null ? "Custom AI credits"
-                : p.trial ? `${p.credits.toLocaleString()} AI credits for the trial` : `${p.credits.toLocaleString()} AI credits a month`}</div>
-              {p.builds !== null && !p.trial && (
-                <div className="muted small plan-unit">
-                  {p.per_credit_inr !== null ? `${inr(p.per_credit_inr, 2)} per credit` : "Free credits"} · about {p.builds.toLocaleString()} AI
-                  builds of a {data.reference_pages}-page report
-                </div>
-              )}
-              <p className="muted small" style={{ margin: 0 }}>{p.blurb}</p>
-              <ul className="plan-features">{p.features.map((f) => <li key={f}>{f}</li>)}</ul>
-              {!isCurrent && isAdmin && !p.payable && p.price_inr_month === null && (
-                <Button className="secondary" disabled={data.requested === p.key}
-                  busy={ask.isPending && ask.variables === p.key} busyLabel="Sending request" onClick={() => ask.mutate(p.key)}>
-                  {data.requested === p.key ? "Requested" : "Contact us"}
-                </Button>
-              )}
-            </>
+              <div className="plan-credits">
+                <strong>{c.credits}</strong>
+                {c.buys && <span>{c.buys}</span>}
+                {!c.buys && p.builds !== null && !p.trial && <span>About {p.builds.toLocaleString()} AI builds of a {data.reference_pages}-page report</span>}
+                {p.per_credit_inr !== null && !p.trial && <span className="plan-unit">{inr(p.per_credit_inr, 2)} per credit</span>}
+              </div>
+              <ul className="plan-features">{c.features.map((f) => <li key={f}><IconCheck size={15} />{f}</li>)}</ul>
+              <div className="plan-cta">
+                {isCurrent ? <button type="button" className="secondary" disabled>Your current plan</button>
+                  : !isAdmin ? null
+                  : p.payable ? (
+                    <Button className={c.popular ? "primary" : "secondary"} busy={paying === p.key} busyLabel="Opening Razorpay"
+                      disabled={!buyable || (paying !== null && paying !== p.key)} onClick={() => { void pay(p); }}>
+                      {c.cta}
+                    </Button>
+                  ) : p.price_inr_month === null ? (
+                    <Button className="secondary" disabled={data.requested === p.key}
+                      busy={ask.isPending && ask.variables === p.key} busyLabel="Sending request" onClick={() => ask.mutate(p.key)}>
+                      {data.requested === p.key ? "Requested" : c.cta}
+                    </Button>
+                  ) : null}
+              </div>
+            </div>
           );
-          const cls = `plan${isCurrent ? " current" : ""}${on ? " selected" : ""}`;
-          return canPick ? <label key={p.key} className={`${cls} pickable`}>{body}</label> : <div key={p.key} className={cls}>{body}</div>;
         })}
       </div>
-      {isAdmin && (chosen && choosing ? (
-        <div className="pay-choose" role="region" aria-label="Choose how to pay">
-          <p className="bp-paysum"><strong>{chosen.name} · 1 month</strong>{chosen.price_inr_month !== null && <span>{inr(chosen.price_inr_month)}</span>}</p>
-          <PayMethodChooser value={method} onChange={setMethod} disabled={busy} />
-          <div className="pay-actions">
-            <button type="button" className="secondary lg" disabled={busy} onClick={() => { setChoosing(false); setNotice(null); }}>Back</button>
-            <Button className="primary lg" busy={busy} busyLabel="Opening Razorpay checkout" disabled={method !== "razorpay"}
-              onClick={() => { void pay(); }}>
-              Pay{chosen.price_inr_month !== null && ` ${inr(chosen.price_inr_month)}`}
-            </Button>
-          </div>
-        </div>
-      ) : chosen ? (
-        <div className="pay-bar" role="region" aria-label="Pay for a plan">
-          <div>
-            <strong>{chosen.name} · 1 month</strong>
-            <div className="muted small">
-              {chosen.credits?.toLocaleString()} AI credits a month, starting as soon as the payment is confirmed. Cards, UPI,
-              netbanking and wallets through Razorpay.
-            </div>
-          </div>
-          <div className="pay-actions">
-            <button type="button" className="secondary lg" onClick={reset}>Cancel</button>
-            <button type="button" className="primary lg" onClick={() => { setNotice(null); setChoosing(true); }}>Continue</button>
-          </div>
-        </div>
-      ) : (
-        <div className="pay-hint small">Pick a plan above to pay by card, UPI or netbanking. Your new credits start right after payment.</div>
-      ))}
+      {isAdmin && (
+        <p className="pay-hint small">
+          {data.payments_ready
+            ? "Choosing a plan opens Razorpay's secure checkout: pay by card, UPI, netbanking or wallet. New credits start the moment the payment is confirmed; nothing renews by itself."
+            : "Payments aren't set up on this platform yet, so plans can't be bought here. Your PublishPDF contact can switch your plan."}
+        </p>
+      )}
       {msg && <p className="small" role="status" style={{ margin: "8px 0 0" }}>{msg}</p>}
     </div>
   );

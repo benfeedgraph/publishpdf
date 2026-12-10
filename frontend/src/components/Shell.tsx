@@ -3,7 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { post, ROLE_LABEL, type Me } from "../api";
-import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
+import { IconBuilding, IconChart, IconDesign, IconGauge, IconGlobe, IconHistory, IconLayers, IconList, IconLogout, IconReceipt, IconReports, IconShield, IconSidebar, IconSliders, IconUsers } from "./Icons";
+import { Logo, Mark } from "./Brand";
 import { Button } from "./Spinner";
 import TrialBanner from "./TrialBanner";
 import { PUBLIC_HOME, workspacePath } from "../paths";
@@ -37,9 +38,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
       <aside className="sidebar">
         <div className="brand">
           <Link to={PUBLIC_HOME} className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
-            {collapsed
-              ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="" width="26" height="26" />
-              : <img src="/brand/publishpdf-logo-full-color.svg" alt="" width="148" height="32" />}
+            {collapsed ? <Mark size={26} className="brand-mark" /> : <Logo size={17} />}
           </Link>
           <button type="button" className="sidebar-toggle" onClick={toggle} aria-expanded={!collapsed}
             aria-label={collapsed ? "Open the sidebar" : "Fold the sidebar"} title={collapsed ? "Open the sidebar" : "Fold the sidebar"}><IconSidebar /></button>
@@ -59,11 +58,11 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
             <NavLink to={workspacePath(slug, "domain")} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
             <NavLink to={workspacePath(slug, "analytics")} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
             <NavLink to={workspacePath(slug, "team")} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
-            <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconSparkle /> <span className="nav-text">Usage</span></NavLink>
-            <NavLink to={workspacePath(slug, "plans")} title={collapsed ? "Plans" : undefined}><IconSparkle /> <span className="nav-text">Plans</span></NavLink>
-            <NavLink to={workspacePath(slug, "billing")} title={collapsed ? "Billing" : undefined}><IconCard /> <span className="nav-text">Billing</span></NavLink>
-            <NavLink to={workspacePath(slug, "settings")} title={collapsed ? "Settings" : undefined}><IconGear /> <span className="nav-text">Settings</span></NavLink>
-            {isAdmin && <NavLink to={workspacePath(slug, "audit-log")} title={collapsed ? "Audit log" : undefined}><IconShield /> <span className="nav-text">Audit log</span></NavLink>}
+            <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconGauge /> <span className="nav-text">Usage</span></NavLink>
+            <NavLink to={workspacePath(slug, "plans")} title={collapsed ? "Plans" : undefined}><IconLayers /> <span className="nav-text">Plans</span></NavLink>
+            <NavLink to={workspacePath(slug, "billing")} title={collapsed ? "Billing" : undefined}><IconReceipt /> <span className="nav-text">Billing</span></NavLink>
+            <NavLink to={workspacePath(slug, "settings")} title={collapsed ? "Settings" : undefined}><IconSliders /> <span className="nav-text">Settings</span></NavLink>
+            {isAdmin && <NavLink to={workspacePath(slug, "audit-log")} title={collapsed ? "Audit log" : undefined}><IconHistory /> <span className="nav-text">Audit log</span></NavLink>}
           </nav>
         )}
         {me.user.is_platform_admin && (
