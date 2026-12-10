@@ -83,6 +83,7 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 
 | Setting | Default when unset | Effect of the default |
 |---|---|---|
+| `PLATFORM_GA4_ID` | empty | Workspace analytics follow their own settings. Set PublishPDF's GA4 measurement ID (`G-…`) to also measure published report traffic after the visitor accepts. |
 | `PIPELINE_V2` | `true` (also when set blank) | every build reads the PDF with v2. `false` (the old reader) works only with `APP_ENV=development` or `test`; on a server it is ignored |
 | `V2_PROVIDER` | `""` → `gmi` if `GMI_API_KEY` is set, else `gemini` | with no key for it, builds stop with "AI reading isn't set up on this server yet." (and the worker logs it); an unknown name stops builds with "We couldn't read this PDF right now. Please try again." |
 | `GMI_API_KEY` | none | no GMI |
@@ -101,6 +102,9 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 | `CREDIT_PACKS` | `""` | no packs on sale; a malformed value stops the settings loading |
 | `INDEXNOW` (**new**) | on with `APP_ENV=production`, off elsewhere | after each publish, search engines that use IndexNow (Bing, Yandex, Seznam, Naver and others) are sent the pages of an indexable site that are new, changed or gone. `false` turns it off. Only real https addresses are ever sent |
 | `INDEXNOW_ENDPOINT` (**new**) | `https://api.indexnow.org/indexnow` | never set in production (tests point it at a stand-in) |
+
+After deploying with `PLATFORM_GA4_ID` set, open a published report in a fresh browser session for each
+cookie choice: Accept should load the platform tag, Decline should leave it off.
 
 Nothing new is set on Vercel. `frontend/vercel.json` now also forwards `/robots.txt` and `/sitemap.xml`
 to the API (`/platform/robots.txt`, `/platform/sitemap.xml`), so deploy the API first: until it has

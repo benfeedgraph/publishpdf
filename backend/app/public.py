@@ -134,14 +134,51 @@ def classify_agent(ua: str) -> str:
 # ------------------------------------------------------------------ analytics injection
 
 
-def ga_snippet(ga_id: str, consent_banner: bool) -> str:
-    gid = json.dumps(ga_id)
-    loader = ("function ppdfGA(){if(window.__ppdfGA)return;window.__ppdfGA=1;var s=document.createElement('script');"
-              "s.async=1;s.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(" + gid + ");"
-              "document.head.appendChild(s);window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}"
-              "window.gtag=gtag;gtag('js',new Date());gtag('config'," + gid + ",{anonymize_ip:true});}")
-    if not consent_banner:
-        return f"<script>{loader}ppdfGA();</script>"
+GA4_ID = re.compile(r"^G-[A-Z0-9]{4,12}$")
+
+
+def platform_ga4_id() -> str | None:
+    """PublishPDF's own GA4 tag for every published page (PLATFORM_GA4_ID), when it's a real one."""
+    gid = (get_settings().platform_ga4_id or "").strip().upper()
+    if gid and not GA4_ID.match(gid):
+        log.warning("PLATFORM_GA4_ID %r isn't a GA4 Measurement ID (G-XXXXXXXXXX): no platform tag", gid)
+        return None
+    return gid or None
+
+
+def analytics_tags(workspace_id: str | None, workspace_banner: bool, platform_id: str | None) -> tuple[list[str], list[str]]:
+    """(tags loaded at once, tags loaded only after the visitor accepts the cookie banner). The
+    workspace's own tag follows its banner choice (turned off only with a recorded reason);
+    PublishPDF's tag always waits for the visitor's consent. One ID is never configured twice."""
+    now: list[str] = []
+    after: list[str] = []
+    if workspace_id and workspace_id != platform_id:
+        (after if workspace_banner else now).append(workspace_id)
+    if platform_id:
+        after.append(platform_id)
+    return now, after
+
+
+def ga_snippet(now: list[str] | str, after: list[str] | bool | None = None, *, consent_key: str = "ppdf-consent") -> str:
+    """The GA4 tags of a published page: `now` load at once, `after` once the visitor accepts the
+    cookie banner (shown only when there is one). One gtag.js, each ID configured once.
+    (Older form ga_snippet(id, consent_banner) still works.)"""
+    if isinstance(now, str):                        # ga_snippet(id, consent_banner)
+        now, after = ([], [now]) if after else ([now], [])
+    after = list(after or [])
+    if not now and not after:
+        return ""
+    loader = ("function ppdfGA(ids){window.dataLayer=window.dataLayer||[];"
+              "if(!window.gtag){window.gtag=function(){dataLayer.push(arguments)};gtag('js',new Date());}"
+              "window.__ppdfGA=window.__ppdfGA||{};"
+              "ids.forEach(function(id){if(window.__ppdfGA[id])return;window.__ppdfGA[id]=1;"
+              "if(!window.__ppdfGAsrc){window.__ppdfGAsrc=1;var s=document.createElement('script');s.async=1;"
+              "s.src='https://www.googletagmanager.com/gtag/js?id='+encodeURIComponent(id);document.head.appendChild(s);}"
+              "gtag('config',id,{anonymize_ip:true});});}")
+    start = f"ppdfGA({json.dumps(now)});" if now else ""
+    if not after:
+        return f"<script>{loader}{start}</script>"
+    ids = json.dumps(after)
     return (
         '<div id="ppdf-consent" role="dialog" aria-live="polite" aria-label="Cookie consent" hidden '
         'style="position:fixed;left:16px;right:16px;bottom:16px;max-width:560px;margin:0 auto;background:#fff;color:#14151F;'
@@ -152,11 +189,11 @@ def ga_snippet(ga_id: str, consent_banner: bool) -> str:
         '<button type="button" id="ppdf-accept" style="background:#3B37C8;color:#fff;border:0;border-radius:10px;min-height:44px;padding:0 18px;font:inherit;font-weight:600;margin-right:8px;cursor:pointer">Accept</button>'
         '<button type="button" id="ppdf-decline" style="background:#fff;color:#14151F;border:1px solid #C9CCD6;border-radius:10px;min-height:44px;padding:0 18px;font:inherit;font-weight:600;cursor:pointer">Decline</button>'
         '</div>'
-        "<script>(function(){" + loader +
-        "var k='ppdf-consent',v=null;try{v=localStorage.getItem(k)}catch(e){}"
+        "<script>(function(){" + loader + start +
+        "var k=" + json.dumps(consent_key) + ",v=null,ids=" + ids + ";try{v=localStorage.getItem(k)}catch(e){}"
         "var b=document.getElementById('ppdf-consent');"
-        "if(v==='granted'){ppdfGA();return}if(v==='denied')return;b.hidden=false;"
-        "document.getElementById('ppdf-accept').onclick=function(){try{localStorage.setItem(k,'granted')}catch(e){}b.hidden=true;ppdfGA()};"
+        "if(v==='granted'){ppdfGA(ids);return}if(v==='denied')return;b.hidden=false;"
+        "document.getElementById('ppdf-accept').onclick=function(){try{localStorage.setItem(k,'granted')}catch(e){}b.hidden=true;ppdfGA(ids)};"
         "document.getElementById('ppdf-decline').onclick=function(){try{localStorage.setItem(k,'denied')}catch(e){}b.hidden=true};"
         "})();</script>")
 
@@ -316,8 +353,14 @@ def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
             if hidden:
                 text = text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
             st = _settings(site.tenant_id)
-            if st and st.ga4_measurement_id:
-                text = text.replace("</body>", ga_snippet(st.ga4_measurement_id, st.consent_banner_enabled) + "</body>", 1)
+            platform_id = platform_ga4_id()
+            now, after = analytics_tags(st.ga4_measurement_id if st else None,
+                                        st.consent_banner_enabled if st else True, platform_id)
+            if now or after:
+                # A visitor's earlier yes to the workspace's own tag alone doesn't cover PublishPDF's.
+                consent_key = ("ppdf-consent:" + str(site.tenant_id) + ":" + ",".join(sorted(after))
+                               if platform_id else "ppdf-consent")
+                text = text.replace("</body>", ga_snippet(now, after, consent_key=consent_key) + "</body>", 1)
         if req_path.endswith("/report.md") and req_path[: -len("report.md")] in manifest["paths"]:
             # The Markdown copy is for AI tools; search engines are pointed at its web page.
             headers["Link"] = f'<{site.origin}{req_path[: -len("report.md")]}>; rel="canonical"'
