@@ -1,7 +1,8 @@
 """A report's design read from its own PDF: the colours come from what the PDF draws (shapes,
 text, pictures repeated on every page as its template), never from one-off photos; a report's
-own PDF can be asked for without uploading it; and a new report starts in its PDF's design, even
-in a workspace that saved a design of its own (that one is used only when it's applied to a report)."""
+own PDF can be asked for without uploading it; and every report is in its PDF's design (or one
+picked in its Design step), never in the colours and fonts a workspace saved in Brand & design:
+new reports, a report saved with no design, and older reports that used to follow the workspace's."""
 
 from __future__ import annotations
 
@@ -102,9 +103,10 @@ def test_report_design_from_its_own_pdf_and_new_reports_start_in_it(admin_client
     assert rep["theme_override"]["colors"] == proposal["theme"]["colors"]
     v = client.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}").json()
     assert v["design"]["state"] == "applied"                    # one build, already in that design
-    # Choosing the workspace design is remembered as that.
+    # No design sent (an older dashboard's "Use your Brand & design"): the report keeps its PDF's.
     assert client.put(f"/api/tenants/{t.id}/reports/{rid}/theme", json={"theme_override": None}).status_code == 200
-    assert client.get(f"/api/tenants/{t.id}/reports/{rid}").json()["design_source"] == "workspace"
+    rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
+    assert rep["design_source"] == "pdf" and rep["theme_override"]["colors"] == proposal["theme"]["colors"]
     # A PDF with no brand colour of its own (black text only) starts in its PDF's design too.
     plain = upload(client, t, "acme_q2fy26_results.pdf", period="q3")
     drain()
@@ -149,20 +151,56 @@ def test_a_saved_workspace_design_is_not_used_for_new_reports(admin_client):
         assert page["typography"]["heading_font"] == proposal["theme"]["typography"]["heading_font"]
         # The rest of Brand & design (header style, spacing) still applies.
         assert page["header"]["style"] == "solid" and page["spacing"] == "relaxed"
-    # The saved palette reaches a report only when someone applies it there.
+    # The saved palette never reaches a report: sending no design (an older dashboard's "Use your
+    # Brand & design") keeps the report in its PDF's colours.
     assert client.put(f"/api/tenants/{t.id}/reports/{rid}/theme", json={"theme_override": None}).status_code == 200
     drain()
     rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
-    assert rep["design_source"] == "workspace"
+    assert rep["design_source"] == "pdf" and rep["theme_override"]["colors"] == proposal["theme"]["colors"]
     page = _page_design(client, t, rid, rep["versions"][0]["id"])
-    assert page["colors"]["background"].upper() == "#B62B2B" and page["colors"]["primary"].upper() == "#0866FF"
-    # Reading its PDF again (e.g. trying a failed step again) keeps that choice.
-    from app import db, reports
+    assert page["colors"]["background"].upper() != "#B62B2B" and page["colors"]["primary"].upper() != "#0866FF"
+
+
+def _older_report_in_workspace_colours(rid, vid) -> None:
+    """A report as saved before every report had a design of its own: no design, its page built in
+    the workspace's saved palette."""
+    from app import db
     from app.models import Report, ReportVersion
     from app.tenancy import system_context
     with db.session(system_context()) as s:
-        assert reports.design_from_pdf_for_new_report(s, system_context(), s.get(Report, rid), s.get(ReportVersion, vid), b"") is False
-        assert s.get(Report, rid).theme_override is None
+        s.get(Report, rid).theme_override = None
+        v = s.get(ReportVersion, vid)
+        v.theme_snapshot = {**v.theme_snapshot, "theme": {**v.theme_snapshot["theme"], "colors": dict(SAVED_PALETTE["colors"])}}
+
+
+def test_an_older_report_in_the_workspace_colours_gets_its_pdfs(admin_client):
+    from app import reports
+    client, t, _ = admin_client
+    assert client.put(f"/api/tenants/{t.id}/theme", json={"mode": "custom", "theme": SAVED_PALETTE}).status_code == 200
+    up = upload(client, t, "acme_q2fy26_presentation.pdf")
+    rid, vid = up["report_id"], up["version"]["id"]
+    drain()
+    proposal = client.post(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/design/from-pdf").json()
+    _older_report_in_workspace_colours(rid, vid)
+    # As the worker starts: the report gets its PDF's design and its draft is rebuilt in it.
+    assert reports.designs_for_older_reports() == 1
+    drain()
+    rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
+    assert rep["design_source"] == "pdf" and rep["theme_override"]["colors"] == proposal["theme"]["colors"]
+    page = _page_design(client, t, rid, vid)
+    assert page["colors"]["background"].upper() == proposal["theme"]["colors"]["background"].upper() != "#B62B2B"
+    assert reports.designs_for_older_reports() == 0              # nothing left to do
+    # One the pass didn't reach (e.g. saved while it ran) gets its PDF's design at its next build.
+    _older_report_in_workspace_colours(rid, vid)
+    from app import db
+    from app.models import ReportVersion
+    from app.tenancy import worker_context
+    with db.session(worker_context(t.id)) as s:
+        reports.enqueue_stage(s, worker_context(t.id), s.get(ReportVersion, vid), "render", force=True, design_only=True)
+    drain()
+    rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
+    assert rep["design_source"] == "pdf" and rep["theme_override"]["colors"] == proposal["theme"]["colors"]
+    assert _page_design(client, t, rid, vid)["colors"]["background"].upper() != "#B62B2B"
 
 
 def test_a_pdf_whose_design_cant_be_read_starts_in_the_plain_default(admin_client, monkeypatch):

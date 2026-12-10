@@ -29,7 +29,7 @@ from app.models import Report, ReportVersion, ValidationIssue
 from app.render import site
 from app.reports import (
     bundle_prefix,
-    design_from_pdf_for_new_report,
+    design_from_pdf,
     effective_disclaimer,
     effective_theme,
     enqueue_stage,
@@ -174,7 +174,7 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                             "methods": methods, "schema_sha256": v.schema_sha256, **({"v2": v2} if v2 else {})})
         report = s.get(Report, v.report_id)
         if report is not None:
-            design_from_pdf_for_new_report(s, ctx, report, v, pdf)
+            design_from_pdf(s, ctx, report, v.source_sha256, pdf)
         enqueue_stage(s, ctx, v, "render")
     return {"figures": len(schema["figures"]), "sections": len(schema["sections"]), "methods": methods,
             **({"pipeline": "v2", "v2": v2} if v2 else {})}
@@ -273,6 +273,9 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         build_mode = build_mode_of(s, v.id)
         landing = landing_of(s, v.id)
         st = settings_for(s, ctx)
+        if report is not None:
+            # (an older report saved with no design of its own: its PDF's, not the workspace's)
+            design_from_pdf(s, ctx, report, v.source_sha256)
         theme, adjustments = effective_theme(st, report)
         disclaimer = effective_disclaimer(st)
         schema, vid, v_sha = v.schema_json, v.id, v.source_sha256
