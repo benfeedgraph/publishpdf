@@ -506,6 +506,8 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
         memo_key = (ctx.tenant_id, v.id) if v is not None else None
         report = s.get(Report, v.report_id) if v is not None else None
         nav = site_nav(s, ctx, report, v) if report is not None and v.schema_json else None
+        from app.editions import edition_of
+        edition = edition_of(s, v.id) if v is not None else "web"
         st = settings_for(s, ctx)
         disclaimer = effective_disclaimer(st)
     pdf = None
@@ -518,7 +520,13 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     from app.v2 import build as v2build
     logo = f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None
     v2 = v2build.is_v2(schema)
-    if v2:
+    if v2 and edition == "exact" and pdf:
+        # the exact edition: its first pages are enough to judge a design (the pages themselves
+        # look the same in every design; only the site around them changes)
+        from app.render import site_exact
+        files = site_exact.render_report_exact(schema, theme=used, disclaimer=disclaimer, logo_src=logo, pdf_bytes=pdf,
+                                               max_pages=PREVIEW_PAGES)
+    elif v2:
         # v2: drawing the document is quick, so the preview shows every page; the PDF's own pictures
         # are linked from the stored page (below)
         pieces = None

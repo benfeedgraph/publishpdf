@@ -25,8 +25,9 @@ class Step:
 
 
 STEPS: tuple[Step, ...] = (
+    # (The design is chosen before the build, in the upload's pop-ups, so the page is built once:
+    # there is no design step. A report's design can still be changed from its Review page.)
     Step("verify", "Extract & verify", "We read every figure in the PDF and check it. Anything flagged needs your decision."),
-    Step("design", "Design", "Keep the current design or choose a new look for this page."),
     Step("review", "Review page", "Compare the web page with the PDF before you approve it."),
     Step("publish", "Approve & publish", "Approve the page and put it live."),
 )

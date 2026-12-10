@@ -724,7 +724,7 @@ def item_numbers(s: Session, issues: list[ValidationIssue]) -> dict[uuid.UUID, i
 
 
 def create_version(s: Session, ctx: Context, src: SourceFile, raw_meta: dict[str, Any], *,
-                   build_mode: str | None = None, landing: bool = False) -> ReportVersion:
+                   build_mode: str | None = None, landing: bool = False, edition: str | None = None) -> ReportVersion:
     meta = validate_metadata(raw_meta)
     tenant_id = ctx.require_tenant()
     report = s.scalars(select(Report).where(Report.fiscal_year == meta["fiscal_year"],
@@ -744,25 +744,26 @@ def create_version(s: Session, ctx: Context, src: SourceFile, raw_meta: dict[str
     version_no = (s.scalar(select(func.max(ReportVersion.version_no)).where(ReportVersion.report_id == report.id)) or 0) + 1
     v = ReportVersion(tenant_id=tenant_id, report_id=report.id, version_no=version_no, source_file_id=src.id,
                       source_sha256=src.sha256, status="processing", stage="queued", created_by=ctx.user_id,
-                      build_mode=build_mode, landing=landing)
+                      build_mode=build_mode, landing=landing, edition=edition)
     s.add(v)
     s.flush()
     audit.record(s, ctx, "report.uploaded", target_type="report_version", target_id=v.id,
                  after={"report_id": str(report.id), "version": version_no, "sha256": src.sha256, "build_mode": build_mode,
-                        "landing": landing, "filename": src.original_filename, **{k: meta[k] for k in meta}})
+                        "landing": landing, "edition": edition or "web", "filename": src.original_filename, **{k: meta[k] for k in meta}})
     enqueue_stage(s, ctx, v, "extract")
     return v
 
 
 def create_upload(s: Session, ctx: Context, data: bytes, filename: str, raw_meta: dict[str, Any], *,
-                  build_mode: str | None = None, landing: bool = False, limit_source=None) -> ReportVersion:
+                  build_mode: str | None = None, landing: bool = False, limit_source=None,
+                  edition: str | None = None) -> ReportVersion:
     """`limit_source(src)`: the source to build instead (the free trial's first pages, app.trial)."""
     validate_metadata(raw_meta)                     # fail fast before storing
     src = store_source(s, ctx, data, filename)
     if limit_source is not None:
         src = limit_source(src)
     landing = landing and page_count_of(src) >= build_modes_landing_min()
-    return create_version(s, ctx, src, raw_meta, build_mode=build_mode, landing=landing)
+    return create_version(s, ctx, src, raw_meta, build_mode=build_mode, landing=landing, edition=edition)
 
 
 def page_count_of(src: SourceFile) -> int:
@@ -997,9 +998,44 @@ def flag_figure(s: Session, ctx: Context, v: ReportVersion, fid: str | None, sec
 
 
 def _save_schema(s: Session, ctx: Context, v: ReportVersion, schema: dict) -> None:
+    """Save a person's review decisions without making them wait for a build after each one.
+
+    A decision that changes nothing the page or the checks read (Confirm correct, an acknowledged
+    note) is applied to the last run's findings at once: no rebuild. One that does (an edited
+    value, Not a figure) is kept as a change waiting to be applied: the person goes on through
+    the list, then applies every change together with one build (apply_changes)."""
+    from app import validation
+    from app.pipeline import _review_only_change
+    before = v.schema_json
     v.schema_json = schema
     v.schema_sha256 = schema_sha256(schema)
-    enqueue_stage(s, ctx, v, "render")
+    if before and v.bundle_sha256 and v.status != "processing" \
+            and validation.checked_content_sha(before) == validation.checked_content_sha(schema) \
+            and not changes_pending(v, before_sha=schema_sha256(before)) \
+            and _review_only_change(s, ctx, v, v.bundle_sha256):
+        return
+    if v.status == "processing" or not v.bundle_sha256:
+        # a build is running (or none made yet): the next build reads the new decisions
+        enqueue_stage(s, ctx, v, "render")
+
+
+def changes_pending(v: ReportVersion, *, before_sha: str | None = None) -> bool:
+    """Whether review decisions are saved that the page and its checks don't have yet (an edited
+    value, Not a figure), waiting for Apply changes."""
+    if v.status == "processing" or v.published_at is not None or not v.validated_schema_sha256:
+        return False
+    return (before_sha or v.schema_sha256) != v.validated_schema_sha256
+
+
+def apply_changes(s: Session, ctx: Context, v: ReportVersion) -> Job | None:
+    """Build the page and run its checks once, with every waiting review decision in it."""
+    _require_draft(v)
+    if not changes_pending(v):
+        return None
+    job = enqueue_stage(s, ctx, v, "render")
+    audit.record(s, ctx, "report.changes_applied", target_type="report_version", target_id=v.id,
+                 after={"schema_sha256": v.schema_sha256})
+    return job
 
 
 # ------------------------------------------------------------------ publish / rollback
@@ -1014,6 +1050,8 @@ def publish(s: Session, ctx: Context, v: ReportVersion, *, confirm_reviewed: boo
         raise ReportError("This version is still processing.", 409)
     if v.status == "failed":
         raise ReportError("Processing failed for this version; it can't be published.", 409)
+    if changes_pending(v):
+        raise ReportError("Your changes to figures aren't on the page yet. Use Apply changes first.", 409)
     blocking = open_blocking(s, v.id)
     if blocking:
         raise ReportError(f"Publishing is blocked: {blocking} blocking validation issue(s) are open.", 409)
@@ -1090,7 +1128,7 @@ def new_draft_from(s: Session, ctx: Context, v: ReportVersion, *, design_only: b
                        source_sha256=v.source_sha256, status="processing", stage="render",
                        created_from_version_id=v.id, extraction_key=v.extraction_key, schema_json=schema,
                        schema_sha256=schema_sha256(schema), created_by=ctx.user_id, build_mode=v.build_mode,
-                       landing=v.landing)
+                       landing=v.landing, edition=v.edition)
     s.add(nv)
     s.flush()
     audit.record(s, ctx, "report.draft_created", target_type="report_version", target_id=nv.id,

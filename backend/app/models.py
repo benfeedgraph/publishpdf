@@ -203,6 +203,8 @@ class ReportVersion(Base):
     build_mode: Mapped[str | None] = mapped_column(Text, deferred=True)
     # Opt-in extractive landing page (overview) for long reports (>= 20 pages); added in 0009.
     landing: Mapped[bool] = mapped_column(Boolean, server_default=text("false"), deferred=True)
+    # How the page looks: app.editions ('web' | 'exact'); NULL = 'web' (before 0019).
+    edition: Mapped[str | None] = mapped_column(Text, deferred=True)
     created_at: Mapped[datetime] = _now()
 
 

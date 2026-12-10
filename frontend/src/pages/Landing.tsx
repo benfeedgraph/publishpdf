@@ -17,7 +17,7 @@ import { STEP } from "../steps";
 
 // ---------------------------------------------------------------- content
 
-// The four steps of the app, named as the app names them (backend/app/steps.py).
+// How it works: the upload pop-ups and the steps of the app, named as the app names them (backend/app/steps.py).
 const STEPS = [
   {
     key: "extract", title: STEP.verify.title, icon: <IconUpload size={20} />,
@@ -25,9 +25,9 @@ const STEPS = [
     points: ["Text pages and scanned pages both supported", "Nine independent checks on every figure", "Only real disagreements reach a person"],
   },
   {
-    key: "design", title: STEP.design.title, icon: <IconDesign size={20} />,
-    lead: "Keep your saved look, or take colours, fonts and logo from your website, a palette or your PDF.",
-    points: ["Live preview of your report as you tweak", "Text contrast kept readable automatically", "Save it as the default for future reports"],
+    key: "design", title: "Choose the look", icon: <IconDesign size={20} />,
+    lead: "Before anything is built: a rebuilt web page or the exact PDF look, in your PDF's colours, your website's or your saved brand.",
+    points: ["Exact PDF look keeps every page as printed", "Long reports get a chapter sidebar", "Built once, with the time it takes shown up front"],
   },
   {
     key: "review", title: STEP.review.title, icon: <IconCheckCircle size={20} />,

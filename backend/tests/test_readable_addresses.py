@@ -162,7 +162,13 @@ def test_items_keep_their_numbers_through_a_recheck(admin_client):
     seeded = next(i for i in before if i["expected"] == "46.20")
     r = client.post(f"{base}/issues/{seeded['id']}/resolve", json={"action": "edit", "value": "48.20", "note": "as printed"})
     assert r.status_code == 200, r.text
+    # an edit waits for Apply changes (no build after each decision); applying builds it once
+    assert client.get(base).json()["changes_pending"] is True
+    applied = client.post(f"{base}/apply-changes")
+    assert applied.status_code == 202, applied.text
+    assert applied.json()["job_id"] and applied.json()["estimate"]["seconds"] > 0
     drain()
+    assert client.get(base).json()["changes_pending"] is False
     after = client.get(f"{base}/issues", params={"status": ""}).json()["issues"]
     assert {i["id"] for i in after}.isdisjoint({i["id"] for i in before})       # a new run's rows
     nos_after = [i["no"] for i in after]

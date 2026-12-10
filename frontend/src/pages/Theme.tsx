@@ -38,7 +38,7 @@ export default function Theme() {
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
           <h1>Brand & design</h1>
-          <p className="muted">Your logo, header and footer for every report page. A report's colours and fonts come from its own PDF, unless another design is picked in its {STEP.design.title} step.</p>
+          <p className="muted">Your logo, header and footer for every report page. A report's colours and fonts come from its own PDF, unless another design is picked when it is uploaded, or later from its {STEP.review.title} step.</p>
         </div>
         {isAdmin && <Button className="secondary" busy={applyLive.isPending} busyLabel="Creating drafts in this design" onClick={() => applyLive.mutate()}>Apply to published reports…</Button>}
       </div>
