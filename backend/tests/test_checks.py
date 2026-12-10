@@ -4,6 +4,7 @@ rendered-page check, the DNS state machine, theme contrast, and RLS on report ta
 from __future__ import annotations
 
 import json
+import ssl
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
@@ -346,8 +347,52 @@ def test_live_domain_breaks_when_cname_removed_or_cert_expiring():
     exp = datetime.now(timezone.utc) + timedelta(days=80)
     assert ev(view(cname=None), "live", tls=lambda h: (True, exp, None)).failure_code == "cname_missing"
     soon = datetime.now(timezone.utc) + timedelta(days=2)
-    assert ev(view(), "live", tls=lambda h: (True, soon, None)).failure_code == "cert_expiring"
+    late = ev(view(), "live", tls=lambda h: (True, soon, None))
+    # still valid: a warning, and the site stays up so the edge can still renew it
+    assert (late.status, late.failure_code, late.cert_expires_at) == ("live", "cert_expiring", soon)
     assert ev(view(), "live", tls=lambda h: (False, None, "expired")).failure_code == "cert_failed"
+
+
+@pytest.mark.parametrize("lifetime,left,code", [
+    (timedelta(hours=12), timedelta(hours=11, minutes=59), None),     # short-lived certificate, just issued
+    (timedelta(hours=12), timedelta(hours=1), "cert_expiring"),       # ... past its renewal point
+    (timedelta(days=6), timedelta(days=3), None),
+    (timedelta(days=90), timedelta(days=8), None),
+    (timedelta(days=90), timedelta(days=6), "cert_expiring"),
+])
+def test_certificate_expiry_is_judged_by_its_own_lifetime(lifetime, left, code):
+    now = datetime.now(timezone.utc)
+    cert = (True, now + left, None, now + left - lifetime)
+    for current in ("ssl_issuing", "live"):
+        r = domains.evaluate("investors.client.com", "tok", current, view(), lambda h: cert, now=now)
+        assert (r.status, r.failure_code) == ("live", code)
+
+
+def test_an_edge_that_does_not_answer_leaves_a_live_site_up():
+    silent = lambda h: (None, None, "timed out")
+    r = ev(view(), "live", tls=silent)
+    assert (r.status, r.failure_code) == ("live", "edge_unreachable") and r.failure_reason
+    # before it is live, no answer is treated like no certificate yet
+    assert ev(view(), "pending", tls=silent).status == "ssl_issuing"
+    assert ev(view(), "ssl_issuing", tls=silent).status == "ssl_issuing"
+    # a certificate the edge does present but that doesn't validate still fails the domain
+    assert ev(view(), "live", tls=lambda h: (False, None, "certificate verify failed")).failure_code == "cert_failed"
+
+
+@pytest.mark.parametrize("error,valid", [(TimeoutError("timed out"), None), (ConnectionRefusedError(), None),
+                                         (ssl.SSLCertVerificationError(1, "certificate verify failed"), False)])
+def test_the_certificate_probe_tells_no_answer_from_a_bad_certificate(monkeypatch, error, valid):
+    def connect(*a, **k):
+        raise error
+    monkeypatch.setattr(domains.socket, "create_connection", connect)
+    assert domains.live_tls_probe("investors.client.com")[0] is valid
+
+
+def test_a_missed_renewal_says_when_it_became_overdue():
+    now = datetime.now(timezone.utc)
+    cert = (True, now + timedelta(days=2), None, now - timedelta(days=88))
+    r = ev(view(), "live", tls=lambda h: cert)
+    assert r.failure_code == "cert_expiring" and r.warn_from == cert[1] - timedelta(days=7)
 
 
 def test_dns_timeout_keeps_state():
@@ -461,6 +506,28 @@ def test_domain_flow_through_api_to_live_https(client, monkeypatch):
     state["view"].unavailable_record = None
     certs["ok"] = True
     assert client.post(f"/api/tenants/{t.id}/domain/check").json()["status"] == "live"
+
+    # A certificate that missed its renewal: admins are told once, the site keeps serving and the
+    # edge is still allowed to renew it.
+    now = datetime.now(timezone.utc)
+    monkeypatch.setattr(domain_jobs, "TLS_PROBE", lambda h: (True, now + timedelta(days=2), None, now - timedelta(days=88)))
+    with db.session(worker_context(t.id)) as s:
+        s.scalars(select(Domain).where(Domain.hostname == host)).one().last_alert_at = None
+    before = len(emailer.OUTBOX)
+    for _ in range(2):
+        r = client.post(f"/api/tenants/{t.id}/domain/check").json()
+        assert (r["status"], r["failure_code"]) == ("live", "cert_expiring") and r["failure_reason"]
+    # DNS that doesn't answer in between doesn't send the same news again
+    state["view"].unavailable_record = "TXT"
+    assert client.post(f"/api/tenants/{t.id}/domain/check").json()["failure_code"] == "dns_timeout"
+    state["view"].unavailable_record = None
+    assert client.post(f"/api/tenants/{t.id}/domain/check").json()["failure_code"] == "cert_expiring"
+    told = [m for m in emailer.OUTBOX[before:] if m.to == u.email]
+    assert len(told) == 1 and "Certificate not renewed yet" in told[0].subject and "still up" in told[0].body
+    assert "DNS" not in told[0].body
+    clear_caches()
+    assert pub.get(path, headers={"host": host}).status_code == 200
+    assert pub.get("/internal/tls-ask", params={"domain": host, "token": "test-internal-token"}).status_code == 200
 
 
 @pytest.mark.parametrize("change", ["remove", "check_again"])

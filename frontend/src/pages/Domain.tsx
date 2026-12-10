@@ -71,7 +71,7 @@ export default function Domain() {
               })}
             </ol>
             {d.failure_reason && <p className={`callout ${d.status === "failed" ? "bad" : "warn"}`} role="alert">{d.failure_reason}</p>}
-            {d.status === "live" && <p className="callout ok">Live at <a href={`https://${d.hostname}`} target="_blank" rel="noreferrer">https://{d.hostname}</a>. Canonical links and the sitemap now use this address, and the preview address redirects here.{d.cert_expires_at && ` Certificate renews automatically (current one valid until ${formatDateTime(d.cert_expires_at)}).`}</p>}
+            {d.status === "live" && <p className="callout ok">Live at <a href={`https://${d.hostname}`} target="_blank" rel="noreferrer">https://{d.hostname}</a>. Canonical links and the sitemap now use this address, and the preview address redirects here.{d.cert_expires_at && d.failure_code !== "cert_expiring" && ` Certificate renews automatically (current one valid until ${formatDateTime(d.cert_expires_at)}).`}</p>}
             <p className="muted small">Last checked {formatDateTime(d.last_checked_at)} · we re-check automatically.</p>
             {isAdmin && (
               <div className="btn-row">

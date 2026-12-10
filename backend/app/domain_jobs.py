@@ -65,7 +65,11 @@ def run_check(ctx: Context, domain_id: uuid.UUID, *, actor: uuid.UUID | None = N
                          actor_user_id=actor, before={"status": prev},
                          after={"status": d.status, "reason": d.failure_reason})
         broke = prev == "live" and d.status == "failed"
-        if broke and (d.last_alert_at is None or now - d.last_alert_at > timedelta(hours=6)):
+        # A certificate that missed its renewal is told once: no alert since its renewal became
+        # overdue. It doesn't wait for (or repeat with) the six-hour limit on "site broke" alerts.
+        renewal_missed = (res.failure_code == "cert_expiring" and res.warn_from is not None
+                          and (d.last_alert_at is None or d.last_alert_at < res.warn_from))
+        if renewal_missed or (broke and (d.last_alert_at is None or now - d.last_alert_at > timedelta(hours=6))):
             d.last_alert_at = now
             _alert(s, ctx, d)
         if went_live or broke:
@@ -81,11 +85,20 @@ def _alert(s, ctx: Context, d: Domain) -> None:
                        .where(Membership.tenant_id == ctx.tenant_id, Membership.role == "client_admin")).all()
     with db.session(system_context()) as ss:
         platform = ss.scalars(select(User.email).where(User.is_platform_admin.is_(True))).all()
-    body = (f"Your report site {d.hostname} has a problem and may not be reachable:\n\n{d.failure_reason}\n\n"
-            "Fix the DNS record(s) shown in Domain settings, then press “Check now”.")
+    company = tenant.name if tenant else ""
+    if d.failure_code == "cert_expiring":
+        until = f" It is valid until {d.cert_expires_at:%d %b %Y, %H:%M} UTC." if d.cert_expires_at else ""
+        subject = f"Certificate not renewed yet: {d.hostname} ({company})"
+        body = (f"The SSL certificate for your report site {d.hostname} hasn't renewed yet. The site is still up.{until}\n\n"
+                "If your domain has CAA records, they must allow certificates from one of: "
+                f"{get_settings().acme_ca_domains}. The PublishPDF team has been sent this message as well.")
+    else:
+        subject = f"Action needed: {d.hostname} ({company})"
+        body = (f"Your report site {d.hostname} has a problem and may not be reachable:\n\n{d.failure_reason}\n\n"
+                "Fix the DNS record(s) shown in Domain settings, then press “Check now”.")
     for to in sorted(set(admins) | set(platform)):
         try:
-            emailer.send(to, f"Action needed: {d.hostname} ({tenant.name if tenant else ''})", body)
+            emailer.send(to, subject, body)
         except Exception:  # noqa: BLE001 - an alert failure must not break monitoring
             log.exception("failed to send domain alert")
 

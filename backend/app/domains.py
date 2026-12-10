@@ -240,6 +240,7 @@ class CheckResult:
     failure_code: str | None = None
     failure_reason: str | None = None
     cert_expires_at: datetime | None = None
+    warn_from: datetime | None = None    # cert_expiring: when this certificate's renewal became overdue
 
 
 FAILURES = {
@@ -252,6 +253,7 @@ FAILURES = {
     "dns_timeout": "We couldn't reach your domain's DNS servers. We'll keep trying.",
     "cert_failed": "The SSL certificate couldn't be issued or has stopped working: {detail}",
     "cert_expiring": "The SSL certificate expires soon and hasn't renewed.",
+    "edge_unreachable": "We couldn't check the SSL certificate just now. The site stays up and we'll check again.",
 }
 
 
@@ -259,10 +261,16 @@ def _fail(code: str, **kw) -> CheckResult:
     return CheckResult("failed", code, FAILURES[code].format(**kw))
 
 
-TlsProbe = Callable[[str], tuple[bool, datetime | None, str | None]]
+# (valid, expires, error) or (valid, expires, error, issued): issued is the certificate's start.
+# valid is None when the edge didn't answer, which says nothing about the certificate.
+TlsProbe = Callable[[str], tuple]
+# An edge renews a certificate when a third of its lifetime is left; a certificate with less than
+# half of that left has missed its renewal. Long-lived certificates are flagged a week ahead.
+RENEWAL_MISSED = 1 / 6
+EXPIRY_NOTICE = timedelta(days=7)
 
 
-def live_tls_probe(hostname: str) -> tuple[bool, datetime | None, str | None]:
+def live_tls_probe(hostname: str) -> tuple[bool | None, datetime | None, str | None, datetime | None]:
     """Connect to the edge with SNI=hostname and validate the certificate."""
     cfg = get_settings()
     addr = cfg.edge_probe_address or f"{cfg.platform_target_hostname}:443"
@@ -273,9 +281,26 @@ def live_tls_probe(hostname: str) -> tuple[bool, datetime | None, str | None]:
             with ctx.wrap_socket(sock, server_hostname=hostname) as tls:
                 cert = tls.getpeercert()
         expires = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notAfter"]), tz=timezone.utc)
-        return True, expires, None
-    except (ssl.SSLError, ssl.CertificateError, OSError) as e:
-        return False, None, str(e)[:200]
+        issued = datetime.fromtimestamp(ssl.cert_time_to_seconds(cert["notBefore"]), tz=timezone.utc)
+        return True, expires, None, issued
+    except (ssl.SSLError, ssl.CertificateError) as e:
+        return False, None, str(e)[:200], None
+    except OSError as e:            # no answer from the edge (timeout, refused): the certificate is unknown
+        return None, None, str(e)[:200], None
+
+
+def renewal_notice(expires: datetime, issued: datetime | None) -> timedelta:
+    """How long before expiry a certificate that hasn't been renewed is flagged. Measured against
+    its own lifetime, so a short-lived certificate (hours or days) isn't flagged the moment it is issued."""
+    notice = EXPIRY_NOTICE
+    if issued is not None and expires > issued:
+        notice = min(notice, (expires - issued) * RENEWAL_MISSED)
+    return notice
+
+
+def renewal_missed(expires: datetime, issued: datetime | None, now: datetime) -> bool:
+    """True when the certificate should already have been renewed."""
+    return expires - now < renewal_notice(expires, issued)
 
 
 def evaluate(hostname: str, token: str, current_status: str, view: DnsView,
@@ -312,11 +337,18 @@ def evaluate(hostname: str, token: str, current_status: str, view: DnsView,
     if cfg.tls_mode == "off":
         return CheckResult("live")                       # development only
     probe = tls or live_tls_probe
-    ok, expires, err = probe(hostname)
+    ok, expires, err, *rest = probe(hostname)
     if ok:
-        if expires and expires - now < timedelta(days=7):
-            return _fail("cert_expiring")
+        # The certificate is still valid, so the site stays up (and the edge stays allowed to
+        # renew it); a renewal that hasn't happened is a warning until the certificate fails.
+        issued = rest[0] if rest else None
+        if expires and renewal_missed(expires, issued, now):
+            return CheckResult("live", "cert_expiring", FAILURES["cert_expiring"], cert_expires_at=expires,
+                               warn_from=expires - renewal_notice(expires, issued))
         return CheckResult("live", cert_expires_at=expires)
+    if ok is None and current_status == "live":
+        # The edge didn't answer this probe: a live site keeps serving until a probe shows a bad certificate.
+        return CheckResult("live", "edge_unreachable", FAILURES["edge_unreachable"])
     if current_status in ("pending", "failed", "verified"):
         return CheckResult("ssl_issuing")                 # first probe triggers on-demand issuance
     if current_status == "ssl_issuing":
