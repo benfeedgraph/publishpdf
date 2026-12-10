@@ -73,6 +73,8 @@ def _fail(ctx: Context, vid: uuid.UUID, message: str) -> None:
     with db.session(ctx) as s:
         s.execute(update(ReportVersion).where(ReportVersion.id == vid, ReportVersion.published_at.is_(None))
                   .values(status="failed", error_plain=message))
+    from app import notify
+    notify.failed(ctx, vid, message)
 
 
 def _llm_for(ctx: Context, version_id: uuid.UUID | None = None) -> classify.LlmCall | None:
@@ -272,6 +274,8 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         from app.reports import build_mode_of, landing_of
         build_mode = build_mode_of(s, v.id)
         landing = landing_of(s, v.id)
+        from app.editions import edition_of
+        edition = edition_of(s, v.id)
         st = settings_for(s, ctx)
         if report is not None:
             # (an older report saved with no design of its own: its PDF's, not the workspace's)
@@ -300,6 +304,17 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - a missing thumbnail only shows a placeholder
         log.exception("thumbnail not stored")
     from app.v2 import build as v2build
+    if v2build.is_v2(schema) and edition == "exact":
+        # the exact edition: every PDF page as printed, its words as text over it (app.editions)
+        try:
+            files, page_map, how = _render_exact(ctx, vid, schema, v_sha, pdf, theme=theme, disclaimer=disclaimer,
+                                                 progress=on_page, design_only=bool(payload.get("design_only")))
+        except Exception as e:  # noqa: BLE001 - said plainly, not retried: the same data fails the same way
+            log.exception("exact render failed for version %s", vid)
+            raise UserFacingError(f"The web page couldn't be drawn from this PDF ({type(e).__name__}). "
+                                  "Use Try again, or contact support with this report.") from e
+        return _store_bundle(ctx, vid, v_sha, rendered_sha, files, page_map, payload, snapshot=snapshot,
+                             artwork=how, ai_note={"status": "exact"})
     if v2build.is_v2(schema):
         # v2: the document's typed blocks drawn by our templates; no AI layout, nothing kept to reuse
         try:
@@ -382,6 +397,46 @@ def _render_v2(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: byte
     from app import trial
     return v2build.render_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), images=images,
                              pdf_bytes=pdf, pieces=_stored_pieces(ctx, vid), locked=trial.locked_pages(pdf))
+
+
+EXACT_DRAWING = "_exact.json"     # the drawn pages, kept with the bundle (never published) for reuse
+
+
+def _render_exact(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: bytes, *, theme: dict,
+                  disclaimer: str | None, progress=None, design_only: bool = False
+                  ) -> tuple[dict[str, bytes], list[dict], str]:
+    """(files, page map, "reused" | "drawn") of the exact edition. Drawing the pages is nearly all
+    of the work and the design plays no part in it: the pages drawn last time from the same PDF and
+    figures are kept with the bundle, so a design change only fills the template again."""
+    from app import trial
+    from app.render import site_exact
+    prefix = bundle_prefix(vid)
+    key = site_exact.drawing_key(schema, v_sha)
+    base = site.report_base_path(schema["metadata"]).lstrip("/")
+    drawn = None
+    try:
+        kept = json.loads(storage.get(ctx, prefix + EXACT_DRAWING))
+        if kept.get("key") == key:
+            got = storage.get_many(ctx, [prefix + base + n for n in kept["art"]])
+            drawn = (kept["parts"], {n: got[prefix + base + n] for n in kept["art"]}, kept["menu"])
+    except Exception:  # noqa: BLE001 - nothing kept (a first build), or not readable: draw the pages
+        drawn = None
+    how = "reused" if drawn is not None else "drawn"
+    if drawn is None:
+        _set_stage(ctx, vid, "render: drawing the pages")
+        drawn = site_exact.draw_pages(schema, pdf, progress=progress, max_pages=get_settings().max_pages)
+    files = site_exact.render_report_exact(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme),
+                                           pdf_bytes=pdf, locked=trial.locked_pages(pdf), drawn=drawn)
+    if how == "drawn":
+        parts, art, menu = drawn
+        art = {n: d for n, d in art.items() if not n.endswith("-print.webp")}
+        try:
+            # (the art itself is stored with the bundle's files: only its names are kept here)
+            storage.put(ctx, prefix + EXACT_DRAWING, json.dumps({"key": key, "parts": parts, "menu": menu,
+                                                                 "art": sorted(art)}).encode(), "application/json")
+        except Exception:  # noqa: BLE001 - without it the next design change draws the pages again
+            log.exception("exact drawing not kept for version %s", vid)
+    return files, site_exact.page_map(schema), how
 
 
 def _stored_pieces(ctx: Context, vid: uuid.UUID) -> list[dict] | None:
@@ -545,6 +600,8 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         vid, schema, sha, bundle_key, bsha, sch_sha = v.id, v.schema_json, v.source_sha256, v.bundle_key, v.bundle_sha256, v.schema_sha256
         ext_key = v.extraction_key
         kept = _kept_findings(s, v) if payload.get("design_only") else None
+        from app.editions import edition_of
+        edition = edition_of(s, v.id)
     _set_stage(ctx, vid, "validate")
     first = storage.get_many(ctx, [source_key(sha), ext_key, bundle_key + "_files.json"])
     pdf, artifact = first[source_key(sha)], json.loads(first[ext_key])
@@ -559,7 +616,7 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         # it shows, and the v2 checks' findings as review items (every check runs: they are quick)
         try:
             issues, summary = v2build.validate_v2(
-                schema, pdf, artifact, files, threshold=get_settings().ocr_confidence_threshold,
+                schema, pdf, artifact, files, threshold=get_settings().ocr_confidence_threshold, edition=edition,
                 progress=lambda name, n: _set_stage(ctx, vid, f"validate: {name} ({n} of {len(validation.AGENTS) - 1})"))
         except Exception as e:  # noqa: BLE001 - said plainly, not retried: the same data fails the same way
             log.exception("v2 checks failed for version %s", vid)
@@ -630,6 +687,8 @@ def stage_validate(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                             **{k: summary[k] for k in ("figures_checked", "passed", "warnings", "blocking")}})
         if summary["blocking"]:
             _maybe_auto_ai_check(s, ctx, v, issues, schema)
+        from app import notify
+        notify.build_finished(s, ctx, v, run=run, blocking=summary["blocking"])
     return {**summary, "checks": "page checks only"} if kept else summary
 
 

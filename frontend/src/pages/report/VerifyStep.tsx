@@ -7,6 +7,7 @@ import { IconAlert, IconCheck, IconSparkle } from "../../components/Icons";
 import { Button, Spinner } from "../../components/Spinner";
 import ValidationTab from "./ValidationTab";
 import WizardFooter from "./WizardFooter";
+import { readBuild } from "./buildNotice";
 import { STEP } from "../../steps";
 
 interface Agent { key: string; name: string; description: string; ran: boolean; confirmed: number; blocking: number; warnings: number }
@@ -108,6 +109,9 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
   // floor keeps the estimate from jumping back up when a stage runs slower than expected.
   const etaFloor = useRef<EtaFloor | null>(null);
   const eta = processing && !queue?.waiting && !noWorker ? timeLeft(p.frac, p.exact, version.elapsed_seconds, version.id, etaFloor) : null;
+  // the estimate the upload pop-ups showed, until the live one has enough to go on
+  const plan = readBuild(version.id);
+  const planned = plan?.seconds ? `Estimated: about ${Math.max(1, Math.round(plan.seconds / 60))} min in all` : null;
   const cons = s?.consensus;
   const consTotal = cons ? Object.values(cons).reduce((a, b) => a + b, 0) : 0;
 
@@ -133,7 +137,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           <div className="callout bad" role="alert"><strong>We couldn't process this PDF.</strong> {version.error ?? "Something went wrong."}</div>
           {isAdmin && <Button className="primary" onClick={() => rerun.mutate()} busy={rerun.isPending} busyLabel="Restarting">Try again</Button>}
         </div>
-        <WizardFooter next={{ label: `Next: ${STEP.design.title} →`, disabled: true,
+        <WizardFooter next={{ label: `Next: ${STEP.review.title} →`, disabled: true,
           reason: isAdmin ? "Processing failed. Use Try again above." : "Processing failed. Ask a workspace admin to try again." }} />
       </>
     );
@@ -155,8 +159,8 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             </div>
           ) : (
             <div className="toolbar" style={{ justifyContent: "space-between", gap: 12, marginTop: 10 }}>
-              <span className="small" aria-live="polite" style={{ fontWeight: 600 }}>{eta ?? ""}</span>
-              <span className="muted small">Large reports take a few minutes. You can leave this page; processing continues in the background.</span>
+              <span className="small" aria-live="polite" style={{ fontWeight: 600 }}>{(!eta || eta === "Estimating time left…") && planned ? planned : eta ?? ""}</span>
+              <span className="muted small">You don't need to wait here: close this page if you like, and we'll email you when it's ready.</span>
             </div>
           )}
         </div>
@@ -191,8 +195,8 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
               <div><strong>{allConfirmed ? "All checks passed." : "Nothing left to decide."}</strong>{" "}
                 {allConfirmed ? "Every figure matches the PDF."
                   : notConfirmed ? `${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you. Look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}
-                {" "}Next, choose how the page should look.</div>
-              <Button className="primary" onClick={onContinue}>Next: {STEP.design.title} →</Button>
+                {" "}Next, check the web page against the PDF.</div>
+              <Button className="primary" onClick={onContinue}>Next: {STEP.review.title} →</Button>
             </div>
           )}
 
@@ -206,7 +210,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             <div className="callout ok next-step" role="status">
               <div><strong>All figures are checked.</strong>
                 {notConfirmed ? ` ${notConfirmed.toLocaleString()} figure${notConfirmed === 1 ? " wasn't" : "s weren't"} confirmed by any check or by you. Look at ${notConfirmed === 1 ? "it" : "them"} before publishing.` : ""}</div>
-              <Button className="primary" onClick={onContinue}>Continue to {STEP.design.title} →</Button>
+              <Button className="primary" onClick={onContinue}>Continue to {STEP.review.title} →</Button>
             </div>
           )}
           {(s.blocking > 0 || s.warnings > 0) && <>

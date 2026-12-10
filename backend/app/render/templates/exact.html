@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% from "_macros.html" import meta with context %}
+{% from "_document.html" import rail, sections_menu, breadcrumb, prevnext with context %}
+
+{#- The exact edition (site_exact): every PDF page as printed, its words as real text laid over its
+    artwork. A long report is a web page per chapter, with the sidebar; the home page opens with the
+    report's first pages (its cover). -#}
+{% block content %}
+{%- macro locked_notice() -%}
+{%- if locked %}
+<section class="v2-locked" aria-label="Locked pages" data-nocheck="locked">
+  <div class="v2-locked-pages" aria-hidden="true">{% for _ in range(18) %}<i></i>{% endfor %}</div>
+  <div class="v2-locked-note"><div>
+    <strong>Pages {{ locked.from_page }}–{{ locked.page_count }} are locked</strong>
+    <p>This web edition was made on the PublishPDF free trial, which converts the first {{ locked.from_page - 1 }} pages of a PDF. Upgrade to convert all {{ locked.page_count }} pages.</p>
+  </div></div>
+</section>
+{%- endif %}
+{%- endmacro -%}
+{%- macro page_list() -%}
+<div class="exact-pages">
+  {%- for p in parts %}
+  {%- for a in p.anchors %}<span class="pa" id="{{ a }}"></span>{% endfor %}
+  <figure class="exact-page" id="p{{ p.n }}">
+    <div class="part" style="--pw:{{ p.w }};--ph:{{ p.h }}">
+      <img class="part-bg" src="{{ base_path }}{{ p.bg }}" width="{{ p.bg_w }}" height="{{ p.bg_h }}" alt=""{% if not loop.first %} loading="lazy"{% endif %} decoding="async">
+      <div class="part-t">{{ p.html }}</div>
+    </div>
+    <figcaption class="exact-pn" data-nocheck="page">Page {{ p.n }}</figcaption>
+  </figure>
+  {%- endfor %}
+</div>
+{%- endmacro -%}
+<article class="web v2 exact" id="top">
+  {%- if nav %}
+  <div class="web-shell">
+    {{ rail(nav, current.slug, base_path) }}
+    <div class="web-main">
+      {{ sections_menu(nav, current.slug, base_path) }}
+      {%- if home %}
+      <header class="exact-head" data-nocheck="title">
+        <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+        {%- if hero_title %}<h1>{{ meta("title", hero_title) }}</h1>{% else %}<h1>{{ hero_kind or company }}</h1>{% endif %}
+        <p class="exact-actions">{% if next %}<a class="btn btn-primary" href="{{ next.href }}">Next: {{ next.title }} <span class="arr" aria-hidden="true">→</span></a>{% endif %}<a class="btn" href="{{ pdf_href }}">Download the PDF</a></p>
+      </header>
+      {%- else %}
+      {{ breadcrumb(company, current.title) }}
+      <h1 class="sr-only" data-nocheck="title">{{ current.title }}</h1>
+      {%- endif %}
+      {{ page_list() }}
+      {%- if last %}{{ locked_notice() }}{% endif %}
+      {{ prevnext(prev, next) }}
+      <p class="doc-note fine">These are the pages of the PDF, exactly as printed, with their words as text you can select and search. The PDF remains the official document.</p>
+    </div>
+  </div>
+  {%- else %}
+  <div class="web-body exact-body doc">
+    <header class="exact-head" data-nocheck="title">
+      <p class="web-eyebrow">{{ meta("company", m.company) }}</p>
+      {%- if hero_title %}<h1>{{ meta("title", hero_title) }}</h1>{% else %}<h1>{{ hero_kind or company }}</h1>{% endif %}
+      <p class="exact-actions"><a class="btn" href="{{ pdf_href }}">Download the PDF</a></p>
+    </header>
+    {{ page_list() }}
+    {{ locked_notice() }}
+    <p class="doc-note fine">These are the pages of the PDF, exactly as printed, with their words as text you can select and search. The PDF remains the official document.</p>
+  </div>
+  {%- endif %}
+</article>
+<a class="to-top" href="#top" aria-label="Back to the top">↑</a>
+{% endblock %}

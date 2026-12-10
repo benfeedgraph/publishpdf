@@ -5,7 +5,7 @@ import { useMe } from "../../App";
 import RebuildCard from "../../components/RebuildCard";
 import { Button } from "../../components/Spinner";
 import ApprovalSummary from "./ApprovalSummary";
-import { STEP, stepLabel } from "../../steps";
+import { stepLabel } from "../../steps";
 
 const DESKTOP_W = 1280;   // width the desktop preview is laid out at
 
@@ -206,7 +206,7 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
           </div>
           {onGo && (
             <p className="small btn-row">
-              <button type="button" className="link" onClick={() => onGo("design")}>Back to {STEP.design.title}</button>
+              <button type="button" className="link" onClick={() => onGo("design")}>Change the design</button>
             </p>
           )}
           <p className="muted small">Publishing creates a permanent, unchangeable version. Later changes become a new draft; you can roll back at any time.</p>

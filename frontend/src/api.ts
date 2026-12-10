@@ -108,6 +108,10 @@ export interface Version {
   bundle_sha256: string | null;
   validation: ValidationSummary | null;
   validated_current: boolean;
+  /** Edited values / Not a figure saved but not on the page yet: Apply changes builds them in, once. */
+  changes_pending?: boolean;
+  /** How long Apply changes takes (only while changes are waiting). */
+  rebuild_estimate?: { seconds: number; minutes: number; label: string };
   created_from_version_id: string | null;
   theme_adjustments: { token: string; from: string; to: string; reason: string }[] | null;
 }

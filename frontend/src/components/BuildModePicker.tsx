@@ -21,6 +21,8 @@ export interface BuildOptions {
   landing?: { available: boolean; min_pages: number };
   /** How many of the nine checks can run on one figure of this PDF (null: not known). */
   checks?: { total: number; max_per_figure: number; scanned: "none" | "some" | "all" } | null;
+  /** How the page looks (backend/app/editions.py): a rebuilt web page, or every page as printed. */
+  editions?: { default: "web" | "exact"; options: { key: "web" | "exact"; title: string; description: string }[] };
 }
 
 /** The figure-checks claim, true for every figure of this PDF: the second PDF parser needs a
