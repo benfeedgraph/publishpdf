@@ -2,14 +2,16 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { api, del, post, put, useTenantRole } from "../api";
 import { useMe } from "../App";
+import { useLocation } from "react-router-dom";
 import {
-  BillingPage, BuyCreditsDialog, type CreditsState, Modal, PlansDialog, Row, Section, shortDate,
+  BillingPage, BuyCreditsDialog, type CreditsState, Meter, Modal, Row, Section, shortDate, Stat,
 } from "../components/BillingUi";
 import {
-  IconBank, IconCard, IconChevronRight, IconLayers, IconMore, IconPencil, IconPhonePay, IconPlus, IconReceipt,
+  IconBank, IconCalendar, IconCard, IconChevronRight, IconDocument, IconGauge, IconLayers, IconMore, IconPencil, IconPhonePay,
+  IconPlus, IconReceipt, IconUpload,
 } from "../components/Icons";
 import { Button, SkeletonRows } from "../components/Spinner";
-import { inr, type PlanState, utcDay } from "./Credits";
+import { ChangePlanCard, inr, type PlanState, type TrialState, utcDay } from "./Credits";
 import { useTenantId } from "../workspace";
 
 interface Txn {
@@ -33,7 +35,7 @@ const STATUS: Record<Txn["status"], { label: string; cls: string }> = {
 };
 const PREVIEW = 5;
 
-/** Billing: the plan and when it ends, transaction history, billing details, the payment
+/** Billing: the plan and when it ends, the plans to move to (what was the Plans page), transaction history, billing details, the payment
  * methods Razorpay saved, and cancelling the plan. */
 export default function Billing() {
   const tenantId = useTenantId();
@@ -41,13 +43,28 @@ export default function Billing() {
   const { isAdmin } = useTenantRole(me, tenantId);
   const base = `/api/tenants/${tenantId}`;
   const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`${base}/plan`) });
-  const [dialog, setDialog] = useState<"plans" | "buy" | null>(null);
+  const [dialog, setDialog] = useState<"buy" | null>(null);
   const credits = useQuery({ queryKey: ["credits", tenantId], queryFn: () => api<CreditsState>(`${base}/credits`), enabled: dialog === "buy" });
   const p = plan.data;
+  // Links to the plans (the trial banner, the plan pop-ups, the Domain page, the old Plans page) land on them.
+  const { hash } = useLocation();
+  useEffect(() => {
+    if (hash === "#plans" && p) document.getElementById("plans")?.scrollIntoView({ block: "start" });
+  }, [hash, p]);
   return (
     <BillingPage title="Billing" intro="Review your subscription and payment details">
       {plan.isError ? <p className="error small">{plan.error.message}</p> : !p ? <div className="bp-hero"><SkeletonRows rows={2} label="Loading your plan" /></div> : (
-        <PlanSummary plan={p} isAdmin={isAdmin} onPlans={() => setDialog("plans")} onBuy={() => setDialog("buy")} />
+        <>
+          <PlanSummary plan={p} isAdmin={isAdmin} onBuy={() => setDialog("buy")} />
+          <div id="plans" className="bp-plans">
+            {p.trial && <TrialSection trial={p.trial} used={p.allowance.used} />}
+            <ChangePlanCard tenantId={tenantId!} data={p} isAdmin={isAdmin} />
+            <p className="muted small plans-foot">
+              Prices are before 18% GST and charged monthly; nothing renews by itself. Building pages and all nine figure checks
+              are free on every plan. <a href="/pricing" target="_blank" rel="noreferrer">See the pricing page</a>.
+            </p>
+          </div>
+        </>
       )}
       <div className="bp-grid">
         <div className="bp-col"><Transactions tenantId={tenantId!} /></div>
@@ -57,7 +74,6 @@ export default function Billing() {
         </div>
       </div>
       {p && <CancelPlan tenantId={tenantId!} plan={p} isAdmin={isAdmin} />}
-      {dialog === "plans" && p && <PlansDialog tenantId={tenantId!} plan={p} isAdmin={isAdmin} onClose={() => setDialog(null)} />}
       {dialog === "buy" && credits.data && <BuyCreditsDialog tenantId={tenantId!} credits={credits.data} onClose={() => setDialog(null)} />}
     </BillingPage>
   );
@@ -80,7 +96,7 @@ function planStatus(p: PlanState): { label: string; cls: string } {
 }
 
 /** The plan at the top of Billing: its name and state, what it costs, its credits and when it ends. */
-function PlanSummary({ plan: p, isAdmin, onPlans, onBuy }: { plan: PlanState; isAdmin: boolean; onPlans: () => void; onBuy: () => void }) {
+function PlanSummary({ plan: p, isAdmin, onBuy }: { plan: PlanState; isAdmin: boolean; onBuy: () => void }) {
   const st = planStatus(p);
   const info = p.plan_info;
   const price = info?.price_inr_month;
@@ -101,10 +117,35 @@ function PlanSummary({ plan: p, isAdmin, onPlans, onBuy }: { plan: PlanState; is
           <dd>{utcDay(p.paid_through ?? p.trial?.ends_at ?? p.renews_on)}</dd></div>
       </dl>
       <div className="bp-hero-actions">
-        <button type="button" className="primary pill" onClick={onPlans}>View plans</button>
         {isAdmin && <button type="button" className="secondary pill" onClick={onBuy}>Buy credits</button>}
       </div>
     </section>
+  );
+}
+
+/** The free trial and what is left of it (from the Plans page, now in Billing over the plans). */
+function TrialSection({ trial, used }: { trial: TrialState; used: number }) {
+  if (trial.ended) {
+    return (
+      <div className="callout warn small trial-ended" role="status">
+        <strong>Your free period is over. Your free trial ended on {utcDay(trial.ends_at)}.</strong> Choose a plan below to upload and
+        convert more PDFs. Pages you already published stay online.
+      </div>
+    );
+  }
+  const spent = Math.min(used, trial.credits);
+  const left = trial.credits > 0 ? Math.round(((trial.credits - spent) / trial.credits) * 100) : 0;
+  return (
+    <div className="bp-stats four" aria-label="Your free trial">
+      <Stat icon={<IconCalendar size={17} />} label="Free trial" value={`${trial.days_left} ${trial.days_left === 1 ? "day" : "days"} left`}
+        sub={`The trial ends on ${utcDay(trial.ends_at)}.`} />
+      <Stat icon={<IconUpload size={17} />} label="PDFs today" value={`${trial.pdfs_today} of ${trial.daily_pdfs}`} unit="used"
+        sub={trial.next_upload_at ? `You can upload again after ${new Date(trial.next_upload_at).toLocaleString()}.` : "Counted over the last 24 hours."} />
+      <Stat icon={<IconDocument size={17} />} label="Pages per PDF" value={`First ${trial.pages}`}
+        sub="Later pages are shown blurred on the web page and in the PDF. Any plan converts every page." />
+      <Stat icon={<IconGauge size={17} />} label="AI credits" tone="accent" value={`${spent.toLocaleString()} of ${trial.credits.toLocaleString()}`} unit="used"
+        sub={`The trial's credits are for all ${trial.days} days.`} foot={<Meter left={left} label={`${left}% of the trial's AI credits left`} />} />
+    </div>
   );
 }
 

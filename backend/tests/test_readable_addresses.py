@@ -40,6 +40,9 @@ def test_names_read_as_words():
     # a dashboard page's name, an id or a name without letters never becomes a workspace's name
     assert slugs.workspace_slug("Admin", free) == "admin-workspace"
     assert slugs.workspace_slug("Login", free) == "login-workspace"
+    # The demo account's workspace is "demo": a company called Demo gets its own.
+    assert slugs.workspace_slug("Demo", free) == "demo-workspace"
+    assert not slugs.workspace_slug_ok("demo")
     assert slugs.workspace_slug(UUID_TEXT, free) == "workspace"
     assert slugs.workspace_slug("株式会社", free) == "workspace"
     for bad in (UUID_TEXT, "admin", "t", "login", "", None, "-x", "UPPER"):

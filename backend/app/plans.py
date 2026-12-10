@@ -18,6 +18,7 @@ from __future__ import annotations
 from typing import Any
 
 DEFAULT_PLAN = "free"          # new workspaces start here
+DOMAIN_PLANS = frozenset({"starter", "pro", "enterprise"})   # the plans that connect their own domain
 
 # Names, blurbs and features say what the public pricing page says (frontend/src/pricing.ts).
 PLANS: list[dict[str, Any]] = [
@@ -217,3 +218,18 @@ def assign(s, ctx, tenant, key: str, custom_credits: int | None = None) -> dict[
                  before={"plan": before.plan, "monthly_credits": before.lim},
                  after={"plan": key, "monthly_credits": limit})
     return {"plan": key, "ai_monthly_credit_limit": limit}
+
+
+def custom_domain_allowed(s, ctx, tenant) -> bool:
+    """Whether this workspace may connect its own domain: Starter, Pro and Enterprise may (a paid
+    month that has ended counts as the Free plan, even before it lapses), the Free plan may not.
+    Platform admins and the shared demo workspace (where PublishPDF is tested) always may. A domain
+    already connected keeps working on any plan. `s`: a session in the workspace's context."""
+    from sqlalchemy import text
+
+    from app.security.auth import DEMO_SLUG
+    if ctx.platform_admin or tenant.slug == DEMO_SLUG:
+        return True
+    row = s.execute(text("""SELECT plan, plan_paid_through IS NULL OR plan_paid_through > now() AS paid_up
+                            FROM tenants WHERE id = :t"""), {"t": tenant.id}).one()
+    return (row.plan or DEFAULT_PLAN) in DOMAIN_PLANS and row.paid_up

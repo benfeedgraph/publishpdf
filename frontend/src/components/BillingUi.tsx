@@ -1,12 +1,13 @@
 /* The building blocks of the Usage, Plans and Billing pages: summary tiles with a meter, titled
  * card sections, rows with a right-aligned action, a switch, a dialog, and the two dialogs the
- * pages open (the plans, and buying a credit pack through Razorpay). */
+ * pages open (the plans when the trial stops something, and buying a credit pack through Razorpay). */
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link } from "react-router-dom";
 import { api, post, useTenantRole } from "../api";
 import { useMe } from "../App";
-import { workspacePath } from "../paths";
+import { billingPlansPath } from "../paths";
 import { useWorkspaceSlug } from "../workspace";
 import { type Order, payOrder } from "../checkout";
 import { ChangePlanCard, inr, type PlanState } from "../pages/Credits";
@@ -95,14 +96,18 @@ export function Toggle({ on, onChange, label, disabled }: { on: boolean; onChang
 export function Modal({ title, onClose, children, wide }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const hid = useId();
+  // The latest onClose, so a parent's re-render doesn't move focus back to the dialog.
+  const close = useRef(onClose);
+  close.current = onClose;
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     ref.current?.focus();
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close.current(); };
     document.addEventListener("keydown", key);
     return () => { document.removeEventListener("keydown", key); before?.focus?.(); };
-  }, [onClose]);
-  return (
+  }, []);
+  // On the page itself, so the card or panel it is opened from doesn't style or clip it.
+  return createPortal(
     <div className="bp-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div className={`bp-dialog${wide ? " wide" : ""}`} role="dialog" aria-modal="true" aria-labelledby={hid} tabIndex={-1} ref={ref}>
         <div className="bp-dialog-head">
@@ -111,33 +116,28 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
         </div>
         {children}
       </div>
-    </div>
-  );
-}
-
-export function PlansDialog({ tenantId, plan, isAdmin, onClose }: { tenantId: string; plan: PlanState; isAdmin: boolean; onClose: () => void }) {
-  return (
-    <Modal title="Plans" onClose={onClose} wide>
-      <ChangePlanCard tenantId={tenantId} data={plan} isAdmin={isAdmin} />
-    </Modal>
+    </div>,
+    document.body,
   );
 }
 
 /** Asked when the free trial doesn't allow what was tried (an upload after the trial, a fourth
  *  PDF in a day, a long PDF's later pages): why, and the plans to choose from. */
-export function UpgradeDialog({ tenantId, reason, onClose }: { tenantId: string; reason: string; onClose: () => void }) {
+export function UpgradeDialog({ tenantId, reason, title = "Upgrade to keep going", tone = "warn", onClose }: {
+  tenantId: string; reason: ReactNode; title?: string; tone?: "warn" | "info"; onClose: () => void;
+}) {
   const me = useMe().data;
   const { isAdmin } = useTenantRole(me, tenantId);
   const ws = useWorkspaceSlug();
   const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`/api/tenants/${tenantId}/plan`) });
   return (
-    <Modal title="Upgrade to keep going" onClose={onClose} wide>
-      <div className="callout warn upgrade-reason" role="alert">{reason}</div>
+    <Modal title={title} onClose={onClose} wide>
+      <div className={`callout ${tone} upgrade-reason`} role={tone === "warn" ? "alert" : "status"}>{reason}</div>
       {!isAdmin && <p className="muted small">Ask an admin of this workspace to choose a plan.</p>}
       {plan.data ? <ChangePlanCard tenantId={tenantId} data={plan.data} isAdmin={isAdmin} />
         : plan.isError ? <p className="error">{plan.error.message}</p> : <p className="muted small">Loading plans…</p>}
       <p className="small upgrade-more">
-        <Link to={workspacePath(ws, "plans")} onClick={onClose}>Compare plans and top-ups</Link> · <a href="/pricing" target="_blank" rel="noreferrer">Pricing page</a>
+        <Link to={billingPlansPath(ws)} onClick={onClose}>Compare plans and top-ups</Link> · <a href="/pricing" target="_blank" rel="noreferrer">Pricing page</a>
       </p>
     </Modal>
   );

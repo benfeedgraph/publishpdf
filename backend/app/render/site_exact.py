@@ -263,7 +263,9 @@ def render_report_exact(schema: dict, *, theme: dict, disclaimer: str | None = N
         alternates=[{"type": "text/markdown", "href": href("report.md"), "title": "Markdown version"},
                     {"type": "application/json", "href": href("figures.json"), "title": "Figures as JSON"},
                     {"type": "text/csv", "href": href("figures.csv"), "title": "Figures as CSV"}],
-        locked=locked, nav=nav,
+        # a free-trial build: the later pages locked, under the same padlock and script as site_v2's
+        locked=locked, lock_svg=Markup(site_v2.LOCK_SVG) if locked else "",
+        locked_js=Markup(site_v2.LOCKED_JS) if locked else "", nav=nav,
     )
     tmpl = site._ENV.get_template("exact.html")
     files: dict[str, bytes] = {}

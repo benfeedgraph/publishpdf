@@ -2,6 +2,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, formatDateTime, post, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
+import { UpgradeDialog } from "../../components/BillingUi";
+import type { PlanState } from "../Credits";
 import RebuildCard from "../../components/RebuildCard";
 import { Button } from "../../components/Spinner";
 import ApprovalSummary from "./ApprovalSummary";
@@ -156,19 +158,30 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
   const qc = useQueryClient();
   const [confirmed, setConfirmed] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  // On the free trial, every published report is followed by the plans.
+  const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`/api/tenants/${tenantId}/plan`), staleTime: 60_000 });
+  const trial = plan.data?.trial ?? null;
+  const [plansAfter, setPlansAfter] = useState(false);
   const publish = useMutation({
     mutationFn: () => post(`/api/tenants/${tenantId}/reports/${report.id}/versions/${version.id}/publish`, { confirm_reviewed: confirmed }),
-    onSuccess: () => { ["report", "version", "reports"].forEach((k) => qc.invalidateQueries({ queryKey: [k] })); },
+    onSuccess: () => {
+      ["report", "version", "reports"].forEach((k) => qc.invalidateQueries({ queryKey: [k] }));
+      if (trial) setPlansAfter(true);
+    },
     onError: (e: Error) => setErr(e.message),
   });
+  const plansPopup = plansAfter && trial ? (
+    <UpgradeDialog tenantId={tenantId} title="Your report is live" tone="info" onClose={() => setPlansAfter(false)}
+      reason={`Your report is published. On the free trial, the first ${trial.pages} pages of each PDF are converted. Choose a plan to convert every page and publish on your own domain.`} />
+  ) : null;
   if (version.is_live) {
     const liveUrl = siteOrigin && `${siteOrigin}${report.public_path ?? report.path}`;
     return (
-      <div className="callout ok">
+      <>{plansPopup}<div className="callout ok">
         <strong>This version is live.</strong> Published {formatDateTime(version.published_at)}.{" "}
         {liveUrl && <a href={liveUrl} target="_blank" rel="noreferrer">View the live page</a>}
         {liveUrl && version.has_overview && <>{" · "}<a href={`${liveUrl}overview/`} target="_blank" rel="noreferrer">View the overview page</a></>}
-      </div>
+      </div></>
     );
   }
   if (version.published_at) return <p className="callout info">This version was published earlier and has been replaced. You can roll back to it from Version history.</p>;
@@ -186,6 +199,7 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
   const why = !ready ? (reasons.length === 1 ? reasons[0] : "Sort the items listed above first.") : !confirmed ? "Tick the box above first." : null;
   return (
     <div className="card publish">
+      {plansPopup}
       <h2>Approve and publish</h2>
       {!isAdmin ? (
         <>{summary}<p className="muted">Only a workspace admin can publish. You can leave comments and flag issues.</p></>

@@ -4,6 +4,7 @@ theming, the second-parser and cross-table agents, consensus, and the story page
 from __future__ import annotations
 
 import re
+import uuid
 from copy import deepcopy
 from pathlib import Path
 
@@ -102,6 +103,37 @@ def test_code_requests_are_rate_limited(client):
     for _ in range(5):
         assert client.post("/api/auth/code", json={"email": u.email}).status_code == 202
     assert client.post("/api/auth/code", json={"email": u.email}).status_code == 429
+
+
+def test_sign_in_says_when_an_email_has_no_account(client):
+    email = f"nobody-{uuid.uuid4().hex}@example.com"
+    r = client.post("/api/auth/code", json={"email": email, "intent": "signin"})
+    assert r.status_code == 404 and "no PublishPDF account" in r.json()["detail"]
+    assert not [m for m in emailer.OUTBOX if m.to == email]                    # no code was sent
+    # creating an account with that email works as before, and a code is sent
+    assert client.post("/api/auth/code", json={"email": email, "intent": "signup"}).status_code == 202
+    r = client.post("/api/auth/code/verify", json={"email": email, "code": _last_code(email)})
+    assert r.json()["status"] == "needs_profile"
+    # an existing account signs in as before
+    u = make_user()
+    assert client.post("/api/auth/code", json={"email": u.email, "intent": "signin"}).status_code == 202
+    r = client.post("/api/auth/code/verify", json={"email": u.email, "code": _last_code(u.email)})
+    assert r.json()["status"] == "signed_in"
+
+
+def test_no_account_answers_are_limited_per_email_and_per_address(client):
+    email = f"nobody-{uuid.uuid4().hex}@example.com"
+    for _ in range(5):
+        assert client.post("/api/auth/code", json={"email": email, "intent": "signin"}).status_code == 404
+    assert client.post("/api/auth/code", json={"email": email, "intent": "signin"}).status_code == 429
+    # many different emails from one address: stopped after a few answers, and stays stopped
+    got = [client.post("/api/auth/code", json={"email": f"probe-{uuid.uuid4().hex}@example.com", "intent": "signin"}).status_code
+           for _ in range(12)]
+    first = got.index(429)
+    assert set(got[:first]) <= {404} and set(got[first:]) == {429}
+    # people with an account still get their code from that address
+    u = make_user()
+    assert client.post("/api/auth/code", json={"email": u.email, "intent": "signin"}).status_code == 202
 
 
 def test_two_factor_is_optional_by_default(client, monkeypatch):
