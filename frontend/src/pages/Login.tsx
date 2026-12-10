@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { post, type Me } from "../api";
+import { ApiError, post, type Me } from "../api";
 import { enterApp } from "../enter";
 import { Button, Spinner } from "../components/Spinner";
 
@@ -20,6 +20,7 @@ export default function Login() {
   const [name, setName] = useState("");
   const [company, setCompany] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [noAccount, setNoAccount] = useState(false);
   const [demoError, setDemoError] = useState<string | null>(null);
   const [busy, setBusy] = useState<null | "code" | "demo" | "verify" | "signup">(null);
   const [resendIn, setResendIn] = useState(0);
@@ -38,6 +39,7 @@ export default function Login() {
   function switchMode(m: Mode) {
     setMode(m);
     setError(null);
+    setNoAccount(false);
     setDemoError(null);
   }
 
@@ -45,16 +47,19 @@ export default function Login() {
     e?.preventDefault();
     setBusy("code");
     setError(null);
+    setNoAccount(false);
     setDemoError(null);
     try {
-      const r = await post<{ dev_code?: string }>("/api/auth/code", { email });
+      const r = await post<{ dev_code?: string }>("/api/auth/code", { email, intent: mode });
       setDevCode(r.dev_code ?? null);
       setDigits(Array(6).fill(""));
       setStep("code");
       setResendIn(30);
       setTimeout(() => boxes.current[0]?.focus(), 50);
     } catch (err) {
-      setError((err as Error).message);
+      // Sign in with an email that has no account: no code was sent; offer to create one.
+      if (err instanceof ApiError && err.status === 404 && mode === "signin") setNoAccount(true);
+      else setError((err as Error).message);
     } finally {
       setBusy(null);
     }
@@ -153,7 +158,9 @@ export default function Login() {
                     <input className="pill" required autoComplete="family-name" value={last} onChange={(e) => setLast(e.target.value)} placeholder="Last name" aria-label="Last name" />
                   </div>
                 )}
-                <input className="pill" type="email" required autoFocus={mode === "signin"} autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Work email" aria-label="Work email" />
+                <input className="pill" type="email" required autoFocus={mode === "signin"} autoComplete="email" value={email} onChange={(e) => { setEmail(e.target.value); setNoAccount(false); }} placeholder="Work email" aria-label="Work email" />
+                {noAccount && <p className="error" role="alert">There's no PublishPDF account for this email.{" "}
+                  <button type="button" className="link" onClick={() => switchMode("signup")}>Create an account</button></p>}
                 {error && <p className="error" role="alert">{error}</p>}
                 <Button className="primary lg" disabled={busy !== null} busy={busy === "code"} busyLabel="Sending your code">{mode === "signup" ? "Create account" : "Sign in"}</Button>
                 <p className="signin-switch">

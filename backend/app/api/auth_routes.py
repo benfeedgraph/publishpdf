@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
@@ -43,6 +45,7 @@ def login(body: LoginIn, request: Request) -> dict[str, str | None]:
 
 class CodeRequestIn(BaseModel):
     email: EmailStr
+    intent: Literal["signin", "signup"] | None = None    # "signin": say so when the email has no account
 
 
 class CodeVerifyIn(BaseModel):
@@ -59,7 +62,9 @@ class SignupIn(BaseModel):
 @router.post("/code", status_code=202)
 def request_code(body: CodeRequestIn, request: Request) -> dict:
     try:
-        dev_code = auth.request_email_code(body.email, client_ip(request))
+        dev_code = auth.request_email_code(body.email, client_ip(request), must_exist=body.intent == "signin")
+    except auth.NoAccount as e:
+        raise HTTPException(404, str(e)) from e
     except AuthError as e:
         raise HTTPException(429, str(e)) from e
     out: dict = {"message": f"We sent a 6-digit code to {body.email}."}
