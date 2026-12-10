@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import React from "react";
+import React, { useEffect } from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, useLocation, useNavigationType } from "react-router-dom";
 import { ApiError } from "./api";
 import App from "./App";
 import { firstRenderIsPrerendered } from "./enter";
@@ -20,10 +20,27 @@ const queryClient = new QueryClient({
   },
 });
 
+/** A link to another page opens it at the top (or at its #section), like a full page load
+ *  would: the browser keeps the scroll position across in-app navigation, so "Pricing" clicked
+ *  far down the long home page opened /pricing at its bottom. Back and forward keep the
+ *  browser's own scroll restoration, and a change of ?query alone (a tab, an item) stays put. */
+function ScrollToTop() {
+  const { pathname, hash } = useLocation();
+  const how = useNavigationType();
+  useEffect(() => {
+    if (how === "POP") return;
+    const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    if (target) target.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 const app = (
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
+        <ScrollToTop />
         <App />
       </BrowserRouter>
     </QueryClientProvider>
