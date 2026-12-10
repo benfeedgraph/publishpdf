@@ -115,7 +115,7 @@ def locked_pages(pdf_bytes: bytes | None) -> dict[str, int] | None:
 
 
 # The locked pages' note, in PublishPDF's own colours (as the web page's: site_v2.LOCKED_CSS).
-LOCK_BRAND, LOCK_SOFT, LOCK_BORDER, LOCK_INK = ((98, 70, 234), (238, 234, 254), (224, 217, 253), (23, 19, 46))
+LOCK_BRAND, LOCK_SOFT, LOCK_BORDER, LOCK_INK = ((15, 107, 208), (232, 241, 252), (220, 234, 252), (11, 14, 16))
 
 
 def _rgb(c: tuple[int, int, int], over: tuple[int, int, int] | None = None, alpha: float = 1.0) -> tuple[float, ...]:
@@ -133,7 +133,7 @@ def _text_height(page, text: str, font: str, size: float, width: float) -> float
 
 
 def _lock_note(page, number: int, total: int) -> None:
-    """The note on a locked page: a lavender card centred on the blurred page, a padlock on a
+    """The note on a locked page: an azure card centred on the blurred page, a padlock on a
     brand-coloured disc at its top, then which page is locked and what converts it. The card is
     at most 380pt wide (narrower on a narrow page, its words wrapped) and as tall as its words; on
     a page too small for it (under 260pt wide, or short) the whole note is drawn smaller to fit."""

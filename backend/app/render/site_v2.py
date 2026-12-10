@@ -2162,32 +2162,32 @@ def chart_vars(theme: dict) -> str:
 
 # A free-trial build's locked pages (app.trial): lines of text, blurred, under a note with a
 # padlock, in PublishPDF's own colours (not the report's theme: the lock is PublishPDF's, not the
-# PDF's): brand #6246EA, soft fill #EEEAFE, border #E0D9FD, ink #17132E.
+# PDF's): brand azure #0F6BD0, soft fill #E8F1FC, border #DCEAFC, ink #0B0E10 (brand-tokens.css).
 LOCKED_CSS = """
-.v2-locked{position:relative;margin:clamp(26px,4vw,44px) auto;max-width:860px;border:1px solid #E0D9FD;border-radius:14px;overflow:hidden;min-height:300px;background:#EEEAFE}
+.v2-locked{position:relative;margin:clamp(26px,4vw,44px) auto;max-width:860px;border:1px solid #DCEAFC;border-radius:14px;overflow:hidden;min-height:300px;background:#E8F1FC}
 .v2-locked-pages{filter:blur(5px);opacity:.85;padding:28px 32px;user-select:none;pointer-events:none}
-.v2-locked-pages i{display:block;height:11px;margin:0 0 13px;border-radius:6px;background:#E0D9FD}
-.v2-locked-pages i:nth-child(4n){width:62%;height:16px;margin-top:22px;background:rgba(98,70,234,.28)}
+.v2-locked-pages i{display:block;height:11px;margin:0 0 13px;border-radius:6px;background:#DCEAFC}
+.v2-locked-pages i:nth-child(4n){width:62%;height:16px;margin-top:22px;background:rgba(15,107,208,.28)}
 .v2-locked-pages i:nth-child(3n){width:88%}.v2-locked-pages i:nth-child(5n){width:74%}
 .v2-locked-note{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
-.v2-locked-card{background:#fff;color:#17132E;border:1px solid #E0D9FD;border-radius:14px;padding:22px 24px 20px;max-width:430px;box-shadow:0 12px 32px rgba(98,70,234,.14)}
-.v2-locked-card strong{display:block;font-size:1.08em;margin-bottom:.35em;color:#17132E}
-.v2-locked-card p{margin:0;color:rgba(23,19,46,.72);font-size:.95em;line-height:1.55}
-.v2-lock{display:flex;align-items:center;justify-content:center;width:52px;height:52px;margin:0 auto 12px;border-radius:50%;background:#EEEAFE;border:1px solid #E0D9FD;color:#6246EA}
+.v2-locked-card{background:#fff;color:#0B0E10;border:1px solid #DCEAFC;border-radius:14px;padding:22px 24px 20px;max-width:430px;box-shadow:0 12px 32px rgba(15,107,208,.14)}
+.v2-locked-card strong{display:block;font-size:1.08em;margin-bottom:.35em;color:#0B0E10}
+.v2-locked-card p{margin:0;color:rgba(11,14,16,.72);font-size:.95em;line-height:1.55}
+.v2-lock{display:flex;align-items:center;justify-content:center;width:52px;height:52px;margin:0 auto 12px;border-radius:50%;background:#E8F1FC;border:1px solid #DCEAFC;color:#0F6BD0}
 .v2-lock svg{display:block;width:26px;height:26px}
 .v2-locked-wait .v2-lock{opacity:0;transform:scale(.6)}
 .v2-locked-in .v2-lock,.v2-lock-box .v2-lock{animation:v2-lock-in .7s cubic-bezier(.2,.8,.3,1) both}
 @keyframes v2-lock-in{0%{opacity:0;transform:scale(.6)}55%{opacity:1;transform:scale(1.12)}75%{transform:scale(1) rotate(-10deg)}90%{transform:rotate(6deg)}100%{opacity:1;transform:none}}
-.v2-lock-pop{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(23,19,46,.42)}
-.v2-lock-box{position:relative;box-sizing:border-box;width:100%;max-width:400px;background:#fff;color:#17132E;border:1px solid #E0D9FD;border-radius:16px;padding:30px 24px 24px;text-align:center;box-shadow:0 24px 60px rgba(23,19,46,.28)}
+.v2-lock-pop{position:fixed;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(11,14,16,.42)}
+.v2-lock-box{position:relative;box-sizing:border-box;width:100%;max-width:400px;background:#fff;color:#0B0E10;border:1px solid #DCEAFC;border-radius:16px;padding:30px 24px 24px;text-align:center;box-shadow:0 24px 60px rgba(11,14,16,.28)}
 .v2-lock-box:focus{outline:none}
-.v2-lock-box h2{margin:0 0 .4em;font-size:1.2em;line-height:1.3;color:#17132E}
-.v2-lock-box p{margin:0 0 20px;line-height:1.55;color:rgba(23,19,46,.72)}
-.v2-lock-cta{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 24px;border-radius:10px;background:#6246EA;color:#fff!important;font-weight:600;text-decoration:none!important}
+.v2-lock-box h2{margin:0 0 .4em;font-size:1.2em;line-height:1.3;color:#0B0E10}
+.v2-lock-box p{margin:0 0 20px;line-height:1.55;color:rgba(11,14,16,.72)}
+.v2-lock-cta{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:0 24px;border-radius:10px;background:#0F6BD0;color:#fff!important;font-weight:600;text-decoration:none!important}
 .v2-lock-cta:hover{filter:brightness(.92)}
-.v2-lock-x{position:absolute;top:8px;right:8px;width:40px;height:40px;border:0;border-radius:10px;background:transparent;color:#17132E;font:inherit;font-size:24px;line-height:1;cursor:pointer}
-.v2-lock-x:hover{background:#EEEAFE}
-.v2-lock-x:focus-visible,.v2-lock-cta:focus-visible{outline:2px solid #6246EA;outline-offset:2px}
+.v2-lock-x{position:absolute;top:8px;right:8px;width:40px;height:40px;border:0;border-radius:10px;background:transparent;color:#0B0E10;font:inherit;font-size:24px;line-height:1;cursor:pointer}
+.v2-lock-x:hover{background:#E8F1FC}
+.v2-lock-x:focus-visible,.v2-lock-cta:focus-visible{outline:2px solid #0F6BD0;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.v2-locked-wait .v2-lock{opacity:1;transform:none}.v2-locked-in .v2-lock,.v2-lock-box .v2-lock{animation:none}}
 """
 
@@ -2200,9 +2200,8 @@ LOCK_SVG = ('<span class="v2-lock" aria-hidden="true"><svg viewBox="0 0 24 24" w
 # Emitted after the locked notice, which a page has once (the home page, the last section page or
 # a one-page report's page; the __v2Lock flag keeps the script to one run even so). The first time
 # the notice scrolls into view the padlock pops in, then: inside a frame (the dashboard's preview)
-# no pop-up here, the parent is told ({ppdf:'locked'}, as PREVIEW_SYNC tells it the section in
-# view) and the dashboard shows the plans; on the site itself a pop-up says why the rest is locked
-# and links the plans. With no script the notice is there as it is.
+# the parent is also told ({ppdf:'locked'}, as PREVIEW_SYNC tells it the section in view); there
+# and on the site itself a pop-up says why the rest is locked and links the plans. With no script the notice is there as it is.
 LOCKED_JS = r"""<script>(function(){var el=document.querySelector('.v2-locked');
 if(window.__v2Lock||!el||!el.classList||!('IntersectionObserver' in window))return;window.__v2Lock=1;
 var from=+el.getAttribute('data-from'),total=+el.getAttribute('data-total'),seen=false;
@@ -2224,7 +2223,7 @@ else if(ev.key==='Tab'){var f=[x,a],i=f.indexOf(document.activeElement);if(i<0)i
 x.onclick=close;a.addEventListener('click',function(){setTimeout(close,0)});back.addEventListener('click',function(ev){if(ev.target===back)close()});
 document.addEventListener('keydown',key,true);box.focus()}
 function show(){if(seen)return;seen=true;el.classList.remove('v2-locked-wait');el.classList.add('v2-locked-in');
-if(window.parent!==window){try{window.parent.postMessage({ppdf:'locked',from:from,total:total},'*')}catch(e){}return}
+if(window.parent!==window){try{window.parent.postMessage({ppdf:'locked',from:from,total:total},'*')}catch(e){}}
 pop()}
 el.classList.add('v2-locked-wait');
 var io=new IntersectionObserver(function(es){for(var i=0;i<es.length;i++)if(es[i].isIntersecting){io.disconnect();show();return}},{threshold:0.25});

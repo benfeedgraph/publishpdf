@@ -82,7 +82,7 @@ def _near(col, want, tol=0.02) -> bool:
     return col is not None and len(col) == len(want) and all(abs(a - b) <= tol for a, b in zip(col, want))
 
 
-def test_a_locked_page_of_the_download_has_a_lavender_padlock():
+def test_a_locked_page_of_the_download_has_a_azure_padlock():
     _, locked = trial.cut(_pdf(12), 10)
     brand, soft, border = (trial._rgb(c) for c in (trial.LOCK_BRAND, trial.LOCK_SOFT, trial.LOCK_BORDER))
     lk = pymupdf.open(stream=locked, filetype="pdf")
@@ -90,7 +90,7 @@ def test_a_locked_page_of_the_download_has_a_lavender_padlock():
         assert not lk[9].get_drawings()          # a built page is the PDF's own page: no note on it
         page = lk[10]
         ds = page.get_drawings()
-        # the card: soft lavender inside a lavender border (no grey box left)
+        # the card: soft azure inside a azure border (no grey box left)
         assert any(_near(d.get("fill"), soft) and _near(d.get("color"), border) for d in ds)
         assert not any(_near(d.get(k), (0.86, 0.86, 0.9)) for d in ds for k in ("fill", "color"))
         # the padlock: a brand disc, a white shackle (stroked) and body (filled), a brand keyhole
@@ -100,7 +100,7 @@ def test_a_locked_page_of_the_download_has_a_lavender_padlock():
         assert any(_near(d.get("fill"), (1, 1, 1)) for d in ds)
         said = " ".join(page.get_text().split())
         assert "Page 11 is locked on the free trial" in said and "convert all 12 pages of this report" in said
-        # it renders: the disc's left side is the brand colour, the card around it the soft lavender
+        # it renders: the disc's left side is the brand colour, the card around it the soft azure
         pix = page.get_pixmap(dpi=72)
         r = disc["rect"]
         assert all(abs(a - b) <= 6 for a, b in zip(pix.pixel(int(r.x0 + 5), int((r.y0 + r.y1) / 2)), trial.LOCK_BRAND))
@@ -246,20 +246,21 @@ def test_the_locked_pages_show_a_padlock_and_open_the_plans_once_reached():
     html = site_v2.render_report_v2(doc, theme=theme, locked={"from_page": 11, "page_count": 40})[
         "fy2026/annual-report/index.html"].decode()
     notice = html.split('<section class="v2-locked"', 1)[1].split("</section>", 1)[0]
-    # the padlock, drawn inline in PublishPDF's lavender (no file, no emoji); the notice says where the lock starts
+    # the padlock, drawn inline in PublishPDF's azure (no file, no emoji); the notice says where the lock starts
     assert '<span class="v2-lock" aria-hidden="true"><svg' in notice and 'data-from="11" data-total="40"' in notice
     assert "<img" not in notice and "Pages 11–40 are locked" in notice
     css = site_v2.LOCKED_CSS
-    for col in ("#6246EA", "#EEEAFE", "#E0D9FD", "#17132E"):
+    for col in ("#0F6BD0", "#E8F1FC", "#DCEAFC", "#0B0E10"):
         assert col in css
     assert "var(--c-" not in css                  # PublishPDF's colours, not the report theme's
     # its script, once, right after it: the first time the notice is in view (once a page load) the lock
-    # pops in; in a frame (the dashboard's preview) the parent is told, else a pop-up links the plans
+    # pops in and a pop-up links the plans, in the dashboard's preview frame too (whose parent is also told)
     after = html.split(notice, 1)[1]
     assert after.startswith("</section>\n" + site_v2.LOCKED_JS) and html.count(site_v2.LOCKED_JS) == 1
     js = site_v2.LOCKED_JS
     assert "io.disconnect()" in js and "if(seen)return" in js
     assert "window.parent!==window" in js and "window.parent.postMessage({ppdf:'locked',from:from,total:total},'*')" in js
+    assert "catch(e){}}\npop()}" in js            # the pop-up opens framed or not
     assert all(s in js for s in ("setAttribute('role','dialog')", "setAttribute('aria-modal','true')", "'Escape'",
                                  "aria-label','Close'", "box.focus()", "https://publishpdf.ai/pricing",
                                  "a.target='_blank'", "a.rel='noopener'", "'See plans'", "PublishPDF free trial"))
