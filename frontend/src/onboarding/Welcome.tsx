@@ -35,9 +35,8 @@ export default function Welcome() {
       <div className="welcome" ref={box}>
         <div className="welcome-art" aria-hidden><TransformArt /></div>
         <div className="welcome-text">
-          <p className="folio-eyebrow">Welcome</p>
           <h2 id="welcome-h">Your report, as a real web page</h2>
-          <p className="welcome-sub">PDFs are hard to read on a phone and hard for Google to index. We turn yours into fast, crawlable HTML, and we check every number against the PDF first.</p>
+          <p className="welcome-sub">We turn your PDF into fast, crawlable HTML, and we check every number against the PDF first.</p>
           <ul className="welcome-promises">
             <li className="tone-verify"><span className="wp-tick" aria-hidden><Tick size={11} /></span><b>Every figure verified</b><span className="wp-s">Traced back to the page it came from</span></li>
             <li className="tone-design"><span className="wp-tick" aria-hidden><Tick size={11} /></span><b>Your brand</b><span className="wp-s">Colours and fonts taken from your PDF</span></li>

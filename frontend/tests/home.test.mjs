@@ -39,3 +39,12 @@ test("the prerendered landing page is taken over in place only when the first re
   assert.equal(enter.firstRenderIsLanding("/index.html", undefined), false, "any other address renders the app");
   assert.equal(enter.firstRenderIsLanding("/demo/reports", undefined), false);
 });
+
+test("the reports page greets by time of day and first name", async () => {
+  const { greeting } = await vite.ssrLoadModule("/src/pages/Home.tsx");
+  assert.equal(greeting("Aarav Mehta", 14), "Good afternoon, Aarav");
+  assert.equal(greeting("Demo", 9), "Good morning, Demo");
+  assert.equal(greeting("  Asha  ", 19), "Good evening, Asha");
+  assert.equal(greeting(null, 14), "Good afternoon", "no name: no comma");
+  assert.equal(greeting("", 11), "Good morning");
+});

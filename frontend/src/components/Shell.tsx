@@ -1,12 +1,12 @@
 import { forgetMe } from "../session";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
-import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
-import { post, ROLE_LABEL, type Me } from "../api";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { post, type Me } from "../api";
 import { KEEP_V1_PAGES, pageOf, workspacePath } from "../links";
 import Onboarding from "../onboarding/Onboarding";
 import { OnboardingProvider, useOnboarding } from "../onboarding/store";
-import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUpload, IconUsers } from "./Icons";
+import { IconBuilding, IconCard, IconChart, IconDesign, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconSparkle, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 import { useWorkspace } from "../workspace";
 
@@ -14,7 +14,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
   return <OnboardingProvider userId={me.user.id}><ShellInner me={me}>{children}</ShellInner></OnboardingProvider>;
 }
 
-/** Sidebar help card: replay the tour or reopen the getting-started checklist. */
+/** Sidebar help card: the product tour, on request. */
 function HelpCard({ collapsed }: { collapsed: boolean }) {
   const ob = useOnboarding()!;
   if (collapsed) return (
@@ -26,7 +26,6 @@ function HelpCard({ collapsed }: { collapsed: boolean }) {
       <p className="help-s">A one-minute tour of upload → verify → design → publish.</p>
       <div className="help-actions">
         <button type="button" className="link" onClick={() => ob.startTour("dashboard")}>Take the tour</button>
-        <button type="button" className="link muted" onClick={() => { ob.update({ checklistHidden: false }); ob.setChecklistOpen(true); }}>Checklist</button>
       </div>
     </div>
   );
@@ -77,9 +76,6 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
           </label>
         )}
         {slug && (
-          <Link to={workspacePath(slug, "upload")} className="button primary new-report" title={collapsed ? "New report" : undefined}><IconUpload size={16} /> <span className="nav-text">New report</span></Link>
-        )}
-        {slug && (
           <nav className="nav" aria-label="Workspace">
             <div className="nav-label">Publish</div>
             <NavLink end to={workspacePath(slug)} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
@@ -106,8 +102,8 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
         <div className="sidebar-foot">
           <span className="avatar" aria-hidden>{initial}</span>
           <div className="who">
-            <div className="email" title={me.user.email}>{me.user.name || me.user.email}</div>
-            {tenant && <div className="muted small">{ROLE_LABEL[tenant.role]}</div>}
+            <div className="email" title={me.user.name || me.user.email}>{me.user.name || me.user.email}</div>
+            {me.user.name && <div className="muted small who-email" title={me.user.email}>{me.user.email}</div>}
           </div>
           <Button className="link" busy={leaving} busyLabel="Signing out" onClick={signOut} title="Sign out" aria-label="Sign out"><IconLogout /></Button>
         </div>

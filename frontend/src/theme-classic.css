@@ -82,14 +82,8 @@
 /* ---- chrome: no desk, no sheet; the original page and sidebar ---- */
 html[data-theme="classic"] .sheet { background: transparent; border: 0; border-radius: 0; box-shadow: none; min-height: 0; padding: 0; }
 
-/* New report, the nav labels and the help card sit in the original lavender sidebar. */
+/* The nav labels and the help card sit in the original lavender sidebar. */
 html[data-theme="classic"] .sidebar > * { flex-shrink: 0; }
-html[data-theme="classic"] a.new-report {
-  margin: 4px 10px 8px; min-height: 38px; border-radius: 999px !important; background: var(--ink-fill);
-  justify-content: flex-start; padding: 0 16px !important; gap: 8px; font-weight: 650; white-space: nowrap;
-}
-html[data-theme="classic"] a.new-report svg { width: 16px; height: 16px; }
-html[data-theme="classic"] .shell.collapsed a.new-report { justify-content: center; padding: 0 !important; width: 44px; margin-inline: auto; }
 html[data-theme="classic"] .shell.collapsed .help-card,
 html[data-theme="classic"] .shell.collapsed .nav-label { display: none; }
 html[data-theme="classic"] .nav-label {
@@ -110,7 +104,6 @@ html[data-theme="classic"] .help-mini { border: 1px solid var(--lv-200); backgro
 
 @media (max-width: 860px) {
   html[data-theme="classic"] .help-card, html[data-theme="classic"] .help-mini { display: none; }
-  html[data-theme="classic"] a.new-report { order: 2; margin: 0 0 0 auto; min-height: 34px; padding: 0 14px !important; }
   html[data-theme="classic"] .sidebar-foot { position: static; background: none; padding: 0; margin: 0 0 0 auto; border: 0; }
   html[data-theme="classic"] .sidebar > .nav-label { display: none; }
 }

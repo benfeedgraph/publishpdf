@@ -3,14 +3,17 @@ import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type 
 import { useNavigate } from "react-router-dom";
 import { post, type Me } from "../api";
 import { enterApp } from "../enter";
-import { IconCheckCircle } from "../components/Icons";
 import { Button, Spinner } from "../components/Spinner";
 
 type Step = "email" | "code" | "profile";
+type Mode = "signin" | "signup";
 
 export default function Login() {
+  const [mode, setMode] = useState<Mode>("signin");
   const [step, setStep] = useState<Step>("email");
   const [email, setEmail] = useState("");
+  const [first, setFirst] = useState("");
+  const [last, setLast] = useState("");
   const [digits, setDigits] = useState<string[]>(Array(6).fill(""));
   const [devCode, setDevCode] = useState<string | null>(null);
   const [signupToken, setSignupToken] = useState<string | null>(null);
@@ -23,12 +26,20 @@ export default function Login() {
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   const qc = useQueryClient();
   const navigate = useNavigate();
+  // The name typed when creating an account; asked for later only when it wasn't.
+  const typedName = mode === "signup" ? `${first.trim()} ${last.trim()}`.trim() : "";
 
   useEffect(() => {
     if (resendIn <= 0) return;
     const t = setTimeout(() => setResendIn((n) => n - 1), 1000);
     return () => clearTimeout(t);
   }, [resendIn]);
+
+  function switchMode(m: Mode) {
+    setMode(m);
+    setError(null);
+    setDemoError(null);
+  }
 
   async function sendCode(e?: FormEvent) {
     e?.preventDefault();
@@ -56,6 +67,7 @@ export default function Login() {
       const r = await post<{ status: string; signup_token?: string; me?: Me | null }>("/api/auth/code/verify", { email, code });
       if (r.status === "needs_profile") {
         setSignupToken(r.signup_token ?? null);
+        setName(typedName);
         setStep("profile");
       } else {
         await done(r);
@@ -119,92 +131,88 @@ export default function Login() {
     }
   }
 
+  const title = step === "code" ? "Check your email" : step === "profile" ? "Create your workspace" : mode === "signup" ? "Create an account" : "Sign in";
+
   return (
-    <div className="auth">
-      <aside className="auth-art">
-        <div className="brand"><img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="157" height="34" /></div>
-        <div>
-          <h1>Turn dense report PDFs into web pages people actually read.</h1>
-          <p>Upload a results PDF, annual report or investor deck. We extract every figure, check each one against the PDF with independent validation agents, and build a clear, on-brand page for you to approve.</p>
-          <ul>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Zero-tolerance figures.</b> Every number traced to its place in the PDF and re-checked independently.</span></li>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Your brand.</b> Match your website, a palette, or your PDF.</span></li>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Readable by people and AI.</b> Clean pages, tables, Markdown and data downloads.</span></li>
-          </ul>
-        </div>
-        <p className="small foot">The PDF stays the official document; your page links back to it.</p>
-      </aside>
-      <main className="auth-main">
-        <div className="auth-card">
-          {step === "email" && (
-            <form onSubmit={sendCode}>
-              <h1>Sign in or create an account</h1>
-              <p className="muted">Enter your work email and we'll send you a 6-digit code. No password needed.</p>
-              <label className="field">
-                <span className="label">Work email</span>
-                <input type="email" required autoFocus autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
-              </label>
-              {error && <p className="error" role="alert">{error}</p>}
-              <Button className="primary lg" disabled={busy !== null} busy={busy === "code"} busyLabel="Sending your code">Continue</Button>
-            </form>
-          )}
+    <div className="signin">
+      <div className="signin-blobs" aria-hidden><span className="b1" /><span className="b2" /></div>
+      <div className="signin-wrap">
+        <img className="signin-logo" src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="157" height="34" />
+        <main className="signin-card">
+          <header className="signin-band">
+            <span className="band-dot d1" aria-hidden />
+            <span className="band-dot d2" aria-hidden />
+            <h1>{title}</h1>
+          </header>
+          <div className="signin-body">
+            {step === "email" && (
+              <form onSubmit={sendCode}>
+                {mode === "signup" && (
+                  <div className="signin-row">
+                    <input className="pill" required autoFocus autoComplete="given-name" value={first} onChange={(e) => setFirst(e.target.value)} placeholder="First name" aria-label="First name" />
+                    <input className="pill" required autoComplete="family-name" value={last} onChange={(e) => setLast(e.target.value)} placeholder="Last name" aria-label="Last name" />
+                  </div>
+                )}
+                <input className="pill" type="email" required autoFocus={mode === "signin"} autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Work email" aria-label="Work email" />
+                {error && <p className="error" role="alert">{error}</p>}
+                <Button className="primary lg" disabled={busy !== null} busy={busy === "code"} busyLabel="Sending your code">{mode === "signup" ? "Create account" : "Sign in"}</Button>
+                <p className="signin-switch">
+                  {mode === "signup"
+                    ? <>Have an account? <button type="button" className="link" onClick={() => switchMode("signin")}>Sign in here</button></>
+                    : <>New to PublishPDF? <button type="button" className="link" onClick={() => switchMode("signup")}>Create an account</button></>}
+                </p>
+              </form>
+            )}
 
-          {step === "email" && (
-            <div className="auth-demo">
-              <p className="auth-or">or</p>
-              <button type="button" className="demo-card" disabled={busy !== null} onClick={useDemo}>
-                <span className="demo-copy">
-                  <span className="demo-kicker">Just exploring the tool?</span>
-                  <span className="demo-action">{busy === "demo" ? <><Spinner decorative /> Signing in</> : "Use the demo account"}</span>
-                </span>
-                <span className="demo-email">demo@publishpdf.ai</span>
-              </button>
-              {demoError && <p className="error" role="alert">{demoError}</p>}
-            </div>
-          )}
-
-          {step === "code" && (
-            <form onSubmit={(e) => { e.preventDefault(); verify(digits.join("")); }}>
-              <h1>Check your email</h1>
-              <p className="muted">We sent a 6-digit code to <strong style={{ color: "var(--text)" }}>{email}</strong>. It expires in 10 minutes.</p>
-              <div className="code-inputs" role="group" aria-label="6-digit code">
-                {digits.map((d, i) => (
-                  <input key={i} ref={(el) => (boxes.current[i] = el)} inputMode="numeric" autoComplete={i === 0 ? "one-time-code" : "off"}
-                    maxLength={1} value={d} aria-label={`Digit ${i + 1}`} onChange={(e) => setDigit(i, e.target.value)}
-                    onKeyDown={(e) => onKey(i, e)} onPaste={onPaste} disabled={busy !== null} />
-                ))}
+            {step === "email" && (
+              <div className="auth-demo">
+                <p className="auth-or">or</p>
+                <button type="button" className="demo-card" disabled={busy !== null} onClick={useDemo}>
+                  <span className="demo-copy">
+                    <span className="demo-kicker">Just exploring the tool?</span>
+                    <span className="demo-action">{busy === "demo" ? <><Spinner decorative /> Signing in</> : "Use the demo account"}</span>
+                  </span>
+                  <span className="demo-email">demo@publishpdf.ai</span>
+                </button>
+                {demoError && <p className="error" role="alert">{demoError}</p>}
               </div>
-              {devCode && <p className="callout info small">Development mode (no email is sent). Your code is <strong className="mono">{devCode}</strong>{" "}
-                <button type="button" className="link" disabled={busy !== null} onClick={() => { setDigits(devCode.split("")); verify(devCode); }}>Use it</button></p>}
-              {error && <p className="error" role="alert">{error}</p>}
-              <Button className="primary lg" disabled={busy !== null || digits.some((x) => !x)} busy={busy === "verify"} busyLabel="Checking your code">Verify</Button>
-              <div className="row" style={{ marginTop: 14, justifyContent: "space-between" }}>
-                <button type="button" className="link" onClick={() => { setStep("email"); setError(null); }}>Use a different email</button>
-                <Button type="button" className="link" disabled={resendIn > 0 || busy !== null} busy={busy === "code"} busyLabel="Sending a new code" onClick={() => sendCode()}>
-                  {resendIn > 0 ? `Resend in ${resendIn}s` : "Resend code"}
-                </Button>
-              </div>
-            </form>
-          )}
+            )}
 
-          {step === "profile" && (
-            <form onSubmit={signup}>
-              <h1>Create your workspace</h1>
-              <p className="muted">You're new here. Tell us who you are, and you'll be the admin of your company's workspace.</p>
-              <label className="field">
-                <span className="label">Your name</span>
-                <input required autoFocus value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
-              </label>
-              <label className="field">
-                <span className="label">Company name</span>
-                <input required value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="organization" placeholder="e.g. Acme Industries Limited" />
-              </label>
-              {error && <p className="error" role="alert">{error}</p>}
-              <Button className="primary lg" disabled={busy !== null} busy={busy === "signup"} busyLabel="Creating your workspace">Create workspace</Button>
-            </form>
-          )}
-        </div>
-      </main>
+            {step === "code" && (
+              <form onSubmit={(e) => { e.preventDefault(); verify(digits.join("")); }}>
+                <p className="muted">We sent a 6-digit code to <strong style={{ color: "var(--text)" }}>{email}</strong>. It expires in 10 minutes.</p>
+                <div className="code-inputs" role="group" aria-label="6-digit code">
+                  {digits.map((d, i) => (
+                    <input key={i} ref={(el) => (boxes.current[i] = el)} inputMode="numeric" autoComplete={i === 0 ? "one-time-code" : "off"}
+                      maxLength={1} value={d} aria-label={`Digit ${i + 1}`} onChange={(e) => setDigit(i, e.target.value)}
+                      onKeyDown={(e) => onKey(i, e)} onPaste={onPaste} disabled={busy !== null} />
+                  ))}
+                </div>
+                {devCode && <p className="callout info small">Development mode (no email is sent). Your code is <strong className="mono">{devCode}</strong>{" "}
+                  <button type="button" className="link" disabled={busy !== null} onClick={() => { setDigits(devCode.split("")); verify(devCode); }}>Use it</button></p>}
+                {error && <p className="error" role="alert">{error}</p>}
+                <Button className="primary lg" disabled={busy !== null || digits.some((x) => !x)} busy={busy === "verify"} busyLabel="Checking your code">Verify</Button>
+                <div className="row" style={{ marginTop: 14, justifyContent: "space-between" }}>
+                  <button type="button" className="link" onClick={() => { setStep("email"); setError(null); }}>Use a different email</button>
+                  <Button type="button" className="link" disabled={resendIn > 0 || busy !== null} busy={busy === "code"} busyLabel="Sending a new code" onClick={() => sendCode()}>
+                    {resendIn > 0 ? `Resend in ${resendIn}s` : "Resend code"}
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            {step === "profile" && (
+              <form onSubmit={signup}>
+                <p className="muted">{typedName ? "You're new here. Add your company, and you'll be the admin of its workspace." : "You're new here. Tell us who you are, and you'll be the admin of your company's workspace."}</p>
+                {!typedName && <input className="pill" required autoFocus value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" placeholder="Your name" aria-label="Your name" />}
+                <input className="pill" required autoFocus={!!typedName} value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="organization" placeholder="Company name" aria-label="Company name" />
+                {error && <p className="error" role="alert">{error}</p>}
+                <Button className="primary lg" disabled={busy !== null} busy={busy === "signup"} busyLabel="Creating your workspace">Create workspace</Button>
+              </form>
+            )}
+          </div>
+        </main>
+      </div>
     </div>
   );
 }

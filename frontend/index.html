@@ -13,15 +13,8 @@
     <link rel="apple-touch-icon" href="/brand/favicon-180.png" />
     <meta name="theme-color" content="#17153B" />
     <script>
-      /* The dashboard theme, before first paint: ?theme=classic|folio (saved), else the saved one, else classic. */
-      (function () {
-        try {
-          var q = new URLSearchParams(location.search).get("theme");
-          var t = (q === "classic" || q === "folio") ? q : localStorage.getItem("ppdf:theme");
-          if (q === "classic" || q === "folio") localStorage.setItem("ppdf:theme", q);
-          document.documentElement.setAttribute("data-theme", t === "folio" ? "folio" : "classic");
-        } catch (e) { document.documentElement.setAttribute("data-theme", "classic"); }
-      })();
+      /* The dashboard has one look, PublishPDF's original colours, set before first paint. */
+      document.documentElement.setAttribute("data-theme", "classic");
     </script>
   </head>
   <body>

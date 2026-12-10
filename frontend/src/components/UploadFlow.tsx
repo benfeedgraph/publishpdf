@@ -72,11 +72,10 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
 
   return (
     <>
-      <label className={`dropzone ${compact ? "compact" : ""} ${over ? "over" : ""} ${busy ? "busy" : ""}`} aria-busy={busy || undefined}
+      <label className={`dropzone ${over ? "over" : ""} ${busy ? "busy" : ""}`} style={compact ? { padding: "22px 18px" } : undefined} aria-busy={busy || undefined}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
         <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(e) => handle(e.target.files?.[0])} aria-label="Upload a report PDF" />
         <div className="dz-icon">{busy ? <Spinner size={22} label={progress !== null ? "Uploading" : "Reading your PDF"} /> : <IconUpload />}</div>
-        <div className="dz-pages" aria-hidden><span /><span /><span /></div>
         <p className="dz-title">{busy ? (progress !== null ? `Uploading your PDF: ${progress}%` : "Reading your PDF") : "Drop a report PDF here, or click to choose"}</p>
         {busy ? (
           <div className={`progress dz-progress ${progress === null ? "indeterminate" : ""}`} role="progressbar" aria-label="Upload progress"

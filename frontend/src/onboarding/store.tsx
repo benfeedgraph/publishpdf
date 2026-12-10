@@ -5,9 +5,8 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 export interface OnboardingState {
   welcomed?: boolean;          // the welcome popup was answered (tour or skip)
   tourDone?: boolean;          // the dashboard tour was finished or skipped
+  tourAsked?: boolean;         // the dashboard tour was asked for (welcome, sidebar or address)
   reportTourDone?: boolean;    // the short tour inside a report was finished or skipped
-  checklistHidden?: boolean;   // "Hide checklist"
-  celebrated?: boolean;        // the all-done celebration was shown
   firstKind?: string;          // the answer to "What are you publishing first?"
 }
 export type TourName = "dashboard" | "report";
@@ -33,8 +32,6 @@ interface Ctx {
   welcomeOpen: boolean;
   openWelcome: () => void;
   closeWelcome: () => void;
-  checklistOpen: boolean;
-  setChecklistOpen: (o: boolean) => void;
   reset: () => void;
 }
 const OnboardingCtx = createContext<Ctx | null>(null);
@@ -44,17 +41,20 @@ export function OnboardingProvider({ userId, children }: { userId: string; child
   const [state, setState] = useState<OnboardingState>(() => load(userId));
   const [tour, setTour] = useState<TourName | null>(null);
   const [welcomeOpen, setWelcomeOpen] = useState(false);
-  const [checklistOpen, setChecklistOpen] = useState(false);
   useEffect(() => { setState(load(userId)); }, [userId]);
   const update = useCallback((patch: Partial<OnboardingState>) => setState((s) => { const n = { ...s, ...patch }; save(userId, n); return n; }), [userId]);
-  const startTour = useCallback((t: TourName) => { setWelcomeOpen(false); setChecklistOpen(false); setTour(t); }, []);
+  const startTour = useCallback((t: TourName) => {
+    setWelcomeOpen(false);
+    setTour(t);
+    if (t === "dashboard") update({ tourAsked: true });
+  }, [update]);
   const endTour = useCallback((t: TourName) => { setTour(null); update(t === "dashboard" ? { tourDone: true, welcomed: true } : { reportTourDone: true }); }, [update]);
   const reset = useCallback(() => { save(userId, {}); setState({}); }, [userId]);
   const openWelcome = useCallback(() => setWelcomeOpen(true), []);
   const closeWelcome = useCallback(() => { setWelcomeOpen(false); update({ welcomed: true }); }, [update]);
   const value = useMemo<Ctx>(() => ({
-    state, update, tour, startTour, endTour, welcomeOpen, openWelcome, closeWelcome, checklistOpen, setChecklistOpen, reset,
-  }), [state, update, tour, startTour, endTour, welcomeOpen, openWelcome, closeWelcome, checklistOpen, reset]);
+    state, update, tour, startTour, endTour, welcomeOpen, openWelcome, closeWelcome, reset,
+  }), [state, update, tour, startTour, endTour, welcomeOpen, openWelcome, closeWelcome, reset]);
   return <OnboardingCtx.Provider value={value}>{children}</OnboardingCtx.Provider>;
 }
 
