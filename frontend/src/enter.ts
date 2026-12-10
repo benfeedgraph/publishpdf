@@ -22,10 +22,11 @@ export function dashboardPath(me: Me | null | undefined): string | null {
 }
 
 /** Whether the app's first render is a prerendered public page it can take over in place: the
- *  home page (/en-us/) and /pricing, which everyone sees as they are (the top bar's signed-in
- *  buttons are drawn only after that first render, so it matches the prerendered HTML). */
+ *  English home page and /pricing, which everyone sees as they are (the top bar's signed-in buttons
+ *  are drawn only after that first render, so it matches the prerendered HTML). */
 export function firstRenderIsPrerendered(pathname: string): boolean {
-  return pathname === PUBLIC_HOME || pathname + "/" === PUBLIC_HOME || pathname === "/pricing";
+  const home = pathname.endsWith("/") ? pathname : `${pathname}/`;
+  return home === PUBLIC_HOME || pathname === "/pricing";
 }
 
 /** `signedIn` is the sign-in response: it already says who is signed in, so no second call. */

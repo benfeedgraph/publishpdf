@@ -9,6 +9,7 @@ import { OnboardingProvider, useOnboarding } from "../onboarding/store";
 import { IconBuilding, IconCard, IconChart, IconDesign, IconGauge, IconGear, IconGlobe, IconList, IconLogout, IconReports, IconShield, IconSidebar, IconUsers } from "./Icons";
 import { Button } from "./Spinner";
 import TrialBanner from "./TrialBanner";
+import { PUBLIC_HOME } from "../paths";
 import { useWorkspace } from "../workspace";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
@@ -63,7 +64,7 @@ function ShellInner({ me, children }: { me: Me; children: ReactNode }) {
     <div className={`shell ${collapsed ? "collapsed" : ""}`}>
       <aside className="sidebar">
         <div className="brand">
-          <Link to="/" className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
+          <Link to={PUBLIC_HOME} className="brand-home" title="PublishPDF website" aria-label="PublishPDF website">
             {collapsed
               ? <img className="brand-mark" src="/brand/publishpdf-mark-color.svg" alt="" width="26" height="26" />
               : <img src="/brand/publishpdf-logo-full-color.svg" alt="" width="148" height="32" />}

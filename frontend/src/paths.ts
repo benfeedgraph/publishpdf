@@ -15,7 +15,7 @@ export type WorkspacePage = "reports" | "upload" | "brand" | "domain" | "analyti
 
 /** The first part of an address that is a page of the app rather than a workspace (a
  *  workspace is never given one of these names; see backend/app/slugs.py). */
-export const APP_PAGES = new Set(["admin", "api", "auth", "invite", "login", "mfa", "pricing", "t"]);
+export const APP_PAGES = new Set(["admin", "api", "auth", "en-us", "invite", "login", "mfa", "pricing", "t"]);
 
 export const workspacePath = (ws: string, page: WorkspacePage = "reports"): string => `/${ws}/${page}`;
 

@@ -31,11 +31,11 @@ test("everyone else sees Sign in", () => {
   assert.equal(enter.dashboardPath(me({ tenants: [] })), null, "no workspace and not an admin: nowhere else to go");
 });
 
-test("the prerendered home and pricing pages are taken over in place for everyone", () => {
+test("the prerendered English home and pricing pages are taken over in place for everyone", () => {
   assert.equal(enter.firstRenderIsPrerendered("/en-us/"), true);
   assert.equal(enter.firstRenderIsPrerendered("/en-us"), true);
   assert.equal(enter.firstRenderIsPrerendered("/pricing"), true);
-  assert.equal(enter.firstRenderIsPrerendered("/"), false, "the old homepage redirects to /en-us/");
+  assert.equal(enter.firstRenderIsPrerendered("/"), false, "the old homepage redirects");
   assert.equal(enter.firstRenderIsPrerendered("/index.html"), false, "any other address renders the app");
   assert.equal(enter.firstRenderIsPrerendered("/demo/reports"), false);
   assert.equal(enter.firstRenderIsPrerendered("/demo/plans"), false);

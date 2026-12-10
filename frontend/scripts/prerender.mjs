@@ -1,5 +1,5 @@
-// After `vite build`: write the public pages as prerendered HTML (dist/en-us/index.html, the English
-// homepage; dist/pricing.html, for "/pricing") and keep the plain app shell for every other route
+// After `vite build`: write the public pages as prerendered HTML (dist/en-us/index.html, served for
+// "/en-us/"; dist/pricing.html, for "/pricing") and keep the plain app shell for every other route
 // (dist/app.html, noindex).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
