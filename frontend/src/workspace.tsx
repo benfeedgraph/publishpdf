@@ -117,7 +117,8 @@ export async function newAddress(me: Me | null | undefined, tenantId: string, re
     try { r = await api<Report>(base); } catch { return null; }
     const versions = r.versions ?? [];
     const v = versions.find((x) => x.id === params.get("v")) ?? versions[0];
-    const step = STEPS.find((s) => s.key === params.get("step"))?.key;
+    // (the design page is no longer a step, but its address still opens it)
+    const step = params.get("step") === "design" ? "design" as const : STEPS.find((s) => s.key === params.get("step"))?.key;
     let item: number | undefined;
     const issueId = params.get("issue");
     if (issueId && v) {

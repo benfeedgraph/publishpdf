@@ -1106,7 +1106,7 @@ def _cut_layers_text(html_bytes: bytes) -> str:
     return " " + "  ".join(" ".join(ws) for seg in "".join(sc.parts).split(BLOCK_MARK) for ws in [_words(seg)] if ws) + " "
 
 
-def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
+def page_text_check(schema: dict, files: dict[str, bytes], page_files: dict[int, str] | None = None) -> list:
     """Nothing lost, nothing doubled, on the built web pages: every word of every element the
     document shows (its PDF's own text pieces) is on the web page that holds its section, as text or
     in a cut's text layer; an element of five words or more found on the site more often than the
@@ -1115,7 +1115,13 @@ def page_text_check(schema: dict, files: dict[str, bytes]) -> list:
     from collections import Counter
     from app.validation import Issue
     doc = document_words(schema)
-    where = section_files(schema, files)
+    if page_files is not None:
+        # the exact edition: a page's words are on the web page that shows that page (a section can
+        # run over two chapters' pages), so each element is looked for by its page
+        doc = [(page, text, ws, f"page:{page}") for page, text, ws, _ in doc]
+        where = {f"page:{n}": f for n, f in page_files.items() if f in files}
+    else:
+        where = section_files(schema, files)
     texts = {f: site_text({f: files[f]}) for f in set(where.values())}
     have = {f: Counter(_words(t)) for f, t in texts.items()}
     # (an element's words counted within one block of the page: a heading and the caption set after
@@ -1196,8 +1202,10 @@ def figure_tiebreak(pdf_bytes: bytes, stats: dict, *, provider: lb.Provider | No
 
 
 def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str, bytes] | None, *,
-                threshold: float, progress=None, reextract: bool = True, tiebreak=True) -> tuple[list, dict]:
-    """(issues, summary) as validation.run_all gives them, for a v2 document. `tiebreak`: True
+                threshold: float, progress=None, reextract: bool = True, tiebreak=True,
+                edition: str = "web") -> tuple[list, dict]:
+    """(issues, summary) as validation.run_all gives them, for a v2 document drawn as `edition`
+    (app.editions). `tiebreak`: True
     for the re-read's tie-break from the server's settings (figure_tiebreak), a function to use
     one, or None for none; what it asked and cost is in summary["reread_tiebreak"]."""
     from app import validation
@@ -1217,7 +1225,11 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
         shown = {**view, "metadata": schema["metadata"], "figures": schema["figures"]}
         visible, machine = web_page_check(shown, files)
         rendered = visible + machine
-        once = page_text_check(schema, files)
+        if edition == "exact":
+            from app.render import site_exact
+            once = page_text_check(schema, files, page_files=site_exact.page_files(schema, files))
+        else:
+            once = page_text_check(schema, files)
         summary["web_page"] = {"visible": len(visible), "machine_readable": len(machine),
                                "lost_or_doubled": len(once)}
         rendered_once = once

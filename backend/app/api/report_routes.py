@@ -7,6 +7,7 @@ import logging
 import re
 import uuid
 from collections import OrderedDict
+from copy import deepcopy
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile
@@ -23,12 +24,15 @@ from app.config import get_settings
 from app.extraction.dates import FiscalYearError, parse_fiscal_year
 from app.extraction.schema_builder import period_label, render_page_png
 from app.models import Comment, FigureReview, Job, Report, ReportVersion, SourceFile, User, ValidationIssue
+from app.editions import edition_of
 from app.render.public_urls import report_path
 from app.render.site import ORIGIN_PLACEHOLDER, preview_archive_page, report_base_path
 from app.reports import (
     ReportError,
     acknowledge_issue,
     apply_bulk_review,
+    apply_changes,
+    changes_pending,
     apply_design,
     apply_figure_action,
     build_mode_of,
@@ -121,7 +125,9 @@ def version_json(v: ReportVersion, *, live_id: uuid.UUID | None = None) -> dict:
             "validation": public_summary(v.validation_summary), "created_from_version_id": str(v.created_from_version_id) if v.created_from_version_id else None,
             "theme_adjustments": (v.theme_snapshot or {}).get("contrast_adjustments"),
             "validated_current": bool(v.schema_sha256 and v.validated_schema_sha256 == v.schema_sha256
-                                      and v.validated_bundle_sha256 == v.bundle_sha256)}
+                                      and v.validated_bundle_sha256 == v.bundle_sha256),
+            # edited values / Not a figure saved but not on the page yet (Apply changes builds them in)
+            "changes_pending": changes_pending(v)}
 
 
 def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None = None, slug: str | None = None,
@@ -236,6 +242,10 @@ async def inspect(file: UploadFile | None = File(None), incoming: str | None = F
             src = store_source(s, ctx, data, name)      # says why a file isn't a usable PDF
             out = {"source_file_id": str(src.id), "filename": src.original_filename, "page_count": src.page_count,
                    "size_bytes": src.size_bytes, "trial": trial_state}
+            # how long reading, building and checking it will take, in each look (said before Start)
+            from app import estimates
+            pages = min(src.page_count or 1, trial_state["pages"]) if trial_state else (src.page_count or 1)
+            out["estimates"] = {e: estimates.estimate(s, pages, edition=e) for e in ("web", "exact")}
     except ReportError as e:
         raise _err(e) from e
     finally:
@@ -254,6 +264,27 @@ async def inspect(file: UploadFile | None = File(None), incoming: str | None = F
     # (a trial converts only its first pages: the estimates are for those)
     built = min(out["page_count"], trial_state["pages"]) if trial_state else out["page_count"]
     return {**out, "detected": detected, "build_options": _build_options(ctx, built, _checks_for_pdf(data))}
+
+
+@router.get("/sources/{source_file_id}/designs")
+def upload_designs(source_file_id: uuid.UUID, ctx: Context = Depends(require("report.upload"))) -> dict:
+    """The designs an upload can be built in, for the design pop-up's swatches: the PDF's own
+    colours and fonts (read once per PDF and kept) and the workspace's saved Brand & design."""
+    from app.models import SourceFile
+    from app.reports import pdf_design_proposal
+    with db.session(ctx) as s:
+        src = s.get(SourceFile, source_file_id)
+        if src is None:
+            raise HTTPException(404, "That upload wasn't found. Upload the PDF again.")
+        saved = (settings_for(s, ctx).theme or {}) or None
+        sha = src.sha256
+    try:
+        p = pdf_design_proposal(ctx, sha)
+        pdf = {"colors": p["theme"]["colors"], "typography": p["theme"]["typography"]}
+    except Exception:  # noqa: BLE001 - the pop-up just shows no swatches for it
+        log.exception("couldn't read the PDF's design for the upload pop-up")
+        pdf = None
+    return {"pdf": pdf, "saved": {"colors": saved.get("colors"), "typography": saved.get("typography")} if saved else None}
 
 
 def _checks_for_pdf(data: bytes) -> dict | None:
@@ -278,14 +309,15 @@ def _build_options(ctx: Context, page_count: int, checks: dict | None = None) ->
     """The three ways to build the page, each with the most it can spend, and what this
     workspace has left this month — shown before anything is processed. `checks`: how many
     of the nine checks can run on this PDF's figures (None: not known)."""
-    from app import ai_usage, build_modes
+    from app import ai_usage, build_modes, editions
     try:
         allowance = ai_usage.allowance(ctx)
     except Exception:  # noqa: BLE001 - the options still show without the allowance
         allowance = None
     return {"default": build_modes.DEFAULT_MODE, "options": build_modes.options(page_count),
             "allowance": allowance, "credit_usd": get_settings().ai_credit_usd,
-            "landing": build_modes.landing_option(page_count), "checks": checks}
+            "landing": build_modes.landing_option(page_count), "checks": checks,
+            "editions": editions.options()}
 
 
 class CreateIn(BaseModel):
@@ -299,6 +331,13 @@ class CreateIn(BaseModel):
     currency: str
     reporting_unit: str
     build_mode: str = Field(default="full", pattern="^(layout|full)$")
+    # How the page looks (app.editions): rebuilt as a web page, or every page as printed.
+    edition: str = Field(default="web", pattern="^(web|exact)$")
+    # The report's design, chosen before the build so the page is built once, in it:
+    # pdf (its own PDF's colours and fonts, the default), website (theme_override: the design read
+    # from a website, /theme/analyze-website) or saved (the workspace's Brand & design).
+    design: str = Field(default="pdf", pattern="^(pdf|website|saved)$")
+    theme_override: dict | None = None
     # Opt-in extractive landing page (only for reports with >= 20 pages; ignored otherwise).
     landing: bool = False
     # The most the chosen option could spend, as the person saw it (checked again here).
@@ -320,12 +359,37 @@ def create_from_source(body: CreateIn, ctx: Context = Depends(require("report.up
             from app import build_modes
             landing = body.landing and build_modes.landing_available(src.page_count)
             v = create_version(s, ctx, src,
-                               body.model_dump(exclude={"source_file_id", "build_mode", "credits_shown", "landing"}),
-                               build_mode=body.build_mode, landing=landing)
+                               body.model_dump(exclude={"source_file_id", "build_mode", "credits_shown", "landing",
+                                                        "edition", "design", "theme_override"}),
+                               build_mode=body.build_mode, landing=landing, edition=body.edition)
+            _set_upload_design(s, ctx, v, body.design, body.theme_override)
             return {"report_id": str(v.report_id), "report_slug": report_slugs(s, [v.report_id]).get(v.report_id),
                     "version": version_json(v)}
     except ReportError as e:
         raise _err(e) from e
+
+
+def _set_upload_design(s, ctx: Context, v: ReportVersion, design: str, theme_override: dict | None) -> None:
+    """The design chosen at upload, saved as the report's own before its first build (which then
+    builds the page in it: no second build). "pdf" leaves it to the build (its PDF's design)."""
+    from app.render import theme as theming
+    report = s.get(Report, v.report_id)
+    if report is None or design == "pdf":
+        return
+    if design == "website":
+        if not theme_override:
+            raise ReportError("Read a website's design first, or choose another design.")
+        try:
+            theming.validate(theme_override)
+        except theming.ThemeError as e:
+            raise ReportError(f"That design can't be used: {e}") from e
+        override = theme_override
+    else:
+        override = deepcopy(settings_for(s, ctx).theme or {}) or None
+    before = report.theme_override
+    report.theme_override = override
+    audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
+                 before={"theme_override": before}, after={"theme_override": override, "source": f"upload:{design}"})
 
 
 def _check_build_estimate(mode: str, page_count: int, credits_shown: int | None) -> None:
@@ -576,6 +640,11 @@ def get_version(report_id: uuid.UUID, version_id: uuid.UUID, ctx: Context = Depe
         out["page_count"] = page_count
         out["build_mode"] = build_mode_of(s, v.id)
         out["landing"] = landing_of(s, v.id)
+        out["edition"] = edition_of(s, v.id)
+        if out.get("changes_pending"):
+            # how long Apply changes takes (said on the button's bar, before the click)
+            from app import estimates
+            out["rebuild_estimate"] = estimates.estimate(s, page_count or 1, edition=out["edition"], what="rebuild")
         out["has_overview"] = _bundle_has_overview(ctx, v.bundle_key)
         # What the footer disclaimer stops (Approve & publish shows it before the click).
         out["disclaimer_problem"] = disclaimer_problem(v, settings_for(s, ctx)) if v.published_at is None else None
@@ -808,6 +877,24 @@ def ai_check_start(report_id: uuid.UUID, version_id: uuid.UUID, body: AiCheckIn,
         return {"estimate": est, "job_id": str(job.id)}
 
 
+@router.post("/{report_id}/versions/{version_id}/apply-changes", status_code=202)
+def apply_version_changes(report_id: uuid.UUID, version_id: uuid.UUID,
+                          ctx: Context = Depends(require("report.edit_figure"))) -> dict:
+    """Build the page once with every waiting review decision (edited values, Not a figure)."""
+    from app import estimates
+    with db.session(ctx) as s:
+        v = _get_version(s, report_id, version_id)
+        page_count, _, _ = _schema_bits(s, v.id)
+        try:
+            job = apply_changes(s, ctx, v)
+        except ReportError as e:
+            raise _err(e) from e
+        out = version_json(v)
+        out["job_id"] = str(job.id) if job else None
+        out["estimate"] = estimates.estimate(s, page_count or 1, edition=edition_of(s, v.id), what="rebuild")
+        return out
+
+
 @router.post("/{report_id}/versions/{version_id}/rerun")
 def rerun(report_id: uuid.UUID, version_id: uuid.UUID, ctx: Context = Depends(require("report.upload"))) -> dict:
     with db.session(ctx) as s:
@@ -828,6 +915,8 @@ def rerun(report_id: uuid.UUID, version_id: uuid.UUID, ctx: Context = Depends(re
 class BuildModeIn(BaseModel):
     build_mode: str = Field(pattern="^(layout|full)$")
     landing: bool | None = None
+    # None: keep the version's edition (app.editions)
+    edition: str | None = Field(default=None, pattern="^(web|exact)$")
     credits_shown: int | None = Field(default=None, ge=0)
 
 
@@ -849,16 +938,22 @@ def change_build_mode(report_id: uuid.UUID, version_id: uuid.UUID, body: BuildMo
         from app import build_modes
         before = build_mode_of(s, v.id)
         before_landing = landing_of(s, v.id)
+        before_edition = edition_of(s, v.id)
         landing = before_landing if body.landing is None else (body.landing and build_modes.landing_available(page_count))
+        edition = body.edition or before_edition
         s.execute(sql_text("UPDATE report_versions SET build_mode = :m, landing = :l WHERE id = :id"),
                   {"m": body.build_mode, "l": landing, "id": v.id})
+        if edition != before_edition:
+            s.execute(sql_text("UPDATE report_versions SET edition = :e WHERE id = :id"), {"e": edition, "id": v.id})
         enqueue_stage(s, ctx, v, "render", force=True)
         audit.record(s, ctx, "report.build_mode_changed", target_type="report_version", target_id=v.id,
-                     before={"build_mode": before, "landing": before_landing},
-                     after={"build_mode": body.build_mode, "landing": landing, "credits_shown": body.credits_shown})
+                     before={"build_mode": before, "landing": before_landing, "edition": before_edition},
+                     after={"build_mode": body.build_mode, "landing": landing, "edition": edition,
+                            "credits_shown": body.credits_shown})
         out = version_json(v)
         out["build_mode"] = body.build_mode
         out["landing"] = landing
+        out["edition"] = edition
         return out
 
 

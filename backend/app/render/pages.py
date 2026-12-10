@@ -1081,9 +1081,9 @@ def contents_from_links(page: pymupdf.Page, pieces: list["Piece"], figures: dict
 _W: dict = {}
 
 
-def _worker_init(pdf_bytes: bytes, schema: dict, bands: dict, methods: dict, visuals: dict) -> None:
+def _worker_init(pdf_bytes: bytes, schema: dict, bands: dict, methods: dict, visuals: dict, whole: bool = False) -> None:
     _W.update(doc=pymupdf.open(stream=pdf_bytes, filetype="pdf"), artist=Artist(pdf_bytes), schema=schema,
-              bands=bands, methods=methods, visuals=visuals)
+              bands=bands, methods=methods, visuals=visuals, whole=whole)
 
 
 def _build_page(n: int) -> dict:
@@ -1096,13 +1096,19 @@ def _build_page(n: int) -> dict:
     W = page.rect.width
     ocr = _W["methods"].get(n) == "ocr"
     pieces = [] if ocr else _merge_adjacent(page_pieces(page, schema, n))
-    if not ocr and contents_page(page):
-        return {"n": n, "kind": "contents", "menu": contents_from_links(page, pieces, figures),
-                "pdf_page": _pdf_page(page)}
+    whole = _W.get("whole")
+    # (the whole page: a contents page is drawn as printed too, its entries kept for the chapters)
+    menu = contents_from_links(page, pieces, figures) if not ocr and contents_page(page) else None
+    if menu is not None and not whole:
+        return {"n": n, "kind": "contents", "menu": menu, "pdf_page": _pdf_page(page)}
     top, bottom = _W["bands"].get(n, (0.0, page.rect.height))
     img = _W["artist"].artwork(n, pieces)
     printed = webp(_W["artist"].last_printed)
-    ext = _content_rows(img, top, bottom, pieces)
+    if whole:
+        # every page whole, as printed: its running header and footer, its margins, a blank page
+        ext = (0.0, page.rect.height)
+    else:
+        ext = _content_rows(img, top, bottom, pieces)
     if ext is None:
         return {"n": n, "kind": "blank", "pdf_page": printed}
     c0, c1 = ext
@@ -1136,7 +1142,7 @@ def _build_page(n: int) -> dict:
                     "top": _n((y0 - c0) / rh * 100), "html": ov, "box": (x0, y0, x1, y1)}
     return {"n": n, "kind": "part", "W": W, "c0": c0, "c1": c1, "webp": webp(crop), "pdf_page": printed, "bg_w": crop.width,
             "bg_h": crop.height, "body": pieces_html(inside, lambda p: piece_html(p, W, H, figures, c0)), "ocr": ocr,
-            "vis": vis}
+            "vis": vis, **({"menu": menu} if menu else {})}
 
 
 def text_order(schema: dict, n: int, box: tuple) -> list[tuple]:
@@ -1214,17 +1220,20 @@ def _workers() -> int:
 
 def render_pages(schema: dict, pdf_bytes: bytes, *, page_methods: dict[int, str], progress=None,
                  max_pages: int | None = None, skip_pages: set[int] | None = None, visuals: dict | None = None,
-                 pdf_page_sink=None, keep_printed: set[int] | None = None) -> tuple[list[dict], dict[str, bytes], list[dict]]:
+                 pdf_page_sink=None, keep_printed: set[int] | None = None,
+                 whole: bool = False) -> tuple[list[dict], dict[str, bytes], list[dict]]:
     """Returns (parts, artwork files, contents menu). A part is one PDF page's content,
     trimmed so parts run together as one continuous page. `visuals` = {page: [(block id,
-    bbox)]} for the phone view's chart/graphic crops."""
+    bbox)]} for the phone view's chart/graphic crops. `whole`: every page whole, exactly as
+    printed (the exact edition, render/site_exact.py): nothing trimmed, a contents page and a
+    blank page drawn like any other."""
     doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
     try:
         total = min(doc.page_count, max_pages or doc.page_count)
-        bands = running_bands(doc, range(1, doc.page_count + 1))
+        bands = {} if whole else running_bands(doc, range(1, doc.page_count + 1))
         skip = set(skip_pages or ())
         todo = [n for n in range(1, total + 1) if n not in skip]
-        args = (pdf_bytes, schema, bands, page_methods, visuals or {})
+        args = (pdf_bytes, schema, bands, page_methods, visuals or {}, whole)
         results: list[dict] = []
         workers = _workers() if len(todo) > 8 else 1
         if workers > 1:
@@ -1254,7 +1263,7 @@ def render_pages(schema: dict, pdf_bytes: bytes, *, page_methods: dict[int, str]
             for r in results:
                 if r.get("pdf_page"):
                     pdf_page_sink(r["n"], r["pdf_page"])
-        menu = [it for r in results if r["kind"] == "contents" for it in r["menu"]]
+        menu = [it for r in results if r["kind"] == "contents" or r.get("menu") for it in r["menu"]]
         built = [r for r in results if r["kind"] == "part"]
         kept = {r["n"] for r in built}
         parts, files = [], {}

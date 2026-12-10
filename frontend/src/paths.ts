@@ -31,7 +31,7 @@ export interface ReportQuery {
   tab?: string;
 }
 
-export function reportPath(ws: string, report: { id: string; slug?: string | null } | string, step?: StepKey, q: ReportQuery = {}): string {
+export function reportPath(ws: string, report: { id: string; slug?: string | null } | string, step?: StepKey | "design", q: ReportQuery = {}): string {
   const ref = typeof report === "string" ? report : reportRef(report);
   const search = new URLSearchParams();
   if (q.version !== undefined) search.set("version", String(q.version));

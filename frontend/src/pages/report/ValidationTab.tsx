@@ -335,7 +335,7 @@ export default function ValidationTab({ tenantId, report, version, embedded = fa
           <div className="stat"><span className={`stat-n ${s.blocking ? "error" : ""}`}>{processing ? "…" : s.blocking}</span><span className="stat-l">blocking{processing ? " · updating" : ""}</span></div>
         </div>
       )}
-      {processing && !(embedded && toDecide(version) === 0) && <p className="callout info small">Re-checking after your changes. You can keep deciding; the newest decisions are always included.</p>}
+      {processing && !(embedded && toDecide(version) === 0) && <p className="callout info small">Rebuilding with your changes. You can keep deciding; the newest decisions are always included.</p>}
       {!embedded && s && s.blocking === 0 && version.status === "needs_review" && (
         <p className="callout ok">No blocking issues.{s.warnings > 0 ? ` The ${s.warnings} note${s.warnings === 1 ? " doesn't" : "s don't"} stop publishing. Look through ${s.warnings === 1 ? "it" : "them"} if you like.` : ""}</p>
       )}
@@ -405,7 +405,7 @@ function IssueDetail({ issue, also, base, version, isAdmin, onDone, onStart }: {
     onMutate: () => { setErr(null); onStart(); },
     onSuccess: (_r, body) => {
       setEditing(false);
-      return onDone(body.action === "edit" ? "Correction saved." : body.action === "confirm" ? "Confirmed." : "Marked as not a figure.",
+      return onDone(body.action === "edit" ? "Correction saved. It goes on the page when you apply your changes." : body.action === "confirm" ? "Confirmed." : "Marked as not a figure. Apply your changes to update the page.",
         // the server decides the figure's other checks' items with it (not a colleague's flag)
         issue.fid && issue.check !== "reviewer_flag" ? [issue.id, ...also.map((x) => x.id)] : [issue.id]);
     },

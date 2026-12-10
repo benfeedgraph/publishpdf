@@ -150,7 +150,7 @@ def test_definition_is_well_formed():
     keys = [s.key for s in steps.STEPS]
     assert len(set(keys)) == len(keys) and len(set(TITLES)) == len(TITLES)
     assert not set(TITLES) & set(steps.FORMER_NAMES)
-    assert steps.label("publish") == "4. Approve & publish"
+    assert steps.label("publish") == "3. Approve & publish"
     assert steps.after("review").key == "publish" and steps.after("publish") is None
 
 
@@ -209,7 +209,7 @@ def test_checker_catches_wrong_step_names(text):
 
 
 @pytest.mark.parametrize("text", [
-    "No blocking issues. Next step: <strong>4. Approve & publish</strong>.",
+    "No blocking issues. Next step: <strong>3. Approve & publish</strong>.",
     "1 blocking issue is open — resolve it in 1. Extract & verify.",
     "Step 3 of 4",
     "Validation quality",                       # a page's name, not a step
