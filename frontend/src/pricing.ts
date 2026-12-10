@@ -18,16 +18,19 @@ export interface PublicPlan {
   popular?: boolean;
 }
 
-export const TRIAL = { days: 7, dailyPdfs: 3, pages: 10, credits: 150 };
+export interface TrialTerms { days: number; dailyPdfs: number; pages: number; credits: number }
+export const TRIAL: TrialTerms = { days: 7, dailyPdfs: 3, pages: 10, credits: 150 };
 
-export const PUBLIC_PLANS: PublicPlan[] = [
+/** The plans as the pricing page words them. The dashboard's plan cards use the same words, with
+ * the trial's terms as the server states them. */
+export const planCopy = (trial: TrialTerms = TRIAL): PublicPlan[] => [
   {
-    key: "free", name: "Free trial", inr: 0, usd: 0, credits: `${TRIAL.credits} AI credits for the trial`,
-    buys: `Up to ${TRIAL.dailyPdfs} PDFs a day, first ${TRIAL.pages} pages each`,
-    blurb: `Try PublishPDF on your own reports for ${TRIAL.days} days. No card needed.`,
+    key: "free", name: "Free trial", inr: 0, usd: 0, credits: `${trial.credits} AI credits for the trial`,
+    buys: `Up to ${trial.dailyPdfs} PDFs a day, first ${trial.pages} pages each`,
+    blurb: `Try PublishPDF on your own reports for ${trial.days} days. No card needed.`,
     features: [
-      `${TRIAL.days} days, ${TRIAL.dailyPdfs} PDFs a day`,
-      `The first ${TRIAL.pages} pages of each PDF converted; later pages shown blurred`,
+      `${trial.days} days, ${trial.dailyPdfs} PDFs a day`,
+      `The first ${trial.pages} pages of each PDF converted; later pages shown blurred`,
       "All nine figure checks",
       "Publish to a preview site",
     ],
@@ -70,6 +73,8 @@ export const PUBLIC_PLANS: PublicPlan[] = [
     cta: "Talk to us",
   },
 ];
+
+export const PUBLIC_PLANS: PublicPlan[] = planCopy();
 
 /** Credit top-ups: credits, whole rupees before GST. */
 export const TOP_UPS: [number, number][] = [[250, 1499], [500, 2749], [1000, 4999]];

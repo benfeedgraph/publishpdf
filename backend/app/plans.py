@@ -19,26 +19,29 @@ from typing import Any
 
 DEFAULT_PLAN = "free"          # new workspaces start here
 
+# Names, blurbs and features say what the public pricing page says (frontend/src/pricing.ts).
 PLANS: list[dict[str, Any]] = [
     {"key": "free", "name": "Free", "price_inr_month": 0, "credits": 50,
      "blurb": "Try AI layout on a few reports a month.",
      "features": ["Unlimited reports built without AI", "All nine figure checks", "50 AI credits a month"]},
     {"key": "starter", "name": "Starter", "credits": 500,
      "blurb": "A company publishing its quarterly results.",
-     "features": ["Every page of every PDF converted", "500 AI credits a month (about 15 typical 30-page PDFs)",
+     "features": ["Every page of every PDF converted", "All nine figure checks", "Your own domain",
                   "Top up 250, 500 or 1,000 credits any time"]},
     {"key": "pro", "name": "Pro", "credits": 2000,
      "blurb": "Annual reports and investor decks, with AI on throughout.",
-     "features": ["Everything in Starter", "2,000 AI credits a month (about 59 typical 30-page PDFs)",
-                  "Full AI on 100+ page annual reports"]},
+     "features": ["Everything in Starter", "Full AI on 100+ page annual reports",
+                  "Markdown, JSON and CSV copies of every report", "The lowest price per credit"]},
     {"key": "enterprise", "name": "Enterprise", "price_inr_month": None, "credits": None,
      "blurb": "Many companies or brands, with an allowance set for you.",
-     "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact"]},
+     "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact",
+                  "Onboarding and review support"]},
 ]
 BY_KEY = {p["key"]: p for p in PLANS}
 # The Free plan while the free trial is on (app.trial): its credits are for the whole trial.
-_TRIAL_FEATURES = ["{days}-day free trial, no card needed", "Up to {daily} PDFs a day, first {pages} pages each",
-                   "{credits} AI credits for the trial", "All nine figure checks"]
+_TRIAL_FEATURES = ["{days} days, {daily} PDFs a day",
+                   "The first {pages} pages of each PDF converted; later pages shown blurred",
+                   "All nine figure checks", "Publish to a preview site"]
 
 
 def _plan(key: str) -> dict[str, Any] | None:
@@ -54,7 +57,7 @@ def _plan(key: str) -> dict[str, Any] | None:
     words = {"days": cfg.trial_days, "daily": cfg.trial_daily_pdfs, "pages": cfg.trial_pages,
              "credits": cfg.trial_credits}
     return {**plan, "name": "Free trial", "credits": cfg.trial_credits, "trial": True,
-            "blurb": f"Try PublishPDF on your own reports for {cfg.trial_days} days.",
+            "blurb": f"Try PublishPDF on your own reports for {cfg.trial_days} days. No card needed.",
             "features": [f.format(**words) for f in _TRIAL_FEATURES]}
 # The plans bought through Razorpay, and the setting that holds each one's monthly price.
 _PRICE_SETTING = {"starter": "plan_price_inr_starter", "pro": "plan_price_inr_pro"}

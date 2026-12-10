@@ -559,22 +559,30 @@ html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
 .lo-body { display: flex; flex-direction: column; gap: 8px; }
 .lo-title { font-weight: 750; font-size: 15px; color: var(--text); }
 
-/* Credits & plan */
-.plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
-.plan { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1.5px solid var(--border); border-radius: 16px; background: var(--surface); }
-.plan.current { border-color: var(--accent, #6D4DF2); box-shadow: 0 0 0 3px rgba(109, 77, 242, .1); }
-.plan-name { display: flex; gap: 6px; align-items: center; font-weight: 700; font-size: 15px; }
-.plan-price { font-size: 22px; font-weight: 800; }
-.plan-credits { font-weight: 650; color: var(--accent-600, #4b36b8); }
-.plan-features { margin: 2px 0 6px; padding-left: 18px; font-size: 13px; color: var(--text-2); flex: 1; }
-.plan > button { align-self: flex-start; margin-top: auto; }
-.plan.pickable { cursor: pointer; }
-.plan.pickable:hover { border-color: var(--accent-200, var(--border-strong)); }
-.plan.selected { border-color: var(--accent); background: var(--info-bg); box-shadow: 0 0 0 3px var(--focus); }
-.plan-name input[type="radio"] { margin: 0 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); }
-.plan-unit { margin-top: -2px; }
-@media (max-width: 980px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-@media (max-width: 560px) { .plans { grid-template-columns: 1fr; } }
+/* Plan cards (pages/Credits.tsx ChangePlanCard): the pricing page's cards, sized for the dashboard. */
+.plans { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; margin: 18px 0 14px; align-items: stretch; }
+.plan { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 22px 18px 18px; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); box-shadow: 0 1px 2px rgba(23, 21, 59, .04); }
+.plan.popular { border: 2px solid var(--lv-500, var(--accent)); padding: 21px 17px 17px; box-shadow: 0 24px 48px -32px rgba(98, 70, 234, .5); }
+.plan.current { border-color: var(--accent); background: linear-gradient(180deg, var(--lv-50, var(--info-bg)) 0%, var(--surface) 55%); }
+.plan.selected { box-shadow: 0 0 0 3px var(--focus); }
+.plan-badge { position: absolute; top: -11px; left: 18px; padding: 3px 10px; border-radius: 999px; background: var(--lv-grad, var(--accent)); color: #fff; font-size: 11.5px; font-weight: 700; letter-spacing: .01em; }
+.plan-name { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.plan-name h3 { margin: 0; font-size: 1.12rem; letter-spacing: -.02em; }
+.plan-blurb { margin: 0; color: var(--text-2); font-size: 13px; line-height: 1.45; min-height: 2.9em; }
+.plan-price { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.plan-price strong { font-family: var(--font-heading); font-size: 1.75rem; letter-spacing: -.035em; line-height: 1.1; color: var(--text); }
+.plan-price span { color: var(--muted); font-size: 12.5px; }
+.plan-credits { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--lv-100, var(--info-bg)); }
+.plan-credits strong { font-size: 13.5px; color: var(--text); }
+.plan-credits span { font-size: 12px; color: var(--text-2); line-height: 1.4; }
+.plan-credits .plan-unit { color: var(--muted); }
+.plan-features { list-style: none; margin: 2px 0 4px; padding: 0; display: grid; gap: 7px; flex: 1; align-content: start; }
+.plan-features li { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; color: var(--text-2); line-height: 1.4; }
+.plan-features li svg { flex: none; margin-top: 2px; color: var(--accent); }
+.plan-cta { margin-top: auto; }
+.plan-cta > button { width: 100%; justify-content: center; }
+@media (max-width: 1100px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .plans { grid-template-columns: 1fr; } .plan-blurb { min-height: 0; } }
 .credits-intro { max-width: 560px; }
 .card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; margin-bottom: 10px; }
 .card-head h2, .card-head h3 { margin: 0; }
@@ -589,14 +597,7 @@ html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
 .balance-buys { margin: 14px 0 0; padding-top: 12px; border-top: 1px solid var(--border); color: var(--text-2); }
 @media (max-width: 640px) { .balance-top { flex-direction: column; } .plan-chip { flex-direction: row; align-items: baseline; gap: 8px; width: 100%; } }
 .change-plan .notice { margin: 0 0 12px; }
-.pay-hint { padding: 10px 14px; border-radius: var(--radius-sm); background: var(--info-bg); border: 1px solid var(--border); color: var(--text-2); }
-.pay-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 12px 14px; border-radius: var(--radius-sm); background: var(--info-bg); border: 1px solid var(--accent); }
-.pay-bar > div:first-child { flex: 1 1 320px; }
-.pay-actions { display: flex; gap: 8px; }
-@media (max-width: 640px) {
-  .pay-bar { position: sticky; bottom: 10px; z-index: 5; background: var(--surface); box-shadow: var(--shadow); }
-  .pay-actions { width: 100%; } .pay-actions > button { flex: 1; }
-}
+.pay-hint { margin: 0; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--info-bg); border: 1px solid var(--border); color: var(--text-2); }
 .empty-box { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 16px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); text-align: center; }
 .payments-table td { white-space: nowrap; }
 .payments-table td:nth-child(4) { white-space: normal; }

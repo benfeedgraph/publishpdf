@@ -6,10 +6,10 @@ import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-let vite, render, renderChooser, timeUntil;
+let vite, render, renderPlans, timeUntil;
 before(async () => {
   vite = await createServer({ root, logLevel: "error", server: { middlewareMode: true, hmr: false }, appType: "custom" });
-  ({ render, renderChooser } = await vite.ssrLoadModule("/tests/renderBilling.tsx"));
+  ({ render, renderPlans } = await vite.ssrLoadModule("/tests/renderBilling.tsx"));
   ({ timeUntil } = await vite.ssrLoadModule("/src/components/BillingUi.tsx"));
 });
 after(() => vite?.close());
@@ -53,8 +53,8 @@ const text = (html) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").re
 test("Usage shows the plan, its limit with reset time and % left, the balance and reload", () => {
   const t = text(usage("client_admin"));
   for (const s of ["Track your usage and check your limits", "Overview", "Analytics", "Your plan", "Pro", "₹2,999 / month", "View plans",
-    "Plan limits", "Monthly AI credits", "75% left", "1,500 of 2,000 credits",
-    "Credits", "120 credits remaining", "Current balance", "Add more", "Automatic reload",
+    "Monthly AI credits", "75% left", "1,500 of 2,000 credits",
+    "Bought credits", "120", "credits remaining", "Current balance", "Add more", "Automatic reload", "How credits are used",
     "Automatically buy more credits when your balance drops below the minimum you set",
     "Credit usage history", "No credit usage recorded yet"]) assert.ok(t.includes(s), `missing: ${s}`);
   assert.match(t, /Resets in 20d 23h|Resets in 21d 0h/);
@@ -94,23 +94,31 @@ test("a reviewer can't edit details, add or change methods, or cancel", () => {
   assert.ok(!html.includes('class="danger-solid pill"'));
 });
 
-test("choosing how to pay: Razorpay works, credit and debit card are coming soon and can't be picked", () => {
-  const html = renderChooser();
+const PLANS = [
+  { key: "free", name: "Free trial", price_inr_month: 0, credits: 150, blurb: "server words", features: ["server feature"], payable: false, per_credit_inr: null, builds: 13, trial: true },
+  { key: "starter", name: "Starter", price_inr_month: 2499, credits: 500, blurb: "server words", features: ["server feature"], payable: true, per_credit_inr: 5, builds: 45 },
+  { key: "pro", name: "Pro", price_inr_month: 7999, credits: 2000, blurb: "server words", features: ["server feature"], payable: true, per_credit_inr: 4, builds: 181 },
+  { key: "enterprise", name: "Enterprise", price_inr_month: null, credits: null, blurb: "server words", features: ["server feature"], payable: false, per_credit_inr: null, builds: null },
+];
+const trialPlan = (extra = {}) => plan({ plan: "free", plan_info: PLANS[0], plans: PLANS, paid_through: null,
+  trial: { started_at: day(-1), ends_at: day(6), ended: false, days: 7, days_left: 6, daily_pdfs: 3, pdfs_today: 1, next_upload_at: null, pages: 10, credits: 150 }, ...extra });
+
+test("plan cards say what the pricing page says, and choosing one goes straight to Razorpay", () => {
+  const html = renderPlans(trialPlan());
   const t = text(html);
-  assert.ok(t.includes("Choose how to pay"));
-  const rows = html.split('<label class="bp-paymethod').slice(1);
-  assert.equal(rows.length, 3);
-  const [rzp, credit, debit] = rows.map((r) => ({ html: r, t: text(r) }));
-  assert.ok(rzp.t.includes("Razorpay") && rzp.t.includes("Cards, UPI, net banking, wallets") && !rzp.t.includes("Coming soon"));
-  assert.match(rzp.html, /type="radio"[^>]*checked=""/);
-  assert.doesNotMatch(rzp.html, /disabled=""/);
-  for (const [row, name] of [[credit, "Credit card"], [debit, "Debit card"]]) {
-    assert.ok(row.t.includes(name) && row.t.includes("Coming soon"), `${name} row`);
-    assert.match(row.html, /type="radio"[^>]*disabled=""/);
-    assert.doesNotMatch(row.html, /checked=""/);
-    assert.match(row.html, /^ soon/);
-  }
-  assert.ok(!/UPI collect|PayPal|Net banking direct/.test(t));       // no other methods
+  for (const s of ["A company publishing its quarterly results.", "Your own domain", "Markdown, JSON and CSV copies of every report",
+    "About 15 typical 30-page PDFs", "Onboarding and review support", "Most popular", "₹2,499", "₹7,999", "Choose Starter", "Choose Pro",
+    "Talk to us", "Your current plan", "Publish to a preview site"]) assert.ok(t.includes(s), `missing: ${s}`);
+  assert.ok(!t.includes("server words") && !t.includes("server feature"), "the website's words, not the server's");
+  assert.ok(!t.includes("Choose how to pay") && !t.includes("Coming soon") && !html.includes('type="radio"'), "no payment-method step");
+  assert.match(html, /<button[^>]*>(<span[^>]*>)?Choose Starter/);
+  assert.doesNotMatch(html, /disabled=""[^>]*>(<span[^>]*>)?Choose Starter/);
+});
+
+test("without payments set up, plans show their price but can't be bought, and say why", () => {
+  const html = renderPlans(trialPlan({ payments_ready: false }));
+  assert.match(html, /disabled=""[^>]*>(<span[^>]*>)?Choose Starter/);
+  assert.ok(text(html).includes("Payments aren't set up on this platform yet"));
 });
 
 test("time until a reset reads as days and hours", () => {
