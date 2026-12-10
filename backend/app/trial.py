@@ -72,8 +72,9 @@ def check_upload(s, ctx) -> dict[str, Any] | None:
     if st is None:
         return None
     if st["ended"]:
-        raise ReportError(f"Your {st['days']}-day free trial has ended. Choose a plan to upload and convert "
-                          "more PDFs. Your published pages stay online.", 402, field=UPGRADE_FIELD)
+        raise ReportError(f"Your free period is over. Your {st['days']}-day free trial has ended. Choose a plan "
+                          "to upload and convert more PDFs. Your published pages stay online.", 402,
+                          field=UPGRADE_FIELD)
     if st["pdfs_today"] >= st["daily_pdfs"]:
         when = datetime.fromisoformat(st["next_upload_at"]).strftime("%d %b, %H:%M UTC")
         raise ReportError(f"The free trial converts up to {st['daily_pdfs']} PDFs a day. You can upload again "

@@ -13,9 +13,11 @@ from collections.abc import Callable
 
 # The first part of a dashboard address that is a page of the app, not a workspace (the routes
 # in frontend/src/App.tsx, the API and preview sites the dashboard's domain forwards, and the
-# dashboard's own static folders). A workspace is never given one of these.
+# dashboard's own static folders). A workspace is never given one of these. "demo" is the shared
+# demo account's own workspace (made directly by auth.sign_in_demo, not through these rules): a
+# customer's workspace never gets it, or the demo would join it and its plan rules would apply.
 RESERVED_WORKSPACE_SLUGS = frozenset({
-    "admin", "api", "app", "assets", "auth", "brand", "en-us", "healthz", "invite", "login", "logout",
+    "admin", "api", "app", "assets", "auth", "brand", "demo", "en-us", "healthz", "invite", "login", "logout",
     "mfa", "pricing", "signup", "sites", "static", "t",
 })
 

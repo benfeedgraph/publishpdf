@@ -433,10 +433,12 @@ def test_domain_flow_through_api_to_live_https(client, monkeypatch):
     from app.public import app as public_app, clear_caches
     from fastapi.testclient import TestClient
     from tests.conftest import add_member, make_tenant, make_user, sign_in
+    from tests.test_domain_plans import on_plan
     from tests.test_pipeline_e2e import drain, upload
     from app.tenancy import Role
 
     t, u = make_tenant("Acme"), make_user()
+    on_plan(t, "starter")                          # the Free plan can't connect a domain
     add_member(t, u, Role.client_admin)
     sign_in(client, u)
     up = upload(client, t, "acme_q2fy26_results.pdf")
@@ -535,8 +537,10 @@ def test_a_slow_domain_check_cannot_overwrite_a_completed_change(client, monkeyp
     from app import domain_jobs
     from app.tenancy import Role
     from tests.conftest import add_member, make_tenant, make_user, sign_in
+    from tests.test_domain_plans import on_plan
 
     tenant, user = make_tenant(), make_user()
+    on_plan(tenant, "pro")                         # the Free plan can't connect a domain
     add_member(tenant, user, Role.client_admin)
     sign_in(client, user)
     url = f"/api/tenants/{tenant.id}/domain"

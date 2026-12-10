@@ -193,7 +193,7 @@ def test_an_ended_trial_asks_for_a_plan(trial_client):
     client, t = trial_client
     _set_trial_start(t, 8)
     r = _inspect(client, t, _pdf(2))
-    assert r.status_code == 402 and r.json()["field"] == "upgrade" and "trial has ended" in r.json()["detail"]
+    assert r.status_code == 402 and r.json()["field"] == "upgrade" and r.json()["detail"].startswith("Your free period is over.")
     st = client.get(f"/api/tenants/{t.id}/plan").json()
     assert st["trial"]["ended"] and st["allowance"]["remaining"] == 0
 

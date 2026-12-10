@@ -724,13 +724,17 @@ def get_domain(ctx: Context = Depends(require("report.view"))) -> dict:
         cfg = get_settings()
         preview = cfg.preview_origin(tenant.slug)
         return {"domain": _domain_json(d, tenant.name), "preview_origin": preview, "site_origin": origin,
-                "custom_domain_live": custom}
+                "custom_domain_live": custom, "custom_domain_allowed": plans.custom_domain_allowed(s, ctx, tenant)}
 
 
 class DomainIn(BaseModel):
     # A pasted address (with its path) is cut down to the host, which is then checked for length:
     # a limit here would answer with a generic error instead of saying what is wrong.
     hostname: str = Field(max_length=2000)
+
+
+DOMAIN_UPGRADE = ("Your own domain comes with the Starter, Pro and Enterprise plans. Choose a plan in Billing to "
+                  "connect it. On the free plan, reports publish to your preview site.")
 
 
 @router.post("/domain", status_code=201)
@@ -741,6 +745,8 @@ def add_domain(body: DomainIn, ctx: Context = Depends(require("domain.manage")))
         raise HTTPException(400, str(e)) from e
     try:
         with db.session(ctx) as s:
+            if not plans.custom_domain_allowed(s, ctx, s.get(Tenant, ctx.tenant_id)):
+                raise HTTPException(402, detail=DOMAIN_UPGRADE)
             if s.scalars(select(Domain).where(Domain.status != "removed")).first():
                 raise HTTPException(409, "Remove the current domain before adding another.")
             d = Domain(tenant_id=ctx.tenant_id, hostname=host, verify_token=domains.new_token())

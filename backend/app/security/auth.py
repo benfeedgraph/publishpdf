@@ -119,6 +119,7 @@ def _create_session(s: Session, user_id: uuid.UUID, ip: str | None, user_agent: 
 
 
 DEMO_EMAIL = "demo@publishpdf.ai"
+DEMO_SLUG = "demo"            # the demo account's workspace
 DEMO_RATE_LIMIT = 30          # sessions for the shared demo account per window
 
 
@@ -169,9 +170,9 @@ def sign_in_demo(ip: str | None, user_agent: str | None) -> tuple[str, dict]:
         if recent >= DEMO_RATE_LIMIT:
             raise AuthError("The demo is busy. Wait a few minutes and try again.")
         if members == 0:
-            tenant = s.scalars(select(Tenant).where(Tenant.slug == "demo")).first()
+            tenant = s.scalars(select(Tenant).where(Tenant.slug == DEMO_SLUG)).first()
             if tenant is None:
-                tenant = Tenant(slug="demo", name="PublishPDF Demo")
+                tenant = Tenant(slug=DEMO_SLUG, name="PublishPDF Demo")
                 s.add(tenant)
                 s.flush()
             s.add(Membership(tenant_id=tenant.id, user_id=user.id, role=Role.client_admin.value))
@@ -192,16 +193,25 @@ def sign_in_demo(ip: str | None, user_agent: str | None) -> tuple[str, dict]:
 
 CODE_RATE_LIMIT = 5            # codes per email per window
 CODE_MAX_ATTEMPTS = 5          # wrong guesses before a code is burned
+NO_ACCOUNT_IP_LIMIT = 10       # "no account" answers per network address per window: no checking emails in bulk
+SPENT = "-"                    # code_hash of a sign-in that found no account: matches no code, ever
+
+
+class NoAccount(AuthError):
+    """Sign in (not sign up) with an email that has no account."""
 
 
 def _code_hash(email: str, code: str) -> str:
     return hashlib.sha256(f"{get_settings().app_secret_key}:{email}:{code}".encode()).hexdigest()
 
 
-def request_email_code(email: str, ip: str | None = None) -> str | None:
-    """Send a 6-digit sign-in code to any address (existing account or not, so the
-    response never reveals which). Returns the code only in local development with
-    the console email backend."""
+def request_email_code(email: str, ip: str | None = None, *, must_exist: bool = False) -> str | None:
+    """Send a 6-digit sign-in code. Returns the code only in local development with the console
+    email backend.
+
+    `must_exist` (the person chose Sign in): an email with no account gets NoAccount and no code.
+    That answer tells whether an address has an account, so it is limited per email (with the
+    codes) and per network address. Without it (Create an account), any address gets a code."""
     from app.models import EmailCode
 
     settings = get_settings()
@@ -214,9 +224,21 @@ def request_email_code(email: str, ip: str | None = None) -> str | None:
         user = s.scalars(select(User).where(User.email == email)).first()
         if user is not None and user.disabled_at is not None:
             return None
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        s.add(EmailCode(email=email, code_hash=_code_hash(email, code), ip=ip,
-                        expires_at=_now() + timedelta(minutes=settings.email_code_ttl_minutes)))
+        no_account = must_exist and user is None
+        if no_account:
+            if ip is not None:
+                misses = s.scalar(select(func.count()).select_from(EmailCode).where(
+                    EmailCode.ip == ip, EmailCode.code_hash == SPENT, EmailCode.created_at > _now() - LOGIN_RATE_WINDOW))
+                if misses >= NO_ACCOUNT_IP_LIMIT:
+                    raise AuthError("Too many tries. Wait a few minutes and try again.")
+            # Kept as a spent code, so it counts toward both limits and can never be used.
+            s.add(EmailCode(email=email, code_hash=SPENT, ip=ip, expires_at=_now(), used_at=_now()))
+        else:
+            code = f"{secrets.randbelow(10 ** 6):06d}"
+            s.add(EmailCode(email=email, code_hash=_code_hash(email, code), ip=ip,
+                            expires_at=_now() + timedelta(minutes=settings.email_code_ttl_minutes)))
+    if no_account:          # raised once the session has saved the spent row
+        raise NoAccount("There's no PublishPDF account for this email.")
     emailer.send_soon(email, f"{code} is your PublishPDF code",
                  f"Your sign-in code is:\n\n    {code}\n\nIt expires in {settings.email_code_ttl_minutes} minutes. "
                  "If you didn't ask for it, you can ignore this email.")
