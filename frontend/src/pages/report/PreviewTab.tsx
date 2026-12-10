@@ -162,11 +162,12 @@ export function PublishPanel({ tenantId, report, version, isAdmin, siteOrigin, o
     onError: (e: Error) => setErr(e.message),
   });
   if (version.is_live) {
+    const liveUrl = siteOrigin && `${siteOrigin}${report.public_path ?? report.path}`;
     return (
       <div className="callout ok">
         <strong>This version is live.</strong> Published {formatDateTime(version.published_at)}.{" "}
-        {siteOrigin && <a href={`${siteOrigin}${report.path}`} target="_blank" rel="noreferrer">View the live page</a>}
-        {siteOrigin && version.has_overview && <>{" · "}<a href={`${siteOrigin}${report.path}overview/`} target="_blank" rel="noreferrer">View the overview page</a></>}
+        {liveUrl && <a href={liveUrl} target="_blank" rel="noreferrer">View the live page</a>}
+        {liveUrl && version.has_overview && <>{" · "}<a href={`${liveUrl}overview/`} target="_blank" rel="noreferrer">View the overview page</a></>}
       </div>
     );
   }

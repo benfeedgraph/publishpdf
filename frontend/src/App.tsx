@@ -25,7 +25,7 @@ import Login from "./pages/Login";
 import Mfa from "./pages/Mfa";
 import Team from "./pages/Team";
 import Verify from "./pages/Verify";
-import { workspacePath } from "./paths";
+import { PUBLIC_HOME, workspacePath } from "./paths";
 import { NotFound, OldAddress, WorkspaceGate } from "./workspace";
 
 export function useMe() {
@@ -58,9 +58,11 @@ function ShellSkeleton() {
 }
 
 export default function App() {
+  const { search, hash } = useLocation();
   return (
     <Routes>
-      <Route path="/" element={<Landing />} />
+      <Route path="/" element={<Navigate replace to={{ pathname: PUBLIC_HOME, search, hash }} />} />
+      <Route path={PUBLIC_HOME} element={<Landing />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/verify" element={<Verify />} />
       <Route path="/invite" element={<InviteAccept />} />

@@ -164,6 +164,8 @@ export interface Report {
   live_version_id: string | null;
   latest_version: Version | null;
   path: string;
+  /** Reader-facing address. Older servers supply only the original bundle path. */
+  public_path?: string;
   updated_at: string;
   versions?: Version[];
   theme_override: Record<string, unknown> | null;

@@ -32,9 +32,10 @@ test("everyone else sees the home page", () => {
 });
 
 test("the prerendered landing page is taken over in place only when the first render is that page", () => {
-  assert.equal(enter.firstRenderIsLanding("/", undefined), true, "a new visitor");
-  assert.equal(enter.firstRenderIsLanding("/", me({ full: false })), true);
-  assert.equal(enter.firstRenderIsLanding("/", me()), false, "remembered as signed in: forwarded on the first render");
+  assert.equal(enter.firstRenderIsLanding("/en-us/", undefined), true, "a new visitor");
+  assert.equal(enter.firstRenderIsLanding("/en-us", me({ full: false })), true);
+  assert.equal(enter.firstRenderIsLanding("/en-us/", me()), false, "remembered as signed in: forwarded on the first render");
+  assert.equal(enter.firstRenderIsLanding("/", undefined), false, "the old homepage redirects");
   assert.equal(enter.firstRenderIsLanding("/index.html", undefined), false, "any other address renders the app");
   assert.equal(enter.firstRenderIsLanding("/demo/reports", undefined), false);
 });

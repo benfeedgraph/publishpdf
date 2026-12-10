@@ -121,17 +121,13 @@ def txt_value(token: str) -> str:
 
 def records(hostname: str, token: str) -> list[dict]:
     cfg = get_settings()
+    relative = _EXTRACT(hostname).subdomain
     return [
-        {"type": "CNAME", "name": hostname, "host_label": hostname.split(".")[0],
+        {"type": "CNAME", "name": hostname, "host_label": relative,
          "value": cfg.platform_target_hostname, "ttl": 3600},
-        {"type": "TXT", "name": txt_name(hostname), "host_label": txt_name(hostname).rsplit(".", _depth(hostname))[0],
+        {"type": "TXT", "name": txt_name(hostname), "host_label": txt_name(relative),
          "value": txt_value(token), "ttl": 3600},
     ]
-
-
-def _depth(hostname: str) -> int:
-    ext = _EXTRACT(hostname)
-    return len(f"{ext.domain}.{ext.suffix}".split("."))
 
 
 PROVIDER_NOTES = {
@@ -189,6 +185,7 @@ class DnsView:
     cname_error: str | None             # 'nxdomain' | 'no_answer' | 'timeout' | None
     txt: list[str]
     caa: list[tuple[str, str]]          # (tag, value) of the closest CAA set, walking up the tree
+    unavailable_record: str | None = None  # TXT or CAA could not be checked this time
 
 
 Resolver = Callable[[str], DnsView]
@@ -217,8 +214,10 @@ def live_resolver(hostname: str) -> DnsView:
         ans = _q(txt_name(hostname), "TXT")
         for rr in ans.rrset or []:
             txt.append(b"".join(rr.strings).decode(errors="replace"))
-    except (dns.resolver.NXDOMAIN, dns.exception.Timeout, dns.resolver.NoNameservers):
+    except dns.resolver.NXDOMAIN:
         pass
+    except (dns.exception.Timeout, dns.resolver.NoNameservers):
+        return DnsView(cname, cname_err, txt, [], unavailable_record="TXT")
     caa: list[tuple[str, str]] = []
     labels = hostname.split(".")
     for i in range(len(labels) - 1):
@@ -228,8 +227,10 @@ def live_resolver(hostname: str) -> DnsView:
             if ans.rrset:
                 caa = [(rr.tag.decode(), rr.value.decode()) for rr in ans.rrset]
                 break
-        except (dns.resolver.NXDOMAIN, dns.exception.Timeout, dns.resolver.NoNameservers):
+        except dns.resolver.NXDOMAIN:
             continue
+        except (dns.exception.Timeout, dns.resolver.NoNameservers):
+            return DnsView(cname, cname_err, txt, caa, unavailable_record="CAA")
     return DnsView(cname, cname_err, txt, caa)
 
 
@@ -283,22 +284,27 @@ def evaluate(hostname: str, token: str, current_status: str, view: DnsView,
     cfg = get_settings()
     now = now or datetime.now(timezone.utc)
     expected = cfg.platform_target_hostname.lower().rstrip(".")
+    retry_dns = CheckResult(current_status, "dns_timeout", FAILURES["dns_timeout"])
     if view.cname_error == "timeout":
-        return CheckResult(current_status if current_status != "pending" else "pending", "dns_timeout",
-                           FAILURES["dns_timeout"])
+        return retry_dns
     if view.cname is None:
         return _fail("cname_missing", h=hostname)
     if view.cname != expected:
         if any(k in view.cname for k in ("cloudflare", "cdn", "akamai", "fastly")):
             return _fail("cname_proxied", h=hostname)
         return _fail("cname_elsewhere", h=hostname, target=view.cname, expected=expected)
+    if view.unavailable_record == "TXT":
+        return retry_dns
     want = txt_value(token)
     if not view.txt:
         return _fail("txt_missing", name=txt_name(hostname))
     if want not in [t.strip().strip('"') for t in view.txt]:
         return _fail("txt_mismatch", name=txt_name(hostname), value=want)
-    cas = [c.strip() for c in cfg.acme_ca_domains.split(",") if c.strip()]
-    issue = [v.split(";")[0].strip().lower() for tag, v in view.caa if tag in ("issue", "issuewild")]
+    if view.unavailable_record == "CAA":
+        return retry_dns
+    cas = [c.strip().lower() for c in cfg.acme_ca_domains.split(",") if c.strip()]
+    # We request a certificate for this single hostname. issuewild describes wildcard certificates.
+    issue = [v.split(";")[0].strip().lower() for tag, v in view.caa if tag.lower() == "issue"]
     if view.caa and issue and not any(ca in issue for ca in cas):
         return _fail("caa_blocks", cas=", ".join(cas))
 

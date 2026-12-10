@@ -4,7 +4,7 @@
 
 ## Pages
 
-- [PublishPDF](https://publishpdf.ai/): what PublishPDF does, and a demo to try it
+- [PublishPDF](https://publishpdf.ai/en-us/): what PublishPDF does, and a demo to try it
 
 ## Optional
 

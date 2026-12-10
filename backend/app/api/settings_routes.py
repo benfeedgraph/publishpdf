@@ -760,15 +760,21 @@ def check_domain(ctx: Context = Depends(require("domain.manage"))) -> dict:
         if d is None:
             raise HTTPException(404, "No domain to check.")
         did = d.id
-    d = domain_jobs.run_check(ctx, did, actor=ctx.user_id)
+    try:
+        domain_jobs.run_check(ctx, did, actor=ctx.user_id)
+    except domain_jobs.DomainUnavailable as exc:
+        raise HTTPException(404, "No domain to check.") from exc
     with db.session(ctx) as s:
-        return _domain_json(s.get(Domain, did), s.get(Tenant, ctx.tenant_id).name)
+        current = s.get(Domain, did)
+        if current is None or current.status == "removed":
+            raise HTTPException(404, "No domain to check.")
+        return _domain_json(current, s.get(Tenant, ctx.tenant_id).name)
 
 
 @router.delete("/domain", status_code=204)
 def remove_domain(ctx: Context = Depends(require("domain.manage"))) -> None:
     with db.session(ctx) as s:
-        d = s.scalars(select(Domain).where(Domain.status != "removed")).first()
+        d = s.scalars(select(Domain).where(Domain.status != "removed").with_for_update()).first()
         if d is None:
             raise HTTPException(404, "No domain connected.")
         was_live = d.status == "live"

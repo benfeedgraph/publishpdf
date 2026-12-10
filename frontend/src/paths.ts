@@ -1,5 +1,7 @@
 import type { StepKey } from "./steps";
 
+export const PUBLIC_HOME = "/en-us/";
+
 // Dashboard addresses, all made of names and small numbers:
 //   /{workspace}/reports                          the workspace's reports
 //   /{workspace}/{page}                           brand, domain, analytics, team, usage, billing, settings, audit-log

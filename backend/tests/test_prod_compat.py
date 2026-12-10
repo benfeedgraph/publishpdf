@@ -134,6 +134,7 @@ def test_a_published_report_rebuilt_by_v2_keeps_its_live_address(admin_client, v
     assert schema["metadata"]["site_path"] == old_path    # not the printed title's address
     listed = {r["id"]: r["path"] for r in client.get(f"/api/tenants/{t.id}/reports").json()["reports"]}
     assert listed[rid] == old_path
+    assert client.get(f"/api/tenants/{t.id}/reports/{rid}").json()["public_path"] == "/en-us" + old_path
 
 
 def test_an_unpublished_report_takes_the_address_its_pdf_gives(admin_client, v2_on):  # noqa: F811
@@ -142,7 +143,8 @@ def test_an_unpublished_report_takes_the_address_its_pdf_gives(admin_client, v2_
     drain()
     path = client.get(_base(t, rid, vid) + "/schema").json()["metadata"]["site_path"]
     assert path and path != "/fy2026/q2/results/"
-    assert client.get(f"/api/tenants/{t.id}/reports").json()["reports"][0]["path"] == path
+    listed = client.get(f"/api/tenants/{t.id}/reports").json()["reports"][0]
+    assert listed["path"] == path and listed["public_path"] == "/en-us" + path
 
 
 def test_the_report_list_never_loads_whole_documents(admin_client, v2_on):  # noqa: F811

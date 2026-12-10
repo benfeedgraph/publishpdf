@@ -160,9 +160,10 @@ def create_app() -> FastAPI:
     # Preview sites by path (<platform>/sites/<slug>/...): the hosted platform has no
     # preview hosts or separate site server, so the API serves them too.
     @app.api_route("/sites/{slug}", methods=["GET", "HEAD"], include_in_schema=False)
-    def site_root(slug: str) -> Response:
+    def site_root(slug: str, request: Request) -> Response:
         from fastapi.responses import RedirectResponse
-        return RedirectResponse(f"/sites/{slug}/", status_code=301)
+        query = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(f"/sites/{slug}/{query}", status_code=301)
 
     @app.api_route("/sites/{slug}/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
     def site_page(slug: str, path: str, request: Request) -> Response:

@@ -38,6 +38,7 @@ from app.models import (
 )
 from app.render import site
 from app.render import theme as theming
+from app.render.public_urls import report_path
 from app.v2 import docmeta
 from app.validation import issue_key
 from app.tenancy import Context
@@ -1194,7 +1195,7 @@ def site_nav(s: Session, ctx: Context, report: Report, v: ReportVersion | None =
         lp, lt = docmeta.listing_labels(lm)
         archive.append({"report_id": str(r.id), "period_label": lp, "type_label": lt,
                         "fiscal_year": lm["fiscal_year"], "period": lm["period"],
-                        "url": origin + site.report_base_path(lm),
+                        "url": origin + report_path(site.report_base_path(lm)),
                         "published_at": lv.published_at.isoformat() if lv.published_at else None})
     return {"company": report.company_name, "latest": latest, "archive": archive}
 

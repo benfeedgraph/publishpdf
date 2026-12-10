@@ -23,24 +23,35 @@ TLS_PROBE: domains.TlsProbe | None = None
 SSL_GRACE = timedelta(hours=2)
 
 
+class DomainUnavailable(ValueError):
+    """The domain was removed before its queued or manual check could run."""
+
+
 def run_check(ctx: Context, domain_id: uuid.UUID, *, actor: uuid.UUID | None = None) -> Domain:
     now = datetime.now(timezone.utc)
     with db.session(ctx) as s:
         d = s.get(Domain, domain_id)
         if d is None or d.status == "removed":
-            raise ValueError("domain not found")
-        hostname, token, before = d.hostname, d.verify_token, d.status
+            raise DomainUnavailable("domain not found")
+        hostname, token, before, checked = d.hostname, d.verify_token, d.status, d.last_checked_at
     view = RESOLVER(hostname)
     res = domains.evaluate(hostname, token, before, view, TLS_PROBE, now=now)
     with db.session(ctx) as s:
-        d = s.get(Domain, domain_id)
-        assert d is not None
+        d = s.scalar(select(Domain).where(Domain.id == domain_id).with_for_update())
+        if d is None:
+            raise DomainUnavailable("domain not found")
+        # A removal or a newer completed check wins while this job was waiting for DNS/TLS.
+        if d.hostname != hostname or d.status != before or d.last_checked_at != checked:
+            s.expunge(d)
+            return d
         d.last_checked_at = now
         prev = d.status
-        if res.status == "ssl_issuing" and prev == "ssl_issuing" and d.verified_at and now - d.verified_at > SSL_GRACE:
+        if (res.status == "ssl_issuing" and prev == "ssl_issuing" and res.failure_code is None
+                and d.verified_at and now - d.verified_at > SSL_GRACE):
             res = domains.CheckResult("failed", "cert_failed", domains.FAILURES["cert_failed"].format(
                 detail="no valid certificate after two hours"))
-        if res.status in ("verified", "ssl_issuing", "live") and d.verified_at is None:
+        # A recovery starts a new certificate issuance window even for a previously live domain.
+        if res.status in ("verified", "ssl_issuing", "live") and (d.verified_at is None or prev == "failed"):
             d.verified_at = now
         d.status = res.status
         d.failure_code, d.failure_reason = res.failure_code, res.failure_reason
@@ -81,7 +92,10 @@ def _alert(s, ctx: Context, d: Domain) -> None:
 
 @jobs.handler("domain.check")
 def domain_check_job(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
-    d = run_check(ctx, uuid.UUID(payload["domain_id"]))
+    try:
+        d = run_check(ctx, uuid.UUID(payload["domain_id"]))
+    except DomainUnavailable:
+        return {"status": "removed", "reason": None}
     return {"status": d.status, "reason": d.failure_reason}
 
 

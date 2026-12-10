@@ -97,7 +97,7 @@ def test_the_platform_tag_is_on_every_workspaces_published_pages(admin_client, m
     drain()
     version = f"/api/tenants/{other.id}/reports/{second['report_id']}/versions/{second['version']['id']}"
     assert admin.post(version + "/publish", json={"confirm_reviewed": True}).status_code == 200
-    second_page = admin.get(f"/sites/{other.slug}/fy2026/q4/results/")
+    second_page = admin.get(f"/sites/{other.slug}/en-us/fy2026/q4/results/")
     assert second_page.status_code == 200
     assert _configured(second_page.text) == ["G-PLAT1234"]
     assert f"ppdf-consent:{other.id}:G-PLAT1234" in second_page.text

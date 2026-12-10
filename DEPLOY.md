@@ -103,8 +103,18 @@ drops all payments. Never downgrade below 0013 once real payments exist.
 | `INDEXNOW` (**new**) | on with `APP_ENV=production`, off elsewhere | after each publish, search engines that use IndexNow (Bing, Yandex, Seznam, Naver and others) are sent the pages of an indexable site that are new, changed or gone. `false` turns it off. Only real https addresses are ever sent |
 | `INDEXNOW_ENDPOINT` (**new**) | `https://api.indexnow.org/indexnow` | never set in production (tests point it at a stand-in) |
 
-After deploying with `PLATFORM_GA4_ID` set, open a published report in a fresh browser session for each
-cookie choice: Accept should load the platform tag, Decline should leave it off.
+Report addresses now carry their language: `/sites/<workspace>/en-us/<report>/` on the platform and
+`/en-us/<report>/` on a custom domain. Old links without it are sent on to the new address with their
+query intact. Deploy the same backend revision to the API, the worker and the custom-domain public
+server (`uvicorn app.public:app`, behind the edge in `infra/caddy/Caddyfile`).
+
+Custom domains are now served only once they are marked Live. Before deploying, check that every
+connected domain already shows Live in its workspace's Domain page; one still at "verified" or
+"issuing certificate" keeps getting its certificate but answers "This site isn't set up." until it is Live.
+
+After deploying, open a previously shared report link with a query string and check that it lands on
+the `/en-us/` report with its query intact. With `PLATFORM_GA4_ID` set, open a published report in a
+fresh browser session for each cookie choice: Accept should load the platform tag, Decline should leave it off.
 
 Nothing new is set on Vercel. `frontend/vercel.json` now also forwards `/robots.txt` and `/sitemap.xml`
 to the API (`/platform/robots.txt`, `/platform/sitemap.xml`), so deploy the API first: until it has

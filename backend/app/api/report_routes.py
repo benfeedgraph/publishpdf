@@ -23,7 +23,8 @@ from app.config import get_settings
 from app.extraction.dates import FiscalYearError, parse_fiscal_year
 from app.extraction.schema_builder import period_label, render_page_png
 from app.models import Comment, FigureReview, Job, Report, ReportVersion, SourceFile, User, ValidationIssue
-from app.render.site import ORIGIN_PLACEHOLDER, preview_archive_page
+from app.render.public_urls import report_path
+from app.render.site import ORIGIN_PLACEHOLDER, preview_archive_page, report_base_path
 from app.reports import (
     ReportError,
     acknowledge_issue,
@@ -129,17 +130,16 @@ def report_json(r: Report, versions: list[ReportVersion], fy_label: str | None =
     `slug`: its dashboard address name (reports.report_slugs), if it has one yet.
     `site_path`: the web address its live (else newest) version's document keeps (reports.site_paths)."""
     latest = versions[0] if versions else None
-    from app.render.site import report_base_path
+    base = report_base_path({"site_path": site_path} if site_path else {
+        "fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type,
+    })
     return {"id": str(r.id), "slug": slug, "company_name": r.company_name, "report_type": r.report_type,
             "fiscal_year": r.fiscal_year, "fiscal_year_label": fy_label,
             "period": r.period, "period_label": period_label(r.period, r.fiscal_year, fy_label),
             "currency": r.currency, "reporting_unit": r.reporting_unit, "status": report_status(r, latest),
             "live_version_id": str(r.live_version_id) if r.live_version_id else None,
             "latest_version": version_json(latest, live_id=r.live_version_id) if latest else None,
-            # the address its pages are built at: the one its (live, else latest) version's document
-            # keeps (v2: from what the PDF prints), else the one its confirmed values give
-            "path": report_base_path({"site_path": site_path} if site_path
-                                     else {"fiscal_year": r.fiscal_year, "period": r.period, "report_type": r.report_type}),
+            "path": base, "public_path": report_path(base),
             "theme_override": r.theme_override, "created_at": _iso(r.created_at),
             "updated_at": _iso(latest.created_at if latest else r.created_at)}
 

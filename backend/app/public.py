@@ -30,7 +30,8 @@ from sqlalchemy import select
 from app import db, search, storage
 from app.config import get_settings
 from app.models import Domain, EdgeHit, Tenant, TenantSettings
-from app.render.site import ORIGIN_PLACEHOLDER, robots_txt
+from app.render import public_urls
+from app.render.site import robots_txt
 from app.reports import SITE_MANIFEST
 from app.storage import StorageError
 from app.tenancy import system_context, worker_context
@@ -62,9 +63,10 @@ def _preview_regex() -> re.Pattern[str]:
     return re.compile(f"^{pat}$")
 
 
-def resolve_host(host: str) -> Site | None:
+def resolve_host(host: str, *, for_tls: bool = False) -> Site | None:
     host = host.split(":")[0].lower().rstrip(".")
-    hit = _HOST_CACHE.get(host)
+    key = "tls:" + host if for_tls else host
+    hit = _HOST_CACHE.get(key)
     if hit and time.monotonic() - hit[0] < TTL:
         return hit[1]
     cfg = get_settings()
@@ -81,13 +83,14 @@ def resolve_host(host: str) -> Site | None:
             elif t is None:
                 site = _renamed_site(s, m.group(1))
         else:
-            d = s.scalars(select(Domain).where(Domain.hostname == host,
-                                               Domain.status.in_(("verified", "ssl_issuing", "live")))).first()
+            # The edge may request a certificate before the site becomes publicly available.
+            statuses = ("verified", "ssl_issuing", "live") if for_tls else ("live",)
+            d = s.scalars(select(Domain).where(Domain.hostname == host, Domain.status.in_(statuses))).first()
             if d is not None:
                 t = s.get(Tenant, d.tenant_id)
                 if t is not None and t.status == "active":
                     site = Site(t.id, t.slug, f"https://{host}", False, None)
-    _HOST_CACHE[host] = (time.monotonic(), site)
+    _HOST_CACHE[key] = (time.monotonic(), site)
     return site
 
 
@@ -236,7 +239,7 @@ def tls_ask(domain: str, token: str = "") -> Response:
     if cfg.internal_api_token and token != cfg.internal_api_token:
         return PlainTextResponse("forbidden", status_code=403)
     clear_caches()
-    return PlainTextResponse("ok") if resolve_host(domain) else PlainTextResponse("no", status_code=404)
+    return PlainTextResponse("ok") if resolve_host(domain, for_tls=True) else PlainTextResponse("no", status_code=404)
 
 
 @app.get("/healthz")
@@ -290,8 +293,8 @@ def serve_by_path(slug: str, path: str, request: Request) -> Response:
     preview hosts don't exist: the hosted platform)."""
     site = site_by_slug(slug) if re.fullmatch(r"[a-z0-9-]{1,63}", slug.lower()) else None
     if site is None:
-        return PlainTextResponse("This site isn't set up.", status_code=404)
-    return _serve(site, request.headers.get("host", ""), "/" + unquote(path), request)
+        return PlainTextResponse("This site isn't set up.", status_code=404, headers={"X-Robots-Tag": "noindex, nofollow"})
+    return _serve(site, request.headers.get("host", ""), "/" + unquote(path), request, mount=f"/sites/{slug}")
 
 
 @app.api_route("/{path:path}", methods=["GET", "HEAD"])
@@ -299,14 +302,11 @@ def serve(path: str, request: Request) -> Response:
     host = request.headers.get("host", "")
     site = resolve_host(host)
     if site is None:
-        return PlainTextResponse("This site isn't set up.", status_code=404)
+        return PlainTextResponse("This site isn't set up.", status_code=404, headers={"X-Robots-Tag": "noindex, nofollow"})
     return _serve(site, host, "/" + unquote(path), request)
 
 
-def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
-    if site.redirect_to:
-        qs = f"?{request.url.query}" if request.url.query else ""
-        return RedirectResponse(site.redirect_to + req_path + qs, status_code=301)
+def _serve(site: Site, host: str, req_path: str, request: Request, mount: str = "") -> Response:
     ua = request.headers.get("user-agent", "")
     headers = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "strict-origin-when-cross-origin",
                "Content-Security-Policy": CSP, "Cache-Control": "public, max-age=300"}
@@ -320,6 +320,61 @@ def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
         return PlainTextResponse("Not found", status_code=404, headers=headers)
 
     manifest = load_manifest(site)
+    paths = (manifest or {}).get("paths", {})
+    def entry_path(path: str) -> str:
+        if path + "/" in paths:
+            return path + "/"
+        if path.endswith("/index.html"):
+            # a report's or a workspace page's index.html is that page, at its directory address
+            directory = path[:-len("index.html")]
+            if directory in paths and (paths.get(path, {}).get("report_id") or directory in public_urls.WORKSPACE_PAGES):
+                return directory
+        return path
+
+    def report_entry(path: str) -> dict | None:
+        entry = paths.get(path)
+        if entry and entry.get("report_id"):
+            return entry
+        if path in public_urls.WORKSPACE_PAGES:
+            # A workspace page can shadow a report's landing key in an existing manifest.
+            # Every published report lists its Markdown file in the same immutable bundle.
+            md = paths.get(path + "report.md", {})
+            if md.get("report_id") and md["key"].endswith("/report.md") and any(
+                r.get("report_id") == md["report_id"] and r.get("base") == path for r in (manifest or {}).get("reports", ())
+            ):
+                return {**md, "key": md["key"].removesuffix("report.md") + "index.html", "content_type": "text/html"}
+        return None
+
+    latest = req_path in ("/latest", "/latest/") and (manifest or {}).get("latest")
+    localized = req_path.startswith(public_urls.PREFIX)
+    target = entry_path(req_path)
+    entry = paths.get(target)
+    if localized:
+        raw = req_path.removeprefix("/" + public_urls.LOCALE)
+        candidate = entry_path(raw.removesuffix("index.html") if raw.endswith("/index.html") else raw)
+        if located := report_entry(candidate):
+            target, entry = candidate, located
+        # Otherwise an exact raw path can still name a report whose printed title starts with "en-us".
+    if latest:
+        target, entry = latest, report_entry(latest)
+    is_report = bool(entry and entry.get("report_id"))
+    canonical = public_urls.report_path(target) if is_report else req_path
+    qs = "?" + request.url.query if request.url.query else ""
+    if site.redirect_to:
+        # Keep bookmarks to the current release live after a workspace or domain move.
+        destination = "/latest/" if req_path in ("/latest", "/latest/") else canonical
+        return RedirectResponse(site.redirect_to + destination + qs, status_code=301)
+    if is_report and canonical != req_path:
+        if latest:
+            headers["Cache-Control"] = "no-cache"
+        return RedirectResponse(mount + canonical + qs, status_code=302 if latest else 301, headers=headers)
+    if (localized or req_path == "/" + public_urls.LOCALE) and not is_report:
+        # (the language prefix typed before a workspace page — /en-us/, /en-us/archive/ — leads to
+        # that page, whose address has no prefix; any other address under it is not a page)
+        page = req_path.removeprefix("/" + public_urls.LOCALE).rstrip("/") + "/"
+        if page in public_urls.WORKSPACE_PAGES:
+            return RedirectResponse(mount + page + qs, status_code=301, headers=headers)
+        return _not_found(headers, "That page doesn't exist.", mount)
     if req_path == "/robots.txt" and hidden:
         return PlainTextResponse(robots_txt("allow_all", preview=True), headers=headers)
     if not hidden and req_path == f"/{search.indexnow_key(site.origin)}.txt":
@@ -327,29 +382,28 @@ def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
         return PlainTextResponse(search.indexnow_key(site.origin), headers=headers)
     if manifest is None:
         _log_hit(site, host, req_path, None, 404, ua)
-        return _not_found(headers, "Nothing has been published here yet.")
+        return _not_found(headers, "Nothing has been published here yet.", mount)
 
-    target = req_path
-    if req_path in ("/latest", "/latest/") and manifest.get("latest"):
-        target = manifest["latest"]
-    if target != "/" and not target.endswith("/") and "." not in target.rsplit("/", 1)[-1]:
-        if (target + "/") in manifest["paths"]:
-            return RedirectResponse(req_path + "/", status_code=301)
-    entry = manifest["paths"].get(target)
+    if entry and target != req_path and not localized:
+        return RedirectResponse(mount + target + qs, status_code=301, headers=headers)
     if entry is None:
         _log_hit(site, host, req_path, None, 404, ua)
-        return _not_found(headers, "That page doesn't exist.")
+        return _not_found(headers, "That page doesn't exist.", mount)
     ctx = worker_context(site.tenant_id)  # type: ignore[arg-type]
     try:
         data = storage.get(ctx, entry["key"])
     except StorageError:
-        return _not_found(headers, "That page is temporarily unavailable.")
+        return _not_found(headers, "That page is temporarily unavailable.", mount)
     key = entry["key"]
     ctype = entry.get("content_type") or _ctype(key)
     _log_hit(site, host, req_path, entry.get("report_id"), 200, ua)
     if ctype.startswith(("text/", "application/json", "application/xml")):
-        text = data.decode("utf-8").replace(ORIGIN_PLACEHOLDER, site.origin)
+        text = data.decode("utf-8")
+        text = (public_urls.sitemap(text, site.origin) if req_path == "/sitemap.xml"
+                else public_urls.site_text(text, site.origin, manifest, workspace_path=None if is_report else target))
         if ctype.startswith("text/html"):
+            text = public_urls.html_language(text)
+            headers["Content-Language"] = "en-US"
             if hidden:
                 text = text.replace("<head>", '<head><meta name="robots" content="noindex, nofollow">', 1)
             st = _settings(site.tenant_id)
@@ -357,13 +411,14 @@ def _serve(site: Site, host: str, req_path: str, request: Request) -> Response:
             now, after = analytics_tags(st.ga4_measurement_id if st else None,
                                         st.consent_banner_enabled if st else True, platform_id)
             if now or after:
-                # A visitor's earlier yes to the workspace's own tag alone doesn't cover PublishPDF's.
+                # A previous workspace-only opt-in did not include the platform destination.
                 consent_key = ("ppdf-consent:" + str(site.tenant_id) + ":" + ",".join(sorted(after))
                                if platform_id else "ppdf-consent")
                 text = text.replace("</body>", ga_snippet(now, after, consent_key=consent_key) + "</body>", 1)
-        if req_path.endswith("/report.md") and req_path[: -len("report.md")] in manifest["paths"]:
+        if target.endswith("/report.md") and target[: -len("report.md")] in paths:
             # The Markdown copy is for AI tools; search engines are pointed at its web page.
-            headers["Link"] = f'<{site.origin}{req_path[: -len("report.md")]}>; rel="canonical"'
+            headers["Content-Language"] = "en-US"
+            headers["Link"] = f'<{site.origin}{public_urls.report_path(target[: -len("report.md")])}>; rel="canonical"'
         return Response(text, media_type=ctype, headers=headers)
     if ctype == "application/pdf":
         headers["Content-Disposition"] = "inline"
@@ -387,11 +442,11 @@ _NOT_FOUND_CSS = (
     ".host{display:flex;align-items:center;gap:6px;margin:24px 0 0;font-size:14px;color:#5F6477}")
 
 
-def _not_found(headers: dict, msg: str) -> Response:
+def _not_found(headers: dict, msg: str, mount: str = "") -> Response:
     mark = _MARK_SVG.replace('width="32" height="32"', 'width="18" height="18" aria-hidden="true"')
     return Response(f"<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
                     f"<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Not found</title>"
                     f"<link rel=\"stylesheet\" href=\"{_NOT_FOUND_FONTS}\"><style>{_NOT_FOUND_CSS}</style>"
-                    f"<body><main class=\"card\"><h1>Not found</h1><p>{msg}</p><a class=\"home\" href=\"/\">Go to the home page</a>"
+                    f"<body><main class=\"card\"><h1>Not found</h1><p>{msg}</p><a class=\"home\" href=\"{mount}/\">Go to the home page</a>"
                     f"<p class=\"host\">{mark}Hosted on PublishPDF</p></main></body></html>",
                     status_code=404, media_type="text/html", headers=headers)
