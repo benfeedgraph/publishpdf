@@ -5,6 +5,7 @@ import { homeRedirect } from "../enter";
 import {
   IconChart, IconCheckCircle, IconDesign, IconDocument, IconGlobe, IconList, IconReports, IconShield, IconSparkle, IconUpload, IconUsers,
 } from "../components/Icons";
+import { PublicBar, PublicFoot } from "../components/PublicChrome";
 import "../landing.css";
 import { STEP } from "../steps";
 
@@ -209,16 +210,7 @@ export default function Landing() {
 
   return (
     <div className="lp">
-      <header className="lp-bar">
-        <img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="148" height="32" />
-        <nav className="lp-nav" aria-label="Page">
-          <a href="#how">How it works</a><a href="#accuracy">Accuracy</a><a href="#features">Features</a><a href="#faq">FAQ</a>
-        </nav>
-        <div className="lp-bar-actions">
-          <Link className="button secondary" to="/login">Sign in</Link>
-          <Link className="button primary" to="/login">Try the demo</Link>
-        </div>
-      </header>
+      <PublicBar onHome />
 
       <main>
         <section className="lp-hero">
@@ -227,7 +219,7 @@ export default function Landing() {
             <h1>Where your <span className="hl-box">reports</span> meet the web</h1>
             <p className="lp-lead">Upload a results PDF, annual report or investor deck. PublishPDF checks every figure against the PDF and publishes a page that looks like your report, readable on any screen and found by search and AI.</p>
             <div className="lp-cta">
-              <Link className="button primary lg" to="/login">Start with the demo <span aria-hidden>→</span></Link>
+              <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>
               <a className="button secondary lg" href="#how">See how it works</a>
             </div>
             <p className="lp-trust"><IconShield size={16} /> The PDF stays the official document, and every page links back to it.</p>
@@ -286,18 +278,15 @@ export default function Landing() {
 
         <section className="lp-final" data-reveal>
           <h2>See your own report as a web page</h2>
-          <p>Try the demo workspace. No setup needed.</p>
+          <p>Start a 7-day free trial. No card needed.</p>
           <div className="lp-cta center-cta">
-            <Link className="button primary lg" to="/login">Try the demo <span aria-hidden>→</span></Link>
-            <Link className="button secondary lg" to="/login">Sign in</Link>
+            <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>
+            <Link className="button secondary lg" to="/pricing">See pricing</Link>
           </div>
         </section>
       </main>
 
-      <footer className="lp-foot">
-        <img src="/brand/publishpdf-logo-full-color.svg" alt="PublishPDF" width="120" height="26" />
-        <span>The PDF stays the official document. Your page links back to it.</span>
-      </footer>
+      <PublicFoot />
     </div>
   );
 }

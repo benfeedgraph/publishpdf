@@ -754,9 +754,12 @@ def create_version(s: Session, ctx: Context, src: SourceFile, raw_meta: dict[str
 
 
 def create_upload(s: Session, ctx: Context, data: bytes, filename: str, raw_meta: dict[str, Any], *,
-                  build_mode: str | None = None, landing: bool = False) -> ReportVersion:
+                  build_mode: str | None = None, landing: bool = False, limit_source=None) -> ReportVersion:
+    """`limit_source(src)`: the source to build instead (the free trial's first pages, app.trial)."""
     validate_metadata(raw_meta)                     # fail fast before storing
     src = store_source(s, ctx, data, filename)
+    if limit_source is not None:
+        src = limit_source(src)
     landing = landing and page_count_of(src) >= build_modes_landing_min()
     return create_version(s, ctx, src, raw_meta, build_mode=build_mode, landing=landing)
 
@@ -1231,7 +1234,8 @@ def rebuild_site(s: Session, ctx: Context) -> dict:
             paths["/" + rel] = {"key": v.bundle_key + rel, "report_id": str(r.id), "version_id": str(v.id)}
             if rel.endswith("/index.html"):
                 paths["/" + rel[: -len("index.html")]] = paths["/" + rel]
-        paths[base + "source.pdf"] = {"key": source_key(v.source_sha256), "report_id": str(r.id),
+        from app import trial
+        paths[base + "source.pdf"] = {"key": trial.download_key(ctx, v.source_sha256), "report_id": str(r.id),
                                       "version_id": str(v.id), "content_type": "application/pdf"}
         prefix = base.lstrip("/")
         # A long report is split into one page per section (<base><slug>/index.html); list those

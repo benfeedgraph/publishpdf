@@ -19,6 +19,8 @@ import AdminTenants from "./pages/AdminTenants";
 import AuditLog from "./pages/AuditLog";
 import Home from "./pages/Home";
 import Landing from "./pages/Landing";
+import Plans from "./pages/Plans";
+import Pricing from "./pages/Pricing";
 import InviteAccept from "./pages/InviteAccept";
 import Jobs from "./pages/Jobs";
 import Login from "./pages/Login";
@@ -61,6 +63,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<Landing />} />
+      <Route path="/pricing" element={<Pricing />} />
       <Route path="/login" element={<Login />} />
       <Route path="/auth/verify" element={<Verify />} />
       <Route path="/invite" element={<InviteAccept />} />
@@ -117,6 +120,7 @@ function Authenticated() {
           <Route path="settings" element={<Settings />} />
           <Route path="usage" element={<UsagePage />} />
           <Route path="billing" element={<Billing />} />
+          <Route path="plans" element={<Plans />} />
           <Route path="team" element={<Team />} />
           <Route path="audit-log" element={<AuditLog />} />
           <Route path="jobs" element={<Jobs />} />

@@ -1,7 +1,9 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, ApiError, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type ReportType } from "../api";
+import { api, ApiError, isUpgradeNeeded, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type ReportType } from "../api";
+import type { TrialState } from "../pages/Credits";
+import { UpgradeDialog } from "./BillingUi";
 import { IconCheck, IconClose, IconUpload } from "./Icons";
 import { Button, Spinner } from "./Spinner";
 import BuildModePicker, { LandingOption, type BuildMode, type BuildOptions } from "./BuildModePicker";
@@ -15,6 +17,8 @@ interface Inspected {
   size_bytes: number;
   detected: Partial<{ company_name: string; report_type: ReportType; fiscal_year: number; fiscal_year_label: string; period: string; currency: string; reporting_unit: string; confidence: Record<string, string> }>;
   build_options?: BuildOptions;
+  /** The free trial, when it applies (backend/app/trial.py). */
+  trial?: TrialState | null;
 }
 
 export function Dropzone({ tenantId, compact = false }: { tenantId: string; compact?: boolean }) {
@@ -23,6 +27,8 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
   const [error, setError] = useState<string | null>(null);
   const [inspected, setInspected] = useState<Inspected | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
+  // The trial doesn't allow this upload: why, shown over the plans.
+  const [upgrade, setUpgrade] = useState<string | null>(null);
 
   async function handle(file: File | undefined) {
     if (!file) return;
@@ -58,7 +64,8 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
       setProgress(null);
       setInspected(await upload<Inspected>(`${base}/inspect`, form));
     } catch (e) {
-      setError((e as Error).message);
+      if (isUpgradeNeeded(e)) setUpgrade(e.message);
+      else setError((e as Error).message);
     } finally {
       setBusy(false);
       setProgress(null);
@@ -86,6 +93,7 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
         {error && <p className="error" style={{ marginTop: 10 }}>{error}</p>}
       </label>
       {inspected && <ConfirmModal tenantId={tenantId} data={inspected} onClose={() => setInspected(null)} />}
+      {upgrade && <UpgradeDialog tenantId={tenantId} reason={upgrade} onClose={() => setUpgrade(null)} />}
     </>
   );
 }
@@ -113,6 +121,9 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
   const [landing, setLanding] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [upgrade, setUpgrade] = useState<string | null>(null);
+  const trial = data.trial;
+  const cut = trial && data.page_count > trial.pages;
   const found = (k: string) => (d as Record<string, unknown>)[k] !== undefined;
   // The server reads the Year box (one reader for the form, the auto-fill and the checks):
   // how the page will write it, or why it can't be read, shown under the box as you type.
@@ -146,10 +157,12 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         landing: landing && !!bo?.landing?.available,
       });
       await qc.invalidateQueries({ queryKey: ["reports", tenantId] });
+      void qc.invalidateQueries({ queryKey: ["plan", tenantId] });     // the trial's PDFs today
       // the new version is the report's newest: its address has no ?version
       navigate(reportPath(ws, { id: r.report_id, slug: r.report_slug }));
     } catch (err) {
       if (err instanceof ApiError && err.field === "fiscal_year") setFyCheck({ key: fyKey, error: err.message });
+      else if (isUpgradeNeeded(err)) setUpgrade(err.message);
       else setError((err as Error).message);
       setBusy(false);
     }
@@ -173,6 +186,16 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         </div>
         {/* Only the body scrolls: the buttons stay on screen however tall the options are. */}
         <div className="modal-body">
+        {cut && trial && (
+          <div className="callout warn small trial-cut" role="note">
+            <div>
+              <strong>Your free trial converts the first {trial.pages} of {data.page_count} pages.</strong> Pages {trial.pages + 1}–{data.page_count} will
+              be shown blurred on the web page and in the PDF. Upgrade to convert every page.
+            </div>
+            <button type="button" className="secondary" onClick={() => setUpgrade(
+              `The free trial converts the first ${trial.pages} pages of each PDF. This one has ${data.page_count} pages: choose a plan to convert all of them.`)}>See plans</button>
+          </div>
+        )}
         <div className="form-grid">
           <label className="field span2"><span className="label">Company <Tag k="company_name" /></span><input required value={company} placeholder="Company name, as printed on the report" onChange={(e) => setCompany(e.target.value)} />
             {!company && <span className="hint">We couldn't find the company name in this PDF. Please type it.</span>}</label>
@@ -200,6 +223,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
           </div>
         </div>
       </form>
+      {upgrade && <UpgradeDialog tenantId={tenantId} reason={upgrade} onClose={() => setUpgrade(null)} />}
     </div>
   );
 }

@@ -38,3 +38,11 @@ test("the prerendered landing page is taken over in place only when the first re
   assert.equal(enter.firstRenderIsLanding("/index.html", undefined), false, "any other address renders the app");
   assert.equal(enter.firstRenderIsLanding("/demo/reports", undefined), false);
 });
+
+test("the prerendered pricing page is taken over in place for everyone", () => {
+  assert.equal(enter.firstRenderIsPrerendered("/pricing", undefined), true);
+  assert.equal(enter.firstRenderIsPrerendered("/pricing", me()), true, "signed in: /pricing isn't forwarded");
+  assert.equal(enter.firstRenderIsPrerendered("/", undefined), true);
+  assert.equal(enter.firstRenderIsPrerendered("/", me()), false);
+  assert.equal(enter.firstRenderIsPrerendered("/demo/plans", undefined), false);
+});

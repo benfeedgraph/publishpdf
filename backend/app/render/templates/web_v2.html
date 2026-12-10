@@ -6,6 +6,18 @@
     text as text, tables as tables, charts drawn from their data — in the PDF's order. A long report
     is a home page (the cover and "In this report") and a web page per section, with the sidebar. -#}
 {% block content %}
+{#- A free-trial build (app.trial): the PDF's later pages, locked. Site chrome, not the PDF's text. -#}
+{%- macro locked_notice() -%}
+{%- if locked %}
+<section class="v2-locked" aria-label="Locked pages" data-nocheck="locked">
+  <div class="v2-locked-pages" aria-hidden="true">{% for _ in range(18) %}<i></i>{% endfor %}</div>
+  <div class="v2-locked-note"><div>
+    <strong>Pages {{ locked.from_page }}–{{ locked.page_count }} are locked</strong>
+    <p>This web edition was made on the PublishPDF free trial, which converts the first {{ locked.from_page - 1 }} pages of a PDF. Upgrade to convert all {{ locked.page_count }} pages.</p>
+  </div></div>
+</section>
+{%- endif %}
+{%- endmacro -%}
 <article class="web v2" id="top">
   {%- if mode != 'section' %}
   <header class="web-hero">
@@ -48,6 +60,7 @@
       {{ v2_section(s, figures, 'h2', true, 2) }}
       {%- endif %}
       {%- endfor %}
+      {%- if not next %}{{ locked_notice() }}{% endif %}
       {{ prevnext(prev, next) }}
       <p class="doc-note fine">This page is the web edition of the PDF: the same content, in the same order. Every figure is copied unchanged from the PDF, which remains the official document.</p>
     </div>
@@ -56,6 +69,7 @@
   <div class="web-body doc">
     {%- if front %}{{ v2_section(front, figures, 'h2', front.id != hero_heading_of, 2) }}{% endif %}
     {{ contents_nav(nav) }}
+    {{ locked_notice() }}
     <p class="doc-note fine">This is the web edition of the PDF: the same content, in the same order, split into the sections above. Every figure is copied unchanged from the PDF, which remains the official document.</p>
   </div>
   {%- else %}
@@ -63,6 +77,7 @@
     {%- for s in sections %}
     {{ v2_section(s, figures, 'h2', s.id != hero_heading_of, 2) }}
     {%- endfor %}
+    {{ locked_notice() }}
     <p class="doc-note fine">This page is the web edition of the PDF: the same content, in the same order. Every figure is copied unchanged from the PDF, which remains the official document.</p>
   </div>
   {%- endif %}

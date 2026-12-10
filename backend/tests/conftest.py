@@ -36,6 +36,8 @@ os.environ.update({
     "INTERNAL_API_TOKEN": "test-internal-token", "ANTHROPIC_API_KEY": "", "COOKIE_SECURE": "false",
     "MAX_UPLOAD_MB": "100", "MFA_REQUIRED_FOR_ADMINS": "true", "ALLOW_SELF_SIGNUP": "true", "MAX_PAGES": "600", "OCR_CONFIDENCE_THRESHOLD": "0.95",
     "PLAN_PRICE_INR_STARTER": "", "PLAN_PRICE_INR_PRO": "",
+    # The free trial (app.trial) is off for the suite; tests/test_trial.py turns it on.
+    "TRIAL_ENABLED": "false",
     "RAZORPAY_KEY_ID": "", "RAZORPAY_KEY_SECRET": "", "RAZORPAY_WEBHOOK_SECRET": "", "RAZORPAY_ALLOW_LIVE": "false",
     "RAZORPAY_API_URL": "https://api.razorpay.com/v1", "CREDIT_PACKS": "",
 })

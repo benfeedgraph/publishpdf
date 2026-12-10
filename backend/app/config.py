@@ -292,6 +292,15 @@ class Settings(BaseSettings):
     # the Razorpay keys. A plan whose price isn't set shows no price and can't be paid for yet.
     plan_price_inr_starter: int | None = Field(default=None, alias="PLAN_PRICE_INR_STARTER")
     plan_price_inr_pro: int | None = Field(default=None, alias="PLAN_PRICE_INR_PRO")
+    # The free trial (app.trial): a workspace on the Free plan may upload for this many days after
+    # it was made, at most this many PDFs in any 24 hours, each built up to this many pages (the
+    # rest shown blurred on the web page and in the PDF), within this many AI credits in all.
+    # Then it is asked to upgrade. TRIAL_ENABLED=false: the Free plan is 50 AI credits a month.
+    trial_enabled: bool = Field(default=True, alias="TRIAL_ENABLED")
+    trial_days: int = Field(default=7, ge=1, alias="TRIAL_DAYS")
+    trial_daily_pdfs: int = Field(default=3, ge=1, alias="TRIAL_DAILY_PDFS")
+    trial_pages: int = Field(default=10, ge=1, alias="TRIAL_PAGES")
+    trial_credits: int = Field(default=150, ge=0, alias="TRIAL_CREDITS")
 
     @field_validator("plan_price_inr_starter", "plan_price_inr_pro", mode="before")
     @classmethod

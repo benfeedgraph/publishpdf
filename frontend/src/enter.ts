@@ -25,6 +25,12 @@ export function firstRenderIsLanding(pathname: string, remembered: Me | null | u
   return pathname === "/" && !homeRedirect(remembered);
 }
 
+/** Whether the app's first render is a prerendered public page it can take over in place: the
+ *  landing page (as firstRenderIsLanding says), or /pricing, which everyone sees as it is. */
+export function firstRenderIsPrerendered(pathname: string, remembered: Me | null | undefined): boolean {
+  return firstRenderIsLanding(pathname, remembered) || pathname === "/pricing";
+}
+
 /** `signedIn` is the sign-in response: it already says who is signed in, so no second call. */
 export async function enterApp(qc: QueryClient, navigate: NavigateFunction, signedIn?: { me?: Me | null }) {
   const me = signedIn?.me ?? await api<Me>("/api/auth/me");

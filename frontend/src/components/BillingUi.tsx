@@ -1,9 +1,13 @@
 /* The list-style building blocks of the Usage and Billing pages: a titled section with a thin
  * rule under its title, rows with a right-aligned action, a switch, a dialog, and the two
  * dialogs both pages open (the plans, and buying a credit pack through Razorpay). */
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
-import { post } from "../api";
+import { Link } from "react-router-dom";
+import { api, post, useTenantRole } from "../api";
+import { useMe } from "../App";
+import { workspacePath } from "../paths";
+import { useWorkspaceSlug } from "../workspace";
 import { type Order, payOrder } from "../checkout";
 import { ChangePlanCard, inr, type PlanState } from "../pages/Credits";
 import { IconClose } from "./Icons";
@@ -89,6 +93,26 @@ export function PlansDialog({ tenantId, plan, isAdmin, onClose }: { tenantId: st
   return (
     <Modal title="Plans" onClose={onClose} wide>
       <ChangePlanCard tenantId={tenantId} data={plan} isAdmin={isAdmin} />
+    </Modal>
+  );
+}
+
+/** Asked when the free trial doesn't allow what was tried (an upload after the trial, a fourth
+ *  PDF in a day, a long PDF's later pages): why, and the plans to choose from. */
+export function UpgradeDialog({ tenantId, reason, onClose }: { tenantId: string; reason: string; onClose: () => void }) {
+  const me = useMe().data;
+  const { isAdmin } = useTenantRole(me, tenantId);
+  const ws = useWorkspaceSlug();
+  const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`/api/tenants/${tenantId}/plan`) });
+  return (
+    <Modal title="Upgrade to keep going" onClose={onClose} wide>
+      <div className="callout warn upgrade-reason" role="alert">{reason}</div>
+      {!isAdmin && <p className="muted small">Ask an admin of this workspace to choose a plan.</p>}
+      {plan.data ? <ChangePlanCard tenantId={tenantId} data={plan.data} isAdmin={isAdmin} />
+        : plan.isError ? <p className="error">{plan.error.message}</p> : <p className="muted small">Loading plans…</p>}
+      <p className="small upgrade-more">
+        <Link to={workspacePath(ws, "plans")} onClick={onClose}>Compare plans and top-ups</Link> · <a href="/pricing" target="_blank" rel="noreferrer">Pricing page</a>
+      </p>
     </Modal>
   );
 }

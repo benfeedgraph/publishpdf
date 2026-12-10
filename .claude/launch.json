@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api-local",
+      "runtimeExecutable": "/private/tmp/claude-501/s/627791890436/scratchpad/local-api.sh",
+      "runtimeArgs": [],
+      "port": 8000
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev", "--", "--strictPort"],
+      "port": 5173
+    }
+  ]
+}

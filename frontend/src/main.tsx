@@ -4,7 +4,7 @@ import ReactDOM from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { ApiError } from "./api";
 import App from "./App";
-import { firstRenderIsLanding } from "./enter";
+import { firstRenderIsPrerendered } from "./enter";
 import { cachedMe } from "./session";
 import "./brand/brand-tokens.css";
 import "./styles.css";
@@ -36,5 +36,5 @@ const root = document.getElementById("root")!;
 // their workspace on that first render, and React never removes prerendered HTML it didn't
 // attach to, so the landing page would stay on screen with the dashboard drawn below it.
 // A fresh render replaces the prerendered HTML instead.
-if (root.hasChildNodes() && firstRenderIsLanding(window.location.pathname, cachedMe())) ReactDOM.hydrateRoot(root, app);
+if (root.hasChildNodes() && firstRenderIsPrerendered(window.location.pathname, cachedMe())) ReactDOM.hydrateRoot(root, app);
 else ReactDOM.createRoot(root).render(app);

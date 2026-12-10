@@ -25,15 +25,37 @@ PLANS: list[dict[str, Any]] = [
      "features": ["Unlimited reports built without AI", "All nine figure checks", "50 AI credits a month"]},
     {"key": "starter", "name": "Starter", "credits": 500,
      "blurb": "A company publishing its quarterly results.",
-     "features": ["Everything in Free", "500 AI credits a month", "AI layout on every quarterly report"]},
+     "features": ["Every page of every PDF converted", "500 AI credits a month (about 15 typical 30-page PDFs)",
+                  "Top up 250, 500 or 1,000 credits any time"]},
     {"key": "pro", "name": "Pro", "credits": 2000,
      "blurb": "Annual reports and investor decks, with AI on throughout.",
-     "features": ["Everything in Starter", "2,000 AI credits a month", "Full AI on 100+ page annual reports"]},
+     "features": ["Everything in Starter", "2,000 AI credits a month (about 59 typical 30-page PDFs)",
+                  "Full AI on 100+ page annual reports"]},
     {"key": "enterprise", "name": "Enterprise", "price_inr_month": None, "credits": None,
      "blurb": "Many companies or brands, with an allowance set for you.",
      "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact"]},
 ]
 BY_KEY = {p["key"]: p for p in PLANS}
+# The Free plan while the free trial is on (app.trial): its credits are for the whole trial.
+_TRIAL_FEATURES = ["{days}-day free trial, no card needed", "Up to {daily} PDFs a day, first {pages} pages each",
+                   "{credits} AI credits for the trial", "All nine figure checks"]
+
+
+def _plan(key: str) -> dict[str, Any] | None:
+    """A plan as it stands today: the Free plan is the free trial while the trial is on."""
+    plan = BY_KEY.get(key)
+    if plan is None or key != DEFAULT_PLAN:
+        return plan
+    from app import trial
+    if not trial.enabled():
+        return plan
+    from app.config import get_settings
+    cfg = get_settings()
+    words = {"days": cfg.trial_days, "daily": cfg.trial_daily_pdfs, "pages": cfg.trial_pages,
+             "credits": cfg.trial_credits}
+    return {**plan, "name": "Free trial", "credits": cfg.trial_credits, "trial": True,
+            "blurb": f"Try PublishPDF on your own reports for {cfg.trial_days} days.",
+            "features": [f.format(**words) for f in _TRIAL_FEATURES]}
 # The plans bought through Razorpay, and the setting that holds each one's monthly price.
 _PRICE_SETTING = {"starter": "plan_price_inr_starter", "pro": "plan_price_inr_pro"}
 # "What a credit buys" is told as AI layout builds of a report this many pages long.
@@ -69,17 +91,19 @@ def rows() -> list[dict[str, Any]]:
     # price_usd_month: only for the dashboard released before INR prices, while it is still the one
     # served (the API is deployed before it; see DEPLOY.md). It never states a price: 0 for Free,
     # None ("Talk to us") for the rest. Remove once the new dashboard is live.
-    return [{**p, "price_inr_month": price_inr(p["key"]), "price_usd_month": 0 if p["key"] == "free" else None}
-            for p in PLANS]
+    return [{**_plan(p["key"]), "price_inr_month": price_inr(p["key"]),
+             "price_usd_month": 0 if p["key"] == "free" else None} for p in PLANS]
 
 
 def get(key: str | None) -> dict[str, Any] | None:
-    return BY_KEY.get(key or "")
+    return _plan(key or "")
 
 
 def allowance_for(key: str, custom_credits: int | None = None) -> int | None:
     """The monthly limit a plan sets. Enterprise takes the admin's number (None = no limit)."""
-    plan = BY_KEY[key]
+    plan = _plan(key)
+    if plan is None:
+        raise KeyError(key)
     return custom_credits if plan["credits"] is None else plan["credits"]
 
 
@@ -90,10 +114,11 @@ def state(ctx) -> dict[str, Any]:
     """The workspace's plan, its allowance this month and any upgrade it asked for."""
     from sqlalchemy import text
 
-    from app import ai_usage, build_modes, db
+    from app import ai_usage, build_modes, db, trial
     from app.config import get_settings
     a = ai_usage.allowance(ctx)                     # ends a paid month that is over first
     with db.session(ctx) as s:
+        trial_state = trial.status(s, ctx.require_tenant())
         row = s.execute(text("""SELECT plan, plan_requested, plan_requested_at, plan_paid_through, plan_cancelled_at,
                                        date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC' AS month_start
                                 FROM tenants WHERE id = :t"""), {"t": ctx.require_tenant()}).one()
@@ -112,8 +137,11 @@ def state(ctx) -> dict[str, Any]:
             "allowance": a, "credit_usd": cfg.ai_credit_usd,
             # Each limit the plan sets, with what is used of it and when it starts again.
             "limits": [] if a["limit"] is None else [
+                {"key": "trial_credits", "name": "Free trial AI credits", "limit": a["limit"], "used": a["used"],
+                 "remaining": a["remaining"], "resets_at": None} if trial_state else
                 {"key": "monthly_credits", "name": "Monthly AI credits", "limit": a["limit"], "used": a["used"],
                  "remaining": a["remaining"], "resets_at": renews.isoformat()}],
+            "trial": trial_state,
             "reference_pages": REFERENCE_PAGES, "build_credits": build,
             "payments_ready": bool(cfg.razorpay_key_id and cfg.razorpay_key_secret),
             "plans": [{**p, "payable": payable(p["key"]),
