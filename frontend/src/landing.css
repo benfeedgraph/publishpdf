@@ -147,6 +147,7 @@ body:has(> #root > .lp) { background: #07090A; }
 .gap-issues { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px 14px; font-family: var(--ff-mono); font-size: 11.5px; color: var(--bone); }
 .gap-issues li { display: flex; gap: 8px; align-items: baseline; }
 .gap-issues li span { color: var(--red); font-weight: 600; }
+.gap-card.ok .gap-issues li span { color: var(--azure); }
 .gap-rows { display: grid; gap: 6px; margin-top: 4px; }
 .gap-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 12px; row-gap: 2px; align-items: center; padding: 9px 12px; border-radius: 8px;
   background: rgba(0, 0, 0, .28); border: 1px solid var(--wire-hair); font-size: 13px; }

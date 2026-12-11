@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { pagesFor } from "../../allowance";
 import { useRef, useState } from "react";
 import type React from "react";
 import { api, CHECK_LABEL, post, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
@@ -313,31 +314,31 @@ function AiCheckCard({ tenantId, reportId, versionId, flagged }: { tenantId: str
       {e.items > 0 && (
         <div className="ai-estimate">
           <div className="stat"><span className="stat-n">{e.items}</span><span className="stat-l">{flagged > e.items ? `of the ${flagged} flagged items can be AI-checked` : "flagged figures to check"}</span></div>
-          <div className="stat"><span className="stat-n">{e.credits}</span><span className="stat-l">credits, estimated</span></div>
+          <div className="stat"><span className="stat-n">{pagesFor(e.credits)}</span><span className="stat-l">of your monthly pages, estimated</span></div>
           <div className="stat"><span className="stat-n muted">${e.usd.toFixed(4)}</span><span className="stat-l">{(e.input_tokens + e.output_tokens).toLocaleString()} tokens · {e.model}</span></div>
         </div>
       )}
       {!available && <p className="callout info small">AI double-check isn't set up yet: add a Gemini key to the platform settings.</p>}
       {available && !!q.data.auto_cap_credits && (
-        <p className="muted small">Runs automatically on figures read from images, up to {q.data.auto_cap_credits} credits per report. Anything beyond that is your call, with the estimate above.</p>
+        <p className="muted small">Runs automatically on figures read from images, up to about {pagesFor(q.data.auto_cap_credits)} of your monthly pages per PDF. Anything beyond that is your call, with the estimate above.</p>
       )}
       {a && a.limit !== null && (
-        <p className="muted small">This month: {a.used} of {a.limit} AI credits used · {a.remaining} left.</p>
+        <p className="muted small">This month: about {pagesFor(a.used)} of {pagesFor(a.limit)} pages used · about {pagesFor(a.remaining ?? 0)} left.</p>
       )}
       {available && e.items > 0 && !running && overLimit && (
-        <p className="callout warn small">This check needs {e.credits} credits, but your workspace has {a?.remaining} of its monthly AI credits left. Ask your PublishPDF contact to raise the limit.</p>
+        <p className="callout warn small">This check needs about {pagesFor(e.credits)} pages of your allowance, but your workspace has about {pagesFor(a?.remaining ?? 0)} of its monthly pages left. Add pages or choose a bigger plan.</p>
       )}
       {e.items > 0 && flagged > e.items && (
         <p className="muted small">The rest aren't a single value read from the PDF (a total that doesn't add up, a table's unit, a colleague's flag) or were already AI-checked at this value, so they stay with you.</p>
       )}
       {available && e.items > 0 && !running && !overLimit && !asking && (
         <Button className="primary" busy={start.isPending} busyLabel="Starting the AI double-check" onClick={() => setAsking(true)}>
-          Run AI double-check · ≈ {e.credits} credits
+          Run AI double-check · about {pagesFor(e.credits)} pages
         </Button>
       )}
       {available && asking && !running && (
         <div className="callout info row" role="alertdialog" aria-label="Confirm AI double-check" style={{ gap: 12, justifyContent: "space-between", flexWrap: "wrap" }}>
-          <span>Run the AI double-check on <strong>{e.items}</strong> figure{e.items === 1 ? "" : "s"} for about <strong>{e.credits}</strong> credits (${e.usd.toFixed(4)})?</span>
+          <span>Run the AI double-check on <strong>{e.items}</strong> figure{e.items === 1 ? "" : "s"} for about <strong>{pagesFor(e.credits)}</strong> of your monthly pages?</span>
           <span className="btn-row">
             <button type="button" className="secondary" onClick={() => setAsking(false)}>Cancel</button>
             <Button className="primary" busy={start.isPending} busyLabel="Starting the AI double-check" onClick={() => start.mutate(e.credits)}>Yes, run it</Button>
@@ -347,7 +348,7 @@ function AiCheckCard({ tenantId, reportId, versionId, flagged }: { tenantId: str
       {running && <p className="callout info small row" style={{ gap: 8 }}><Spinner label="AI double-check running" /> AI double-check running. This updates automatically.</p>}
       {err && <p className="error" role="alert">{err}</p>}
       {done && last?.result && (
-        <p className="small" style={{ marginBottom: 0 }}>Last run: <strong>{last.result.confirmed}</strong> confirmed · <strong>{last.result.disagreed}</strong> need you · used <strong>{last.result.credits}</strong> credits (${last.result.usd.toFixed(4)}, {(last.result.input_tokens + last.result.output_tokens).toLocaleString()} tokens).</p>
+        <p className="small" style={{ marginBottom: 0 }}>Last run: <strong>{last.result.confirmed}</strong> confirmed · <strong>{last.result.disagreed}</strong> need you · used about <strong>{pagesFor(last.result.credits)}</strong> of your monthly pages ({(last.result.input_tokens + last.result.output_tokens).toLocaleString()} tokens).</p>
       )}
       {last?.status === "failed" && <p className="error small">The last AI run didn't finish: {(last.error ?? "unknown error").replace(/\.+$/, "")}. Nothing in the report was changed; any requests that did run are counted under Settings → AI usage.</p>}
     </div>

@@ -1,11 +1,12 @@
 # PublishPDF
 
-> PublishPDF makes the data in report PDFs (results, annual reports, investor decks) readable by AI. It checks every figure against the PDF and publishes each report as an on-brand web page on the company's own domain, with structured data, Markdown, JSON and CSV copies and an llms.txt, so AI assistants and search engines can read, quote and link to the figures. The PDF stays the official document, and every page links back to it. PublishPDF is a product of Intelidex.
+> PublishPDF turns any PDF into a web page you can share. Upload a brochure, catalogue, manual, paper, menu or report and PublishPDF hosts it as a page with its own link, on a preview site or on your own domain: it opens in any browser with nothing to download, reads well on phones, and can be found by search engines and AI assistants. Each page keeps the exact PDF look or is rebuilt as a web page, with structured data, Markdown, JSON and CSV copies and an llms.txt. For financial and investor reports, every figure is checked against the PDF before it is published. The PDF stays the official document, and every page links back to it. PublishPDF is a product of Intelidex.
 
 ## Pages
 
 - [PublishPDF](https://publishpdf.ai/en-us/): what PublishPDF does, and a demo to try it
+- [Pricing](https://publishpdf.ai/pricing): a 7-day free trial, then monthly plans by the pages you publish
 
 ## Optional
 
-- [Sitemap](https://publishpdf.ai/sitemap.xml): the published report sites that are open to search engines
+- [Sitemap](https://publishpdf.ai/sitemap.xml): the published sites that are open to search engines

@@ -40,15 +40,15 @@ def build_finished(s, ctx, v, *, run: int, blocking: int) -> None:
         return
     from app.models import Report
     report = s.get(Report, v.report_id)
-    name = report.company_name if report is not None else "Your report"
+    name = report.company_name if report is not None else "Your PDF"
     if blocking:
         subject = f"{name}: your web page is ready, {blocking} figure{'s' if blocking != 1 else ''} to confirm"
-        body = (f"Your report's web page is built and checked.\n\n"
+        body = (f"The web page for your PDF is built and checked.\n\n"
                 f"{blocking} figure{'s need' if blocking != 1 else ' needs'} your decision before it can go live. "
                 f"Confirm {'them' if blocking != 1 else 'it'} here:\n{_link(s, ctx, v, 'verify')}\n")
     else:
         subject = f"{name}: your web page is ready to publish"
-        body = f"Your report's web page is built and every check passed.\n\nReview and publish it here:\n{_link(s, ctx, v, 'publish')}\n"
+        body = f"The web page for your PDF is built and every check passed.\n\nReview and publish it here:\n{_link(s, ctx, v, 'publish')}\n"
     _send(to, subject, body)
 
 
@@ -59,8 +59,8 @@ def build_failed(s, ctx, v, message: str) -> None:
     to = _recipient(s, v)
     if not to:
         return
-    _send(to, "We couldn't build your report's web page",
-          f"{message}\n\nOpen the report to try again:\n{_link(s, ctx, v, 'verify')}\n")
+    _send(to, "We couldn't build the web page for your PDF",
+          f"{message}\n\nOpen it to try again:\n{_link(s, ctx, v, 'verify')}\n")
 
 
 def _send(to: str, subject: str, body: str) -> None:

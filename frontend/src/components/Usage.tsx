@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { CREDITS_PER_PAGE, pagesFor } from "../allowance";
 import { api } from "../api";
 import type { PlanState } from "../pages/Credits";
 import { IconCalendar, IconDownload } from "./Icons";
@@ -28,10 +29,11 @@ type Metric = "credits" | "usd" | "requests" | "tokens";
 type GroupBy = "feature" | "report" | "model";
 type Filters = { feature: string; report: string; model: string; status: string };
 
+// "credits" is kept in AI credits and shown as pages (../allowance.ts).
 const METRICS: { key: Metric; label: string }[] = [
-  { key: "credits", label: "Credits" }, { key: "usd", label: "Cost" }, { key: "requests", label: "Requests" }, { key: "tokens", label: "Tokens" },
+  { key: "credits", label: "Pages" }, { key: "usd", label: "Cost" }, { key: "requests", label: "Requests" }, { key: "tokens", label: "Tokens" },
 ];
-const GROUP_LABEL: Record<GroupBy, string> = { feature: "Feature", report: "Report", model: "Model" };
+const GROUP_LABEL: Record<GroupBy, string> = { feature: "Feature", report: "PDF", model: "Model" };
 const NO_FILTERS: Filters = { feature: "", report: "", model: "", status: "" };
 
 const DAY = 86_400_000;
@@ -50,10 +52,10 @@ const reqTime = (at: string) => new Date(at).toLocaleString("en-GB", { day: "num
 
 /** A metric's value as shown on totals, tiles and group rows. */
 function total(m: Metric, a: Amounts): string {
-  return m === "credits" ? a.credits.toLocaleString() : m === "usd" ? usd2(a.usd) : m === "requests" ? a.requests.toLocaleString() : compact.format(a.tokens);
+  return m === "credits" ? Math.round(a.credits / CREDITS_PER_PAGE).toLocaleString() : m === "usd" ? usd2(a.usd) : m === "requests" ? a.requests.toLocaleString() : compact.format(a.tokens);
 }
 /** The exact value plotted for a day. */
-const plotted = (m: Metric, a: Amounts) => (m === "credits" ? a.credits_exact : m === "usd" ? a.usd : m === "requests" ? a.requests : a.tokens);
+const plotted = (m: Metric, a: Amounts) => (m === "credits" ? a.credits_exact / CREDITS_PER_PAGE : m === "usd" ? a.usd : m === "requests" ? a.requests : a.tokens);
 function exact(m: Metric, n: number): string {
   return m === "credits" ? n.toFixed(2) : m === "usd" ? usdFine(n) : m === "requests" ? n.toLocaleString() : compact.format(n);
 }
@@ -274,7 +276,7 @@ function DayBars({ u, metric }: { u: UsageRange; metric: Metric }) {
       {hovered && hover !== null && (
         <div className="chart-tip" style={{ left: Math.min(Math.max(pad.l + hover * band + band / 2, 120), width - 120) }} role="status">
           <div className="tip-day">{longDay(hovered.date)}</div>
-          <div className="tip-total">{exact(metric, plotted(metric, hovered))}{metric === "credits" ? " credits" : metric === "requests" ? " requests" : metric === "tokens" ? " tokens" : ""}</div>
+          <div className="tip-total">{exact(metric, plotted(metric, hovered))}{metric === "credits" ? " pages" : metric === "requests" ? " requests" : metric === "tokens" ? " tokens" : ""}</div>
           {u.groups.filter((g) => hovered.by[g.key]).map((g) => (
             <div className="tip-row" key={g.key}>
               <i style={{ background: colours[g.key] }} /><span className="tip-label">{g.label}</span><span>{exact(metric, plotted(metric, hovered.by[g.key]))}</span>
@@ -295,13 +297,13 @@ function MonthlyLimit({ plan }: { plan: PlanState | undefined }) {
   return (
     <div className="card">
       <div className="card-head"><h3>Monthly limit</h3><span className="muted small">{monthName(plan.month_start.slice(0, 10), false)}</span></div>
-      {a.limit === null ? <p className="muted small">No monthly credit limit · {a.used.toLocaleString()} used</p> : (
+      {a.limit === null ? <p className="muted small">No monthly page limit · about {pagesFor(a.used).toLocaleString()} pages used</p> : (
         <>
-          <div className="limit-n mono">{a.used.toLocaleString()} <span className="muted">/ {a.limit.toLocaleString()} credits</span></div>
-          <div className="progress" role="img" aria-label={`${a.used} of ${a.limit} credits used`}>
+          <div className="limit-n mono">{pagesFor(a.used).toLocaleString()} <span className="muted">/ about {pagesFor(a.limit).toLocaleString()} pages</span></div>
+          <div className="progress" role="img" aria-label={`About ${pagesFor(a.used)} of ${pagesFor(a.limit)} pages used`}>
             <span style={{ width: `${Math.min(100, (a.used / a.limit) * 100)}%` }} />
           </div>
-          <p className="muted small" style={{ margin: "8px 0 0" }}>{a.remaining!.toLocaleString()} left · resets {longDay(plan.renews_on.slice(0, 10))}</p>
+          <p className="muted small" style={{ margin: "8px 0 0" }}>About {pagesFor(a.remaining!).toLocaleString()} pages left · resets {longDay(plan.renews_on.slice(0, 10))}</p>
         </>
       )}
     </div>
@@ -377,8 +379,8 @@ function Activity({ tenantId, from, to }: { tenantId: string; from: string; to: 
           {d.rows.length === 0 ? <p className="muted small" style={{ margin: 0 }}>No requests match.</p> : (
             <div className="table-wrap">
               <table className="activity-table">
-                <thead><tr><th>Time (UTC)</th><th>Feature</th><th className="hide-sm">Report</th><th className="hide-sm">Model</th>
-                  <th className="num hide-sm">Tokens in / out</th><th className="num hide-sm">Cost</th><th className="num">Credits</th></tr></thead>
+                <thead><tr><th>Time (UTC)</th><th>Feature</th><th className="hide-sm">PDF</th><th className="hide-sm">Model</th>
+                  <th className="num hide-sm">Tokens in / out</th><th className="num hide-sm">Cost</th><th className="num">Pages</th></tr></thead>
                 <tbody>
                   {d.rows.map((r, i) => (
                     <tr key={`${r.at}-${i}`}>
@@ -389,7 +391,7 @@ function Activity({ tenantId, from, to }: { tenantId: string; from: string; to: 
                       <td className="hide-sm"><code className="muted small">{r.model}</code></td>
                       <td className="num hide-sm">{r.input_tokens.toLocaleString()} / {r.output_tokens.toLocaleString()}</td>
                       <td className="num hide-sm">{usdFine(r.usd)}</td>
-                      <td className="num"><strong>{r.credits.toFixed(2)}</strong></td>
+                      <td className="num"><strong>{(r.credits / CREDITS_PER_PAGE).toFixed(2)}</strong></td>
                     </tr>
                   ))}
                 </tbody>

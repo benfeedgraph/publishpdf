@@ -75,7 +75,7 @@ def test_an_ai_option_needs_the_estimate_that_was_shown(admin_client):
     client, t, _ = admin_client
     ins = _inspect(client, t)
     r = _create(client, t, ins, "layout", credits_shown=None)
-    assert r.status_code == 409 and "credit estimate" in r.json()["detail"]
+    assert r.status_code == 409 and "The estimate for this option" in r.json()["detail"]
     r = _create(client, t, ins, "layout", credits_shown=build_modes.max_credits("layout", ins["page_count"]) + 1)
     assert r.status_code == 409
 

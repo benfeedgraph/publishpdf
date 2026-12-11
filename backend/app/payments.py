@@ -357,11 +357,11 @@ def create_pack_order(ctx: Context, credits: int, *, email: str | None = None) -
     its price there; the browser only says which pack."""
     price = dict(get_settings().credit_pack_prices).get(credits)
     if price is None:
-        raise PaymentError("That credit pack isn't on sale." if get_settings().credit_pack_prices
-                           else "Credit packs aren't on sale on this platform yet.")
+        raise PaymentError("Those extra pages aren't on sale." if get_settings().credit_pack_prices
+                           else "Extra pages aren't on sale on this platform yet.")
     _keys()
     return _open_order(ctx, kind="credits", plan_key=None, amount=price * 100, credits=credits,
-                       notes={"credits": str(credits)}, description=f"{credits:,} AI credits", email=email)
+                       notes={"credits": str(credits)}, description=f"About {plans.pages_for(credits):,} extra pages", email=email)
 
 
 # ------------------------------------------------------------------ 2. count a payment
@@ -833,7 +833,7 @@ _SHOWN = ("paid", "failed", "refunded", "void")
 
 def _out(r) -> dict[str, Any]:
     plan = plans.get(r.plan) if r.kind == "plan" else None
-    title = (f"{plan['name'] if plan else r.plan} · 1 month" if r.kind == "plan" else f"{r.credits:,} AI credits")
+    title = (f"{plan['name'] if plan else r.plan} · 1 month" if r.kind == "plan" else f"About {plans.pages_for(r.credits):,} extra pages")
     return {"at": r.at.isoformat(), "kind": r.kind, "title": title, "plan": r.plan,
             "plan_name": (plan["name"] if plan else r.plan) if r.kind == "plan" else None,
             "amount_paise": r.amount_paise, "currency": r.currency, "credits": r.credits,

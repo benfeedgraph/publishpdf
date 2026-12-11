@@ -24,7 +24,7 @@ const plan = (extra = {}) => ({
   requested: null, requested_at: null, paid_through: day(20), cancelled_at: null, month_start: day(-10), renews_on: day(21),
   credit_usd: 0.01, reference_pages: 30, build_credits: 11, payments_ready: true,
   allowance: { limit: 2000, used: 500, remaining: 1500, balance: 120, available: 1620 },
-  limits: [{ key: "monthly_credits", name: "Monthly AI credits", limit: 2000, used: 500, remaining: 1500, resets_at: day(21) }],
+  limits: [{ key: "monthly_credits", name: "Monthly pages", limit: 2000, used: 500, remaining: 1500, resets_at: day(21) }],
   plans: [], ...extra });
 const credits = { balance: 120, payments_ready: true, packs: [{ credits: 500, price_inr: 1299, per_credit_inr: 2.6 }],
   auto_reload: { enabled: false, below: null, pack: null, charging: false, note: "Automatic reload starts once recurring payments are switched on for PublishPDF's Razorpay account." } };
@@ -37,9 +37,9 @@ function usage(role, extra = {}) {
 }
 function billing(role, extra = {}) {
   const txns = { total: 4, items: [
-    { at: day(-1), kind: "credits", title: "500 AI credits", plan: null, amount_paise: 129900, credits: 500, status: "paid", reason: null, order_id: "order_A", payment_id: "pay_A", paid_through: null, refunded_at: null },
-    { at: day(-2), kind: "credits", title: "100 AI credits", plan: null, amount_paise: 29900, credits: 100, status: "refunded", reason: null, order_id: "order_B", payment_id: "pay_B", paid_through: null, refunded_at: day(-1) },
-    { at: day(-3), kind: "credits", title: "100 AI credits", plan: null, amount_paise: 29900, credits: 100, status: "void", reason: null, order_id: "order_C", payment_id: null, paid_through: null, refunded_at: null },
+    { at: day(-1), kind: "credits", title: "About 450 extra pages", plan: null, amount_paise: 129900, credits: 500, status: "paid", reason: null, order_id: "order_A", payment_id: "pay_A", paid_through: null, refunded_at: null },
+    { at: day(-2), kind: "credits", title: "About 90 extra pages", plan: null, amount_paise: 29900, credits: 100, status: "refunded", reason: null, order_id: "order_B", payment_id: "pay_B", paid_through: null, refunded_at: day(-1) },
+    { at: day(-3), kind: "credits", title: "About 90 extra pages", plan: null, amount_paise: 29900, credits: 100, status: "void", reason: null, order_id: "order_C", payment_id: null, paid_through: null, refunded_at: null },
     { at: day(-4), kind: "plan", title: "Pro · 1 month", plan: "pro", amount_paise: 299900, credits: 2000, status: "failed", reason: "Declined", order_id: "order_D", payment_id: null, paid_through: null, refunded_at: null }] };
   return render(`/demo/billing`, {
     [k("me")]: me(role), [k("plan", T)]: plan(extra.plan), [k("transactions", T, false)]: txns,
@@ -53,42 +53,45 @@ const text = (html) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").re
 test("Usage shows the plan, its limit with reset time and % left, the balance and reload", () => {
   const t = text(usage("client_admin"));
   for (const s of ["Track your usage and check your limits", "Overview", "Analytics", "Your plan", "Pro", "₹2,999 / month", "Change plan",
-    "AI credits this month", "75% left", "1,500 of 2,000 left", "500 used",
-    "Bought credits", "120", "Buy credits", "Automatic reload", "How credits are used",
-    "Automatically buy more credits when your balance drops below the minimum you set",
-    "Credit usage history", "No bought credits used yet"]) assert.ok(t.includes(s), `missing: ${s}`);
+    "Pages this month", "75% left", "1,350 of about 1,800 pages left", "About 450 used",
+    "Added pages", "110", "Add pages", "Automatic reload", "How pages are counted",
+    "Automatically add pages when your added pages drop below the minimum you set",
+    "Added pages used", "No added pages used yet"]) assert.ok(t.includes(s), `missing: ${s}`);
+  assert.ok(!/credit/i.test(t), "Usage says pages, never credits");
   assert.match(t, /\(in 20d 23h\)|\(in 21d 0h\)/);
   assert.ok(!t.includes("No plan yet"));
 });
 
-test("a reviewer sees Usage but can't buy credits or switch reload", () => {
+test("a reviewer sees Usage but can't add pages or switch reload", () => {
   const html = usage("client_reviewer");
-  assert.ok(!text(html).includes("Buy credits"));
+  assert.ok(!text(html).includes("Add pages"));
   assert.match(html, /role="switch"[^>]*disabled=""/);
 });
 
-test("credit usage history lists each request that used bought credits", () => {
+test("added pages used lists each request that used them", () => {
   const t = text(usage("client_admin", { [k("credit-history", T)]: { total: 1, items: [
     { at: day(0), credits: 12.5, balance_after: 107, feature: "page_layout", label: "AI layout of design pages", model: "m", report: "Demo Co · Q2 FY2027", report_id: "r1" }] } }));
-  assert.ok(t.includes("AI layout of design pages") && t.includes("−12.50") && t.includes("Demo Co · Q2 FY2027"));
-  assert.ok(!t.includes("No bought credits used yet"));
+  assert.ok(t.includes("AI layout of design pages") && t.includes("−11.3") && t.includes("Demo Co · Q2 FY2027"));
+  assert.ok(!t.includes("No added pages used yet"));
 });
 
-test("used-up plan credits say what happens now and offer the way out", () => {
+test("a used-up allowance says what happens now and offers the way out", () => {
   const out = { allowance: { limit: 2000, used: 2000, remaining: 0, balance: 0, available: 0 },
-    limits: [{ key: "monthly_credits", name: "Monthly AI credits", limit: 2000, used: 2000, remaining: 0, resets_at: day(21) }] };
+    limits: [{ key: "monthly_credits", name: "Monthly pages", limit: 2000, used: 2000, remaining: 0, resets_at: day(21) }] };
   const t = text(usage("client_admin", { [k("plan", T)]: plan(out) }));
-  for (const s of ["Used up", "0 of 2,000 left", "AI builds are paused", "Upgrade", "Buy credits"]) assert.ok(t.includes(s), `missing: ${s}`);
+  for (const s of ["Used up", "0 of about 1,800 pages left", "AI builds are paused", "Upgrade", "Add pages"]) assert.ok(t.includes(s), `missing: ${s}`);
   const t2 = text(usage("client_admin", { [k("plan", T)]: plan({ ...out, allowance: { ...out.allowance, balance: 120 } }) }));
-  assert.ok(t2.includes("Now using bought credits") && !t2.includes("AI builds are paused"));
+  assert.ok(t2.includes("Now using pages you added") && !t2.includes("AI builds are paused"));
 });
 
 test("Billing shows the plan's end, transactions with status pills, details, Razorpay and cancel", () => {
   const t = text(billing("client_admin"));
   for (const s of ["Review your subscription and payment details", "Paid through", "Transaction history",
-    "500 AI credits", "Paid", "Refunded", "Void", "Failed", "₹1,299", "₹2,999", "Billing information", "Edit", "accounts@example.com",
+    "About 450 extra pages", "Paid", "Refunded", "Void", "Failed", "₹1,299", "₹2,999", "Billing information", "Edit", "accounts@example.com",
     "1 Test Road, Pune, Maharashtra, 411001 India", "Payments", "Razorpay", "PublishPDF never sees or keeps your payment details",
     "Cancel plan", "If you cancel, Pro stays on until"]) assert.ok(t.includes(s), `missing: ${s}`);
+  assert.ok(t.includes("Monthly pages") && t.includes("About 1,800"), "the plan's allowance in pages");
+  assert.ok(!/credit/i.test(t), "Billing says pages, never credits");
   // Razorpay only: no saved cards, no "add a card", no card or UPI wording
   for (const s of ["Payment methods", "Add new", "Visa", "UPI", "netbanking"]) assert.ok(!t.includes(s), `should not show: ${s}`);
 });
@@ -129,10 +132,11 @@ const trialPlan = (extra = {}) => plan({ plan: "free", plan_info: PLANS[0], plan
 test("plan cards say what the pricing page says, and choosing one goes straight to Razorpay", () => {
   const html = renderPlans(trialPlan());
   const t = text(html);
-  for (const s of ["A company publishing its quarterly results.", "Your own domain", "Markdown, JSON and CSV copies of every report",
-    "About 15 typical 30-page PDFs", "Onboarding and review support", "Most popular", "₹2,499", "₹7,999", "Choose Starter", "Choose Pro",
+  for (const s of ["Share brochures, guides and reports as pages on your own site.", "Your own domain", "Markdown, JSON and CSV copies of every PDF",
+    "About 450 pages a month", "About 1,800 pages a month", "About 15 PDFs of 30 pages", "7 days free", "Onboarding and review support", "Most popular", "₹2,499", "₹7,999", "Choose Starter", "Choose Pro",
     "Talk to us", "Your current plan", "Publish to a preview site"]) assert.ok(t.includes(s), `missing: ${s}`);
   assert.ok(!t.includes("server words") && !t.includes("server feature"), "the website's words, not the server's");
+  assert.ok(!/credit/i.test(t), "plans are told in pages and days, never credits");
   assert.ok(!t.includes("Choose how to pay") && !t.includes("Coming soon") && !html.includes('type="radio"'), "no payment-method step");
   assert.match(html, /<button[^>]*>(<span[^>]*>)?Choose Starter/);
   assert.doesNotMatch(html, /disabled=""[^>]*>(<span[^>]*>)?Choose Starter/);

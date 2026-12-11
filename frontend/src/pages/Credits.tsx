@@ -8,6 +8,7 @@ import Usage from "../components/Usage";
 import { type Order, payOrder } from "../checkout";
 import { ReportLink, useTenantId } from "../workspace";
 import { IconCheck } from "../components/Icons";
+import { pagesFor } from "../allowance";
 import { planCopy } from "../pricing";
 
 interface Plan {
@@ -145,8 +146,9 @@ type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 function cardCopy(p: Plan, trial: TrialState | null | undefined) {
   const site = planCopy(trial ? { days: trial.days, dailyPdfs: trial.daily_pdfs, pages: trial.pages, credits: trial.credits } : undefined)
     .find((c) => c.key === p.key && (p.key !== "free" || p.trial));
-  const credits = p.credits === null ? "Custom AI credits"
-    : p.trial ? `${p.credits.toLocaleString()} AI credits for the trial` : `${p.credits.toLocaleString()} AI credits a month`;
+  // Kept in AI credits, shown as pages (../allowance.ts); the trial is told by its days.
+  const credits = site?.allowance ?? (p.credits === null ? "Pages set for you"
+    : p.trial ? `About ${pagesFor(p.credits).toLocaleString()} pages for the trial` : `About ${pagesFor(p.credits).toLocaleString()} pages a month`);
   return {
     name: site?.name ?? p.name, blurb: site?.blurb ?? p.blurb, features: site?.features ?? p.features, credits,
     buys: site?.buys ?? null, popular: !!site?.popular, cta: site?.cta ?? `Choose ${p.name}`,
@@ -192,9 +194,9 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
         const booked = out.plan_state.next;
         setNotice({ kind: "ok", body: booked && booked.plan === plan.key ? <>
           <strong>Payment received. {booked.name} starts on {utcDay(booked.starts_at)}.</strong><br />You keep {out.plan_state.plan_info?.name} and its
-          credits until then. Payment ID <code>{p?.payment_id}</code>.
+          pages until then. Payment ID <code>{p?.payment_id}</code>.
         </> : <>
-          <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
+          <strong>Payment received. You're on {p?.plan_name}.</strong><br />About {pagesFor(p?.credits ?? 0).toLocaleString()} pages a month are ready to use now.
           {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
         </> });
         refresh();
@@ -249,8 +251,8 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
               <div className="plan-credits">
                 <strong>{c.credits}</strong>
                 {c.buys && <span>{c.buys}</span>}
-                {!c.buys && p.builds !== null && !p.trial && <span>About {p.builds.toLocaleString()} AI builds of a {data.reference_pages}-page report</span>}
-                {p.per_credit_inr !== null && !p.trial && <span className="plan-unit">{inr(p.per_credit_inr, 2)} per credit</span>}
+                {!c.buys && p.builds !== null && !p.trial && <span>About {p.builds.toLocaleString()} PDFs of {data.reference_pages} pages</span>}
+                {p.price_inr_month && p.credits && !p.trial ? <span className="plan-unit">{inr(p.price_inr_month / pagesFor(p.credits), 2)} per page</span> : null}
               </div>
               <ul className="plan-features">{c.features.map((f) => <li key={f}><IconCheck size={15} />{f}</li>)}</ul>
               <div className="plan-cta">

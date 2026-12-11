@@ -39,7 +39,7 @@ export default function Home() {
       <div className="page-head" style={{ marginBottom: 0 }}>
         <div>
           <h1>Welcome</h1>
-          <p className="muted home-lead">Upload a report, pick a design, review what we built, then publish.</p>
+          <p className="muted home-lead">Upload a PDF, pick a look, review what we built, then publish it and share the link.</p>
         </div>
         {domain.data && (
           <a className="button secondary" href={domain.data.site_origin} target="_blank" rel="noreferrer">
@@ -49,15 +49,15 @@ export default function Home() {
       </div>
 
       {isAdmin ? <Dropzone tenantId={tenantId!} compact={list.length > 0} /> : (
-        <div className="callout info">You're a reviewer in this workspace: you can review reports, comment and flag issues. Ask an admin to upload new reports.</div>
+        <div className="callout info">You're a reviewer in this workspace: you can review PDFs, comment and flag issues. Ask an admin to upload new PDFs.</div>
       )}
 
-      {reports.isPending && <SkeletonCards count={3} label="Loading reports" />}
+      {reports.isPending && <SkeletonCards count={3} label="Loading your PDFs" />}
       {reports.isError && <p className="error">{reports.error.message}</p>}
       {list.length > 0 && (
         <section>
           <div className="toolbar" style={{ marginBottom: 12 }}>
-            <h2 style={{ margin: 0 }}>Your reports</h2>
+            <h2 style={{ margin: 0 }}>Your PDFs</h2>
             <span className="muted small">{list.length}</span>
           </div>
           <div className="report-grid">

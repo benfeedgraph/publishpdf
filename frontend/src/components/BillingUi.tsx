@@ -9,6 +9,7 @@ import { useMe } from "../App";
 import { workspacePath } from "../paths";
 import { useWorkspaceSlug } from "../workspace";
 import { type Order, payOrder } from "../checkout";
+import { pagesFor } from "../allowance";
 import { ChangePlanCard, type Feature, inr, PAY_OFF, type PlanState, utcDay } from "../pages/Credits";
 import { IconClose, IconGauge, IconLock } from "./Icons";
 import { Button } from "./Spinner";
@@ -70,19 +71,20 @@ export function Meter({ left, label }: { left: number; label: string }) {
   return <div className={`bp-bar ${tone}`} role="img" aria-label={label}><span style={{ width: `${Math.max(0, Math.min(100, left))}%` }} /></div>;
 }
 
-/** The plan's AI credits as one card: what is left (big), what was used, when they come back,
- *  and, when they are used up, what happens now and the way out (bought credits or a bigger plan).
- *  Used on Usage and Plans so both say the same thing. */
+/** The plan's allowance as one card: what is left (big), what was used, when it comes back, and,
+ *  when it is used up, what happens now and the way out (added pages or a bigger plan). Kept in AI
+ *  credits, shown as pages (../allowance.ts). Used on Usage and Plans so both say the same thing. */
 export function CreditMeter({ plan, onBuy, onPlans }: { plan: PlanState; onBuy?: () => void; onPlans?: () => void }) {
   const a = plan.allowance;
   const lim = plan.limits[0];
   const trial = plan.trial && !plan.trial.ended ? plan.trial : null;
-  const title = trial ? "Trial credits" : "AI credits this month";
+  const title = trial ? "Trial pages" : "Pages this month";
+  const n = (credits: number) => pagesFor(credits).toLocaleString();
   if (a.limit === null || !lim) {
     return (
       <div className="bp-stat bp-meter">
         <div className="bp-stat-head"><span className="bp-chip" aria-hidden><IconGauge size={17} /></span><span className="bp-stat-label">{title}</span></div>
-        <div className="bp-stat-value">{a.used.toLocaleString()}<span className="bp-stat-unit">used</span></div>
+        <div className="bp-stat-value">{n(a.used)}<span className="bp-stat-unit">pages used</span></div>
         <div className="bp-stat-sub">Your plan has no monthly limit.</div>
       </div>
     );
@@ -92,25 +94,25 @@ export function CreditMeter({ plan, onBuy, onPlans }: { plan: PlanState; onBuy?:
   const out = left <= 0;
   const state = out ? { label: "Used up", cls: "bad" } : pct < 20 ? { label: "Running low", cls: "warn" } : { label: `${pct}% left`, cls: "ok" };
   const back = trial ? `They're for the whole trial, until ${utcDay(trial.ends_at)}.`
-    : lim.resets_at ? `${lim.limit.toLocaleString()} more on ${utcDay(lim.resets_at)} (in ${timeUntil(lim.resets_at)}).` : "";
+    : lim.resets_at ? `About ${n(lim.limit)} more on ${utcDay(lim.resets_at)} (in ${timeUntil(lim.resets_at)}).` : "";
   return (
     <div className={`bp-stat bp-meter${out ? " out" : pct < 20 ? " low" : ""}`}>
       <div className="bp-stat-head">
         <span className="bp-chip" aria-hidden><IconGauge size={17} /></span><span className="bp-stat-label">{title}</span>
         <span className={`bp-pill ${state.cls}`}>{state.label}</span>
       </div>
-      <div className="bp-stat-value">{left.toLocaleString()}<span className="bp-stat-unit">of {lim.limit.toLocaleString()} left</span></div>
-      <Meter left={pct} label={`${left} of ${lim.limit} credits left`} />
-      <div className="bp-stat-sub">{lim.used.toLocaleString()} used · {back}</div>
+      <div className="bp-stat-value">{n(left)}<span className="bp-stat-unit">of about {n(lim.limit)} pages left</span></div>
+      <Meter left={pct} label={`About ${n(left)} of ${n(lim.limit)} pages left`} />
+      <div className="bp-stat-sub">About {n(lim.used)} used · {back}</div>
       {out && (
         <div className="bp-meter-out" role="status">
           {a.balance > 0
-            ? <><strong>Now using bought credits.</strong> {a.balance.toLocaleString()} left; AI builds carry on.</>
+            ? <><strong>Now using pages you added.</strong> About {n(a.balance)} left; AI builds carry on.</>
             : <><strong>AI builds are paused.</strong> Pages still build without AI{trial ? "" : lim.resets_at ? ` and AI comes back on ${utcDay(lim.resets_at)}` : ""}.</>}
           {(onBuy || onPlans) && (
             <div className="bp-meter-actions">
               {onPlans && <button type="button" className="primary pill sm" onClick={onPlans}>{trial ? "Choose a plan" : "Upgrade"}</button>}
-              {onBuy && !trial && <button type="button" className="secondary pill sm" onClick={onBuy}>Buy credits</button>}
+              {onBuy && !trial && <button type="button" className="secondary pill sm" onClick={onBuy}>Add pages</button>}
             </div>
           )}
         </div>
@@ -215,7 +217,7 @@ export function UpgradeDialog({ tenantId, reason, onClose }: { tenantId: string;
 type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 interface PackPaid { counted: boolean; credits: CreditsState; plan_state: PlanState }
 
-/** Pick a credit pack and pay for it: Continue opens Razorpay's checkout straight away. The server prices the
+/** Pick a top-up (a credit pack, shown as pages) and pay for it: Continue opens Razorpay's checkout straight away. The server prices the
  * pack; the credits are added only after it has checked Razorpay's signature. A failed or
  * closed checkout says so, adds nothing, and Pay tries again with a new order. */
 export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: string; credits: CreditsState; onClose: () => void }) {
@@ -247,17 +249,17 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
         qc.setQueryData(["credits", tenantId], out.credits);
         qc.setQueryData(["plan", tenantId], out.plan_state);
         refresh();
-        setNotice({ kind: "ok", body: <><strong>Payment received.</strong> {chosen.credits.toLocaleString()} credits were added; your balance is
-          now {out.credits.balance.toLocaleString()} credits.</> });
+        setNotice({ kind: "ok", body: <><strong>Payment received.</strong> About {pagesFor(chosen.credits).toLocaleString()} pages were added; you now
+          have about {pagesFor(out.credits.balance).toLocaleString()} added pages.</> });
       },
       failed: (why) => {
-        setNotice({ kind: "bad", body: <><strong>The payment didn't go through.</strong> {why} No credits were added. If money left
+        setNotice({ kind: "bad", body: <><strong>The payment didn't go through.</strong> {why} No pages were added. If money left
           your account, Razorpay refunds it automatically.</> });
       },
       closed: (afterFailure) => {
         setBusy(false);
         // Closed without paying: said in the same words as a plan's closed checkout.
-        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged and no credits were added; you can pay again." });
+        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged and no pages were added; you can pay again." });
         refresh();
       },
       error: (m) => { setBusy(false); setNotice({ kind: "bad", body: m }); refresh(); },
@@ -265,21 +267,21 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
   }
 
   return (
-    <Modal title="Buy credits" onClose={onClose}>
+    <Modal title="Add pages" onClose={onClose}>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Bought credits are used after your plan's monthly credits run out, and they don't expire. You pay through
+        Added pages are used after your plan's monthly pages run out, and they don't expire. You pay through
         Razorpay's secure checkout; PublishPDF never sees your payment details.
       </p>
       {credits.packs.length === 0 ? (
-        <p className="callout info small">Credit packs aren't on sale yet.</p>
+        <p className="callout info small">Extra pages aren't on sale yet.</p>
       ) : (
-        <div className="bp-packs" role="radiogroup" aria-label="Credit packs">
+        <div className="bp-packs" role="radiogroup" aria-label="Extra pages">
           {credits.packs.map((p) => (
             <label key={p.credits} className={`bp-pack${pick === p.credits ? " on" : ""}`}>
               <input type="radio" name="pack" checked={pick === p.credits} disabled={busy} onChange={() => { setPick(p.credits); setNotice(null); }} />
-              <span className="bp-pack-n">{p.credits.toLocaleString()} credits</span>
+              <span className="bp-pack-n">About {pagesFor(p.credits).toLocaleString()} pages</span>
               <span className="bp-pack-p">{inr(p.price_inr)}</span>
-              <span className="muted small">{inr(p.per_credit_inr, 2)} per credit</span>
+              <span className="muted small">{inr(p.price_inr / pagesFor(p.credits), 2)} per page</span>
             </label>
           ))}
         </div>

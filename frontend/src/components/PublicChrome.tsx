@@ -19,7 +19,7 @@ export function PublicBar({ onHome = false }: { onHome?: boolean }) {
     <header className="lp-bar">
       <Link to={PUBLIC_HOME} className="lp-logo" aria-label="PublishPDF home"><Logo size={19} /></Link>
       <nav className="lp-nav" aria-label="Page">
-        <a href={at("why")}>Why AI</a><a href={at("how")}>How it works</a><a href={at("accuracy")}>Accuracy</a>
+        <a href={at("how")}>How it works</a><a href={at("use-cases")}>Use cases</a>
         <a href={at("features")}>Features</a><Link to="/pricing">Pricing</Link><a href={at("faq")}>FAQ</a>
       </nav>
       <div className="lp-bar-actions">
@@ -41,7 +41,7 @@ export function PublicFoot() {
       <div className="lp-foot-grid">
         <div className="lp-foot-brand">
           <Logo size={17} />
-          <p>Your PDF reports, verified and published as pages people and AI can read.</p>
+          <p>Turn any PDF into a page you can share: hosted, phone-friendly and readable by search and AI.</p>
         </div>
         <nav className="lp-foot-col" aria-label="Product">
           <span className="lp-mono">Product</span>
@@ -49,7 +49,8 @@ export function PublicFoot() {
         </nav>
         <nav className="lp-foot-col" aria-label="Learn">
           <span className="lp-mono">Learn</span>
-          <a href={`${PUBLIC_HOME}#why`}>Why AI can't read PDFs</a><a href={`${PUBLIC_HOME}#how`}>How it works</a><a href={`${PUBLIC_HOME}#faq`}>FAQ</a>
+          <a href={`${PUBLIC_HOME}#why`}>Why share a page, not a PDF</a><a href={`${PUBLIC_HOME}#how`}>How it works</a>
+          <a href={`${PUBLIC_HOME}#use-cases`}>Use cases</a><a href={`${PUBLIC_HOME}#faq`}>FAQ</a>
         </nav>
         <nav className="lp-foot-col" aria-label="Intelidex products">
           <span className="lp-mono">Also from Intelidex</span>

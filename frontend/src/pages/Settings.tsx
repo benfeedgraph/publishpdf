@@ -53,10 +53,10 @@ export default function Settings() {
           <p className="muted small">Preview addresses are always blocked from indexing, whatever you choose here.</p>
         </div>
         <div className="card">
-          <h2>AI and credits</h2>
+          <h2>AI and your pages</h2>
           <p className="muted small" style={{ marginTop: 0 }}>
-            You choose how much AI each report uses when you upload it: build without AI, AI just for layout, or AI throughout,
-            each with the most credits it can use shown first. Your plan, its limits, bought credits and their history are on{" "}
+            You choose how much AI each PDF uses when you upload it: AI just for layout, or AI throughout, each with the most of
+            your monthly pages it can use shown first. Your plan, its limits, added pages and their history are on{" "}
             <Link to={workspacePath(ws, "usage")}>Usage</Link>; payments and billing details are on{" "}
             <Link to={workspacePath(ws, "billing")}>Billing</Link>.
           </p>

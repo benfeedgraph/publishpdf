@@ -236,7 +236,7 @@ def save_auto_reload(ctx: Context, *, enabled: bool, below: int | None, pack: in
     if enabled and (below is None or pack is None):
         raise BillingError("Pick the balance to reload below and the pack to buy.")
     if pack is not None and pack not in on_sale:
-        raise BillingError("That credit pack isn't on sale.")
+        raise BillingError("Those extra pages aren't on sale.")
     with db.session(system_context()) as s:
         before = s.execute(text("""SELECT auto_reload_enabled, auto_reload_below, auto_reload_pack
                                    FROM billing_profiles WHERE tenant_id = :t"""), {"t": tid}).first()

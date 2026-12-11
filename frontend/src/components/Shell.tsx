@@ -58,7 +58,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
         )}
         {slug && (
           <nav className="nav" aria-label="Workspace">
-            <NavLink end to={workspacePath(slug)} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
+            <NavLink end to={workspacePath(slug)} title={collapsed ? "PDFs" : undefined}><IconReports /> <span className="nav-text">PDFs</span></NavLink>
             <NavLink to={workspacePath(slug, "brand")} title={collapsed ? "Brand & design" : undefined}><IconDesign /> <span className="nav-text">Brand & design</span></NavLink>
             <NavLink to={workspacePath(slug, "domain")} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span>
               {domainLocked && <span className="nav-lock nav-text" title={`Needs the ${plan.data?.feature_plans?.custom_domain ?? "Starter"} plan`} aria-label="Locked on your plan"><IconLock size={14} /></span>}</NavLink>

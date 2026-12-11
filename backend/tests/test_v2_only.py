@@ -131,7 +131,7 @@ def test_ai_credits_used_up_stop_with_the_credits_message(admin_client, v2_on, o
     drain()
     v, why = _stopped(client, t, rid, vid)
     assert v["status"] == "failed"
-    assert v["error"] == "This month's AI credits are used up. Buy more credits in Billing, then build again."
+    assert v["error"] == "This month's pages are used up. Add pages in Usage or choose a bigger plan, then build again."
     assert why["kind"] == "credits"
     assert v2_on.requests == [] and old_reader_calls == []
 

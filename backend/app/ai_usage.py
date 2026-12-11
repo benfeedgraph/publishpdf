@@ -174,15 +174,17 @@ def _allowance(ctx: Context) -> tuple[dict[str, Any], bool]:
 def check(ctx: Context, credits_needed: int) -> None:
     a, on_trial = _allowance(ctx)
     if a["available"] is not None and credits_needed > a["available"]:
-        bought = f" and {a['balance']:,} bought credits" if a["balance"] else ""
+        # Said in pages (app.plans.pages_text); the check itself is in credits.
+        from app.plans import pages_text
+        bought = f" and {pages_text(a['balance'])} you added" if a["balance"] else ""
         if on_trial:
             raise LimitReached(
-                f"This needs {credits_needed} credits, but your free trial has {a['remaining']} of its "
-                f"{a['limit']} AI credits left{bought}. Choose a plan to keep using AI.")
+                f"This needs {pages_text(credits_needed)} of your allowance, but your free trial has "
+                f"{pages_text(a['remaining'])} left{bought}. Choose a plan to keep using AI.")
         raise LimitReached(
-            f"This needs {credits_needed} credits, but your workspace has {a['remaining']} of its "
-            f"{a['limit']} monthly AI credits left{bought}. Buy more credits on Usage, or ask your PublishPDF "
-            "contact to raise the limit.")
+            f"This needs {pages_text(credits_needed)} of your allowance, but your workspace has "
+            f"{pages_text(a['remaining'])} left this month{bought}. Add pages on Usage, choose a bigger plan, "
+            "or ask your PublishPDF contact to raise the limit.")
 
 
 def can_run_automatic(ctx: Context) -> bool:

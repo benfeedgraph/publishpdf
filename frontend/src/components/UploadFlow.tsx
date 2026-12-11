@@ -35,7 +35,7 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
   async function handle(file: File | undefined) {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".pdf") && file.type !== "application/pdf") {
-      setError("That isn't a PDF. Upload the report as a PDF file.");
+      setError("That isn't a PDF. Upload it as a PDF file.");
       return;
     }
     setBusy(true);
@@ -83,14 +83,14 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
     <>
       <label className={`dropzone ${over ? "over" : ""} ${busy ? "busy" : ""}`} style={compact ? { padding: "22px 18px" } : undefined} aria-busy={busy || undefined}
         onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={onDrop}>
-        <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(e) => handle(e.target.files?.[0])} aria-label="Upload a report PDF" />
+        <input type="file" accept="application/pdf,.pdf" disabled={busy} onChange={(e) => handle(e.target.files?.[0])} aria-label="Upload a PDF" />
         <div className="dz-icon">{busy ? <Spinner size={22} label={progress !== null ? "Uploading" : "Reading your PDF"} /> : <IconUpload />}</div>
-        <p className="dz-title">{busy ? (progress !== null ? `Uploading your PDF: ${progress}%` : "Reading your PDF") : "Drop a report PDF here, or click to choose"}</p>
+        <p className="dz-title">{busy ? (progress !== null ? `Uploading your PDF: ${progress}%` : "Reading your PDF") : "Drop a PDF here, or click to choose"}</p>
         {busy ? (
           <div className={`progress dz-progress ${progress === null ? "indeterminate" : ""}`} role="progressbar" aria-label="Upload progress"
             aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined}><span style={{ width: `${progress ?? 35}%` }} /></div>
         ) : (
-          <p className="muted small" style={{ margin: 0 }}>Quarterly results, investor presentations and annual reports. 100+ pages is fine.</p>
+          <p className="muted small" style={{ margin: 0 }}>Brochures, guides, papers, menus and reports. Scanned pages and 100+ pages are fine.</p>
         )}
         {error && <p className="error" style={{ marginTop: 10 }}>{error}</p>}
       </label>
@@ -231,8 +231,8 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
     ? <span className="detected"><IconCheck size={12} /> detected</span>
     : null);
   const heads: [string, string][] = [
-    ["Check the report's details", `${data.filename} · ${data.page_count} pages · ${formatSize(data.size_bytes)}. We filled these in from the PDF.`],
-    ["How should the page look?", "Choose how your report appears on the web, and how much AI to use."],
+    ["Check the details", `${data.filename} · ${data.page_count} pages · ${formatSize(data.size_bytes)}. We filled these in from the PDF.`],
+    ["How should the page look?", "Choose how your PDF appears on the web, and how much AI to use."],
     ["Choose a design", "The page is built once, in this design. You can change it later."],
     ["Ready to start", "Everything is set. Here's how long it will take."],
   ];
@@ -275,7 +275,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
             </div>
           )}
           <div className="form-grid">
-            <label className="field span2"><span className="label">Company <Tag k="company_name" /></span><input required value={company} placeholder="Company name, as printed on the report" onChange={(e) => setCompany(e.target.value)} />
+            <label className="field span2"><span className="label">Company <Tag k="company_name" /></span><input required value={company} placeholder="Company or organisation, as printed on the PDF" onChange={(e) => setCompany(e.target.value)} />
               {!company && <span className="hint">We couldn't find the company name in this PDF. Please type it.</span>}</label>
             <label className="field"><span className="label">Report type <Tag k="report_type" /></span>
               <select required value={type} onChange={(e) => setType(e.target.value as ReportType)}><option value="" disabled hidden />{Object.entries(REPORT_TYPE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
@@ -318,7 +318,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
                   onClick={() => setDesign(k)} onKeyDown={(e) => { if (e.target === e.currentTarget && (e.key === " " || e.key === "Enter")) { e.preventDefault(); setDesign(k); } }}>
                   <span className="dc-head"><span className="source-radio" aria-hidden /><strong>{designName[k]}</strong>{k === "pdf" && <span className="badge info">Default</span>}</span>
                   <Swatches swatch={sw} loading={k === "pdf" && !designs} />
-                  {k === "pdf" && <span className="muted small">The colours and fonts printed in this report.</span>}
+                  {k === "pdf" && <span className="muted small">The colours and fonts printed in this PDF.</span>}
                   {k === "saved" && <span className="muted small">Your workspace's colours and fonts.</span>}
                   {k === "website" && !on && <span className="muted small">Paste your website's address; we take its colours and fonts.</span>}
                   {k === "website" && on && (
@@ -346,7 +346,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
               <span className="muted small">We read every page, build your {edition === "exact" ? "exact copy" : "web page"} and check every figure.</span>
             </div>
             <dl className="ready-summary">
-              <dt>Report</dt><dd>{company} · {type ? REPORT_TYPE_LABEL[type as ReportType] : ""} · {fyCheck?.shown ?? fy}</dd>
+              <dt>PDF</dt><dd>{company} · {type ? REPORT_TYPE_LABEL[type as ReportType] : ""} · {fyCheck?.shown ?? fy}</dd>
               <dt>Look</dt><dd>{editionOpts.find((o) => o.key === edition)?.title} · {BUILD_MODE_LABEL[mode]}{landing && edition === "web" ? " · with an overview page" : ""}</dd>
               <dt>Design</dt><dd>{designName[design]}{design === "website" && siteUrl ? ` (${siteUrl})` : ""}</dd>
             </dl>

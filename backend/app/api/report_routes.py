@@ -416,7 +416,8 @@ def _check_build_estimate(mode: str, page_count: int, credits_shown: int | None)
     from app import build_modes
     current = build_modes.max_credits(mode, page_count)
     if credits_shown != current:
-        raise HTTPException(409, f"The credit estimate for this option is now up to {current} credits. "
+        from app.plans import pages_text
+        raise HTTPException(409, f"The estimate for this option is now up to {pages_text(current)} of your allowance. "
                                  "Check it and start again.")
 
 
@@ -882,7 +883,9 @@ def ai_check_start(report_id: uuid.UUID, version_id: uuid.UUID, body: AiCheckIn,
         if not fids:
             raise HTTPException(409, "There are no flagged figures for the AI to check.")
         if est["credits"] != body.credits_shown:
-            raise HTTPException(409, f"The estimate has changed to {est['credits']} credits. Review it and confirm again.")
+            from app.plans import pages_text
+            raise HTTPException(409, f"The estimate has changed to {pages_text(est['credits'])} of your allowance. "
+                                     "Review it and confirm again.")
         try:
             ai_usage.check(ctx, est["credits"])
         except ai_usage.LimitReached as e:

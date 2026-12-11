@@ -5,6 +5,7 @@ import { useMe } from "../App";
 import { BillingPage, BuyCreditsDialog, CreditMeter, type CreditsState, Row, Section, Stat } from "../components/BillingUi";
 import { IconCalendar, IconDocument, IconUpload } from "../components/Icons";
 import { SkeletonRows } from "../components/Spinner";
+import { pagesFor } from "../allowance";
 import { ChangePlanCard, inr, type PlanState, type TrialState, utcDay } from "./Credits";
 import { useTenantId } from "../workspace";
 
@@ -27,13 +28,13 @@ export default function Plans() {
           {data.trial && <TrialSection plan={data} trial={data.trial} />}
           <ChangePlanCard tenantId={tenantId} data={data} isAdmin={isAdmin} />
           <Section title="Top-ups">
-            {!isAdmin ? <p className="muted small bp-pad">Ask an admin of this workspace to buy more credits.</p>
+            {!isAdmin ? <p className="muted small bp-pad">Ask an admin of this workspace to add more pages.</p>
               : !credits.data ? <SkeletonRows rows={1} label="Loading top-ups" /> : credits.data.packs.length === 0 ? (
                 <p className="muted small bp-pad">Top-ups aren't on sale yet.</p>
               ) : (
-                <Row label={<strong>Need more credits this month?</strong>}
-                  detail={`${credits.data.packs.map((p) => `${p.credits.toLocaleString()} for ${inr(p.price_inr)}`).join(" · ")}. They don't expire.`}
-                  action={<button type="button" className="secondary pill" onClick={() => setBuying(true)}>Buy credits</button>} />
+                <Row label={<strong>Need more pages this month?</strong>}
+                  detail={`${credits.data.packs.map((p) => `About ${pagesFor(p.credits).toLocaleString()} for ${inr(p.price_inr)}`).join(" · ")}. They don't expire.`}
+                  action={<button type="button" className="secondary pill" onClick={() => setBuying(true)}>Add pages</button>} />
               )}
           </Section>
           <p className="muted small plans-foot">

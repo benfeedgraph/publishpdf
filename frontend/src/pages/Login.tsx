@@ -131,12 +131,12 @@ export default function Login() {
       <aside className="auth-art">
         <div className="brand" role="img" aria-label="PublishPDF"><Logo size={22} /></div>
         <div>
-          <h1>Make AI know the data in your PDFs<span className="dot">.</span></h1>
-          <p>Results, annual reports and investor decks hold your most important numbers, locked in PDFs that AI and search can't read reliably. PublishPDF checks every figure against the PDF and publishes it as a page people and AI can read.</p>
+          <h1>Turn any PDF into a page you can share<span className="dot">.</span></h1>
+          <p>Upload a brochure, guide, paper or report and get a hosted web page with its own link: it opens on any phone with nothing to download, and search engines and AI can read it.</p>
           <ul>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Zero-tolerance figures.</b> Every number traced to its place in the PDF and re-checked independently.</span></li>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Your brand.</b> Match your website, a palette, or your PDF.</span></li>
-            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Readable by AI.</b> Real HTML, structured data, llms.txt, Markdown and data downloads.</span></li>
+            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>A link, not a file.</b> On a preview site straight away, or on your own domain.</span></li>
+            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Your look.</b> The exact PDF look, or a web page in your colours.</span></li>
+            <li><span className="tick"><IconCheckCircle size={18} /></span><span><b>Numbers you can trust.</b> Every figure checked against the PDF, for reports that need it.</span></li>
           </ul>
         </div>
         <p className="small foot">The PDF stays the official document; your page links back to it.</p>
@@ -146,10 +146,10 @@ export default function Login() {
           {step === "email" && (
             <form onSubmit={sendCode}>
               <h1>Sign in or create an account</h1>
-              <p className="muted">Enter your work email and we'll send you a 6-digit code. No password needed.</p>
+              <p className="muted">Enter your email and we'll send you a 6-digit code. No password needed.</p>
               <label className="field">
-                <span className="label">Work email</span>
-                <input type="email" required autoFocus autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" />
+                <span className="label">Email</span>
+                <input type="email" required autoFocus autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" />
               </label>
               {error && <p className="error" role="alert">{error}</p>}
               <Button className="primary lg" disabled={busy !== null} busy={busy === "code"} busyLabel="Sending your code">Continue</Button>

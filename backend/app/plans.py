@@ -19,21 +19,42 @@ from typing import Any
 
 DEFAULT_PLAN = "free"          # new workspaces start here
 
+# What customers see: pages, not AI credits. Allowances, prices and payments stay in credits; any
+# amount of credits shown to a customer is the pages it buys at the typical rate, measured on 23
+# real 30-page PDFs (a median of 34 credits). frontend/src/allowance.ts uses the same rate.
+CREDITS_PER_PAGE = 10 / 9
+
+
+def pages_for(credits: float) -> int:
+    """The pages an amount of credits buys at the typical rate: to the nearest 5 from 100 up, to a
+    whole page below that (at least 1 for any credits at all)."""
+    p = credits / CREDITS_PER_PAGE
+    if p >= 100:
+        return int(round(p / 5) * 5)
+    return max(1 if credits > 0 else 0, int(round(p)))
+
+
+def pages_text(credits: float) -> str:
+    """"about 450 pages" ("no pages" for none)."""
+    n = pages_for(credits)
+    return "no pages" if n == 0 else f"about {n:,} page{'' if n == 1 else 's'}"
+
+
 # Names, blurbs and features say what the public pricing page says (frontend/src/pricing.ts).
 PLANS: list[dict[str, Any]] = [
     {"key": "free", "name": "Free", "price_inr_month": 0, "credits": 50,
-     "blurb": "Try AI layout on a few reports a month.",
-     "features": ["Unlimited reports built without AI", "All nine figure checks", "50 AI credits a month"]},
+     "blurb": "Try AI layout on a few PDFs a month.",
+     "features": ["Unlimited PDFs built without AI", "All nine figure checks", "About 45 pages a month with AI"]},
     {"key": "starter", "name": "Starter", "credits": 500,
-     "blurb": "A company publishing its quarterly results.",
-     "features": ["Every page of every PDF converted", "All nine figure checks", "Your own domain",
-                  "Top up 250, 500 or 1,000 credits any time"]},
+     "blurb": "Share brochures, guides and reports as pages on your own site.",
+     "features": ["Every page of every PDF converted", "Your own domain", "Exact PDF look or web page",
+                  "Add 225, 450 or 900 pages any time"]},
     {"key": "pro", "name": "Pro", "credits": 2000,
-     "blurb": "Annual reports and investor decks, with AI on throughout.",
-     "features": ["Everything in Starter", "Full AI on 100+ page annual reports",
-                  "Markdown, JSON and CSV copies of every report", "The lowest price per credit"]},
+     "blurb": "Long PDFs and regular publishing, such as catalogues and annual reports.",
+     "features": ["Everything in Starter", "Full AI build on PDFs over 100 pages",
+                  "Markdown, JSON and CSV copies of every PDF", "The lowest price per page"]},
     {"key": "enterprise", "name": "Enterprise", "price_inr_month": None, "credits": None,
-     "blurb": "Many companies or brands, with an allowance set for you.",
+     "blurb": "Many teams, companies or brands, with an allowance set for you.",
      "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact",
                   "Onboarding and review support"]},
 ]
@@ -43,8 +64,8 @@ BY_KEY = {p["key"]: p for p in PLANS}
 # these: it publishes to a preview site, with the first pages of each PDF converted.
 FEATURES: dict[str, dict[str, Any]] = {
     "custom_domain": {"plans": ("starter", "pro", "enterprise"), "name": "Your own domain"},
-    "data_exports": {"plans": ("pro", "enterprise"), "name": "Markdown, JSON and CSV copies of every report"},
-    "long_ai": {"plans": ("pro", "enterprise"), "name": "Full AI on 100+ page annual reports"},
+    "data_exports": {"plans": ("pro", "enterprise"), "name": "Markdown, JSON and CSV copies of every PDF"},
+    "long_ai": {"plans": ("pro", "enterprise"), "name": "Full AI build on PDFs over 100 pages"},
 }
 # "Full AI" (build mode "full") on a PDF longer than this needs Pro; AI layout is on every plan.
 LONG_REPORT_PAGES = 100
@@ -100,7 +121,7 @@ def _plan(key: str) -> dict[str, Any] | None:
     words = {"days": cfg.trial_days, "daily": cfg.trial_daily_pdfs, "pages": cfg.trial_pages,
              "credits": cfg.trial_credits}
     return {**plan, "name": "Free trial", "credits": cfg.trial_credits, "trial": True,
-            "blurb": f"Try PublishPDF on your own reports for {cfg.trial_days} days. No card needed.",
+            "blurb": f"Try PublishPDF on your own PDFs for {cfg.trial_days} days. No card needed.",
             "features": [f.format(**words) for f in _TRIAL_FEATURES]}
 # The plans bought through Razorpay, and the setting that holds each one's monthly price.
 _PRICE_SETTING = {"starter": "plan_price_inr_starter", "pro": "plan_price_inr_pro"}
@@ -196,9 +217,9 @@ def state(ctx) -> dict[str, Any]:
             "allowance": a, "credit_usd": cfg.ai_credit_usd,
             # Each limit the plan sets, with what is used of it and when it starts again.
             "limits": [] if a["limit"] is None else [
-                {"key": "trial_credits", "name": "Free trial AI credits", "limit": a["limit"], "used": a["used"],
+                {"key": "trial_credits", "name": "Free trial pages", "limit": a["limit"], "used": a["used"],
                  "remaining": a["remaining"], "resets_at": None} if trial_state else
-                {"key": "monthly_credits", "name": "Monthly AI credits", "limit": a["limit"], "used": a["used"],
+                {"key": "monthly_credits", "name": "Monthly pages", "limit": a["limit"], "used": a["used"],
                  "remaining": a["remaining"], "resets_at": renews.isoformat()}],
             "trial": trial_state,
             "reference_pages": REFERENCE_PAGES, "build_credits": build,

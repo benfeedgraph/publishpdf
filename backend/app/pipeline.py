@@ -185,7 +185,7 @@ def stage_extract(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
 # What the person sees when v2 can't build a PDF (Step 1's "We couldn't process this PDF." box).
 STOP_SCANNED = ("This PDF is a scan: its pages are images with no text. Only PDFs with real text can be "
                 "turned into a web page for now.")
-STOP_NO_CREDITS = "This month's AI credits are used up. Buy more credits in Billing, then build again."
+STOP_NO_CREDITS = "This month's pages are used up. Add pages in Usage or choose a bigger plan, then build again."
 STOP_NOT_SET_UP = "AI reading isn't set up on this server yet."
 STOP_RETRY = "We couldn't read this PDF right now. Please try again."
 

@@ -86,7 +86,7 @@ def test_monthly_limit_blocks_user_started_and_stops_automatic_ai():
     ai_usage.check(ctx, 3)                                                        # exactly at the limit is fine
     ai_usage.record(ctx, feature="ai_check", provider="gemini", model="m", input_tokens=0, output_tokens=8_000)  # $0.02 = 2
     assert ai_usage.allowance(ctx) == {"limit": 3, "used": 2, "remaining": 1, "balance": 0, "available": 1}
-    with pytest.raises(ai_usage.LimitReached, match="1 of its 3"):
+    with pytest.raises(ai_usage.LimitReached, match="about 1 page left this month"):
         ai_usage.check(ctx, 2)
     assert ai_usage.can_run_automatic(ctx) is True
     ai_usage.record(ctx, feature="ai_check", provider="gemini", model="m", input_tokens=0, output_tokens=4_000)
@@ -138,7 +138,7 @@ def test_ai_check_refused_over_the_limit(admin_client, monkeypatch):
     st = client.get(url).json()
     assert st["allowance"] == {"limit": 0, "used": 0, "remaining": 0, "balance": 0, "available": 0}
     r = client.post(url, json={"credits_shown": st["estimate"]["credits"]})
-    assert r.status_code == 409 and "monthly AI credits" in r.json()["detail"]
+    assert r.status_code == 409 and "no pages left this month" in r.json()["detail"]
 
 
 def test_section_labelling_records_claude_usage_and_respects_the_limit(monkeypatch):

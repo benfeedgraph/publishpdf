@@ -1,5 +1,6 @@
 // The public pricing page (/pricing): prerendered with every plan, the trial's terms and the
-// top-ups, from the one list of published prices (src/pricing.ts). node --test; Vite compiles the TS.
+// top-ups, from the one list of published prices (src/pricing.ts), told in pages, PDFs and days,
+// never AI credits. And the landing page's message. node --test; Vite compiles the TS.
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -28,8 +29,27 @@ test("it states the trial's terms and the top-ups", () => {
   assert.ok(html.includes(`${days} days, ${dailyPdfs} PDFs a day`));
   assert.ok(html.includes(`first ${pages} pages`));
   for (const [credits, rupees] of pricing.TOP_UPS) assert.ok(html.includes(pricing.inrPrice(rupees)), String(credits));
+  assert.ok(text(html).includes("About 225") && text(html).includes("About 900"), "top-ups as pages");
+});
+
+test("plans are told in pages and days, never credits", () => {
+  const t = text(server.render("/pricing"));
+  for (const s of ["About 450 pages a month", "About 1,800 pages a month", "7 days free", "About 225", "What a 30-page PDF uses"])
+    assert.ok(t.includes(s), s);
+  assert.ok(!/credit/i.test(t), "no credits on the pricing page");
 });
 
 test("the landing page links to it", () => {
   assert.ok(server.render("/").includes('href="/pricing"'));
 });
+
+test("the landing page leads with a PDF turned into a page you can share, with reports one use case", () => {
+  const html = server.render("/");
+  const h1 = text(html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)[1]).replace(/\s+([.,])/g, "$1").replace(/\s+/g, " ").trim();
+  assert.equal(h1, "Turn any PDF into a page you can share.");
+  assert.ok(html.includes('id="use-cases"') && html.includes("Financial and investor reports"), "reports are one use case");
+  assert.ok(!html.includes("Make AI know"), "the old headline is gone");
+  assert.ok(!/credit/i.test(text(html)), "no credits on the landing page");
+});
+
+const text = (html) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");

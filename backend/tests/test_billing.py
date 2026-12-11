@@ -213,7 +213,7 @@ def test_a_pack_order_is_priced_by_the_server_and_only_packs_on_sale_can_be_boug
     row = _q("SELECT kind, plan, credits, amount_paise, status FROM payments WHERE razorpay_order_id = :o", o=o["order_id"])
     assert (row.kind, row.plan, row.credits, row.amount_paise, row.status) == ("credits", None, 500, 200_000, "created")
     r = client.post(f"/api/tenants/{t.id}/credits/checkout", json={"credits": 300})
-    assert r.status_code == 400 and r.json()["detail"] == "That credit pack isn't on sale."
+    assert r.status_code == 400 and r.json()["detail"] == "Those extra pages aren't on sale."
     monkeypatch.setattr(get_settings(), "credit_packs", "")
     r = client.post(f"/api/tenants/{t.id}/credits/checkout", json={"credits": 500})
     assert r.status_code == 400 and "aren't on sale" in r.json()["detail"]
@@ -238,7 +238,7 @@ def test_a_verified_pack_adds_its_credits_exactly_once(client, rzp):
     r = _verify(client, t, o, "pay_StandInPack0001")
     assert r.status_code == 200 and r.json()["counted"] is True
     assert r.json()["credits"]["balance"] == 500 and r.json()["payment"]["status"] == "paid"
-    assert r.json()["payment"]["title"] == "500 AI credits"
+    assert r.json()["payment"]["title"] == "About 450 extra pages"
     again = _verify(client, t, o, "pay_StandInPack0001")
     assert again.status_code == 200 and again.json()["counted"] is False
     assert _balance(t) == 500
@@ -350,12 +350,12 @@ def test_transactions_list_plans_and_packs_with_their_status_newest_first(client
     r = client.get(f"/api/tenants/{t.id}/billing/transactions").json()
     assert r["total"] == 3
     got = [(x["kind"], x["title"], x["status"], x["amount_paise"]) for x in r["items"]]
-    assert got == [("credits", "100 AI credits", "void", 50_000), ("plan", "Pro · 1 month", "paid", PRO_INR * 100),
-                   ("credits", "500 AI credits", "paid", 200_000)]
+    assert got == [("credits", "About 90 extra pages", "void", 50_000), ("plan", "Pro · 1 month", "paid", PRO_INR * 100),
+                   ("credits", "About 450 extra pages", "paid", 200_000)]
     assert r["items"][1]["paid_through"] and r["items"][1]["payment_id"] == "pay_StandInTx000002"
     assert r["items"][0]["payment_id"] is None
     page2 = client.get(f"/api/tenants/{t.id}/billing/transactions?limit=2&offset=2").json()
-    assert [x["title"] for x in page2["items"]] == ["500 AI credits"]
+    assert [x["title"] for x in page2["items"]] == ["About 450 extra pages"]
     # Asked for, the order still open in Checkout is listed as pending.
     r = client.get(f"/api/tenants/{t.id}/billing/transactions?pending=true").json()
     assert r["total"] == 4 and r["items"][0]["status"] == "pending" and r["items"][0]["payment_id"] is None
@@ -391,7 +391,7 @@ def test_bought_credits_are_used_only_after_the_monthly_allowance(client):
     assert _balance(t) == 4
     assert ai_usage.allowance(ctx) == {"limit": 3, "used": 4, "remaining": 0, "balance": 4, "available": 4}
     ai_usage.check(ctx, 4)                                         # the bought credits cover it
-    with pytest.raises(ai_usage.LimitReached, match="4 bought credits"):
+    with pytest.raises(ai_usage.LimitReached, match="about 4 pages you added"):
         ai_usage.check(ctx, 5)
     assert ai_usage.can_run_automatic(ctx) is True
     h = billing.credit_history(ctx)
@@ -599,7 +599,7 @@ def test_the_plan_reports_its_limit_with_use_and_reset_time(client, rzp):
     ai_usage.record(tenant_context(None, t.id, Role.client_admin), feature="ai_check", provider="gemini", model="m",
                     input_tokens=0, output_tokens=40_000)                                    # 10 credits
     st = client.get(f"/api/tenants/{t.id}/plan").json()
-    assert st["limits"] == [{"key": "monthly_credits", "name": "Monthly AI credits", "limit": 50, "used": 10,
+    assert st["limits"] == [{"key": "monthly_credits", "name": "Monthly pages", "limit": 50, "used": 10,
                              "remaining": 40, "resets_at": st["renews_on"]}]
     reset = datetime.fromisoformat(st["renews_on"])
     now = datetime.now(timezone.utc)

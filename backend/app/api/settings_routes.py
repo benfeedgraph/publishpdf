@@ -140,7 +140,7 @@ def get_ai_history_csv(month: str | None = Query(None, pattern=r"^\d{4}-(0[1-9]|
                        ctx: Context = Depends(require("report.view"))) -> Response:
     from app import ai_usage
     body = ai_usage.history_csv(ctx, month)
-    name = f"publishpdf-ai-credits-{month or 'this-month'}.csv"
+    name = f"publishpdf-ai-usage-{month or 'this-month'}.csv"
     return Response(body, media_type="text/csv", headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
