@@ -2782,8 +2782,12 @@ def page_map(schema: dict, sections: list[dict], chapters: list[dict] | None, *,
 def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src: str | None = None,
                   pdf_bytes: bytes | None = None, progress=None, max_pages: int | None = None,
                   pdf_page_sink=None, layouts: dict[int, dict] | None = None,
-                  landing: bool = False, memo: dict | None = None, page_map_sink: list | None = None) -> dict[str, bytes]:
+                  landing: bool = False, memo: dict | None = None, page_map_sink: list | None = None,
+                  exports: bool = True) -> dict[str, bytes]:
     """All files for one report version, keyed by path relative to the site root.
+
+    `exports`: the Markdown, JSON and CSV copies (a Pro plan feature, app.plans): without them
+    the pages neither link to nor carry them.
 
     `page_map_sink`, when given, receives one entry per PDF page saying where that page is on
     the web page (see `page_map`); it isn't one of the published files.
@@ -2815,10 +2819,10 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
         pdf_href=pdf_href, disclaimer_html=Markup(disclaimer_html(disclaimer)), logo_src=logo_src,
         powered_by=powered_by_html(theme),
         fonts_href=theming.google_fonts_href(theme),
-        downloads=[{"href": f"{ORIGIN_PLACEHOLDER}{base}report.md", "title": "Markdown"},
+        downloads=None if not exports else [{"href": f"{ORIGIN_PLACEHOLDER}{base}report.md", "title": "Markdown"},
                    {"href": f"{ORIGIN_PLACEHOLDER}{base}figures.json", "title": "Figures (JSON)"},
                    {"href": f"{ORIGIN_PLACEHOLDER}{base}figures.csv", "title": "Figures (CSV)"}],
-        alternates=[{"type": "text/markdown", "href": f"{ORIGIN_PLACEHOLDER}{base}report.md", "title": "Markdown version"},
+        alternates=None if not exports else [{"type": "text/markdown", "href": f"{ORIGIN_PLACEHOLDER}{base}report.md", "title": "Markdown version"},
                     {"type": "application/json", "href": f"{ORIGIN_PLACEHOLDER}{base}figures.json", "title": "Figures as JSON"},
                     {"type": "text/csv", "href": f"{ORIGIN_PLACEHOLDER}{base}figures.csv", "title": "Figures as CSV"}],
     )
@@ -3345,10 +3349,11 @@ def render_report(schema: dict, *, theme: dict, disclaimer: str | None, logo_src
             index_links=story.index_links(schema, page_count)).encode()
     for k in [k for k in files if k.endswith(".html")]:
         files[k] = _with_emphasis_css(files[k], theme)
-    files[base.lstrip("/") + "report.md"] = render_markdown(schema, base).encode()
-    js, cs = figures_exports(schema, base)
-    files[base.lstrip("/") + "figures.json"] = js.encode()
-    files[base.lstrip("/") + "figures.csv"] = cs.encode()
+    if exports:
+        files[base.lstrip("/") + "report.md"] = render_markdown(schema, base).encode()
+        js, cs = figures_exports(schema, base)
+        files[base.lstrip("/") + "figures.json"] = js.encode()
+        files[base.lstrip("/") + "figures.csv"] = cs.encode()
     return files
 
 

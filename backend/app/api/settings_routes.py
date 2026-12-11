@@ -722,6 +722,13 @@ def _domain_json(d: Domain | None, company: str) -> dict | None:
             "providers": domains.PROVIDER_NOTES, "it_email": domains.it_email(company, d.hostname, d.verify_token)}
 
 
+def _locked(feature: str) -> None:
+    """A plan feature the workspace's plan doesn't include: 402, with the field the dashboard
+    answers by offering the plans."""
+    from app.api.report_routes import FieldError
+    raise FieldError(402, plans.locked_message(feature), "upgrade")
+
+
 @router.get("/domain")
 def get_domain(ctx: Context = Depends(require("report.view"))) -> dict:
     with db.session(ctx) as s:
@@ -749,6 +756,8 @@ def add_domain(body: DomainIn, ctx: Context = Depends(require("domain.manage")))
         raise HTTPException(400, str(e)) from e
     try:
         with db.session(ctx) as s:
+            if not plans.tenant_has(s, ctx.tenant_id, "custom_domain"):
+                _locked("custom_domain")
             if s.scalars(select(Domain).where(Domain.status != "removed")).first():
                 raise HTTPException(409, "Remove the current domain before adding another.")
             d = Domain(tenant_id=ctx.tenant_id, hostname=host, verify_token=domains.new_token())
@@ -767,6 +776,9 @@ def check_domain(ctx: Context = Depends(require("domain.manage"))) -> dict:
         d = s.scalars(select(Domain).where(Domain.status != "removed")).first()
         if d is None:
             raise HTTPException(404, "No domain to check.")
+        # A domain already live keeps being checked (its site stays up); a new one needs the plan.
+        if d.status != "live" and not plans.tenant_has(s, ctx.tenant_id, "custom_domain"):
+            _locked("custom_domain")
         did = d.id
     try:
         domain_jobs.run_check(ctx, did, actor=ctx.user_id)

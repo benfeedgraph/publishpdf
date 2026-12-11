@@ -2,6 +2,18 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
+    <!-- Light or dark before the first paint (src/theme.ts takes over once the app loads). -->
+    <script>
+      (function () {
+        var p = null;
+        try { p = localStorage.getItem("ppdf:theme"); } catch (e) {}
+        var dark = p === "dark" || (p !== "light" && !!window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        var root = document.documentElement;
+        root.setAttribute("data-theme", dark ? "dark" : "light");
+        root.style.colorScheme = dark ? "dark" : "light";
+      })();
+    </script>
     <!-- Google Tag Manager (GTM-THL8WLR5): the dashboard, the landing page and /pricing all start from this file. -->
     <script async src="https://www.googletagmanager.com/gtm.js?id=GTM-THL8WLR5"></script>
     <script>

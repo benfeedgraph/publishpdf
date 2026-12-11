@@ -1,12 +1,14 @@
 import { forgetMe } from "../session";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { post, ROLE_LABEL, type Me } from "../api";
-import { IconBuilding, IconChart, IconDesign, IconGauge, IconGlobe, IconHistory, IconLayers, IconList, IconLogout, IconReceipt, IconReports, IconShield, IconSidebar, IconSliders, IconUsers } from "./Icons";
+import { api, post, ROLE_LABEL, type Me } from "../api";
+import type { PlanState } from "../pages/Credits";
+import { IconBuilding, IconChart, IconDesign, IconGauge, IconGlobe, IconHistory, IconLayers, IconList, IconLock, IconLogout, IconReceipt, IconReports, IconShield, IconSidebar, IconSliders, IconUsers } from "./Icons";
 import { Logo, Mark } from "./Brand";
 import { Button } from "./Spinner";
 import TrialBanner from "./TrialBanner";
+import ThemeToggle from "./ThemeToggle";
 import { PUBLIC_HOME, workspacePath } from "../paths";
 import { useWorkspace } from "../workspace";
 
@@ -19,6 +21,9 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
   const isAdmin = me.user.is_platform_admin || tenant?.role === "client_admin";
   const navigate = useNavigate();
   const qc = useQueryClient();
+  // What the plan unlocks: a locked page shows a lock in the sidebar (it opens, and offers the plans).
+  const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`/api/tenants/${tenantId}/plan`), enabled: !!tenantId });
+  const domainLocked = plan.data?.features?.custom_domain === false;
 
   const [leaving, setLeaving] = useState(false);
   // The sidebar can fold to its icons; the choice is remembered in this browser only.
@@ -55,7 +60,8 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
           <nav className="nav" aria-label="Workspace">
             <NavLink end to={workspacePath(slug)} title={collapsed ? "Reports" : undefined}><IconReports /> <span className="nav-text">Reports</span></NavLink>
             <NavLink to={workspacePath(slug, "brand")} title={collapsed ? "Brand & design" : undefined}><IconDesign /> <span className="nav-text">Brand & design</span></NavLink>
-            <NavLink to={workspacePath(slug, "domain")} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span></NavLink>
+            <NavLink to={workspacePath(slug, "domain")} title={collapsed ? "Domain" : undefined}><IconGlobe /> <span className="nav-text">Domain</span>
+              {domainLocked && <span className="nav-lock nav-text" title={`Needs the ${plan.data?.feature_plans?.custom_domain ?? "Starter"} plan`} aria-label="Locked on your plan"><IconLock size={14} /></span>}</NavLink>
             <NavLink to={workspacePath(slug, "analytics")} title={collapsed ? "Analytics" : undefined}><IconChart /> <span className="nav-text">Analytics</span></NavLink>
             <NavLink to={workspacePath(slug, "team")} title={collapsed ? "Team" : undefined}><IconUsers /> <span className="nav-text">Team</span></NavLink>
             <NavLink to={workspacePath(slug, "usage")} title={collapsed ? "Usage" : undefined}><IconGauge /> <span className="nav-text">Usage</span></NavLink>
@@ -79,6 +85,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
             <div className="email" title={me.user.email}>{me.user.name || me.user.email}</div>
             {tenant && <div className="muted small">{ROLE_LABEL[tenant.role]}</div>}
           </div>
+          <ThemeToggle />
           <Button className="link" busy={leaving} busyLabel="Signing out" onClick={signOut} title="Sign out" aria-label="Sign out"><IconLogout /></Button>
         </div>
       </aside>

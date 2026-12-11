@@ -3,6 +3,8 @@ import { useState, type FormEvent } from "react";
 import { api, del, formatDateTime, post, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button } from "../components/Spinner";
+import { LockedFeature, PlansDialog, unlocked } from "../components/BillingUi";
+import type { PlanState } from "./Credits";
 import { useTenantId } from "../workspace";
 
 interface DomainT {
@@ -33,6 +35,8 @@ export default function Domain() {
   const [host, setHost] = useState("");
   const [provider, setProvider] = useState("cloudflare");
   const [err, setErr] = useState<string | null>(null);
+  const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`/api/tenants/${tenantId}/plan`) });
+  const [plans, setPlans] = useState(false);
   const refresh = () => qc.invalidateQueries({ queryKey: key });
   const add = useMutation({ mutationFn: () => post(`/api/tenants/${tenantId}/domain`, { hostname: host }), onSuccess: () => { setErr(null); refresh(); }, onError: (e: Error) => setErr(e.message) });
   const check = useMutation({ mutationFn: () => post(`/api/tenants/${tenantId}/domain/check`), onSuccess: () => { setErr(null); refresh(); }, onError: (e: Error) => setErr(e.message) });
@@ -47,7 +51,18 @@ export default function Domain() {
     <>
       <h1>Custom domain</h1>
       <p className="muted">Serve your reports on your own subdomain, for example <code>investors.yourcompany.com</code>. Your site's PublishPDF address is <a href={preview_origin} target="_blank" rel="noreferrer">{preview_origin.replace(/^https?:\/\//, "")}</a>.</p>
-      {!d && isAdmin && (
+      {!unlocked(plan.data, "custom_domain") && !d && (
+        <LockedFeature plan={plan.data} feature="custom_domain" title="Your own domain" onPlans={() => setPlans(true)}>
+          Publish your reports on your own address, like <code>investors.yourcompany.com</code>, with SSL set up for you. Until
+          then they're on your PublishPDF address above.
+        </LockedFeature>
+      )}
+      {!unlocked(plan.data, "custom_domain") && d && d.status !== "live" && (
+        <p className="callout warn small">Your plan doesn't include your own domain any more, so this one can't be finished. Choose
+          the {plan.data?.feature_plans?.custom_domain ?? "Starter"} plan or above to carry on.</p>
+      )}
+      {plans && plan.data && <PlansDialog tenantId={tenantId!} plan={plan.data} isAdmin={isAdmin} onClose={() => setPlans(false)} />}
+      {!d && isAdmin && unlocked(plan.data, "custom_domain") && (
         <form className="card inline-form" onSubmit={submit}>
           <input required value={host} onChange={(e) => setHost(e.target.value)} placeholder="investors.yourcompany.com" aria-label="Subdomain" />
           <Button className="primary" busy={add.isPending} busyLabel="Connecting">Connect subdomain</Button>
@@ -55,7 +70,7 @@ export default function Domain() {
           <p className="muted small">Use a subdomain, not your main domain: a root domain can't point to us and would replace your website.</p>
         </form>
       )}
-      {!d && !isAdmin && <p className="muted">No custom domain yet. An admin can connect one.</p>}
+      {!d && !isAdmin && unlocked(plan.data, "custom_domain") && <p className="muted">No custom domain yet. An admin can connect one.</p>}
       {d && (
         <div className="stack">
           <div className="card">

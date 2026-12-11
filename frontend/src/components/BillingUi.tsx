@@ -9,8 +9,8 @@ import { useMe } from "../App";
 import { workspacePath } from "../paths";
 import { useWorkspaceSlug } from "../workspace";
 import { type Order, payOrder } from "../checkout";
-import { ChangePlanCard, inr, type PlanState } from "../pages/Credits";
-import { IconClose } from "./Icons";
+import { ChangePlanCard, type Feature, inr, PAY_OFF, type PlanState, utcDay } from "../pages/Credits";
+import { IconClose, IconGauge, IconLock } from "./Icons";
 import { Button } from "./Spinner";
 
 export interface Pack { credits: number; price_inr: number; per_credit_inr: number }
@@ -69,6 +69,75 @@ export function Meter({ left, label }: { left: number; label: string }) {
   const tone = left < 20 ? "low" : left < 50 ? "mid" : "";
   return <div className={`bp-bar ${tone}`} role="img" aria-label={label}><span style={{ width: `${Math.max(0, Math.min(100, left))}%` }} /></div>;
 }
+
+/** The plan's AI credits as one card: what is left (big), what was used, when they come back,
+ *  and, when they are used up, what happens now and the way out (bought credits or a bigger plan).
+ *  Used on Usage and Plans so both say the same thing. */
+export function CreditMeter({ plan, onBuy, onPlans }: { plan: PlanState; onBuy?: () => void; onPlans?: () => void }) {
+  const a = plan.allowance;
+  const lim = plan.limits[0];
+  const trial = plan.trial && !plan.trial.ended ? plan.trial : null;
+  const title = trial ? "Trial credits" : "AI credits this month";
+  if (a.limit === null || !lim) {
+    return (
+      <div className="bp-stat bp-meter">
+        <div className="bp-stat-head"><span className="bp-chip" aria-hidden><IconGauge size={17} /></span><span className="bp-stat-label">{title}</span></div>
+        <div className="bp-stat-value">{a.used.toLocaleString()}<span className="bp-stat-unit">used</span></div>
+        <div className="bp-stat-sub">Your plan has no monthly limit.</div>
+      </div>
+    );
+  }
+  const left = Math.max(0, lim.remaining);
+  const pct = lim.limit > 0 ? Math.round((left / lim.limit) * 100) : 0;
+  const out = left <= 0;
+  const state = out ? { label: "Used up", cls: "bad" } : pct < 20 ? { label: "Running low", cls: "warn" } : { label: `${pct}% left`, cls: "ok" };
+  const back = trial ? `They're for the whole trial, until ${utcDay(trial.ends_at)}.`
+    : lim.resets_at ? `${lim.limit.toLocaleString()} more on ${utcDay(lim.resets_at)} (in ${timeUntil(lim.resets_at)}).` : "";
+  return (
+    <div className={`bp-stat bp-meter${out ? " out" : pct < 20 ? " low" : ""}`}>
+      <div className="bp-stat-head">
+        <span className="bp-chip" aria-hidden><IconGauge size={17} /></span><span className="bp-stat-label">{title}</span>
+        <span className={`bp-pill ${state.cls}`}>{state.label}</span>
+      </div>
+      <div className="bp-stat-value">{left.toLocaleString()}<span className="bp-stat-unit">of {lim.limit.toLocaleString()} left</span></div>
+      <Meter left={pct} label={`${left} of ${lim.limit} credits left`} />
+      <div className="bp-stat-sub">{lim.used.toLocaleString()} used · {back}</div>
+      {out && (
+        <div className="bp-meter-out" role="status">
+          {a.balance > 0
+            ? <><strong>Now using bought credits.</strong> {a.balance.toLocaleString()} left; AI builds carry on.</>
+            : <><strong>AI builds are paused.</strong> Pages still build without AI{trial ? "" : lim.resets_at ? ` and AI comes back on ${utcDay(lim.resets_at)}` : ""}.</>}
+          {(onBuy || onPlans) && (
+            <div className="bp-meter-actions">
+              {onPlans && <button type="button" className="primary pill sm" onClick={onPlans}>{trial ? "Choose a plan" : "Upgrade"}</button>}
+              {onBuy && !trial && <button type="button" className="secondary pill sm" onClick={onBuy}>Buy credits</button>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A feature the workspace's plan doesn't include: what it is, the plan it comes with, and the plans. */
+export function LockedFeature({ plan, feature, title, children, onPlans }: {
+  plan: PlanState | undefined; feature: Feature; title: string; children: ReactNode; onPlans: () => void;
+}) {
+  const need = plan?.feature_plans?.[feature] ?? "a paid";
+  return (
+    <section className="bp-locked" aria-label={`${title} is locked`}>
+      <span className="bp-chip lg" aria-hidden><IconLock size={22} /></span>
+      <div className="bp-locked-main">
+        <h2>{title} <span className="bp-pill">{need} plan</span></h2>
+        <p className="muted">{children}</p>
+      </div>
+      <button type="button" className="primary pill" onClick={onPlans}>See plans</button>
+    </section>
+  );
+}
+
+/** Whether the plan unlocks a feature (unknown, while it loads, counts as unlocked). */
+export const unlocked = (plan: PlanState | undefined, f: Feature) => plan?.features?.[f] ?? true;
 
 /** One line of a section: what it is on the left, its action on the right. */
 export function Row({ label, detail, action, className = "" }: { label: ReactNode; detail?: ReactNode; action?: ReactNode; className?: string }) {
@@ -157,7 +226,7 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
   const [notice, setNotice] = useState<Notice>(null);
   const chosen = credits.packs.find((p) => p.credits === pick) ?? null;
   const refresh = () => {
-    for (const k of ["credits", "plan", "transactions", "credit-history", "payment-methods"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
+    for (const k of ["credits", "plan", "transactions", "credit-history"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
   };
 
   async function pay() {
@@ -198,8 +267,8 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
   return (
     <Modal title="Buy credits" onClose={onClose}>
       <p className="muted small" style={{ marginTop: 0 }}>
-        Bought credits are used after your plan's monthly credits run out, and they don't expire. Pay by card, UPI or netbanking
-        through Razorpay; you can save your card or UPI ID there for next time.
+        Bought credits are used after your plan's monthly credits run out, and they don't expire. You pay through
+        Razorpay's secure checkout; PublishPDF never sees your payment details.
       </p>
       {credits.packs.length === 0 ? (
         <p className="callout info small">Credit packs aren't on sale yet.</p>
@@ -223,7 +292,7 @@ export function BuyCreditsDialog({ tenantId, credits, onClose }: { tenantId: str
           {chosen ? `Continue to pay ${inr(chosen.price_inr)}` : "Continue"}
         </Button>
       </div>
-      {!credits.payments_ready && <p className="muted small" style={{ margin: "8px 0 0" }}>Payments aren't set up on this platform yet.</p>}
+      {!credits.payments_ready && <p className="muted small" style={{ margin: "8px 0 0" }}>{PAY_OFF}</p>}
     </Modal>
   );
 }

@@ -4,7 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { api, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import {
-  BillingPage, BuyCreditsDialog, type CreditsState, Meter, PlansDialog, Row, Section, shortDate, Stat, timeUntil, Toggle,
+  BillingPage, BuyCreditsDialog, CreditMeter, type CreditsState, PlansDialog, Row, Section, shortDate, Stat, Toggle,
 } from "../components/BillingUi";
 import { IconCard, IconChart, IconDocument, IconGauge, IconLayers, IconShield, IconSparkle } from "../components/Icons";
 import { Button, SkeletonRows } from "../components/Spinner";
@@ -52,9 +52,10 @@ function featureIcon(feature: string) {
 function planLine(plan: PlanState): string {
   const p = plan.plan_info;
   if (plan.trial) return plan.trial.ended ? `Ended on ${utcDay(plan.trial.ends_at)}` : `${plan.trial.days_left} ${plan.trial.days_left === 1 ? "day" : "days"} left · ${plan.trial.pdfs_today} of ${plan.trial.daily_pdfs} PDFs today`;
-  if (p?.price_inr_month) return `${inr(p.price_inr_month)} / month${plan.paid_through ? ` · until ${utcDay(plan.paid_through)}` : ""}`;
+  if (plan.next) return `${plan.next.name} from ${utcDay(plan.next.starts_at)}`;
+  if (p?.price_inr_month) return `${inr(p.price_inr_month)} / month${plan.paid_through ? ` · paid through ${utcDay(plan.paid_through)}` : ""}`;
   if (p?.price_inr_month === 0) return "Free";
-  return p ? "Set up by your PublishPDF contact" : "Your PublishPDF contact's limit applies";
+  return "Set up for you by PublishPDF";
 }
 
 function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanState | undefined; planError?: string }) {
@@ -65,79 +66,65 @@ function Overview({ tenantId, plan, planError }: { tenantId: string; plan: PlanS
   const history = useQuery({ queryKey: ["credit-history", tenantId],
     queryFn: () => api<{ total: number; items: CreditUse[] }>(`${base}/credits/history?limit=20`) });
   const [dialog, setDialog] = useState<"plans" | "buy" | null>(null);
-  const limit = plan?.limits[0];
-  const left = limit && limit.limit > 0 ? Math.round((limit.remaining / limit.limit) * 100) : 0;
-
   return (
     <>
       <div className="bp-stats" aria-label="Summary">
-        {planError ? <p className="error small">{planError}</p> : !plan ? <SkeletonRows rows={2} label="Loading your plan" /> : (
+        {planError ? <p className="error small">{planError}</p> : !plan ? <><div className="bp-stat"><SkeletonRows rows={2} label="Loading your plan" /></div><div className="bp-stat" /></> : (
           <>
-            <Stat icon={<IconLayers />} label="Your plan" value={plan.plan_info?.name ?? "No plan yet"} sub={planLine(plan)}
-              foot={<button type="button" className="secondary pill sm" onClick={() => setDialog("plans")}>View plans</button>} />
-            {limit ? (
-              <Stat icon={<IconGauge />} label={limit.name} tone="accent"
-                value={`${left}% left`}
-                sub={<>{limit.remaining.toLocaleString()} of {limit.limit.toLocaleString()} credits · {limit.resets_at ? `Resets in ${timeUntil(limit.resets_at)}` : "For the whole free trial"}</>}
-                foot={<Meter left={left} label={`${left}% of ${limit.name.toLowerCase()} left`} />} />
-            ) : (
-              <Stat icon={<IconGauge />} label="Monthly AI credits" value={plan.allowance.used.toLocaleString()} unit="used"
-                sub="Your plan has no monthly limit" />
-            )}
+            <Stat icon={<IconLayers />} label="Your plan" value={plan.plan_info?.name ?? "Custom plan"} sub={planLine(plan)}
+              foot={<button type="button" className="secondary pill sm" onClick={() => setDialog("plans")}>{plan.trial ? "Choose a plan" : "Change plan"}</button>} />
+            <CreditMeter plan={plan} onPlans={() => setDialog("plans")} onBuy={isAdmin ? () => setDialog("buy") : undefined} />
           </>
         )}
-        {credits.isError ? <p className="error small">{credits.error.message}</p> : !credits.data ? <SkeletonRows rows={2} label="Loading credits" /> : (
-          <Stat icon={<IconCard />} label="Bought credits" value={credits.data.balance.toLocaleString()} unit="credits remaining"
-            sub="Current balance · used after your plan's credits, and they never expire"
-            foot={isAdmin && <button type="button" className="primary pill sm" onClick={() => setDialog("buy")}>Add more</button>} />
+        {credits.isError ? <p className="error small">{credits.error.message}</p> : !credits.data ? <div className="bp-stat"><SkeletonRows rows={2} label="Loading credits" /></div> : (
+          <Stat icon={<IconCard />} label="Bought credits" value={credits.data.balance.toLocaleString()} unit="credits"
+            sub="Used after your plan's credits. They never expire."
+            foot={isAdmin && <button type="button" className="secondary pill sm" onClick={() => setDialog("buy")}>Buy credits</button>} />
         )}
       </div>
 
-      <div className="bp-grid">
-        <div className="bp-col">
-          <Section title="Credit usage history" sub="The latest AI requests paid for with bought credits"
-            action={(history.data?.total ?? 0) > 0 && <span className="bp-count">{history.data!.total.toLocaleString()}</span>}>
-            {history.isError ? <p className="error small">{history.error.message}</p> : !history.data ? <SkeletonRows rows={3} label="Loading credit usage" />
-              : history.data.items.length === 0 ? (
-                <div className="bp-empty">
-                  <span className="bp-empty-icon" aria-hidden><IconGauge size={22} /></span>
-                  <strong>No credit usage recorded yet</strong>
-                  <span className="muted small">When a report is built with AI after your plan's credits run out, each request shows up here.</span>
-                </div>
-              ) : (
-                <ul className="bp-list bp-uses">
-                  {history.data.items.map((h, i) => (
-                    <li key={i} className="bp-row">
-                      <span className="bp-row-icon" aria-hidden>{featureIcon(h.feature)}</span>
-                      <div className="bp-row-main">
-                        <div className="bp-row-label">{h.label}</div>
-                        <div className="bp-row-detail muted">
-                          {shortDate(h.at)}{h.report && <> · {h.report_id ? <ReportLink tenantId={tenantId!} reportId={h.report_id}>{h.report}</ReportLink> : h.report}</>}
-                        </div>
-                      </div>
-                      <div className="bp-row-action bp-use-n">
-                        <span className="bp-num">−{h.credits.toFixed(2)}</span>
-                        <span className="muted small">{h.balance_after.toLocaleString()} left</span>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-          </Section>
-        </div>
-        <div className="bp-col">
-          <Section title="Automatic reload" sub="Top up before you run out">
-            {credits.data ? <AutoReloadRow tenantId={tenantId} data={credits.data} isAdmin={isAdmin} /> : <SkeletonRows rows={1} label="Loading automatic reload" />}
-          </Section>
-          <Section title="How credits are used">
-            <ol className="bp-steps">
-              <li><strong>Your plan's credits first.</strong> <span className="muted">{plan?.trial ? "The trial's credits last for the whole trial." : "They start again each month."}</span></li>
-              <li><strong>Then bought credits.</strong> <span className="muted">Buy credits to keep using AI layout, AI checks and AI reading when you reach your plan's monthly limit.</span></li>
-              <li><strong>Building pages is free.</strong> <span className="muted">So are all nine figure checks. Every upload shows the most it can use before it runs.</span></li>
-            </ol>
-            {plan && <p className="bp-foot-note muted small">1 credit = ${plan.credit_usd.toFixed(2)} of AI model use · AI layout on a {plan.reference_pages}-page report uses at most {plan.build_credits} credits.</p>}
-          </Section>
-        </div>
+      <Section title="Credit usage history" icon={<IconGauge size={17} />} sub="AI requests paid for with bought credits, newest first"
+        action={(history.data?.total ?? 0) > 0 && <span className="bp-count">{history.data!.total.toLocaleString()}</span>}>
+        {history.isError ? <p className="error small">{history.error.message}</p> : !history.data ? <SkeletonRows rows={3} label="Loading credit usage" />
+          : history.data.items.length === 0 ? (
+            <div className="bp-empty">
+              <span className="bp-empty-icon" aria-hidden><IconGauge size={22} /></span>
+              <strong>No bought credits used yet</strong>
+              <span className="muted small">When a report is built with AI after your plan's credits run out, each request shows up here.</span>
+            </div>
+          ) : (
+            <ul className="bp-list bp-uses">
+              {history.data.items.map((h, i) => (
+                <li key={i} className="bp-row">
+                  <span className="bp-row-icon" aria-hidden>{featureIcon(h.feature)}</span>
+                  <div className="bp-row-main">
+                    <div className="bp-row-label">{h.label}</div>
+                    <div className="bp-row-detail muted">
+                      {shortDate(h.at)}{h.report && <> · {h.report_id ? <ReportLink tenantId={tenantId!} reportId={h.report_id}>{h.report}</ReportLink> : h.report}</>}
+                    </div>
+                  </div>
+                  <div className="bp-row-action bp-use-n">
+                    <span className="bp-num">−{h.credits.toFixed(2)}</span>
+                    <span className="muted small">{h.balance_after.toLocaleString()} left</span>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+      </Section>
+
+      <div className="bp-pair">
+        <Section title="Automatic reload" sub="Top up before you run out">
+          {credits.data ? <AutoReloadRow tenantId={tenantId} data={credits.data} isAdmin={isAdmin} /> : <SkeletonRows rows={1} label="Loading automatic reload" />}
+        </Section>
+        <Section title="How credits are used">
+          <ol className="bp-steps">
+            <li><strong>Your plan's credits first.</strong> <span className="muted">{plan?.trial ? "The trial's credits last for the whole trial." : "They start again each month."}</span></li>
+            <li><strong>Then bought credits.</strong> <span className="muted">They keep AI layout, AI checks and AI reading going once your plan's credits run out.</span></li>
+            <li><strong>Building pages is free.</strong> <span className="muted">So are all nine figure checks. Every upload shows the most it can use before it runs.</span></li>
+          </ol>
+          {plan && <p className="bp-foot-note muted small">1 credit = ${plan.credit_usd.toFixed(2)} of AI model use · AI layout on a {plan.reference_pages}-page report uses at most {plan.build_credits} credits.</p>}
+        </Section>
       </div>
 
       {dialog === "plans" && plan && <PlansDialog tenantId={tenantId} plan={plan} isAdmin={isAdmin} onClose={() => setDialog(null)} />}

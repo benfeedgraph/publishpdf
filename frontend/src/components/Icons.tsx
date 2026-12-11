@@ -84,6 +84,9 @@ export const IconUpload = ({ size = 26 }: P) => svg(<>
   <path d="M4 14.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3.5" /></>, size);
 export const IconSidebar = ({ size = 18 }: P) => svg(<><rect x="3" y="4" width="18" height="16" rx="2.5" /><path d="M9 4v16" /></>, size);
 export const IconCheck = ({ size = 18 }: P) => svg(<path d="M20 6.5 9.5 17 4 11.5" />, size, 2);
+export const IconLock = ({ size = 18 }: P) => svg(<>
+  <rect x="5" y="10.5" width="14" height="10" rx="2.5" /><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3" /><path d="M12 14.5v2.5" />
+</>, size);
 export const IconCheckCircle = ({ size = 18 }: P) => svg(<>
   <circle cx="12" cy="12" r="9" /><path d="m8.2 12.4 2.6 2.6 5-5.2" /></>, size);
 export const IconAlert = ({ size = 18 }: P) => svg(<>
@@ -113,3 +116,12 @@ export const IconMore = ({ size = 18 }: P) => svg(<>
 export const IconPlus = ({ size = 16 }: P) => svg(<path d="M12 5v14M5 12h14" />, size, 2);
 export const IconPencil = ({ size = 16 }: P) => svg(<>
   <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" /><path d="m13.5 6.5 4 4" /></>, size);
+/** Light theme: a sun. */
+export const IconSun = ({ size = 18 }: P) => svg(<>
+  <circle cx="12" cy="12" r="4" />
+  <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" /></>, size);
+/** Dark theme: a crescent moon. */
+export const IconMoon = ({ size = 18 }: P) => svg(<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />, size);
+/** Follow the device's theme: a monitor on its stand. */
+export const IconMonitor = ({ size = 18 }: P) => svg(<>
+  <rect x="3" y="4" width="18" height="12.5" rx="2.5" /><path d="M9 20.5h6M12 16.5v4" /></>, size);

@@ -473,3 +473,65 @@ body:has(> #root > .lp) { background: #07090A; }
   .fan-edge { opacity: 1; }
   .hf-dot { fill: var(--plasma); }
 }
+
+/* ---- theme toggle in the top bar (components/ThemeToggle.tsx) ---- */
+.lp .theme-toggle { width: 36px; height: 36px; display: grid; place-items: center; flex: none; padding: 0; margin-right: 2px; border-radius: 999px;
+  border: 1px solid var(--wire); background: transparent; color: var(--quiet); cursor: pointer; transition: color .12s, border-color .12s, background .12s; }
+.lp .theme-toggle:hover { color: var(--bone); border-color: var(--wire-strong); background: var(--card); }
+.lp .theme-toggle .ico { display: block; }
+
+/* ---- the dashboard's dark rules (theme-intelidex.css, :root[data-theme="dark"] ...) must not
+ * restyle the website's buttons: these win on specificity in either theme ---- */
+:root[data-theme] .lp a.button.primary, :root[data-theme] .lp button.button.primary { color: #fff; }
+:root[data-theme] .lp a.button.secondary, :root[data-theme] .lp button.button.secondary { background: transparent; color: var(--bone); border: 1px solid var(--wire); }
+:root[data-theme] .lp a.button.secondary:hover, :root[data-theme] .lp button.button.secondary:hover { background: var(--card); color: var(--bone); border-color: var(--wire-strong); }
+
+/* ---- light theme (<html data-theme="light">) ----
+ * The dark stage above is the website's dark theme. In light, the same layout sits on
+ * Intelidex paper: ink text, white cards on a cloud floor, the light-mode azure / plasma /
+ * pink (the values the dashboard uses on white, all ≥ 4.5:1 for text), softer glows. */
+:root[data-theme="light"] .lp {
+  --void: #F6F6F1; --floor: #EDEFF2; --card: #FFFFFF; --raised: #EEF0F3;
+  --bone: #0B0E10; --quiet: #4F575C; --mute: #5C656B; --disabled: #C8CCCF;
+  --wire-hair: rgba(11, 14, 16, .05); --wire: rgba(11, 14, 16, .10); --wire-strong: rgba(11, 14, 16, .20);
+  --azure: #0F6BD0; --azure-soft: rgba(15, 107, 208, .09); --azure-glow: rgba(15, 107, 208, .32);
+  --plasma: #006E7C; --plasma-soft: rgba(0, 149, 168, .09); --plasma-wire: rgba(0, 110, 124, .30);
+  --pink: #CC1462; --pink-soft: rgba(225, 26, 110, .07); --pink-glow: rgba(225, 26, 110, .30);
+  --red: #C8102E; --red-soft: rgba(225, 18, 51, .07);
+  --scan: repeating-linear-gradient(to bottom, transparent 0, transparent 2px, rgba(11, 14, 16, .012) 2px, rgba(11, 14, 16, .012) 3px);
+  --shadow-card: 0 1px 2px rgba(15, 40, 90, .05), 0 14px 36px -14px rgba(15, 60, 140, .22);
+  --muted: #66707A; --focus: rgba(15, 107, 208, .25);
+  color-scheme: light;
+}
+:root[data-theme="light"] body:has(> #root > .lp) { background: #F6F6F1; }
+:root[data-theme="light"] .lp-bar { background: rgba(246, 246, 241, .86); }
+:root[data-theme="light"] .lp a.button.primary, :root[data-theme="light"] .lp button.button.primary { box-shadow: 0 0 14px 2px rgba(225, 26, 110, .16); }
+:root[data-theme="light"] .lp a.button.primary:hover, :root[data-theme="light"] .lp button.button.primary:hover { box-shadow: 0 0 20px 4px rgba(225, 26, 110, .26); }
+:root[data-theme="light"] .lp-hero::before { background: radial-gradient(40% 50% at 78% 45%, rgba(31, 140, 255, .14), transparent 70%), radial-gradient(30% 40% at 95% 85%, rgba(255, 45, 126, .10), transparent 70%); }
+:root[data-theme="light"] .lp-hero h1 .em { filter: none; }
+/* hero flow graph */
+:root[data-theme="light"] .hf { background: radial-gradient(60% 70% at 50% 50%, rgba(31, 140, 255, .07), transparent 70%), var(--card); }
+:root[data-theme="light"] .hf::after { background-image: radial-gradient(rgba(11, 14, 16, .08) 1px, transparent 1px); }
+:root[data-theme="light"] .hf-edge { stroke: rgba(11, 14, 16, .14); }
+:root[data-theme="light"] .hf-hub { fill: #FFFFFF; filter: drop-shadow(0 0 14px rgba(15, 107, 208, .28)); }
+:root[data-theme="light"] .hf-node rect { fill: #FFFFFF; }
+:root[data-theme="light"] .hf-pk.out, :root[data-theme="light"] .fan-flow { filter: none; }
+/* the PDF gap */
+:root[data-theme="light"] .gap-term { background: rgba(11, 14, 16, .04); }
+:root[data-theme="light"] .gap-term span:nth-child(2n) { color: #5C656B; }
+:root[data-theme="light"] .gap-row { background: rgba(11, 14, 16, .025); }
+:root[data-theme="light"] .gap-a.bad, :root[data-theme="light"] .check-catch { color: #A3122B; }
+:root[data-theme="light"] .gap-arrow svg { filter: none; }
+/* glows that only read on black */
+:root[data-theme="light"] .lp-stats > div:nth-child(3) strong, :root[data-theme="light"] .est-out .hl span { text-shadow: none; }
+:root[data-theme="light"] .est-out .hl em { color: #B0155A; }
+:root[data-theme="light"] .pipe-pk { box-shadow: 0 0 8px rgba(0, 124, 140, .5), 0 0 0 5px rgba(0, 149, 168, .12); }
+:root[data-theme="light"] .crawl-bar i { box-shadow: none; }
+:root[data-theme="light"] .fan-core { box-shadow: 0 0 40px -14px rgba(15, 107, 208, .35); }
+:root[data-theme="light"] .pr-plan.popular { box-shadow: 0 24px 48px -28px rgba(225, 26, 110, .45); }
+:root[data-theme="light"] .lp-final { background: radial-gradient(50% 80% at 15% 0%, rgba(31, 140, 255, .16), transparent 65%), radial-gradient(45% 70% at 90% 100%, rgba(255, 45, 126, .12), transparent 65%), var(--card); }
+/* inside-the-app illustrations */
+:root[data-theme="light"] .scan-page { background: #FFFFFF; box-shadow: 0 0 0 1px var(--wire); }
+:root[data-theme="light"] .hiw-art { background: radial-gradient(60% 80% at 80% 0%, rgba(31, 140, 255, .08), transparent 60%), var(--floor); }
+/* FAQ: a white cross on the open (azure) disc */
+:root[data-theme="light"] .faq details[open] .faq-x::before, :root[data-theme="light"] .faq details[open] .faq-x::after { background: #fff; }

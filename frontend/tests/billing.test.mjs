@@ -52,17 +52,18 @@ const text = (html) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").re
 
 test("Usage shows the plan, its limit with reset time and % left, the balance and reload", () => {
   const t = text(usage("client_admin"));
-  for (const s of ["Track your usage and check your limits", "Overview", "Analytics", "Your plan", "Pro", "₹2,999 / month", "View plans",
-    "Monthly AI credits", "75% left", "1,500 of 2,000 credits",
-    "Bought credits", "120", "credits remaining", "Current balance", "Add more", "Automatic reload", "How credits are used",
+  for (const s of ["Track your usage and check your limits", "Overview", "Analytics", "Your plan", "Pro", "₹2,999 / month", "Change plan",
+    "AI credits this month", "75% left", "1,500 of 2,000 left", "500 used",
+    "Bought credits", "120", "Buy credits", "Automatic reload", "How credits are used",
     "Automatically buy more credits when your balance drops below the minimum you set",
-    "Credit usage history", "No credit usage recorded yet"]) assert.ok(t.includes(s), `missing: ${s}`);
-  assert.match(t, /Resets in 20d 23h|Resets in 21d 0h/);
+    "Credit usage history", "No bought credits used yet"]) assert.ok(t.includes(s), `missing: ${s}`);
+  assert.match(t, /\(in 20d 23h\)|\(in 21d 0h\)/);
+  assert.ok(!t.includes("No plan yet"));
 });
 
 test("a reviewer sees Usage but can't buy credits or switch reload", () => {
   const html = usage("client_reviewer");
-  assert.ok(!text(html).includes("Add more"));
+  assert.ok(!text(html).includes("Buy credits"));
   assert.match(html, /role="switch"[^>]*disabled=""/);
 });
 
@@ -70,15 +71,26 @@ test("credit usage history lists each request that used bought credits", () => {
   const t = text(usage("client_admin", { [k("credit-history", T)]: { total: 1, items: [
     { at: day(0), credits: 12.5, balance_after: 107, feature: "page_layout", label: "AI layout of design pages", model: "m", report: "Demo Co · Q2 FY2027", report_id: "r1" }] } }));
   assert.ok(t.includes("AI layout of design pages") && t.includes("−12.50") && t.includes("Demo Co · Q2 FY2027"));
-  assert.ok(!t.includes("No credit usage recorded yet"));
+  assert.ok(!t.includes("No bought credits used yet"));
 });
 
-test("Billing shows the plan's end, transactions with status pills, details, methods and cancel", () => {
+test("used-up plan credits say what happens now and offer the way out", () => {
+  const out = { allowance: { limit: 2000, used: 2000, remaining: 0, balance: 0, available: 0 },
+    limits: [{ key: "monthly_credits", name: "Monthly AI credits", limit: 2000, used: 2000, remaining: 0, resets_at: day(21) }] };
+  const t = text(usage("client_admin", { [k("plan", T)]: plan(out) }));
+  for (const s of ["Used up", "0 of 2,000 left", "AI builds are paused", "Upgrade", "Buy credits"]) assert.ok(t.includes(s), `missing: ${s}`);
+  const t2 = text(usage("client_admin", { [k("plan", T)]: plan({ ...out, allowance: { ...out.allowance, balance: 120 } }) }));
+  assert.ok(t2.includes("Now using bought credits") && !t2.includes("AI builds are paused"));
+});
+
+test("Billing shows the plan's end, transactions with status pills, details, Razorpay and cancel", () => {
   const t = text(billing("client_admin"));
-  for (const s of ["Review your subscription and payment details", "Your plan will expire on", "Transaction history",
+  for (const s of ["Review your subscription and payment details", "Paid through", "Transaction history",
     "500 AI credits", "Paid", "Refunded", "Void", "Failed", "₹1,299", "₹2,999", "Billing information", "Edit", "accounts@example.com",
-    "1 Test Road, Pune, Maharashtra, 411001 India", "Payment methods", "Add new", "Visa •••• 4242", "Default", "Expires 08/2029",
-    "UPI · payer@okstandin", "Cancel plan", "If you cancel, access to your plan features ends on"]) assert.ok(t.includes(s), `missing: ${s}`);
+    "1 Test Road, Pune, Maharashtra, 411001 India", "Payments", "Razorpay", "PublishPDF never sees or keeps your payment details",
+    "Cancel plan", "If you cancel, Pro stays on until"]) assert.ok(t.includes(s), `missing: ${s}`);
+  // Razorpay only: no saved cards, no "add a card", no card or UPI wording
+  for (const s of ["Payment methods", "Add new", "Visa", "UPI", "netbanking"]) assert.ok(!t.includes(s), `should not show: ${s}`);
 });
 
 test("a cancelled plan says when it ends and offers no second cancel", () => {
@@ -87,17 +99,28 @@ test("a cancelled plan says when it ends and offers no second cancel", () => {
   assert.ok(!/Cancel plan\s*$/.test(t) && !t.includes("If you cancel"));
 });
 
-test("a reviewer can't edit details, add or change methods, or cancel", () => {
+test("with no paid month there is nothing to cancel, so no cancel box", () => {
+  const t = text(billing("client_admin", { plan: { paid_through: null } }));
+  assert.ok(!t.includes("Cancel plan") && !t.includes("no paid plan"));
+});
+
+test("a booked move to a cheaper plan shows on Billing, with no cancel", () => {
+  const t = text(billing("client_admin", { plan: { next: { plan: "starter", name: "Starter", starts_at: day(20), paid_through: day(50) } } }));
+  assert.ok(t.includes("Starter starts on") && !t.includes("Cancel plan"));
+});
+
+test("a reviewer can't edit details or cancel", () => {
   const html = billing("client_reviewer");
   const t = text(html);
-  assert.ok(!t.includes("Add new") && !t.includes(" Edit ") && !html.includes("Options for Visa"));
+  assert.ok(!t.includes(" Edit "));
   assert.ok(!html.includes('class="danger-solid pill"'));
 });
 
+const quote = (action, amount, extra = {}) => ({ action, amount_inr: amount, credit_inr: 0, starts_at: day(0), blocked: null, ...extra });
 const PLANS = [
-  { key: "free", name: "Free trial", price_inr_month: 0, credits: 150, blurb: "server words", features: ["server feature"], payable: false, per_credit_inr: null, builds: 13, trial: true },
-  { key: "starter", name: "Starter", price_inr_month: 2499, credits: 500, blurb: "server words", features: ["server feature"], payable: true, per_credit_inr: 5, builds: 45 },
-  { key: "pro", name: "Pro", price_inr_month: 7999, credits: 2000, blurb: "server words", features: ["server feature"], payable: true, per_credit_inr: 4, builds: 181 },
+  { key: "free", name: "Free trial", price_inr_month: 0, credits: 150, blurb: "server words", features: ["server feature"], payable: false, per_credit_inr: null, builds: 13, trial: true, quote: null },
+  { key: "starter", name: "Starter", price_inr_month: 2499, credits: 500, blurb: "server words", features: ["server feature"], payable: true, per_credit_inr: 5, builds: 45, quote: quote("new", 2499) },
+  { key: "pro", name: "Pro", price_inr_month: 7999, credits: 2000, blurb: "server words", features: ["server feature"], payable: true, per_credit_inr: 4, builds: 181, quote: quote("new", 7999) },
   { key: "enterprise", name: "Enterprise", price_inr_month: null, credits: null, blurb: "server words", features: ["server feature"], payable: false, per_credit_inr: null, builds: null },
 ];
 const trialPlan = (extra = {}) => plan({ plan: "free", plan_info: PLANS[0], plans: PLANS, paid_through: null,
@@ -118,7 +141,25 @@ test("plan cards say what the pricing page says, and choosing one goes straight 
 test("without payments set up, plans show their price but can't be bought, and say why", () => {
   const html = renderPlans(trialPlan({ payments_ready: false }));
   assert.match(html, /disabled=""[^>]*>(<span[^>]*>)?Choose Starter/);
-  assert.ok(text(html).includes("Payments aren't set up on this platform yet"));
+  assert.ok(text(html).includes("Online payment is being switched on"));
+});
+
+test("on a paid plan, cards say what switching does: upgrade now with credit, downgrade later, another month", () => {
+  const plans = PLANS.map((p) => p.key === "starter" ? { ...p, quote: quote("renew", 2499, { starts_at: day(20) }) }
+    : p.key === "pro" ? { ...p, quote: quote("upgrade", 6850.5, { credit_inr: 1648.5 }) } : p);
+  const t = text(renderPlans(plan({ plan: "starter", plan_info: plans[1], plans })));
+  for (const s of ["Upgrade to Pro", "₹6,850.50 today", "₹1,649 off for the unused days of Starter", "Add another month", "Current"])
+    assert.ok(t.includes(s), `missing: ${s}`);
+  const down = PLANS.map((p) => p.key === "starter" ? { ...p, quote: quote("downgrade", 2499, { starts_at: day(20) }) }
+    : p.key === "pro" ? { ...p, quote: quote("renew", 7999, { starts_at: day(20) }) } : p);
+  const t2 = text(renderPlans(plan({ plan: "pro", plan_info: down[2], plans: down })));
+  assert.ok(t2.includes("Switch to Starter") && t2.includes("when Pro ends"));
+});
+
+test("an Enterprise request reads as a request, with a readable date", () => {
+  const t = text(renderPlans(trialPlan({ requested: "enterprise", requested_at: "2026-12-10T08:00:00Z" })));
+  assert.ok(t.includes("You asked about Enterprise on 10 Dec 2026") && t.includes("Request sent"));
+  assert.ok(!t.includes("isn't on a plan yet"));
 });
 
 test("time until a reset reads as days and hours", () => {

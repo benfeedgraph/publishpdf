@@ -4,6 +4,7 @@ import { useMe } from "../App";
 import { dashboardPath } from "../enter";
 import { PUBLIC_HOME } from "../paths";
 import { IntelidexByline, Logo } from "./Brand";
+import ThemeToggle from "./ThemeToggle";
 
 /** The public pages' top bar (the landing page and /pricing). `onHome`: the section links are
  *  anchors on this page; elsewhere they lead back to the landing page's sections. */
@@ -22,6 +23,7 @@ export function PublicBar({ onHome = false }: { onHome?: boolean }) {
         <a href={at("features")}>Features</a><Link to="/pricing">Pricing</Link><a href={at("faq")}>FAQ</a>
       </nav>
       <div className="lp-bar-actions">
+        <ThemeToggle />
         {dashboard ? <Link className="button primary" to={dashboard}>Open dashboard</Link> : (
           <>
             <Link className="button ghost" to="/login">Sign in</Link>

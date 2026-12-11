@@ -15,7 +15,19 @@ interface Plan {
   payable: boolean; per_credit_inr: number | null; builds: number | null;
   /** The Free plan while the free trial is on (backend/app/plans.py): its credits are for the trial. */
   trial?: boolean;
+  /** What choosing it now does (backend/app/payments.py plan_quote), or null when it can't be bought here. */
+  quote?: PlanQuote | null;
 }
+export interface PlanQuote {
+  /** new: a month from now · renew: another month after the paid one · upgrade: starts now, the unused
+   *  part of the current month taken off · downgrade: paid now, starts when the paid month ends. */
+  action: "new" | "renew" | "upgrade" | "downgrade";
+  amount_inr: number; credit_inr: number; starts_at: string;
+  /** Why it can't be bought right now (a switch is already booked), or null. */
+  blocked: string | null;
+}
+/** What a plan unlocks (backend/app/plans.py FEATURES). */
+export type Feature = "custom_domain" | "data_exports" | "long_ai";
 export interface PlanLimit { key: string; name: string; limit: number; used: number; remaining: number; resets_at: string | null }
 export interface PlanState {
   plan: string | null; plan_info: Plan | null; requested: string | null; requested_at: string | null;
@@ -25,7 +37,16 @@ export interface PlanState {
   limits: PlanLimit[]; plans: Plan[];
   /** The free trial (backend/app/trial.py), or null on a paid plan. */
   trial?: TrialState | null;
+  /** A cheaper plan already paid for, starting when the current paid month ends. */
+  next?: { plan: string; name: string; starts_at: string; paid_through: string } | null;
+  /** What this plan unlocks, and the cheapest plan with each feature. */
+  features?: Record<Feature, boolean>;
+  feature_plans?: Record<Feature, string>;
+  long_report_pages?: number;
 }
+
+/** Said when Razorpay isn't connected yet: to a customer, not to whoever runs the platform. */
+export const PAY_OFF = "Online payment is being switched on. To change your plan now, write to your PublishPDF contact.";
 export interface TrialState {
   started_at: string; ends_at: string; ended: boolean; days: number; days_left: number;
   daily_pdfs: number; pdfs_today: number; next_upload_at: string | null; pages: number; credits: number;
@@ -104,7 +125,7 @@ function BalanceCard({ data }: { data: PlanState }) {
         </div>
         <div className="plan-chip">
           <span className="muted small">Plan</span>
-          <strong>{data.plan_info?.name ?? "No plan yet"}</strong>
+          <strong>{data.plan_info?.name ?? "Custom"}</strong>
           <span className="muted small">{monthly === null ? "No monthly limit" : `${monthly.toLocaleString()} credits a month`}</span>
         </div>
       </div>
@@ -147,7 +168,7 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
   });
 
   const refresh = () => {
-    for (const k of ["payments", "transactions", "credits", "payment-methods"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
+    for (const k of ["payments", "transactions", "credits"]) qc.invalidateQueries({ queryKey: [k, tenantId] });
   };
 
   /** Choosing a plan opens Razorpay's checkout for one month of it straight away. */
@@ -168,7 +189,11 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
         setPaying(null);
         qc.setQueryData(["plan", tenantId], out.plan_state);
         const p = out.payment;
-        setNotice({ kind: "ok", body: <>
+        const booked = out.plan_state.next;
+        setNotice({ kind: "ok", body: booked && booked.plan === plan.key ? <>
+          <strong>Payment received. {booked.name} starts on {utcDay(booked.starts_at)}.</strong><br />You keep {out.plan_state.plan_info?.name} and its
+          credits until then. Payment ID <code>{p?.payment_id}</code>.
+        </> : <>
           <strong>Payment received. You're on {p?.plan_name}.</strong><br />{p?.credits.toLocaleString()} AI credits a month are ready to use now.
           {p?.paid_through && <> Paid through {utcDay(p.paid_through)}.</>} Payment ID <code>{p?.payment_id}</code>.
         </> });
@@ -177,12 +202,12 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
       failed: (why) => {
         setNotice({ kind: "bad", body: <>
           <strong>The payment didn't go through.</strong> {why} Your plan hasn't changed. If money left your account, Razorpay
-          refunds it automatically. You can choose a plan and try again.
+          refunds it automatically. You can try again.
         </> });
       },
       closed: (afterFailure) => {
         setPaying(null);
-        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged; choose a plan to try again." });
+        if (!afterFailure) setNotice({ kind: "info", body: "Checkout closed. You weren't charged." });
         refresh();
       },
       error: (m) => { setPaying(null); setNotice({ kind: "bad", body: m }); refresh(); },
@@ -193,23 +218,27 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
     <div className="card change-plan">
       <div className="card-head">
         <h2>Change plan</h2>
-        <span className="muted small">Prices in INR before 18% GST · one month at a time, through Razorpay</span>
+        <span className="muted small">Prices in INR before 18% GST · paid monthly through Razorpay</span>
       </div>
       {notice && <div className={`callout ${notice.kind} small notice`} role="status">{notice.body}</div>}
-      {!data.plan && <p className="muted small">Your workspace isn't on a plan yet, so the limit your PublishPDF contact set applies.</p>}
-      {data.requested && (
-        <p className="callout info small">You asked to move to <strong>{data.plans.find((p) => p.key === data.requested)?.name}</strong>
-          {data.requested_at ? ` on ${new Date(data.requested_at).toLocaleDateString()}` : ""}. We'll switch it and let you know.</p>
+      {data.next && (
+        <p className="callout info small"><strong>{data.next.name} starts on {utcDay(data.next.starts_at)}</strong>, when your
+          {" "}{data.plan_info?.name} month ends. It's paid for; you keep {data.plan_info?.name} until then.</p>
+      )}
+      {data.requested && data.requested !== data.plan && (
+        <p className="callout info small">You asked about <strong>{data.plans.find((p) => p.key === data.requested)?.name}</strong>
+          {data.requested_at ? ` on ${utcDay(data.requested_at)}` : ""}. Our team will get in touch to set it up.</p>
       )}
       <div className="plans">
         {data.plans.map((p) => {
           const c = cardCopy(p, data.trial);
           const isCurrent = p.key === data.plan;
-          const buyable = p.payable && !!p.price_inr_month && data.payments_ready;
+          const q = data.payments_ready ? p.quote : null;
+          const isNext = data.next?.plan === p.key;
           return (
             <div key={p.key} className={`plan${isCurrent ? " current" : ""}${c.popular ? " popular" : ""}${paying === p.key ? " selected" : ""}`}>
               {c.popular && !isCurrent && <span className="plan-badge">Most popular</span>}
-              <div className="plan-name"><h3>{c.name}</h3>{isCurrent && <span className="badge info">Current</span>}</div>
+              <div className="plan-name"><h3>{c.name}</h3>{isCurrent ? <span className="badge info">Current</span> : isNext ? <span className="badge">Next</span> : null}</div>
               <p className="plan-blurb">{c.blurb}</p>
               <div className="plan-price">
                 {p.trial ? <><strong>Free</strong><span>for {data.trial?.days ?? 7} days</span></>
@@ -225,17 +254,19 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
               </div>
               <ul className="plan-features">{c.features.map((f) => <li key={f}><IconCheck size={15} />{f}</li>)}</ul>
               <div className="plan-cta">
-                {isCurrent ? <button type="button" className="secondary" disabled>Your current plan</button>
+                {isAdmin && q && !isNext && <p className="plan-switch small">{switchLine(q, p, data)}</p>}
+                {isNext ? <button type="button" className="secondary" disabled>Starts {utcDay(data.next!.starts_at)}</button>
+                  : isCurrent && !(isAdmin && q) ? <button type="button" className="secondary" disabled>Your current plan</button>
                   : !isAdmin ? null
                   : p.payable ? (
-                    <Button className={c.popular ? "primary" : "secondary"} busy={paying === p.key} busyLabel="Opening Razorpay"
-                      disabled={!buyable || (paying !== null && paying !== p.key)} onClick={() => { void pay(p); }}>
-                      {c.cta}
+                    <Button className={c.popular || q?.action === "upgrade" ? "primary" : "secondary"} busy={paying === p.key} busyLabel="Opening Razorpay"
+                      disabled={!q || !!q.blocked || (paying !== null && paying !== p.key)} onClick={() => { void pay(p); }}>
+                      {ctaLabel(q, c.cta, c.name)}
                     </Button>
                   ) : p.price_inr_month === null ? (
                     <Button className="secondary" disabled={data.requested === p.key}
                       busy={ask.isPending && ask.variables === p.key} busyLabel="Sending request" onClick={() => ask.mutate(p.key)}>
-                      {data.requested === p.key ? "Requested" : c.cta}
+                      {data.requested === p.key ? "Request sent" : c.cta}
                     </Button>
                   ) : null}
               </div>
@@ -245,14 +276,38 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
       </div>
       {isAdmin && (
         <p className="pay-hint small">
-          {data.payments_ready
-            ? "Choosing a plan opens Razorpay's secure checkout: pay by card, UPI, netbanking or wallet. New credits start the moment the payment is confirmed; nothing renews by itself."
-            : "Payments aren't set up on this platform yet, so plans can't be bought here. Your PublishPDF contact can switch your plan."}
+          {!data.payments_ready ? PAY_OFF
+            : blockedWhy(data) ?? "Plans are paid one month at a time through Razorpay's secure checkout. Nothing renews by itself. Moving up starts straight away, with the unused days of your current month taken off the price; moving down starts when your paid month ends."}
         </p>
       )}
       {msg && <p className="small" role="status" style={{ margin: "8px 0 0" }}>{msg}</p>}
     </div>
   );
+}
+
+/** The plan button's words, from what choosing it does. */
+function ctaLabel(q: PlanQuote | null | undefined, cta: string, name: string): string {
+  if (!q) return cta;
+  if (q.action === "renew") return "Add another month";
+  if (q.action === "upgrade") return `Upgrade to ${name}`;
+  if (q.action === "downgrade") return `Switch to ${name}`;
+  return cta;
+}
+
+/** What paying does and costs, over the button: "₹6,850 today · ₹1,149 off for unused Starter days". */
+function switchLine(q: PlanQuote, p: Plan, data: PlanState): ReactNode {
+  const now = data.plan_info?.name ?? "your plan";
+  if (q.action === "upgrade") {
+    return <><strong>{inr(q.amount_inr, q.amount_inr % 1 ? 2 : 0)} today</strong> · starts now{q.credit_inr > 0 && <>, {inr(q.credit_inr, 0)} off for the unused days of {now}</>}</>;
+  }
+  if (q.action === "downgrade") return <>Pay {inr(q.amount_inr)} now · starts {utcDay(q.starts_at)}, when {now} ends</>;
+  if (q.action === "renew") return <>Pay {inr(q.amount_inr)} · runs from {utcDay(q.starts_at)} for a month</>;
+  return p.price_inr_month ? <>Pay {inr(q.amount_inr)} · starts as soon as it's paid</> : null;
+}
+
+/** Why no plan can be bought right now (a switch already booked), or null. */
+function blockedWhy(data: PlanState): string | null {
+  return data.plans.map((p) => p.quote?.blocked).find(Boolean) ?? null;
 }
 
 function PaymentsCard({ tenantId }: { tenantId: string }) {

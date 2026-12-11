@@ -154,7 +154,7 @@ function MarkBars({ x, y, size }: { x: number; y: number; size: number }) {
     <g>
       {MARK_BARS.map((b, k) => {
         const h = b.h * size;
-        const r = <rect key={k} x={x} y={top} width={b.w * size} height={h} rx={h * .25} fill={b.tone ?? "#ECEEEF"} />;
+        const r = <rect key={k} x={x} y={top} width={b.w * size} height={h} rx={h * .25} fill={b.tone ?? "currentColor"} />;
         top += h + .022 * size;
         return r;
       })}

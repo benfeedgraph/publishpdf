@@ -31,14 +31,14 @@ export function loadCheckout(): Promise<void> {
 export const CHECKOUT_DID_NOT_LOAD = "Razorpay's checkout didn't load, so nothing was charged. Check your connection and try again.";
 export const checkoutLoadError = (m: string) => m === "checkout.js did not load" || m === "no Razorpay";
 
-/** Options for Checkout.js from a server order: the workspace's Razorpay customer (so the payer
- * can save a card or UPI ID with Razorpay) and the dashboard's accent colour. */
+/** Options for Checkout.js from a server order: the workspace's Razorpay customer (nothing is
+ * saved for next time) and the dashboard's accent colour. */
 export function checkoutOptions(order: Order): Record<string, unknown> {
   const accent = getComputedStyle(document.documentElement).getPropertyValue("--accent").trim();
   return {
     key: order.key_id, amount: order.amount, currency: order.currency, order_id: order.order_id,
     name: order.name, description: order.description, prefill: order.prefill,
-    ...(order.customer_id ? { customer_id: order.customer_id, remember_customer: order.remember_customer ?? true } : {}),
+    ...(order.customer_id ? { customer_id: order.customer_id, remember_customer: order.remember_customer ?? false } : {}),
     ...(accent ? { theme: { color: accent } } : {}),
   };
 }

@@ -314,7 +314,15 @@ def _build_options(ctx: Context, page_count: int, checks: dict | None = None) ->
         allowance = ai_usage.allowance(ctx)
     except Exception:  # noqa: BLE001 - the options still show without the allowance
         allowance = None
-    return {"default": build_modes.DEFAULT_MODE, "options": build_modes.options(page_count),
+    from app import plans
+    with db.session(ctx) as s:
+        long_ok = page_count <= plans.LONG_REPORT_PAGES or plans.tenant_has(s, ctx.require_tenant(), "long_ai")
+    options = build_modes.options(page_count)
+    if not long_ok:
+        # (shown on the option: full AI on this many pages needs Pro)
+        options = [{**o, "available": False, "locked": True, "unavailable_reason": plans.locked_message("long_ai")}
+                   if o["mode"] == "full" else o for o in options]
+    return {"default": build_modes.DEFAULT_MODE if long_ok else "layout", "options": options,
             "allowance": allowance, "credit_usd": get_settings().ai_credit_usd,
             "landing": build_modes.landing_option(page_count), "checks": checks,
             "editions": editions.options()}
@@ -356,6 +364,7 @@ def create_from_source(body: CreateIn, ctx: Context = Depends(require("report.up
             trial.check_upload(s, ctx)
             src = trial.limit_source(s, ctx, src)      # a trial builds the first pages only
             _check_build_estimate(body.build_mode, src.page_count, body.credits_shown)
+            _check_long_ai(s, ctx, body.build_mode, src.page_count)
             from app import build_modes
             landing = body.landing and build_modes.landing_available(src.page_count)
             v = create_version(s, ctx, src,
@@ -390,6 +399,15 @@ def _set_upload_design(s, ctx: Context, v: ReportVersion, design: str, theme_ove
     report.theme_override = override
     audit.record(s, ctx, "theme.report_override_changed", target_type="report", target_id=report.id,
                  before={"theme_override": before}, after={"theme_override": override, "source": f"upload:{design}"})
+
+
+def _check_long_ai(s, ctx: Context, mode: str, page_count: int) -> None:
+    """Full AI on a PDF longer than plans.LONG_REPORT_PAGES is a Pro plan feature; AI layout
+    works on any length on every plan."""
+    from app import plans
+    if mode == "full" and page_count > plans.LONG_REPORT_PAGES and not plans.tenant_has(s, ctx.require_tenant(), "long_ai"):
+        raise FieldError(402, f"This PDF has {page_count} pages. {plans.locked_message('long_ai')} "
+                              "Or build it with AI layout, which works on any length.", "upgrade")
 
 
 def _check_build_estimate(mode: str, page_count: int, credits_shown: int | None) -> None:
@@ -935,6 +953,7 @@ def change_build_mode(report_id: uuid.UUID, version_id: uuid.UUID, body: BuildMo
             raise HTTPException(409, "This version is still being processed. Try again when it has finished.")
         page_count, _, _ = _schema_bits(s, v.id)
         _check_build_estimate(body.build_mode, page_count or 0, body.credits_shown)
+        _check_long_ai(s, ctx, body.build_mode, page_count or 0)
         from app import build_modes
         before = build_mode_of(s, v.id)
         before_landing = landing_of(s, v.id)

@@ -5,11 +5,15 @@ import { BrowserRouter } from "react-router-dom";
 import { ApiError } from "./api";
 import App from "./App";
 import { firstRenderIsPrerendered } from "./enter";
+import { initTheme } from "./theme";
 import "./brand/brand-tokens.css";
 import "./styles.css";
 import "./ux-b.css";
 import "./billing.css";
 import "./theme-intelidex.css";
+
+// Light or dark: index.html already set it before the first paint; from here on follow the device and other tabs.
+initTheme();
 
 const queryClient = new QueryClient({
   defaultOptions: {

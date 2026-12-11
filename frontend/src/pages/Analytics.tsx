@@ -38,10 +38,22 @@ export default function Analytics() {
   return (
     <>
       <h1>Analytics</h1>
+      <p className="muted analytics-intro">
+        Track who reads <strong className="ink">your published report site</strong>: the pages your investors and readers visit
+        . This is your own tracking, for your site only. It has nothing to do with PublishPDF's
+        website or this dashboard.
+      </p>
       <form className="card stack" onSubmit={submit}>
-        <h2>Google Analytics 4</h2>
-        <p className="muted small">Added only to your published report pages, never to this dashboard or anyone else's site.</p>
-        <label className="field"><span className="label">Measurement ID</span><input value={gid} disabled={!isAdmin} onChange={(e) => setGid(e.target.value.toUpperCase())} placeholder="G-XXXXXXXXXX" pattern="G-[A-Z0-9]{4,12}" /></label>
+        <h2>Connect your Google Analytics</h2>
+        <ol className="analytics-steps small">
+          <li>In <strong>your</strong> Google Analytics account, open Admin → Data streams and add a Web stream for your report site's address.</li>
+          <li>Copy that stream's <strong>Measurement ID</strong> (it starts with <code>G-</code>) and paste it below.</li>
+          <li>Save. Every page of your published reports sends visits to your GA property from the next visit on, so the numbers show up in
+            your own Google Analytics reports.</li>
+        </ol>
+        <p className="muted small">Your ID is added only to your published report pages, never to this dashboard, PublishPDF's website or
+          anyone else's site. Without an ID, the visit counts below still work.</p>
+        <label className="field"><span className="label">Your GA4 Measurement ID</span><input value={gid} disabled={!isAdmin} onChange={(e) => setGid(e.target.value.toUpperCase())} placeholder="G-XXXXXXXXXX" pattern="G-[A-Z0-9]{4,12}" /></label>
         <label className="check"><input type="checkbox" checked={banner} disabled={!isAdmin} onChange={(e) => setBanner(e.target.checked)} /> Show a cookie consent banner (analytics load only after a visitor accepts)</label>
         {!banner && (
           <label className="field"><span className="label">Why no banner? (recorded in the audit log)</span>
@@ -53,13 +65,15 @@ export default function Analytics() {
 
       <div className="card">
         <div className="toolbar">
-          <h2>Visits (from our servers, no cookies)</h2>
+          <h2>Visits to your report site</h2>
           <select value={days} onChange={(e) => setDays(Number(e.target.value))} aria-label="Period"><option value={7}>Last 7 days</option><option value={30}>Last 30 days</option><option value={90}>Last 90 days</option></select>
           {stats.isFetching && !stats.isPending && <Spinner label="Updating" />}
         </div>
         {stats.isPending && <SkeletonRows label="Loading visits" />}
         {stats.isError && <p className="error">{stats.error.message}</p>}
-        {stats.data && stats.data.daily.length === 0 && <p className="muted">No visits yet.</p>}
+        <p className="muted small" style={{ margin: "0 0 10px" }}>Counted by PublishPDF's servers as pages of your published reports are served:
+          no cookies and no Google Analytics needed. Your GA reports may differ, since they count only visitors who accept cookies.</p>
+        {stats.data && stats.data.daily.length === 0 && <p className="muted">No visits yet. Publish a report and share its link.</p>}
         {stats.data && stats.data.daily.length > 0 && (
           <>
             <div className="bars" role="img" aria-label="Daily visits: people and crawlers">

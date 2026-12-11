@@ -98,6 +98,41 @@
 .bp-hero-facts dd { margin: 2px 0 0; font-weight: 650; font-size: 15px; color: var(--text); font-variant-numeric: tabular-nums; }
 .bp-hero-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 
+/* two cards side by side, the same height */
+.bp-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 18px; align-items: stretch; }
+.bp-pair > .bp-section { display: flex; flex-direction: column; }
+.bp-pair > .bp-section > .bp-section-body { flex: 1; }
+.billing-page > .bp-stats + .bp-section { margin-top: 0; }
+
+/* the plan's credits: left (big), the meter, used and when they come back; red when used up */
+.bp-meter .bp-stat-head .bp-pill { margin-left: auto; }
+.bp-meter .bp-bar { margin: 4px 0 2px; }
+.bp-meter.low { border-color: color-mix(in srgb, var(--warn) 35%, var(--border)); }
+.bp-meter.out { border-color: color-mix(in srgb, var(--danger) 40%, var(--border));
+  background: linear-gradient(160deg, color-mix(in srgb, var(--danger) 7%, var(--surface)) 0%, var(--surface) 75%); }
+.bp-meter.out .bp-stat-value { color: var(--danger); }
+.bp-meter-out { margin-top: 8px; padding: 10px 12px; border-radius: 12px; font-size: 13px; line-height: 1.45; color: var(--text-2);
+  background: color-mix(in srgb, var(--danger) 8%, var(--surface)); border: 1px solid color-mix(in srgb, var(--danger) 22%, var(--border)); }
+.bp-meter-out strong { color: var(--text); }
+.bp-meter-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+/* a feature the plan doesn't include */
+.bp-locked { display: flex; align-items: center; gap: 16px; padding: 18px 20px; margin: 0 0 18px; border-radius: 18px;
+  border: 1px dashed var(--border-strong); background: var(--surface); }
+.bp-locked .bp-chip { background: var(--surface-2); color: var(--muted); }
+.bp-locked-main { flex: 1; min-width: 0; }
+.bp-locked h2 { margin: 0 0 4px; font-size: 1.02rem; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bp-locked p { margin: 0; font-size: 13.5px; }
+.nav-lock { margin-left: auto; color: var(--muted); display: inline-grid; opacity: .8; }
+
+/* short facts with a lead-in */
+.bp-facts { list-style: none; margin: 0; padding: 12px 0 4px; display: grid; gap: 12px; font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.bp-facts strong { color: var(--text); }
+
+/* what choosing a plan does, over its button */
+.plan-switch { margin: 0 0 8px; color: var(--text-2); line-height: 1.4; }
+.plan-switch strong { color: var(--text); }
+
 .bp-danger-zone { border-color: color-mix(in srgb, var(--danger) 28%, var(--border)); }
 .bp-danger-zone .bp-section-head h2 { color: var(--danger); }
 .bp-ib { display: inline-flex; align-items: center; gap: 6px; }
@@ -107,7 +142,8 @@
   .bp-hero-actions { justify-content: flex-start; }
 }
 @media (max-width: 980px) {
-  .bp-stats { grid-template-columns: 1fr; }
+  .bp-stats, .bp-pair { grid-template-columns: 1fr; }
+  .bp-locked { flex-wrap: wrap; }
   .bp-grid { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
@@ -174,17 +210,6 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
   background: var(--surface-2); border-radius: 12px; }
 .bp-txn-detail dt { color: var(--muted); }
 .bp-txn-detail dd { margin: 0; overflow-wrap: anywhere; }
-
-/* payment methods */
-.bp-method-icon { width: 42px; height: 30px; border-radius: 8px; border: 1px solid var(--border); display: grid; place-items: center; color: var(--text-2); flex: none;
-  background: var(--surface-2); }
-.bp-method-icon.upi { color: var(--ok); }
-.bp-menu-wrap { position: relative; }
-.bp-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 20; min-width: 160px; padding: 6px; border-radius: 12px;
-  background: var(--surface); border: 1px solid var(--border); box-shadow: 0 12px 32px -12px rgba(0, 0, 0, .28); }
-.bp-menu button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 10px; border-radius: 8px; color: var(--text); }
-.bp-menu button:hover { background: var(--surface-2); }
-.bp-menu button.danger { color: var(--danger); }
 
 .bp-confirm { margin: 12px 0 0; padding: 14px 16px; border: 1px solid var(--border); border-left: 3px solid var(--danger); border-radius: 12px;
   background: var(--surface); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
@@ -296,3 +321,7 @@ button.danger-solid:hover:not(:disabled) { filter: brightness(1.08); }
 .trial-ended { margin: 0 0 18px; }
 @media (max-width: 1100px) { .bp-stats.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .bp-stats.four { grid-template-columns: 1fr; } }
+
+/* Analytics: whose site is tracked, and the steps to connect GA */
+.analytics-intro { max-width: 760px; margin: -4px 0 16px; }
+.analytics-steps { margin: 0; padding-left: 20px; display: grid; gap: 6px; color: var(--text-2); line-height: 1.5; }

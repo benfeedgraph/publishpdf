@@ -4618,7 +4618,7 @@ def _replan(s: dict, back: set[str]) -> None:
 
 def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, logo_src: str | None = None,
                      images: dict[str, bytes] | None = None, pdf_bytes: bytes | None = None, pieces=None,
-                     text_as_path: bool = True, locked: dict | None = None) -> dict[str, bytes]:
+                     text_as_path: bool = True, locked: dict | None = None, exports: bool = True) -> dict[str, bytes]:
     """All files for one v2 report version, keyed by path relative to the site root (as
     site.render_report). `images`: the PDF's own picture files, by the keys the image and piece
     records name. With `pdf_bytes` and `pieces` (app/v2/pieces.py's pages, or the labelled pages
@@ -4715,9 +4715,9 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         hero_kind=docmeta.kind_shown(m, REPORT_TYPE_TITLE), hero_title=None if docmeta.legacy(m) else m.get("title"),
         pdf_href=href("source.pdf"), disclaimer_html=Markup(disclaimer_html(disclaimer)), logo_src=logo_src,
         powered_by=powered_by_html(theme), fonts_href=theming.google_fonts_href(theme),
-        downloads=[{"href": href("report.md"), "title": "Markdown"}, {"href": href("figures.json"), "title": "Figures (JSON)"},
+        downloads=None if not exports else [{"href": href("report.md"), "title": "Markdown"}, {"href": href("figures.json"), "title": "Figures (JSON)"},
                    {"href": href("figures.csv"), "title": "Figures (CSV)"}],
-        alternates=[{"type": "text/markdown", "href": href("report.md"), "title": "Markdown version"},
+        alternates=None if not exports else [{"type": "text/markdown", "href": href("report.md"), "title": "Markdown version"},
                     {"type": "application/json", "href": href("figures.json"), "title": "Figures as JSON"},
                     {"type": "text/csv", "href": href("figures.csv"), "title": "Figures as CSV"}],
         front=front, cover_title=cover_title, inline_anchors=inline,
@@ -4770,14 +4770,15 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
             jsonld=Markup(crawl_v2.jsonld(doc, base, href(""), title, desc, sections))).encode()
     for k in [k for k in files if k.endswith(".html")]:
         files[k] = site._with_emphasis_css(files[k], theme)
-    files[base.lstrip("/") + "report.md"] = render_markdown_v2(doc, base).encode()
-    js, cs = figures_v2(doc, base)
-    files[base.lstrip("/") + "figures.json"] = js.encode()
-    files[base.lstrip("/") + "figures.csv"] = cs.encode()
-    for s in sections:
-        for b in s["blocks"]:
-            if b["type"] in ("chart", "table"):
-                files[base.lstrip("/") + f"data/{b['id']}.csv"] = block_csv(b, figures).encode()
+    if exports:            # the Markdown, JSON and CSV copies: a Pro plan feature (app.plans)
+        files[base.lstrip("/") + "report.md"] = render_markdown_v2(doc, base).encode()
+        js, cs = figures_v2(doc, base)
+        files[base.lstrip("/") + "figures.json"] = js.encode()
+        files[base.lstrip("/") + "figures.csv"] = cs.encode()
+        for s in sections:
+            for b in s["blocks"]:
+                if b["type"] in ("chart", "table"):
+                    files[base.lstrip("/") + f"data/{b['id']}.csv"] = block_csv(b, figures).encode()
     # the PDF's own picture files the pages show (and those the cuts point at)
     for path, data in cut_files.items():
         files[base.lstrip("/") + path] = data

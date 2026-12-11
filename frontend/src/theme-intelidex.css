@@ -341,3 +341,71 @@ ol.steps li.current { background: var(--ix-azure); color: #fff; border-color: tr
 :root[data-theme="dark"] .ws-switch select, :root[data-theme="dark"] .sidebar select { background-color: rgba(255, 255, 255, .05); }
 :root[data-theme="dark"] .pp-logo { color: #ECEEEF; }
 :root[data-theme="dark"] .wizard-footer { background: rgba(20, 25, 29, .88); }
+
+/* ---- theme toggle (components/ThemeToggle.tsx) in the sidebar foot ---- */
+.theme-toggle { width: 30px; height: 30px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; transition: background .12s, color .12s; }
+.theme-toggle:hover { background: rgba(11, 14, 16, .06); color: var(--text); }
+.theme-toggle .ico { display: block; }
+
+/* ---- dark mode, continued: everything that still carried a light value ----
+ * Tokens above do most of the work; these rules replace the hard-coded light colours left in
+ * styles.css, ux-b.css and the light rules of this file (billing.css's own dark block is
+ * restated here for the classes the dashboard shares, so this file alone is enough). */
+:root[data-theme="dark"] {
+  --series-1: #4DA3FF; --series-2: #2BC8D9; --series-3: #A8D1FF; --series-4: #E0A24A;
+  --series-none: #6E777C; --series-other: #4A5258;
+  --lv-500: #4DA3FF;
+  --danger: #FF5470; /* a touch lighter than FeedGraph's #FF3D5A so small red text on its tint stays ≥ 4.5:1 */
+}
+/* shell */
+:root[data-theme="dark"] .sidebar { color: var(--text-2); }
+:root[data-theme="dark"] .sidebar-toggle:hover { background: rgba(255, 255, 255, .07); color: var(--text); }
+:root[data-theme="dark"] .sidebar-foot button.link:hover, :root[data-theme="dark"] .theme-toggle:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+:root[data-theme="dark"] .ws-name, :root[data-theme="dark"] .ws-switch { border-bottom-color: var(--ix-side-edge); }
+:root[data-theme="dark"] .ws-switch select, :root[data-theme="dark"] .sidebar select { color: var(--text); border-color: var(--ix-side-edge); }
+/* controls */
+:root[data-theme="dark"] :where(input:not([type="checkbox"], [type="radio"], [type="color"], [type="range"]), select, textarea) { background-color: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+:root[data-theme="dark"] :where(input, textarea)::placeholder { color: #6E777C; }
+:root[data-theme="dark"] .tabs button:hover:not(.active) { background: rgba(255, 255, 255, .05); }
+:root[data-theme="dark"] .seg button.active, :root[data-theme="dark"] .seg button.on, :root[data-theme="dark"] .tabs button.active { box-shadow: 0 1px 2px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 255, 255, .06); }
+:root[data-theme="dark"] .seg-soft button.on { background: var(--surface); }
+/* buttons */
+:root[data-theme="dark"] button.primary:hover:not(:disabled), :root[data-theme="dark"] a.button.primary:hover { box-shadow: 0 8px 20px -10px rgba(255, 255, 255, .35); }
+:root[data-theme="dark"] button.secondary.danger { background: var(--danger-bg); color: var(--danger); border-color: rgba(255, 61, 90, .35); }
+:root[data-theme="dark"] button.secondary.danger:hover:not(:disabled) { background: rgba(255, 61, 90, .22); color: var(--danger); border-color: rgba(255, 61, 90, .5); }
+:root[data-theme="dark"] button.danger-solid { color: #1A0D0D; }
+/* surfaces */
+:root[data-theme="dark"] .card { background-color: var(--surface); background-image: var(--ix-card-tint); }
+:root[data-theme="dark"] .bp-dialog .card { background: none; }
+:root[data-theme="dark"] .callout.info { background: var(--info-bg); border-color: rgba(77, 163, 255, .28); color: var(--text-2); }
+:root[data-theme="dark"] .callout.ok { background: var(--ok-bg); border-color: rgba(79, 240, 255, .24); }
+:root[data-theme="dark"] .callout.bad { background: var(--danger-bg); border-color: rgba(255, 61, 90, .3); }
+:root[data-theme="dark"] .callout.warn { background: var(--warn-bg); border-color: rgba(255, 154, 31, .3); }
+:root[data-theme="dark"] .count.bad { border-color: transparent; }
+:root[data-theme="dark"] thead th { background: rgba(255, 255, 255, .03); }
+:root[data-theme="dark"] tbody tr:hover { background: rgba(255, 255, 255, .035); }
+:root[data-theme="dark"] .modal-backdrop, :root[data-theme="dark"] .bp-overlay { background: rgba(0, 0, 0, .62); }
+:root[data-theme="dark"] .modal, :root[data-theme="dark"] .bp-dialog { box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 30px 80px -24px rgba(0, 0, 0, .9); }
+:root[data-theme="dark"] .bp-dialog, :root[data-theme="dark"] .wizard-footer, :root[data-theme="dark"] .bp-menu, :root[data-theme="dark"] .range-pop { border-color: rgba(120, 165, 255, .16); }
+:root[data-theme="dark"] .bp-menu, :root[data-theme="dark"] .range-pop { box-shadow: 0 16px 40px -12px rgba(0, 0, 0, .8); }
+:root[data-theme="dark"] .dropzone { border-color: rgba(77, 163, 255, .4); }
+:root[data-theme="dark"] .dropzone:hover, :root[data-theme="dark"] .dropzone.over { border-color: var(--ix-azure); }
+:root[data-theme="dark"] .dz-icon { color: #0B0E10; box-shadow: 0 12px 28px -12px rgba(77, 163, 255, .6); }
+:root[data-theme="dark"] .report-card:hover { border-color: rgba(77, 163, 255, .45); }
+:root[data-theme="dark"] .rc-thumb { box-shadow: 2px 2px 0 rgba(255, 255, 255, .08); }
+:root[data-theme="dark"] .rc-steps span:not(.done):not(.bad) { background: rgba(255, 255, 255, .12); }
+:root[data-theme="dark"] .step:not(.active):hover { background: rgba(255, 255, 255, .05); }
+:root[data-theme="dark"] .step.active .step-n, :root[data-theme="dark"] .step.done .step-n, :root[data-theme="dark"] .step.blocked .step-n,
+:root[data-theme="dark"] ol.steps li.current { color: #0B0E10; }
+:root[data-theme="dark"] .plan-badge { background: #E11A6E; }
+:root[data-theme="dark"] .source-card.active .source-radio { background: radial-gradient(circle, var(--ix-pink) 45%, var(--surface) 50%); }
+:root[data-theme="dark"] .trial-banner { background: rgba(20, 25, 29, .72); border-color: rgba(77, 163, 255, .24); }
+:root[data-theme="dark"] .trial-banner.ended { background: var(--warn-bg); border-color: rgba(255, 154, 31, .3); }
+:root[data-theme="dark"] .approve-disagree { background: var(--warn-bg); }
+:root[data-theme="dark"] .demo-email { border-color: rgba(77, 163, 255, .28); }
+:root[data-theme="dark"] pre.json, :root[data-theme="dark"] pre.email { box-shadow: inset 0 0 0 1px var(--border); }
+:root[data-theme="dark"] .chart-tip { background: #1A2025; box-shadow: 0 0 0 1px var(--border-strong), 0 12px 32px -8px rgba(0, 0, 0, .7); }
+:root[data-theme="dark"] .build-option.rec { background: linear-gradient(180deg, rgba(109, 77, 242, .16) 0%, var(--surface) 55%); }
+:root[data-theme="dark"] .bo-radio { background: var(--surface-2); }
+:root[data-theme="dark"] .bo-credits { color: #B9A8FF; }
+:root[data-theme="dark"] .sk { background-image: linear-gradient(90deg, #161C20 0%, #20272D 50%, #161C20 100%); }

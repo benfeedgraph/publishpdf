@@ -371,7 +371,8 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     reused = bool(memo)
     page_map: list[dict] = []
     files = site.render_report(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), pdf_bytes=pdf,
-                               progress=on_page, layouts=layouts, landing=landing, memo=memo, page_map_sink=page_map)
+                               progress=on_page, layouts=layouts, landing=landing, memo=memo, page_map_sink=page_map,
+                               exports=_exports(ctx))
 
     def keep_drawing() -> None:
         if not reused and memo.get("artwork"):
@@ -396,7 +397,15 @@ def _render_v2(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: byte
             log.warning("v2 picture %s not stored for version %s", k, vid)
     from app import trial
     return v2build.render_v2(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme), images=images,
-                             pdf_bytes=pdf, pieces=_stored_pieces(ctx, vid), locked=trial.locked_pages(pdf))
+                             pdf_bytes=pdf, pieces=_stored_pieces(ctx, vid), locked=trial.locked_pages(pdf),
+                             exports=_exports(ctx))
+
+
+def _exports(ctx: Context) -> bool:
+    """The workspace's plan includes the Markdown, JSON and CSV copies of its reports (app.plans)."""
+    from app import plans
+    with db.session(ctx) as s:
+        return plans.tenant_has(s, ctx.require_tenant(), "data_exports")
 
 
 EXACT_DRAWING = "_exact.json"     # the drawn pages, kept with the bundle (never published) for reuse

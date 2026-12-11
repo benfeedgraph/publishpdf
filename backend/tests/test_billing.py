@@ -452,7 +452,7 @@ def test_the_workspace_gets_one_razorpay_customer_and_checkout_may_save_methods(
     o2 = client.post(f"/api/tenants/{t.id}/plan/checkout", json={"plan": "pro"}).json()
     assert rzp.customers == 1
     assert o1["customer_id"].startswith("cust_") and o1["customer_id"] == o2["customer_id"]
-    assert o1["remember_customer"] is True
+    assert o1["remember_customer"] is False          # nothing saved for next time: Razorpay's checkout each time
     made = [c for c in rzp.calls if c["path"] == "/customers"][0]["body"]
     assert made["notes"] == {"workspace": str(t.id)} and made["name"] == "Demo Co Ltd (synthetic)"
 

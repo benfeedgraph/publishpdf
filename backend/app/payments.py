@@ -267,21 +267,84 @@ def _open_order(ctx: Context, *, kind: str, plan_key: str | None, amount: int, c
     if kind == "credits":
         out["credits"] = credits
     if customer:
-        # Checkout offers to save the card or UPI ID with Razorpay, against this customer.
-        out.update(customer_id=customer, remember_customer=True)
+        # The payment is filed against the workspace's Razorpay customer. Checkout doesn't offer to
+        # save how it was paid: every payment is made afresh in Razorpay's checkout.
+        out.update(customer_id=customer, remember_customer=False)
     return out
 
 
+# What choosing a plan does, as plan_quote says:
+#   new        no paid month running: one month of the plan, starting now, at its price;
+#   renew      the plan it is on: another month, after the paid one;
+#   upgrade    a dearer plan while a paid month runs: starts now, and the unused part of the
+#              current month (what was paid, pro rata by time left) comes off the price;
+#   downgrade  a cheaper plan while a paid month runs: paid now, starts when that month ends.
+MIN_ORDER_PAISE = 100                     # Razorpay's smallest INR order (₹1)
+
+
+def _current_period(s, tid) -> Any:
+    """The workspace's plan, its paid month (with what was paid for it) and any booked switch."""
+    return s.execute(text("""
+        SELECT t.plan, t.plan_paid_through, t.plan_next, t.plan_next_paid_through, now() AS now,
+               p.amount_paise AS paid_paise, p.period_start
+        FROM tenants t
+        LEFT JOIN LATERAL (SELECT amount_paise, period_start FROM payments
+                           WHERE tenant_id = t.id AND kind = 'plan' AND status = 'paid' AND plan = t.plan
+                                 AND period_end = t.plan_paid_through
+                           ORDER BY paid_at DESC LIMIT 1) p ON true
+        WHERE t.id = :t"""), {"t": tid}).one()
+
+
+def plan_quote(s, tid, plan_key: str) -> dict[str, Any] | None:
+    """What paying for `plan_key` now would do and cost (see above), or None when the plan
+    can't be bought here (not payable, or its price isn't set). `blocked` says why it can't be
+    bought right now (a switch is already booked)."""
+    if not plans.payable(plan_key) or not plans.price_inr(plan_key):
+        return None
+    price = plans.price_paise(plan_key)
+    row = _current_period(s, tid)
+    out: dict[str, Any] = {"action": "new", "amount_paise": price, "credit_paise": 0, "starts_at": row.now.isoformat(),
+                           "blocked": None}
+    if row.plan_next and row.plan_next_paid_through and row.plan_next_paid_through > row.now:
+        name = plans.BY_KEY.get(row.plan_next, {}).get("name", row.plan_next)
+        out["blocked"] = (f"Your move to {name} is already booked: it starts on "
+                          f"{row.plan_paid_through:%d %b %Y}. You can change plan again after that.")
+    running = row.plan_paid_through is not None and row.plan_paid_through > row.now
+    if not running or not plans.payable(row.plan or ""):
+        return out
+    if row.plan == plan_key:
+        return {**out, "action": "renew", "starts_at": row.plan_paid_through.isoformat()}
+    current_price = plans.price_inr(row.plan) or 0
+    if (plans.price_inr(plan_key) or 0) > current_price:
+        credit = 0
+        if row.paid_paise and row.period_start:
+            total = (row.plan_paid_through - row.period_start).total_seconds()
+            left = (row.plan_paid_through - row.now).total_seconds()
+            credit = int(row.paid_paise * max(0.0, min(1.0, left / total))) if total > 0 else 0
+        return {**out, "action": "upgrade", "credit_paise": credit, "amount_paise": max(MIN_ORDER_PAISE, price - credit)}
+    return {**out, "action": "downgrade", "starts_at": row.plan_paid_through.isoformat()}
+
+
 def create_order(ctx: Context, plan_key: str, *, email: str | None = None) -> dict[str, Any]:
-    """Open a Razorpay order for one month of a plan, priced by the server's settings."""
+    """Open a Razorpay order for one month of a plan, priced by the server's settings (less the
+    unused part of the current month on an upgrade)."""
     if not plans.payable(plan_key):
         raise PaymentError("This plan can't be paid for here.")
     if not plans.price_inr(plan_key):            # its PLAN_PRICE_INR_* isn't set: nothing to charge
         raise PaymentError(NOT_SET_UP)
     _keys()
+    with db.session(ctx) as s:
+        quote = plan_quote(s, ctx.require_tenant(), plan_key)
+    assert quote is not None
+    if quote["blocked"]:
+        raise PaymentError(quote["blocked"], 409)
     plan = plans.BY_KEY[plan_key]
-    return _open_order(ctx, kind="plan", plan_key=plan_key, amount=plans.price_paise(plan_key), credits=plan["credits"],
-                       notes={"plan": plan_key, "months": "1"}, description=f"{plan['name']} · 1 month", email=email)
+    description = {"upgrade": f"Upgrade to {plan['name']} · 1 month", "downgrade": f"{plan['name']} · 1 month from your next renewal",
+                   "renew": f"{plan['name']} · 1 more month"}.get(quote["action"], f"{plan['name']} · 1 month")
+    return _open_order(ctx, kind="plan", plan_key=plan_key, amount=quote["amount_paise"], credits=plan["credits"],
+                       notes={"plan": plan_key, "months": "1", "switch": quote["action"],
+                              "credit_paise": str(quote["credit_paise"])},
+                       description=description, email=email)
 
 
 def packs() -> list[dict[str, Any]]:
@@ -355,9 +418,17 @@ def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None, *, via: str,
                   {"pid": payment_id, "m": method, "id": row.id})
         _add_credits(s, row, actor, payment_id, via)
         return {"counted": True}
-    # Another month of the plan it is already on follows the paid month; any other plan starts now.
+    # Another month of the plan it is already on follows the paid month, and so does a cheaper
+    # plan bought while a paid month runs (booked as the next plan); any other plan starts now.
+    cur = s.execute(text("SELECT plan, plan_paid_through, now() AS now FROM tenants WHERE id = :t FOR UPDATE"),
+                    {"t": row.tenant_id}).one()
+    running = cur.plan_paid_through is not None and cur.plan_paid_through > cur.now
+    if (running and cur.plan != row.plan and plans.payable(cur.plan or "")
+            and (plans.price_inr(row.plan) or 0) <= (plans.price_inr(cur.plan) or 0)):
+        return _book_switch(s, row, payment_id, actor, via=via, method=method, starts=cur.plan_paid_through,
+                            current=cur.plan)
     paid = s.execute(text("""
-        WITH t AS (SELECT plan, plan_paid_through FROM tenants WHERE id = :t FOR UPDATE),
+        WITH t AS (SELECT plan, plan_paid_through FROM tenants WHERE id = :t),
              p AS (SELECT CASE WHEN t.plan = :plan AND t.plan_paid_through > now() THEN t.plan_paid_through
                                ELSE now() END AS start FROM t)
         UPDATE payments SET status = 'paid', razorpay_payment_id = :pid, error_description = NULL,
@@ -370,7 +441,8 @@ def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None, *, via: str,
                        {"t": row.tenant_id}).one()
     # Paying again keeps the plan going: a cancellation made before this payment no longer applies.
     s.execute(text("""UPDATE tenants SET plan = :plan, ai_monthly_credit_limit = :lim, plan_paid_through = :end,
-                                         plan_requested = NULL, plan_requested_at = NULL, plan_cancelled_at = NULL
+                                         plan_requested = NULL, plan_requested_at = NULL, plan_cancelled_at = NULL,
+                                         plan_next = NULL, plan_next_paid_through = NULL
                       WHERE id = :t"""),
               {"plan": row.plan, "lim": row.credits, "end": paid.period_end, "t": row.tenant_id})
     after = {"plan": row.plan, "monthly_credits": row.credits, "amount_paise": row.amount_paise,
@@ -380,6 +452,26 @@ def _mark_paid(s, row, payment_id: str, actor: uuid.UUID | None, *, via: str,
     audit.record(s, system_context(), "tenant.plan_paid", tenant_id=row.tenant_id, actor_user_id=actor,
                  target_type="payment", target_id=row.razorpay_order_id,
                  before={"plan": before.plan, "monthly_credits": before.lim}, after=after)
+    return {"counted": True}
+
+
+def _book_switch(s, row, payment_id: str, actor: uuid.UUID | None, *, via: str, method: str | None,
+                 starts: datetime, current: str | None) -> dict[str, Any]:
+    """A cheaper plan paid for while a paid month runs: its month starts when the current one
+    ends (app.plans.lapse_if_due makes the move). The current plan and its credits stay as they are."""
+    paid = s.execute(text("""UPDATE payments SET status = 'paid', razorpay_payment_id = :pid, error_description = NULL,
+                                                method = coalesce(:m, method), paid_at = now(), updated_at = now(),
+                                                period_start = :start, period_end = CAST(:start AS timestamptz) + interval '1 month'
+                             WHERE id = :id RETURNING period_end"""),
+                     {"pid": payment_id, "m": method, "start": starts, "id": row.id}).one()
+    s.execute(text("""UPDATE tenants SET plan_next = :plan, plan_next_paid_through = :end, plan_cancelled_at = NULL,
+                                         plan_requested = NULL, plan_requested_at = NULL WHERE id = :t"""),
+              {"plan": row.plan, "end": paid.period_end, "t": row.tenant_id})
+    audit.record(s, system_context(), "tenant.plan_switch_booked", tenant_id=row.tenant_id, actor_user_id=actor,
+                 target_type="payment", target_id=row.razorpay_order_id,
+                 before={"plan": current, "paid_through": starts.isoformat()},
+                 after={"plan": row.plan, "starts_at": starts.isoformat(), "paid_through": paid.period_end.isoformat(),
+                        "amount_paise": row.amount_paise, "payment_id": payment_id, "via": via})
     return {"counted": True}
 
 

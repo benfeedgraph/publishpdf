@@ -1,15 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, useEffect, useRef, useState } from "react";
-import { api, del, post, put, useTenantRole } from "../api";
+import { type FormEvent, useState } from "react";
+import { api, post, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import {
-  BillingPage, BuyCreditsDialog, type CreditsState, Modal, PlansDialog, Row, Section, shortDate,
+  BillingPage, BuyCreditsDialog, type CreditsState, PlansDialog, Row, Section, shortDate,
 } from "../components/BillingUi";
-import {
-  IconBank, IconCard, IconChevronRight, IconLayers, IconMore, IconPencil, IconPhonePay, IconPlus, IconReceipt,
-} from "../components/Icons";
+import { IconCard, IconChevronRight, IconLayers, IconPencil, IconReceipt, IconShield } from "../components/Icons";
 import { Button, SkeletonRows } from "../components/Spinner";
-import { inr, type PlanState, utcDay } from "./Credits";
+import { inr, PAY_OFF, type PlanState, utcDay } from "./Credits";
 import { useTenantId } from "../workspace";
 
 interface Txn {
@@ -21,20 +19,14 @@ interface Profile {
   email: string | null; name: string | null; address_line1: string | null; address_line2: string | null;
   city: string | null; state: string | null; postal_code: string | null; country: string | null; updated_at: string | null;
 }
-interface Method {
-  id: number; method: string; brand: string | null; last4: string | null; vpa: string | null;
-  expiry_month: number | null; expiry_year: number | null; recurring: boolean; is_default: boolean;
-}
-interface Methods { methods: Method[]; synced: boolean | null; payments_ready: boolean }
-
 const STATUS: Record<Txn["status"], { label: string; cls: string }> = {
   paid: { label: "Paid", cls: "ok" }, failed: { label: "Failed", cls: "bad" },
   refunded: { label: "Refunded", cls: "warn" }, void: { label: "Void", cls: "" },
 };
 const PREVIEW = 5;
 
-/** Billing: the plan and when it ends, transaction history, billing details, the payment
- * methods Razorpay saved, and cancelling the plan. */
+/** Billing: the plan and when it ends, transaction history, billing details, how payment works
+ * (Razorpay only), and cancelling a paid plan. */
 export default function Billing() {
   const tenantId = useTenantId();
   const me = useMe().data;
@@ -49,14 +41,12 @@ export default function Billing() {
       {plan.isError ? <p className="error small">{plan.error.message}</p> : !p ? <div className="bp-hero"><SkeletonRows rows={2} label="Loading your plan" /></div> : (
         <PlanSummary plan={p} isAdmin={isAdmin} onPlans={() => setDialog("plans")} onBuy={() => setDialog("buy")} />
       )}
-      <div className="bp-grid">
-        <div className="bp-col"><Transactions tenantId={tenantId!} /></div>
-        <div className="bp-col">
-          <PaymentMethods tenantId={tenantId!} isAdmin={isAdmin} onBuy={() => setDialog("buy")} />
-          <BillingInfo tenantId={tenantId!} isAdmin={isAdmin} />
-        </div>
+      <Transactions tenantId={tenantId!} />
+      <div className="bp-pair">
+        <BillingInfo tenantId={tenantId!} isAdmin={isAdmin} />
+        <Payments plan={p} />
       </div>
-      {p && <CancelPlan tenantId={tenantId!} plan={p} isAdmin={isAdmin} />}
+      {p?.paid_through && !p.next && <CancelPlan tenantId={tenantId!} plan={p} isAdmin={isAdmin} />}
       {dialog === "plans" && p && <PlansDialog tenantId={tenantId!} plan={p} isAdmin={isAdmin} onClose={() => setDialog(null)} />}
       {dialog === "buy" && credits.data && <BuyCreditsDialog tenantId={tenantId!} credits={credits.data} onClose={() => setDialog(null)} />}
     </BillingPage>
@@ -64,19 +54,18 @@ export default function Billing() {
 }
 
 function planEnd(p: PlanState): string {
+  if (p.next && p.paid_through) return `${p.next.name} starts on ${utcDay(p.next.starts_at)}, when this month ends`;
   if (p.paid_through && p.cancelled_at) return `Cancelled. Your plan ends on ${utcDay(p.paid_through)}`;
-  if (p.paid_through) return `Your plan will expire on ${utcDay(p.paid_through)}`;
+  if (p.paid_through) return `Paid through ${utcDay(p.paid_through)}. Nothing renews by itself`;
   if (p.trial) return p.trial.ended ? `Your free trial ended on ${utcDay(p.trial.ends_at)}` : `Your free trial ends on ${utcDay(p.trial.ends_at)}`;
   if (p.plan_info?.price_inr_month === 0) return "Free plan, with no end date";
-  if (p.plan_info) return "Set up by your PublishPDF contact; it runs until they change it";
-  return "Your PublishPDF contact's limit applies";
+  return "Set up for you by PublishPDF";
 }
 
 function planStatus(p: PlanState): { label: string; cls: string } {
   if (p.trial) return p.trial.ended ? { label: "Trial ended", cls: "warn" } : { label: `${p.trial.days_left} ${p.trial.days_left === 1 ? "day" : "days"} left`, cls: "info" };
   if (p.paid_through && p.cancelled_at) return { label: "Cancelled", cls: "warn" };
-  if (p.paid_through) return { label: "Active", cls: "ok" };
-  return { label: p.plan_info ? "Active" : "No plan", cls: p.plan_info ? "ok" : "" };
+  return { label: "Active", cls: "ok" };
 }
 
 /** The plan at the top of Billing: its name and state, what it costs, its credits and when it ends. */
@@ -90,7 +79,7 @@ function PlanSummary({ plan: p, isAdmin, onPlans, onBuy }: { plan: PlanState; is
         <span className="bp-chip lg" aria-hidden><IconLayers size={22} /></span>
         <div>
           <div className="bp-hero-eyebrow">Current plan</div>
-          <div className="bp-hero-name">{info?.name ?? "No plan yet"} <span className={`bp-pill ${st.cls}`}>{st.label}</span></div>
+          <div className="bp-hero-name">{info?.name ?? "Custom plan"} <span className={`bp-pill ${st.cls}`}>{st.label}</span></div>
           <div className="muted small">{planEnd(p)}</div>
         </div>
       </div>
@@ -101,7 +90,7 @@ function PlanSummary({ plan: p, isAdmin, onPlans, onBuy }: { plan: PlanState; is
           <dd>{utcDay(p.paid_through ?? p.trial?.ends_at ?? p.renews_on)}</dd></div>
       </dl>
       <div className="bp-hero-actions">
-        <button type="button" className="primary pill" onClick={onPlans}>View plans</button>
+        <button type="button" className="primary pill" onClick={onPlans}>{p.trial ? "Choose a plan" : "Change plan"}</button>
         {isAdmin && <button type="button" className="secondary pill" onClick={onBuy}>Buy credits</button>}
       </div>
     </section>
@@ -225,102 +214,16 @@ function BillingInfo({ tenantId, isAdmin }: { tenantId: string; isAdmin: boolean
   );
 }
 
-function methodName(m: Method): string {
-  if (m.method === "card") return `${m.brand ?? "Card"} •••• ${m.last4 ?? ""}`.trim();
-  if (m.method === "upi") return m.vpa ? `UPI · ${m.vpa}` : "UPI";
-  const kind = { emandate: "Bank mandate", netbanking: "Netbanking", wallet: "Wallet", nach: "Bank mandate" }[m.method] ?? m.method;
-  return m.brand ? `${kind} · ${m.brand}` : kind;
-}
-
-function methodIcon(m: Method) {
-  if (m.method === "upi") return <IconPhonePay size={16} />;
-  if (["netbanking", "emandate", "nach"].includes(m.method)) return <IconBank size={16} />;
-  return <IconCard size={16} />;
-}
-
-function PaymentMethods({ tenantId, isAdmin, onBuy }: { tenantId: string; isAdmin: boolean; onBuy: () => void }) {
-  const qc = useQueryClient();
-  const base = `/api/tenants/${tenantId}/billing/payment-methods`;
-  const q = useQuery({ queryKey: ["payment-methods", tenantId], queryFn: () => api<Methods>(base) });
-  const [menu, setMenu] = useState<number | null>(null);
-  const [removing, setRemoving] = useState<Method | null>(null);
-  const [adding, setAdding] = useState(false);
-  const act = useMutation({
-    mutationFn: ({ m, what }: { m: Method; what: "remove" | "default" }) =>
-      what === "remove" ? del<Methods>(`${base}/${m.id}`) : post<Methods>(`${base}/${m.id}/default`),
-    onSuccess: (out) => { qc.setQueryData(["payment-methods", tenantId], out); setRemoving(null); setMenu(null); },
-  });
-  const menuRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (menu === null) return;
-    const away = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(null); };
-    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(null); };
-    document.addEventListener("mousedown", away);
-    document.addEventListener("keydown", key);
-    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
-  }, [menu]);
+/** How paying works: everything goes through Razorpay's checkout; nothing is kept here. */
+function Payments({ plan }: { plan: PlanState | undefined }) {
   return (
-    <Section title="Payment methods" sub="Saved with Razorpay when you pay"
-      action={isAdmin && <button type="button" className="secondary pill sm bp-ib" onClick={() => setAdding(true)}><IconPlus size={13} /> Add new</button>}>
-      {q.isError ? <p className="error small">{q.error.message}</p> : !q.data ? <SkeletonRows rows={2} label="Loading payment methods" /> : (
-        <>
-          {q.data.synced === false && <p className="callout warn small">Razorpay didn't answer just now, so this is the list it gave last time.</p>}
-          {q.data.methods.length === 0 ? (
-            <div className="bp-empty">
-              <span className="bp-empty-icon" aria-hidden><IconCard size={22} /></span>
-              <strong>No saved payment methods</strong>
-              <span className="muted small">Tick Save in Razorpay's checkout and your card or UPI ID shows up here.</span>
-            </div>
-          ) : (
-            <ul className="bp-list">
-              {q.data.methods.map((m) => (
-                <li key={m.id} className="bp-row">
-                  <span className={`bp-method-icon ${m.method}`} aria-hidden>{methodIcon(m)}</span>
-                  <div className="bp-row-main">
-                    <div className="bp-row-label">{methodName(m)} {m.is_default && <span className="bp-pill info">Default</span>}</div>
-                    {m.expiry_month && m.expiry_year && <div className="bp-row-detail muted">Expires {String(m.expiry_month).padStart(2, "0")}/{m.expiry_year}</div>}
-                  </div>
-                  {isAdmin && (
-                    <div className="bp-row-action bp-menu-wrap" ref={menu === m.id ? menuRef : undefined}>
-                      <button type="button" className="bp-icon-btn" aria-haspopup="menu" aria-expanded={menu === m.id}
-                        aria-label={`Options for ${methodName(m)}`} onClick={() => setMenu(menu === m.id ? null : m.id)}><IconMore /></button>
-                      {menu === m.id && (
-                        <div className="bp-menu" role="menu">
-                          {!m.is_default && <button type="button" role="menuitem" onClick={() => act.mutate({ m, what: "default" })}>Make default</button>}
-                          <button type="button" role="menuitem" className="danger" onClick={() => { setRemoving(m); setMenu(null); }}>Remove</button>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {removing && (
-            <div className="bp-confirm" role="alertdialog" aria-label="Remove payment method">
-              <p style={{ margin: 0 }}>Remove <strong>{methodName(removing)}</strong>? Razorpay deletes the saved {removing.method === "upi" ? "UPI ID" : "card"}, and it
-                can't be charged again.</p>
-              <div className="bp-confirm-actions">
-                <button type="button" className="secondary pill" disabled={act.isPending} onClick={() => setRemoving(null)}>Keep it</button>
-                <Button className="danger-solid pill" busy={act.isPending} busyLabel="Removing" onClick={() => act.mutate({ m: removing, what: "remove" })}>Remove</Button>
-              </div>
-            </div>
-          )}
-          {act.isError && <p className="error small">{act.error.message}</p>}
-        </>
-      )}
-      {adding && (
-        <Modal title="Add a payment method" onClose={() => setAdding(false)}>
-          <p style={{ marginTop: 0 }}>Razorpay saves a card or UPI ID when you pay: tick <strong>Save</strong> in Razorpay's checkout and it shows up
-            here. PublishPDF never sees or keeps your card number; only Razorpay's reference, the card network and its last 4 digits (or
-            your UPI ID).</p>
-          <div className="bp-dialog-foot">
-            <button type="button" className="secondary pill" onClick={() => setAdding(false)}>Close</button>
-            <button type="button" className="primary pill" disabled={!q.data?.payments_ready} onClick={() => { setAdding(false); onBuy(); }}>Buy credits</button>
-          </div>
-          {q.data && !q.data.payments_ready && <p className="muted small" style={{ margin: "8px 0 0" }}>Payments aren't set up on this platform yet.</p>}
-        </Modal>
-      )}
+    <Section title="Payments" icon={<IconShield size={17} />} sub="Through Razorpay's secure checkout">
+      <ul className="bp-facts">
+        <li><strong>One checkout for everything.</strong> <span className="muted">Plans and credit packs open Razorpay's checkout; you choose how to pay there.</span></li>
+        <li><strong>Nothing stored here.</strong> <span className="muted">PublishPDF never sees or keeps your payment details. Razorpay handles them.</span></li>
+        <li><strong>Nothing renews by itself.</strong> <span className="muted">Each plan month and credit pack is a single payment, with a receipt in your transaction history.</span></li>
+      </ul>
+      {plan && !plan.payments_ready && <p className="callout info small bp-note">{PAY_OFF}</p>}
     </Section>
   );
 }
@@ -333,19 +236,15 @@ function CancelPlan({ tenantId, plan, isAdmin }: { tenantId: string; plan: PlanS
     onSuccess: (out) => { qc.setQueryData(["plan", tenantId], out); setConfirming(false); },
   });
   const name = plan.plan_info?.name ?? "your plan";
-  const paid = !!plan.paid_through;
   return (
     <Section title="Cancel plan" className="bp-danger-zone">
-      {plan.cancelled_at && plan.paid_through ? (
-        <p className="bp-pad" role="status">Your {name} plan is cancelled. You keep its features until {utcDay(plan.paid_through)}; then the
+      {plan.cancelled_at ? (
+        <p className="bp-pad" role="status">Your {name} plan is cancelled. You keep its features until {utcDay(plan.paid_through!)}; then the
           workspace moves to the Free plan. Paying for another month keeps {name} going.</p>
       ) : (
-        <Row label={paid
-          ? <>If you cancel, access to your plan features ends on {utcDay(plan.paid_through!)}, at the end of the month you paid for. The
-              workspace then moves to the Free plan. Nothing is refunded for the days left.</>
-          : <span className="muted">There's no paid plan to cancel. {plan.plan_info && plan.plan_info.price_inr_month !== 0
-            ? "A plan your PublishPDF contact set up is changed by them." : ""}</span>}
-          action={isAdmin && paid && !confirming && (
+        <Row label={<>If you cancel, {name} stays on until {utcDay(plan.paid_through!)}, the end of the month you paid for, and the
+            workspace then moves to the Free plan. Nothing is refunded for the days left.</>}
+          action={isAdmin && !confirming && (
             <button type="button" className="danger-solid pill" onClick={() => setConfirming(true)}>Cancel plan</button>)} />
       )}
       {confirming && (
