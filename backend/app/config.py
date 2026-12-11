@@ -6,7 +6,7 @@ placeholders the operator must confirm.
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, Field, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Hosts that exist on a laptop or inside Railway, and nowhere Vercel can dial.
@@ -301,6 +301,17 @@ class Settings(BaseSettings):
     trial_daily_pdfs: int = Field(default=3, ge=1, alias="TRIAL_DAILY_PDFS")
     trial_pages: int = Field(default=10, ge=1, alias="TRIAL_PAGES")
     trial_credits: int = Field(default=150, ge=0, alias="TRIAL_CREDITS")
+
+    @field_validator("cookie_secure", "mfa_required_for_admins", "allow_self_signup", "s3_path_style",
+                     "razorpay_allow_live", "razorpay_reconcile_after_minutes", "trial_enabled", "trial_days",
+                     "trial_daily_pdfs", "trial_pages", "trial_credits", "smtp_port", mode="before")
+    @classmethod
+    def _empty_means_default(cls, v: object, info: ValidationInfo) -> object:
+        """An empty switch or number (a template's blank line, e.g. `RAZORPAY_ALLOW_LIVE=`) means
+        its default, not a settings error: one blank line stopped the worker from starting."""
+        if isinstance(v, str) and not v.strip():
+            return cls.model_fields[info.field_name].default
+        return v
 
     @field_validator("plan_price_inr_starter", "plan_price_inr_pro", mode="before")
     @classmethod
