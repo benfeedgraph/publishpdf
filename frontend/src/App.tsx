@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
-import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useLayoutEffect } from "react";
+import { Navigate, Route, Routes, useLocation, useNavigationType } from "react-router-dom";
 import { api, ApiError, type Me } from "./api";
 import { cachedMe, forgetMe, rememberMe } from "./session";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -59,9 +60,25 @@ function ShellSkeleton() {
   );
 }
 
+/** A link to another page opens it at the top (or at its #section), not at the scroll position
+ *  of the page you left. Back and forward keep the browser's own scroll restoring. */
+function ScrollOnPageChange() {
+  const { pathname, hash } = useLocation();
+  const how = useNavigationType();
+  useLayoutEffect(() => {
+    if (how === "POP") return;
+    const target = hash ? document.getElementById(decodeURIComponent(hash.slice(1))) : null;
+    if (target) target.scrollIntoView();
+    else window.scrollTo(0, 0);
+  }, [pathname]); // eslint-disable-line react-hooks/exhaustive-deps
+  return null;
+}
+
 export default function App() {
   const { search, hash } = useLocation();
   return (
+    <>
+    <ScrollOnPageChange />
     <Routes>
       <Route path="/" element={<Navigate replace to={{ pathname: PUBLIC_HOME, search, hash }} />} />
       <Route path={PUBLIC_HOME} element={<Landing />} />
@@ -72,6 +89,7 @@ export default function App() {
       <Route path="/mfa" element={<Mfa />} />
       <Route path="/*" element={<Authenticated />} />
     </Routes>
+    </>
   );
 }
 
