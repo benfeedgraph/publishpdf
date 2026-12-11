@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 
-from app import db
+from app import db, emailer
 from app.api.deps import auth_state, client_ip, partial_auth
 from app.config import get_settings
 from app.models import Membership, Tenant
@@ -62,6 +62,9 @@ def request_code(body: CodeRequestIn, request: Request) -> dict:
         dev_code = auth.request_email_code(body.email, client_ip(request))
     except AuthError as e:
         raise HTTPException(429, str(e)) from e
+    except emailer.EmailNotSent as e:
+        raise HTTPException(503, "We couldn't send the email just now. Please try again in a minute, "
+                                 "or write to support@feedgraph.ai if it keeps happening.") from e
     out: dict = {"message": f"We sent a 6-digit code to {body.email}."}
     if dev_code:
         out["dev_code"] = dev_code          # development + console email only

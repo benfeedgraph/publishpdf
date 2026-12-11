@@ -217,9 +217,10 @@ def request_email_code(email: str, ip: str | None = None) -> str | None:
         code = f"{secrets.randbelow(10 ** 6):06d}"
         s.add(EmailCode(email=email, code_hash=_code_hash(email, code), ip=ip,
                         expires_at=_now() + timedelta(minutes=settings.email_code_ttl_minutes)))
-    emailer.send_soon(email, f"{code} is your PublishPDF code",
-                 f"Your sign-in code is:\n\n    {code}\n\nIt expires in {settings.email_code_ttl_minutes} minutes. "
-                 "If you didn't ask for it, you can ignore this email.")
+    # (checked: a person waits for this code, so a refused email is said, not hidden: EmailNotSent)
+    emailer.send_checked(email, f"{code} is your PublishPDF code",
+                         f"Your sign-in code is:\n\n    {code}\n\nIt expires in {settings.email_code_ttl_minutes} minutes. "
+                         "If you didn't ask for it, you can ignore this email.")
     if settings.env == "development" and settings.email_backend == "console":
         return code
     return None

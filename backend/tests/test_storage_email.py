@@ -71,6 +71,25 @@ def test_sign_in_email_does_not_wait_for_smtp(monkeypatch):
     assert sent                                          # serverless: sent before the response
 
 
+def test_a_refused_sign_in_code_is_said_not_hidden(monkeypatch):
+    import time
+
+    import pytest
+    monkeypatch.setattr(emailer, "get_settings", lambda: type("S", (), {"email_backend": "smtp"})())
+    monkeypatch.delenv("VERCEL", raising=False)
+
+    def refused(*a):
+        raise RuntimeError("Resend refused the email (403): The feedgraph.ai domain is not verified")
+    monkeypatch.setattr(emailer, "send", refused)
+    with pytest.raises(emailer.EmailNotSent, match="not verified"):
+        emailer.send_checked("a@b.c", "s", "b")
+    # a slow mail service: the person isn't kept waiting past `wait`, the send carries on
+    monkeypatch.setattr(emailer, "send", lambda *a: time.sleep(0.5))
+    t0 = time.monotonic()
+    emailer.send_checked("a@b.c", "s", "b", wait=0.05)
+    assert time.monotonic() - t0 < 0.4
+
+
 # ------------------------------------------------------------------ Vercel Blob
 
 def _fake_blob_store():
