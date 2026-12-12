@@ -52,4 +52,11 @@ test("the landing page leads with a PDF turned into a page you can share, with r
   assert.ok(!/credit/i.test(text(html)), "no credits on the landing page");
 });
 
+test("the landing page speaks plainly: no file formats or crawler names", () => {
+  const main = text(server.render("/").match(/<main>([\s\S]*?)<\/main>/)[1]);
+  for (const w of ["schema.org", "JSON-LD", "llms.txt", "robots.txt", "sitemap", "crawler", "Googlebot", "GPTBot", "parser", "HTML"])
+    assert.ok(!main.toLowerCase().includes(w.toLowerCase()), w);
+  for (const s of ["Three simple steps", "Upload your PDF", "Share the link", "Found on Google and in AI answers"]) assert.ok(main.includes(s), s);
+});
+
 const text = (html) => html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/&amp;/g, "&").replace(/\s+/g, " ");
