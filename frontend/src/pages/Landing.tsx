@@ -20,15 +20,16 @@ import "../landing.css";
 
 // ---------------------------------------------------------------- content
 
-const FEATURES: [ReactNode, string, string][] = [
-  [<IconSparkle size={20} />, "Found by search and AI", "Every word is real text, so Google and AI assistants like ChatGPT can read your page, quote it and link to it."],
-  [<IconReports size={20} />, "Looks like your PDF", "Photos, colours, charts and layout stay as you designed them, and the words can be selected and copied."],
-  [<IconDocument size={20} />, "Easy to read on phones", "Pages fit small screens, so nobody has to pinch and zoom."],
-  [<IconDesign size={20} />, "Your look", "Use your own colours, fonts and logo, or keep the ones in your PDF."],
-  [<IconList size={20} />, "Easy to find your way", "The PDF's contents page becomes a menu you can click, and links in the PDF work."],
-  [<IconChart size={20} />, "See who reads it", "How many people opened each page, and which search engines and AI assistants visited."],
-  [<IconUsers size={20} />, "Work as a team", "Invite colleagues to check a page before it goes live, and go back to any earlier version in one click."],
-  [<IconShield size={20} />, "Your PDF stays yours", "Your files stay private to your account, and the original PDF is always one click away."],
+type Feature = { key: string; c: string; icon: ReactNode; title: string; body: string };
+const FEATURES: Feature[] = [
+  { key: "found", c: "#1F8CFF", icon: <IconSparkle size={18} />, title: "Found by search and AI", body: "Every word is real text, so Google and AI assistants like ChatGPT can read your page, quote it and link to it." },
+  { key: "look", c: "#FF2D7E", icon: <IconReports size={18} />, title: "Looks like your PDF", body: "Photos, colours, charts and layout stay as you designed them, and the words can be selected and copied." },
+  { key: "phone", c: "#22B07D", icon: <IconDocument size={18} />, title: "Easy to read on phones", body: "Pages fit small screens, so nobody has to pinch and zoom." },
+  { key: "brand", c: "#F08A24", icon: <IconDesign size={18} />, title: "Your look", body: "Use your own colours, fonts and logo, or keep the ones in your PDF." },
+  { key: "toc", c: "#7C5CFF", icon: <IconList size={18} />, title: "Easy to find your way", body: "The PDF's contents page becomes a menu you can click, and links in the PDF work." },
+  { key: "reads", c: "#00A3A3", icon: <IconChart size={18} />, title: "See who reads it", body: "How many people opened each page, and which search engines and AI assistants visited." },
+  { key: "team", c: "#1F8CFF", icon: <IconUsers size={18} />, title: "Work as a team", body: "Invite colleagues to check a page before it goes live, and go back to any earlier version in one click." },
+  { key: "safe", c: "#22B07D", icon: <IconShield size={18} />, title: "Your PDF stays yours", body: "Your files stay private to your account, and the original PDF is always one click away." },
 ];
 
 const FAQS: [string, string][] = [
@@ -106,18 +107,49 @@ function Eyebrow({ children }: { children: ReactNode }) {
 }
 
 // ---------------------------------------------------------------- hero: a PDF file becomes a live page on a phone
-// One 7-second loop: a spark carries the PDF across, the page builds on the phone, it goes live,
-// and the link is sent. Every piece's resting state is the finished picture (prerender, reduced motion).
+// A short story told in steps, then repeated: the PDF's pages fly into the phone, the page builds
+// and goes live, a friend is sent the link, and people start reading. The server (and anyone who
+// prefers less motion) sees the last step, the finished picture.
+
+const HERO_STEPS = [900, 1300, 1400, 900, 1300, 900, 3600];   // ms per step: rest, fly, build, live, typing, sent, readers
+const HERO_DONE = HERO_STEPS.length - 1;
+const HERO_READS: [ReactNode, string, string][] = [
+  [<IconDocument size={13} />, "Opened on a phone", "just now"],
+  [<IconGlobe size={13} />, "Found on Google", "2 min ago"],
+  [<IconSparkle size={13} />, "Read by ChatGPT", "5 min ago"],
+];
+
+function useHeroStep() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [step, setStep] = useState(HERO_DONE);
+  const [on, setOn] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || reducedMotion() || !("IntersectionObserver" in window)) return;
+    const io = new IntersectionObserver(([e]) => { setOn(e.isIntersecting); if (e.isIntersecting) setStep(0); }, { threshold: 0.3 });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  useEffect(() => {
+    if (!on) return;
+    const t = setTimeout(() => setStep((x) => (x + 1) % HERO_STEPS.length), HERO_STEPS[step]);
+    return () => clearTimeout(t);
+  }, [on, step]);
+  return [ref, step] as const;
+}
 
 function HeroPicture() {
+  const [ref, step] = useHeroStep();
+  const flags = [step === 1 && "fly", step < 2 && "nb", step < 3 && "nl", step < 4 && "nt", step < 5 && "nm", step < 6 && "nr"].filter(Boolean).join(" ");
   return (
-    <div className="eh" aria-hidden>
+    <div className={`eh ${flags}`} ref={ref} aria-hidden>
       <div className="eh-file">
         <div className="eh-doc"><span className="eh-badge">PDF</span><i className="h" /><i /><i /><i className="s" /><b /><i /><i className="s" /></div>
         <strong>Product guide.pdf</strong>
         <span>48 MB · download to view</span>
       </div>
-      <div className="eh-arrow"><svg viewBox="0 0 64 64"><path d="M8 32h44M38 18l14 14-14 14" /></svg><span className="eh-spark" /><span>PublishPDF</span></div>
+      {[0, 1, 2].map((k) => <span key={k} className="eh-sheet" style={d(k * .16)}><i /><i /><b /><i /></span>)}
+      <div className="eh-arrow"><svg viewBox="0 0 64 64"><path d="M8 32h44M38 18l14 14-14 14" /></svg><span>PublishPDF</span></div>
       <div className="eh-phone">
         <div className="eh-screen">
           <div className="eh-url"><IconLock size={11} /> northwind.com/guide</div>
@@ -127,11 +159,17 @@ function HeroPicture() {
             <b style={d(.24)} />
             <i style={d(.36)} /><i className="s" style={d(.44)} />
           </div>
+          <div className="eh-skel"><i /><i /><b /><i /></div>
           <span className="eh-shine" />
         </div>
         <span className="eh-live"><span className="dot" /> Live · 1,248 views</span>
+        <ul className="eh-reads">
+          {HERO_READS.map(([icon, t, when], k) => (
+            <li key={t} style={d(k * .55)}><span className="ic">{icon}</span><span><strong>{t}</strong><small>{when}</small></span></li>
+          ))}
+        </ul>
       </div>
-      <p className="eh-msg">Here&apos;s our product guide: <em>northwind.com/guide</em></p>
+      <p className="eh-msg"><span className="eh-dots"><i /><i /><i /></span><span className="eh-text">Here&apos;s our guide: <em>northwind.com/guide</em></span></p>
     </div>
   );
 }
@@ -459,6 +497,60 @@ function MatchCheck() {
   );
 }
 
+// ---------------------------------------------------------------- features: a bento grid, each card with a small moving picture
+
+function FeatureArt({ k }: { k: string }) {
+  switch (k) {
+    case "found": return (
+      <div className="fa-found">
+        <div className="fa-search"><IconSparkle size={12} /> how heavy is the trail tent?</div>
+        <div className="fa-result"><small>northwind.com › guide</small><strong>Trail Collection · product guide</strong></div>
+        <div className="fa-ai"><span className="fa-ai-tag">AI answer</span> 1.2 kg, from <em>northwind.com/guide</em></div>
+      </div>);
+    case "look": return (
+      <div className="fa-page"><i className="h" /><i /><span className="fa-sel"><i /></span><i className="s" /><b /><span className="fa-copy">Copied</span></div>);
+    case "phone": return (
+      <div className="fa-phone"><div className="fa-scroll">
+        <strong>Trail Collection</strong><i /><i /><i className="s" /><b /><i /><i className="s" /><strong>Care and cleaning</strong><i /><i /><b /><i className="s" />
+        <strong>Trail Collection</strong><i /><i /><i className="s" /><b /><i /><i className="s" />
+      </div></div>);
+    case "brand": return (
+      <div className="fa-brand">
+        <div className="fa-swatches"><span /><span /><span /><span /></div>
+        <div className="fa-card"><span className="fa-bar" /><i /><i className="s" /><span className="fa-btn">Read the guide</span></div>
+      </div>);
+    case "toc": return (
+      <ul className="fa-toc"><span className="fa-hl" />{["Getting started", "Setting up", "Care and cleaning", "Troubleshooting"].map((t, i) => <li key={t}>{i + 1}. {t}</li>)}</ul>);
+    case "reads": return (
+      <div className="fa-reads"><div><CountUp to={1248} /><small>views this month</small></div>
+        <div className="fa-bars">{[30, 46, 38, 60, 52, 74, 90].map((h, i) => <b key={i} style={{ height: `${h}%`, ...d(i * .08) }} />)}</div></div>);
+    case "team": return (
+      <div className="fa-team">
+        <div className="fa-avatars"><span>AK</span><span>RM</span><span>JS</span><span className="add">+</span></div>
+        <div className="fa-chips"><span className="ok">✓ Checked by Anika</span><span className="ver"><b>v3 live</b><i>v2</i><i>v1</i></span></div>
+      </div>);
+    default: return (
+      <div className="fa-safe"><span className="fa-ring" /><span className="fa-ring r2" /><span className="fa-shield"><IconLock size={22} /></span><span className="fa-pdf">Original PDF ↓</span></div>);
+  }
+}
+
+function FeatureBento() {
+  return (
+    <div className="bento">
+      {FEATURES.map((f) => (
+        <div className={`bento-card b-${f.key}`} key={f.key} style={{ ["--c" as string]: f.c }} data-reveal>
+          <div className="bento-art" aria-hidden><FeatureArt k={f.key} /></div>
+          <div className="bento-copy">
+            <span className="lp-chip">{f.icon}</span>
+            <h3>{f.title}</h3>
+            <p>{f.body}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- page
 
 export default function Landing() {
@@ -570,16 +662,8 @@ export default function Landing() {
         </section>
 
         <section className="lp-section lp-floor" id="features">
-          <div className="lp-head" data-reveal><Eyebrow>Features</Eyebrow><H>Everything your page needs</H></div>
-          <div className="features">
-            {FEATURES.map(([icon, title, body]) => (
-              <div className="feature" key={title} data-reveal>
-                <span className="lp-chip">{icon}</span>
-                <h3>{title}</h3>
-                <p>{body}</p>
-              </div>
-            ))}
-          </div>
+          <div className="lp-head" data-reveal><Eyebrow>Features</Eyebrow><H>Everything your page needs</H><p>Small things that make a big difference to the people reading it.</p></div>
+          <FeatureBento />
         </section>
 
         <section className="lp-section" id="faq">
