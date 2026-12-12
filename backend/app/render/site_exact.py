@@ -114,19 +114,64 @@ def _clean(starts: list[tuple[int, str]], page_count: int) -> list[tuple[int, st
 def chapter_starts(doc: dict, pdf_bytes: bytes | None, menu: list[dict], page_count: int) -> tuple[list[tuple[int, str]], str]:
     """(page, title) of each chapter's first page, and where they came from: 'outline',
     'contents', 'sections' or 'pages'. Every source needs two chapters at least to be used."""
+    got, source = _raw_starts(doc, pdf_bytes, menu, page_count)
+    return _named(doc, got, page_count), source
+
+
+def _raw_starts(doc: dict, pdf_bytes: bytes | None, menu: list[dict], page_count: int) -> tuple[list[tuple[int, str]], str]:
+    """chapter_starts with the titles as the source gives them (an outline's "001" too)."""
     for source, starts in (("outline", lambda: _outline_starts(pdf_bytes, page_count)),
                            ("contents", lambda: _menu_starts(menu)),
                            ("sections", lambda: _section_starts(doc))):
         got = _clean(starts(), page_count)
         if len(got) >= 2:
-            return _named(doc, got, page_count), source
-    return _named(doc, _clean(_group_starts(doc, page_count), page_count), page_count), "pages"
+            return got, source
+    return _clean(_group_starts(doc, page_count), page_count), "pages"
+
+
+NAMED_MARK = "~exact"        # in chapter_names: this edition's chapters have been through naming once
+CHAPTER_TEXT_CHARS = 1200
+
+
+def chapter_key(first_page: int) -> str:
+    """chapter_names' key for the exact edition's chapter that starts on this PDF page."""
+    return f"page:{first_page}"
+
+
+def chapters_to_name(schema: dict, pdf_bytes: bytes, menu: list[dict]) -> list[dict]:
+    """[{id, text}] for each of this edition's chapters whose title names nothing (an outline's
+    "001", a divider's number), with what its first pages print, for app.v2.build.name_chapters.
+    None when the report is one web page."""
+    import pymupdf
+    doc = site_v2.normalise(schema)
+    page_count = (schema.get("metadata", {}).get("source_pdf") or {}).get("page_count") or len(schema.get("pages") or [])
+    if page_count <= SPLIT_AFTER_PAGES:
+        return []
+    starts, _ = _raw_starts(doc, pdf_bytes, menu, page_count)
+    if len(starts) < 2:
+        return []
+    out = []
+    with pymupdf.open(stream=pdf_bytes, filetype="pdf") as pdf:
+        for k, (first, title) in enumerate(starts):
+            if not site_v2.weak_name(title):
+                continue
+            last = (starts[k + 1][0] - 1) if k + 1 < len(starts) else page_count
+            lines = []
+            if (pn := site_v2.page_name(doc, first)):
+                lines.append(f"Page title: {pn}")
+            for p in range(first, min(last, first + 2) + 1):
+                if 1 <= p <= pdf.page_count:
+                    lines.append(" ".join(pdf[p - 1].get_text("text").split()))
+            text = "\n".join(x for x in lines if x)[:CHAPTER_TEXT_CHARS].strip()
+            if text:
+                out.append({"id": chapter_key(first), "text": text})
+    return out
 
 
 def _named(doc: dict, starts: list[tuple[int, str]], page_count: int) -> list[tuple[int, str]]:
     """Each chapter with a title that names something: one that names nothing (an outline's
-    "001", a divider's number) takes the name written for the section starting there
-    (chapter_names), else the first heading in the chapter that names something, else the PDF
+    "001", a divider's number) takes the name written for this chapter (chapter_names, keyed by
+    chapter_key), else the name written for the section starting there, else the first heading in the chapter that names something, else the PDF
     page's own title; otherwise it stays as it is."""
     secs = [s for s in doc.get("sections") or [] if s.get("first_page")]
     out = []
@@ -134,7 +179,9 @@ def _named(doc: dict, starts: list[tuple[int, str]], page_count: int) -> list[tu
         if site_v2.weak_name(title):
             last = (starts[k + 1][0] - 1) if k + 1 < len(starts) else page_count
             inside = [x for x in secs if first <= int(x["first_page"]) <= last]
-            better = next((n for x in inside if int(x["first_page"]) == first
+            got = (doc.get("chapter_names") or {}).get(chapter_key(first))
+            better = (" ".join(got.split()) if isinstance(got, str) and got.strip() else None) \
+                or next((n for x in inside if int(x["first_page"]) == first
                            for n in [site_v2.chapter_name(doc, x)] if n), None) \
                 or next((x["heading_plain"] for x in inside if not site_v2.weak_name(x.get("heading_plain"))), None) \
                 or next((n for x in inside for n in [site_v2.chapter_name(doc, x)] if n), None) \

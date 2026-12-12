@@ -1319,14 +1319,15 @@ def chapters_to_name(schema: dict) -> list[dict]:
 
 
 def name_chapters(schema: dict, pdf_sha: str, *, provider: lb.Provider | None = None,
-                  cache_dir: str | None = None, call=None) -> tuple[dict[str, str], dict]:
+                  cache_dir: str | None = None, call=None, todo: list[dict] | None = None
+                  ) -> tuple[dict[str, str], dict]:
     """({section id: name}, usage) for the chapters whose heading names nothing (chapters_to_name),
     written by the model in one call (cached by what the chapters say, so a rebuild asks nothing
     again). Kept in the document as chapter_names: the contents, the web pages' titles and their
     addresses use them (render.site_v2.chapter_name). No provider, or no answer: {} (the contents
     then name such a chapter by its first heading that names something)."""
     usage = {"provider": None, "model": None, "in": 0, "out": 0, "calls": 0}
-    todo = chapters_to_name(schema)
+    todo = chapters_to_name(schema) if todo is None else todo     # (todo: the exact edition's chapters)
     provider = provider or provider_from_settings()
     if not todo or provider is None:
         return {}, usage

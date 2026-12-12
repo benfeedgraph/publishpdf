@@ -308,8 +308,10 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
     if v2build.is_v2(schema) and edition == "exact":
         # the exact edition: every PDF page as printed, its words as text over it (app.editions)
         try:
-            files, page_map, how = _render_exact(ctx, vid, schema, v_sha, pdf, theme=theme, disclaimer=disclaimer,
-                                                 progress=on_page, design_only=bool(payload.get("design_only")))
+            files, page_map, how, rendered_sha = _render_exact(ctx, vid, schema, v_sha, pdf, theme=theme,
+                                                               disclaimer=disclaimer, progress=on_page,
+                                                               design_only=bool(payload.get("design_only")),
+                                                               rendered_sha=rendered_sha)
         except Exception as e:  # noqa: BLE001 - said plainly, not retried: the same data fails the same way
             log.exception("exact render failed for version %s", vid)
             raise UserFacingError(f"The web page couldn't be drawn from this PDF ({type(e).__name__}). "
@@ -447,9 +449,10 @@ EXACT_DRAWING = "_exact.json"     # the drawn pages, kept with the bundle (never
 
 
 def _render_exact(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: bytes, *, theme: dict,
-                  disclaimer: str | None, progress=None, design_only: bool = False
-                  ) -> tuple[dict[str, bytes], list[dict], str]:
-    """(files, page map, "reused" | "drawn") of the exact edition. Drawing the pages is nearly all
+                  disclaimer: str | None, progress=None, design_only: bool = False, rendered_sha: str | None = None
+                  ) -> tuple[dict[str, bytes], list[dict], str, str | None]:
+    """(files, page map, "reused" | "drawn", the document's sha) of the exact edition (the sha changes
+    when its chapters are named: _with_exact_chapter_names). Drawing the pages is nearly all
     of the work and the design plays no part in it: the pages drawn last time from the same PDF and
     figures are kept with the bundle, so a design change only fills the template again."""
     from app import trial
@@ -469,6 +472,7 @@ def _render_exact(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: b
     if drawn is None:
         _set_stage(ctx, vid, "render: drawing the pages")
         drawn = site_exact.draw_pages(schema, pdf, progress=progress, max_pages=get_settings().max_pages)
+    schema, rendered_sha = _with_exact_chapter_names(ctx, vid, schema, v_sha, rendered_sha, pdf, drawn[2])
     files = site_exact.render_report_exact(schema, theme=theme, disclaimer=disclaimer, logo_src=logo_src(theme),
                                            pdf_bytes=pdf, locked=trial.locked_pages(pdf), drawn=drawn)
     if how == "drawn":
@@ -480,7 +484,39 @@ def _render_exact(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: b
                                                                  "art": sorted(art)}).encode(), "application/json")
         except Exception:  # noqa: BLE001 - without it the next design change draws the pages again
             log.exception("exact drawing not kept for version %s", vid)
-    return files, site_exact.page_map(schema), how
+    return files, site_exact.page_map(schema), how, rendered_sha
+
+
+def _with_exact_chapter_names(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, rendered_sha: str | None,
+                              pdf: bytes, menu: list[dict]) -> tuple[dict, str | None]:
+    """The exact edition's chapters come from the PDF itself (its bookmarks, else its contents
+    page), whose titles are often only numbers ("001"): each such chapter is named by the model
+    from what its first pages print, once per document, and kept in chapter_names (keyed by
+    site_exact.chapter_key; NAMED_MARK says it was done, even when nothing came back)."""
+    from app.render import site_exact
+    from app.v2 import build as v2build
+    have = schema.get("chapter_names") or {}
+    if site_exact.NAMED_MARK in have:
+        return schema, rendered_sha
+    names: dict[str, str] = {}
+    try:
+        todo = [c for c in site_exact.chapters_to_name(schema, pdf, menu) if c["id"] not in have]
+        if todo and ai_usage.can_run_automatic(ctx):
+            _set_stage(ctx, vid, "render: naming the chapters")
+            names, u = v2build.name_chapters(schema, v_sha, todo=todo)
+            if u.get("calls"):
+                ai_usage.record(ctx, feature="chapters", provider=u["provider"], model=u["model"],
+                                input_tokens=u["in"], output_tokens=u["out"], version_id=vid)
+    except Exception:  # noqa: BLE001 - names are a nicety: the page is built with the PDF's own titles
+        log.exception("exact chapter names not written for version %s", vid)
+    named = {**schema, "chapter_names": {**have, **names, site_exact.NAMED_MARK: ""}}
+    with db.session(ctx) as s:
+        cur = s.get(ReportVersion, vid)
+        if cur is None or cur.schema_sha256 != rendered_sha:
+            return schema, rendered_sha      # an edit arrived meanwhile: its own build names them
+        cur.schema_json = named
+        cur.schema_sha256 = schema_sha256(named)
+        return named, cur.schema_sha256
 
 
 def _stored_pieces(ctx: Context, vid: uuid.UUID) -> list[dict] | None:
@@ -892,10 +928,15 @@ NAMES_REFRESH_PER_TICK = 3
 
 @jobs.periodic(300)
 def refresh_chapter_names() -> int:
-    """A draft whose web page was built before chapters were named (its contents may say "001")
-    is built again once, so its contents, web page titles and addresses get real names
+    """A draft whose web page was built before chapters were named (its contents may say "001";
+    an exact edition's, before its own chapters were named) is built again once, so its contents, web page titles and addresses get real names
     (_with_chapter_names). Only unpublished versions that are done processing; a few per tick.
     Reviews are kept: the page is rebuilt and re-checked, as after Apply changes."""
+    from sqlalchemy import and_, or_
+    from sqlalchemy import text as sql_text
+
+    from app.editions import edition_of
+    from app.render.site_exact import NAMED_MARK
     from app.reports import enqueue_stage
     from app.tenancy import system_context, worker_context
     from app.v2 import build as v2build
@@ -904,7 +945,9 @@ def refresh_chapter_names() -> int:
             ReportVersion.published_at.is_(None), ReportVersion.bundle_sha256.is_not(None),
             ReportVersion.status.in_(("needs_review", "validation_issues")),
             ReportVersion.schema_json["schema_version"].astext == "2.0",
-            ~ReportVersion.schema_json.has_key("chapter_names"),     # noqa: W601 - JSONB ?, not dict.has_key
+            or_(~ReportVersion.schema_json.has_key("chapter_names"),   # noqa: W601 - JSONB ?, not dict.has_key
+                and_(sql_text("coalesce(report_versions.edition, 'web') = 'exact'"),
+                     ~ReportVersion.schema_json["chapter_names"].has_key(NAMED_MARK))),   # noqa: W601
         ).order_by(ReportVersion.created_at.desc()).limit(NAMES_REFRESH_PER_TICK)).all()
     n = 0
     for vid, tid in rows:
@@ -913,8 +956,10 @@ def refresh_chapter_names() -> int:
             with db.session(ctx) as s:
                 v = s.scalars(select(ReportVersion).where(ReportVersion.id == vid)
                               .with_for_update(skip_locked=True)).first()
+                names = (v.schema_json or {}).get("chapter_names") if v is not None else None
                 if v is None or v.status not in ("needs_review", "validation_issues") or v.published_at is not None \
-                        or not v2build.is_v2(v.schema_json) or "chapter_names" in (v.schema_json or {}):
+                        or not v2build.is_v2(v.schema_json) \
+                        or (names is not None and (NAMED_MARK in names or edition_of(s, vid) != "exact")):
                     continue
                 enqueue_stage(s, ctx, v, "render", force=True)
                 audit.record(s, ctx, "pipeline.chapter_names_refresh", target_type="report_version", target_id=vid,
