@@ -97,3 +97,42 @@ def test_the_model_names_only_the_chapters_that_need_it_once():
     def junk(parts, sch, *, provider, **_):
         return {"candidates": [{"content": {"parts": [{"text": json.dumps({"names": [{"id": "s1", "title": "01"}]})}]}}]}
     assert v2build.name_chapters(schema, "sha2", provider=prov, cache_dir="", call=junk)[0] == {}
+
+
+def _bookmarked_pdf() -> bytes:
+    """A 30-page PDF whose bookmarks are only numbers, as some annual reports have."""
+    import pymupdf
+    pdf = pymupdf.open()
+    for n in range(1, 31):
+        page = pdf.new_page()
+        text = {1: "Enduring Value  Annual Report", 2: "ITC: Building a Future-Forward Enterprise for a Viksit Bharat",
+                14: "Report of the Board of Directors and Management Discussion"}.get(n, f"Text of page {n}")
+        page.insert_text((50, 80), text, fontsize=11)
+    pdf.set_toc([[1, "001", 2], [1, "002", 14]])
+    return pdf.tobytes()
+
+
+def test_the_exact_edition_s_numbered_bookmarks_are_named_from_what_their_pages_print():
+    pdf = _bookmarked_pdf()
+    schema = {"schema_version": "2.0", "figures": {}, "sections": [],
+              "metadata": {"company": "ITC", "report_type": "annual_report", "fiscal_year": 2026, "period": "fy",
+                           "source_pdf": {"page_count": 30}}}
+    todo = site_exact.chapters_to_name(schema, pdf, [])
+    assert [c["id"] for c in todo] == ["page:2", "page:14"]
+    assert "Viksit Bharat" in todo[0]["text"] and "Board of Directors" in todo[1]["text"]
+
+    def call(parts, sch, *, provider, **_):
+        answer = {"names": [{"id": "page:2", "title": "Building a Future-Forward Enterprise"},
+                            {"id": "page:14", "title": "Board's Report"}]}
+        return {"candidates": [{"content": {"parts": [{"text": json.dumps(answer)}]}}]}
+    prov = lb.Provider("gemini", "test-model", "k", "", 1)
+    names, _ = v2build.name_chapters(schema, "sha", provider=prov, cache_dir="", call=call, todo=todo)
+    assert names == {"page:2": "Building a Future-Forward Enterprise", "page:14": "Board's Report"}
+
+    named = {**schema, "chapter_names": {**names, site_exact.NAMED_MARK: ""}}
+    starts, source = site_exact.chapter_starts(site_v2.normalise(named), pdf, [], 30)
+    assert source == "outline"
+    assert starts == [(2, "Building a Future-Forward Enterprise"), (14, "Board's Report")]
+    chs = site_exact.chapters(site_v2.normalise(named), pdf, [], 30)
+    assert [c["title"] for c in chs][1:] == ["Building a Future-Forward Enterprise", "Board's Report"]
+    assert chs[2]["slug"] == "board-s-report" or chs[2]["slug"].startswith("board")
