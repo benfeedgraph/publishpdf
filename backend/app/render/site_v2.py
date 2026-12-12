@@ -79,6 +79,25 @@ def _plain(runs, figures: dict) -> str:
     return charts_svg.plain(runs, figures)
 
 
+_WORDY = re.compile(r"[^\W\d_]{3,}")
+_ROMAN = re.compile(r"^(?=[ivxlc]+$)(c{0,3}|cd|dc{0,3}|xc)?(x{0,3}|xl|lx{0,3}|ix)?(i{0,3}|iv|vi{0,3}|ix)?$")
+
+
+def weak_name(text: str | None) -> bool:
+    """A heading that names nothing to a reader: no word in it ("001", "02.", "•", "IV"), or empty.
+    A contents entry or a web page's title needs a real name in its place (chapter_names)."""
+    t = " ".join((text or "").split()).strip(" .:-–—·•|/#()[]")
+    letters = sum(c.isalpha() for c in t)
+    return not t or (not _WORDY.search(t) and letters < 3) or bool(_ROMAN.match(t.replace(".", "").lower()))
+
+
+def chapter_name(doc: dict, s: dict) -> str | None:
+    """The name written for a section whose own heading names nothing (app.v2.build.name_chapters,
+    kept in the document as chapter_names: {section id: name}), if any."""
+    got = (doc.get("chapter_names") or {}).get(str(s.get("id")))
+    return " ".join(got.split()) if isinstance(got, str) and got.strip() else None
+
+
 def _slugify(text: str) -> str:
     s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return s[:60].rstrip("-") or "section"
@@ -1613,7 +1632,8 @@ def _normalise(doc: dict) -> dict:
         s.setdefault("id", f"s{si + 1}")
         s["heading"] = _runs(s.get("heading"))
         s["heading_plain"] = _plain(s["heading"], figures)
-        slug = _slugify(s.get("slug") or s["heading_plain"] or s["id"])
+        named = chapter_name(doc, s) if weak_name(s["heading_plain"]) else None
+        slug = _slugify(named or s.get("slug") or s["heading_plain"] or s["id"])
         base_slug, k = slug, 2
         while slug in used:
             slug = f"{base_slug}-{k}"
@@ -1859,16 +1879,36 @@ def chapters(doc: dict, front_id: str | None) -> list[dict] | None:
         pending.append(s)
         if not content_blocks(s):
             continue
-        out.append({"slug": pending[0]["slug"], "title": _title_of(pending[0]),
+        out.append({"slug": pending[0]["slug"], "title": _group_title(doc, pending),
                     "section_ids": [x["id"] for x in pending], "start_id": pending[0]["id"]})
         pending = []
     if pending:
         if out:
             out[-1]["section_ids"] += [x["id"] for x in pending]
         else:
-            out.append({"slug": pending[0]["slug"], "title": _title_of(pending[0]),
+            out.append({"slug": pending[0]["slug"], "title": _group_title(doc, pending),
                         "section_ids": [x["id"] for x in pending], "start_id": pending[0]["id"]})
     return out
+
+
+def _group_title(doc: dict, group: list[dict]) -> str:
+    """A web page's name in the contents: its first section's heading; when that names nothing
+    (a divider's "001"), the name written for it, else the first heading in the page that does,
+    else its first section's heading or page."""
+    lead = group[0]
+    if not weak_name(lead["heading_plain"]):
+        return lead["heading_plain"]
+    named = chapter_name(doc, lead)
+    if named:
+        return named
+    figures = doc.get("figures") or {}
+    for s in group:
+        if not weak_name(s["heading_plain"]):
+            return s["heading_plain"]
+        for b in s["blocks"]:
+            if b["type"] == "heading" and not weak_name(t := _plain(b.get("runs"), figures)):
+                return t
+    return _title_of(lead)
 
 
 def _title_of(s: dict) -> str:

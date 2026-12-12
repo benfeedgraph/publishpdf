@@ -43,7 +43,7 @@ from app.reports import (
     unique_site_path,
 )
 from app.tenancy import Context
-from app import ai_check, validation
+from app import ai_check, ai_usage, validation
 from app.code_version import code_version
 
 log = logging.getLogger(__name__)
@@ -285,6 +285,7 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
         schema, vid, v_sha = v.schema_json, v.id, v.source_sha256
     snapshot = {"theme": theme, "contrast_adjustments": adjustments, "disclaimer": disclaimer}
     _set_stage(ctx, vid, "render")
+    schema, rendered_sha = _with_chapter_names(ctx, vid, schema, v_sha, rendered_sha)
     pdf = storage.get(ctx, source_key(v_sha))
     last = {"t": 0.0}
 
@@ -382,6 +383,40 @@ def stage_render(ctx: Context, payload: dict[str, Any]) -> dict[str, Any]:
                 log.exception("drawn pages not kept")
     return _store_bundle(ctx, vid, v_sha, rendered_sha, files, page_map, payload, snapshot=snapshot,
                          artwork="reused" if reused else "drawn", ai_note=ai_note, after_files=keep_drawing)
+
+
+def _with_chapter_names(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str,
+                        rendered_sha: str | None) -> tuple[dict, str | None]:
+    """(the document, its sha) with names for the chapters whose heading names nothing ("001"):
+    written once by the model (v2build.name_chapters) and kept in the document, so the contents,
+    the web pages' titles and addresses, and the checks of those pages all read the same names.
+    Asked at most once per document (an empty answer is kept too); skipped once the workspace's
+    AI credits are used up, or with no model set up (the contents then use the chapter's first
+    heading that names something)."""
+    from app.v2 import build as v2build
+    if not v2build.is_v2(schema) or "chapter_names" in schema or not v2build.chapters_to_name(schema):
+        return schema, rendered_sha
+    if not ai_usage.can_run_automatic(ctx):
+        return schema, rendered_sha
+    _set_stage(ctx, vid, "render: naming the chapters")
+    try:
+        names, u = v2build.name_chapters(schema, v_sha)
+    except Exception:  # noqa: BLE001 - names are a nicety: the page is built without them
+        log.exception("chapter names not written for version %s", vid)
+        return schema, rendered_sha
+    if u.get("calls"):
+        ai_usage.record(ctx, feature="chapters", provider=u["provider"], model=u["model"],
+                        input_tokens=u["in"], output_tokens=u["out"], version_id=vid)
+    if not names and v2build.provider_from_settings() is None:
+        return schema, rendered_sha          # (no model: asked again once one is set up)
+    named = {**schema, "chapter_names": names}
+    with db.session(ctx) as s:
+        cur = s.get(ReportVersion, vid)
+        if cur is None or cur.schema_sha256 != rendered_sha:
+            return schema, rendered_sha      # an edit arrived meanwhile: its own build names them
+        cur.schema_json = named
+        cur.schema_sha256 = schema_sha256(named)
+        return named, cur.schema_sha256
 
 
 def _render_v2(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str, pdf: bytes, *, theme: dict,

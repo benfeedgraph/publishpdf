@@ -1273,3 +1273,84 @@ def validate_v2(schema: dict, pdf_bytes: bytes, artifact: dict, files: dict[str,
     summary["consensus"] = cons
     summary["second_read"] = {"picture_values": len(pics), "confirmed": len(twice)}
     return issues, summary
+
+
+# ------------------------------------------------------------------ chapter names
+
+CHAPTER_NAME_PROMPT = """You name the chapters of a company's report for the contents menu of its website. Each chapter below starts with a heading that names nothing (a printed number such as "001", or no heading at all). For EACH chapter, read what it says (its headings, then its opening text) and give it a short, plain title a reader recognises at a glance: 2 to 6 words, in the document's own language, in the capitalisation the document uses for its headings. Prefer a heading or phrase the chapter itself prints (its own words); otherwise sum up what the chapter is about. Never add a number, a date, a figure or a fact the text doesn't give; no quotation marks, no numbering, no full stop. Answer for every listed chapter once, with its id as listed."""
+CHAPTER_NAME_SCHEMA = lb._obj({"names": lb._arr(lb._obj({"id": lb._STR, "title": lb._STR}))})
+CHAPTER_TEXT_CHARS = 1200
+
+
+def chapters_to_name(schema: dict) -> list[dict]:
+    """[{id, text}] for each section (not the cover's) whose heading names nothing to a reader
+    ("001", a roman numeral, none), with what its chapter says: its headings and opening text, up
+    to the next section that shows content (a divider names the page of the section after it)."""
+    from app.render import site_v2
+    from app.v2.verify import runs_text
+    doc = site_v2.normalise(schema)
+    figures = doc.get("figures") or {}
+    front = site_v2.front_section(doc)
+    secs = [s for s in doc["sections"] if not front or s["id"] != front["id"]]
+    titles = {p.get("page"): (p.get("title") or "").strip() for p in doc.get("pages") or []}
+    out = []
+    for k, s in enumerate(secs):
+        if not site_v2.weak_name(s["heading_plain"]):
+            continue
+        group = [s]
+        for nxt in secs[k + 1:]:
+            if site_v2.content_blocks(group[-1]):
+                break
+            group.append(nxt)
+        lines: list[str] = []
+        if titles.get(s.get("first_page")) and not site_v2.weak_name(titles[s["first_page"]]):
+            lines.append(f"Page title: {titles[s['first_page']]}")
+        for g in group:
+            if g["heading_plain"]:
+                lines.append(f"Heading: {g['heading_plain']}")
+            for b in g["blocks"]:
+                for el in _text_elements({k2: v for k2, v in b.items() if k2 != "header_rows"}):
+                    t = " ".join(runs_text(el["runs"], figures).split())
+                    if t:
+                        lines.append(("Heading: " if b["type"] == "heading" else "") + t)
+        text = "\n".join(lines)[:CHAPTER_TEXT_CHARS].strip()
+        if text:
+            out.append({"id": str(s["id"]), "text": text})
+    return out
+
+
+def name_chapters(schema: dict, pdf_sha: str, *, provider: lb.Provider | None = None,
+                  cache_dir: str | None = None, call=None) -> tuple[dict[str, str], dict]:
+    """({section id: name}, usage) for the chapters whose heading names nothing (chapters_to_name),
+    written by the model in one call (cached by what the chapters say, so a rebuild asks nothing
+    again). Kept in the document as chapter_names: the contents, the web pages' titles and their
+    addresses use them (render.site_v2.chapter_name). No provider, or no answer: {} (the contents
+    then name such a chapter by its first heading that names something)."""
+    usage = {"provider": None, "model": None, "in": 0, "out": 0, "calls": 0}
+    todo = chapters_to_name(schema)
+    provider = provider or provider_from_settings()
+    if not todo or provider is None:
+        return {}, usage
+    cache_dir = cache_dir if cache_dir is not None else cache_dir_from_settings()
+    listing = "\n\n".join(f"CHAPTER id={c['id']}\n{c['text']}" for c in todo)
+    prompt = CHAPTER_NAME_PROMPT + "\n\n" + listing
+    key = hashlib.sha256(prompt.encode()).hexdigest()
+    try:
+        resp, cached, prov = lb._call_chain(cache_dir, (pdf_sha, 0, "chapter_names", key), [{"text": prompt}],
+                                            CHAPTER_NAME_SCHEMA, provider=provider,
+                                            **({"call": call} if call is not None else {}))
+        answer = lb._answer(resp)
+    except lb.LabelError as e:
+        log.warning("v2: chapter names not written: %s", str(e)[:200])
+        return {}, usage
+    if not cached:
+        u = lb._usage(resp)
+        usage = {"provider": prov.name, "model": prov.model, "in": u["in"], "out": u["out"] + u["thinking"], "calls": 1}
+    wanted = {c["id"] for c in todo}
+    from app.render import site_v2
+    names = {}
+    for item in answer.get("names") or []:
+        sid, title = str(item.get("id") or ""), " ".join(str(item.get("title") or "").split()).strip(" .\"'“”‘’")
+        if sid in wanted and title and not site_v2.weak_name(title) and len(title) <= 80:
+            names[sid] = title
+    return names, usage
