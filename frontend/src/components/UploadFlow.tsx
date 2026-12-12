@@ -139,7 +139,8 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
   const [siteError, setSiteError] = useState<string | null>(null);
   const [designs, setDesigns] = useState<{ pdf: Swatch; saved: Swatch } | null>(null);
   const canNotify = typeof Notification !== "undefined";
-  const [notifyMe, setNotifyMe] = useState(canNotify && Notification.permission === "granted");
+  // (ticked unless the browser was told never to: the browser asks once, when the build starts)
+  const [notifyMe, setNotifyMe] = useState(canNotify && Notification.permission !== "denied");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [upgrade, setUpgrade] = useState<string | null>(null);
@@ -207,7 +208,10 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         landing: landing && edition === "web" && !!bo?.landing?.available, edition, design,
         theme_override: design === "website" ? siteTheme : null,
       });
-      rememberBuild(r.version.id, estimate, notifyMe);
+      rememberBuild(r.version.id, estimate, notifyMe, {
+        tenantId, reportId: r.report_id, name: company.trim() || "Your report",
+        href: reportPath(ws, { id: r.report_id, slug: r.report_slug }),
+      });
       await qc.invalidateQueries({ queryKey: ["reports", tenantId] });
       void qc.invalidateQueries({ queryKey: ["plan", tenantId] });     // the trial's PDFs today
       // the new version is the report's newest: its address has no ?version
@@ -395,9 +399,10 @@ function Swatches({ swatch, loading }: { swatch: Swatch | undefined; loading?: b
 
 /** What the progress screen needs after the upload: when it started, how long it should take,
  *  and whether to show a browser notification when it's done (this browser only). */
-function rememberBuild(versionId: string, estimate: Estimate | undefined, notify: boolean) {
+function rememberBuild(versionId: string, estimate: Estimate | undefined, notify: boolean,
+                       where: { tenantId: string; reportId: string; name: string; href: string }) {
   try {
-    localStorage.setItem(`ppdf:build:${versionId}`, JSON.stringify({ started: Date.now(), seconds: estimate?.seconds ?? null, notify }));
+    localStorage.setItem(`ppdf:build:${versionId}`, JSON.stringify({ started: Date.now(), seconds: estimate?.seconds ?? null, notify, ...where }));
   } catch { /* storage off: fine */ }
 }
 

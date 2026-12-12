@@ -79,5 +79,32 @@ def send_soon(to: str, subject: str, body: str) -> None:
             send(to, subject, body)
         except Exception:
             log.exception("sending email to %s failed", to)
+        finally:
+            with _PENDING_LOCK:
+                _PENDING.discard(t)
 
-    threading.Thread(target=run, name="email", daemon=True).start()
+    t = threading.Thread(target=run, name="email", daemon=True)
+    with _PENDING_LOCK:
+        _PENDING.add(t)
+    t.start()
+
+
+_PENDING: set[threading.Thread] = set()
+_PENDING_LOCK = threading.Lock()
+
+
+def flush(timeout: float = 60.0) -> int:
+    """Wait (at most `timeout` seconds in all) for the emails send_soon is still sending; how many
+    were still unsent after that. A process that is about to end calls this first: a job worker
+    slot ends right after each report job (app.jobs.work_forever), and the "your web page is
+    ready" email it had just started would otherwise die with it, unsent."""
+    import time
+    end = time.monotonic() + timeout
+    with _PENDING_LOCK:
+        waiting = list(_PENDING)
+    for t in waiting:
+        t.join(max(0.0, end - time.monotonic()))
+    left = sum(t.is_alive() for t in waiting)
+    if left:
+        log.warning("%s email(s) still unsent after waiting %ss", left, timeout)
+    return left

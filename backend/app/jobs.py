@@ -338,6 +338,8 @@ def work_forever(worker_id: str | None = None, *, recycle: bool = False) -> None
             time.sleep(poll)
         elif recycle and _LAST_KIND[0].startswith("pipeline."):
             log.info("worker %s recycling after %s", worker_id, _LAST_KIND[0])
+            from app import emailer
+            emailer.flush()       # (the job's "ready" or "failed" email is sent before this process ends)
             try:      # not counted as a live worker any more
                 with db.session(system_context()) as s:
                     s.execute(text("DELETE FROM worker_heartbeats WHERE worker_id = :w"), {"w": worker_id})

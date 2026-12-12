@@ -11,6 +11,7 @@ import TrialBanner from "./TrialBanner";
 import ThemeToggle from "./ThemeToggle";
 import { PUBLIC_HOME, workspacePath } from "../paths";
 import { useWorkspace } from "../workspace";
+import { useBuildWatcher } from "../pages/report/buildNotice";
 
 export default function Shell({ me, children }: { me: Me; children: ReactNode }) {
   // The workspace in the address (/{slug}/...), else your first one.
@@ -21,6 +22,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
   const isAdmin = me.user.is_platform_admin || tenant?.role === "client_admin";
   const navigate = useNavigate();
   const qc = useQueryClient();
+  useBuildWatcher();          // "your web page is ready" from any page, for builds started here
   // What the plan unlocks: a locked page shows a lock in the sidebar (it opens, and offers the plans).
   const plan = useQuery({ queryKey: ["plan", tenantId], queryFn: () => api<PlanState>(`/api/tenants/${tenantId}/plan`), enabled: !!tenantId });
   const domainLocked = plan.data?.features?.custom_domain === false;

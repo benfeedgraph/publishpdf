@@ -1932,7 +1932,8 @@ def apply_reviews(issues: list[Issue], schema: dict) -> None:
         if i.check in ("rendered_page", "schema"):
             continue
         if not i.fid:
-            if issue_key(i.check, i.page, i.bbox, i.message) in acknowledged:
+            # (also as approved before the check said where on the page it is: the same finding)
+            if any(issue_key(i.check, i.page, box, i.message) in acknowledged for box in (i.bbox, None)):
                 i.status, i.resolution = "resolved", "acknowledged"
             continue
         f = schema["figures"].get(i.fid)

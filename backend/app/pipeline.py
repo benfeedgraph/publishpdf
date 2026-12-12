@@ -390,25 +390,25 @@ def _with_chapter_names(ctx: Context, vid: uuid.UUID, schema: dict, v_sha: str,
     """(the document, its sha) with names for the chapters whose heading names nothing ("001"):
     written once by the model (v2build.name_chapters) and kept in the document, so the contents,
     the web pages' titles and addresses, and the checks of those pages all read the same names.
-    Asked at most once per document (an empty answer is kept too); skipped once the workspace's
+    Asked at most once per document (an empty answer is kept too); not asked once the workspace's
     AI credits are used up, or with no model set up (the contents then use the chapter's first
     heading that names something)."""
     from app.v2 import build as v2build
-    if not v2build.is_v2(schema) or "chapter_names" in schema or not v2build.chapters_to_name(schema):
+    if not v2build.is_v2(schema) or "chapter_names" in schema:
         return schema, rendered_sha
-    if not ai_usage.can_run_automatic(ctx):
-        return schema, rendered_sha
-    _set_stage(ctx, vid, "render: naming the chapters")
-    try:
-        names, u = v2build.name_chapters(schema, v_sha)
-    except Exception:  # noqa: BLE001 - names are a nicety: the page is built without them
-        log.exception("chapter names not written for version %s", vid)
-        return schema, rendered_sha
-    if u.get("calls"):
-        ai_usage.record(ctx, feature="chapters", provider=u["provider"], model=u["model"],
-                        input_tokens=u["in"], output_tokens=u["out"], version_id=vid)
-    if not names and v2build.provider_from_settings() is None:
-        return schema, rendered_sha          # (no model: asked again once one is set up)
+    names: dict[str, str] = {}
+    if v2build.chapters_to_name(schema) and ai_usage.can_run_automatic(ctx):
+        _set_stage(ctx, vid, "render: naming the chapters")
+        try:
+            names, u = v2build.name_chapters(schema, v_sha)
+            if u.get("calls"):
+                ai_usage.record(ctx, feature="chapters", provider=u["provider"], model=u["model"],
+                                input_tokens=u["in"], output_tokens=u["out"], version_id=vid)
+        except Exception:  # noqa: BLE001 - names are a nicety: the page is built without them
+            log.exception("chapter names not written for version %s", vid)
+    # (kept even when empty: the document has been through naming once, so it isn't asked again
+    # and refresh_chapter_names doesn't rebuild it again; the contents then fall back to the
+    # chapter's first heading that names something)
     named = {**schema, "chapter_names": names}
     with db.session(ctx) as s:
         cur = s.get(ReportVersion, vid)
@@ -883,3 +883,43 @@ def _ai_readings_only(s, ctx: Context, v: ReportVersion, schema: dict, read_sha:
         return True
     v.schema_json, v.schema_sha256 = old_json, old_sha
     return False
+
+
+# ------------------------------------------------------------------ chapter names for earlier builds
+
+NAMES_REFRESH_PER_TICK = 3
+
+
+@jobs.periodic(300)
+def refresh_chapter_names() -> int:
+    """A draft whose web page was built before chapters were named (its contents may say "001")
+    is built again once, so its contents, web page titles and addresses get real names
+    (_with_chapter_names). Only unpublished versions that are done processing; a few per tick.
+    Reviews are kept: the page is rebuilt and re-checked, as after Apply changes."""
+    from app.reports import enqueue_stage
+    from app.tenancy import system_context, worker_context
+    from app.v2 import build as v2build
+    with db.session(system_context()) as s:
+        rows = s.execute(select(ReportVersion.id, ReportVersion.tenant_id).where(
+            ReportVersion.published_at.is_(None), ReportVersion.bundle_sha256.is_not(None),
+            ReportVersion.status.in_(("needs_review", "validation_issues")),
+            ReportVersion.schema_json["schema_version"].astext == "2.0",
+            ~ReportVersion.schema_json.has_key("chapter_names"),     # noqa: W601 - JSONB ?, not dict.has_key
+        ).order_by(ReportVersion.created_at.desc()).limit(NAMES_REFRESH_PER_TICK)).all()
+    n = 0
+    for vid, tid in rows:
+        ctx = worker_context(tid)
+        try:
+            with db.session(ctx) as s:
+                v = s.scalars(select(ReportVersion).where(ReportVersion.id == vid)
+                              .with_for_update(skip_locked=True)).first()
+                if v is None or v.status not in ("needs_review", "validation_issues") or v.published_at is not None \
+                        or not v2build.is_v2(v.schema_json) or "chapter_names" in (v.schema_json or {}):
+                    continue
+                enqueue_stage(s, ctx, v, "render", force=True)
+                audit.record(s, ctx, "pipeline.chapter_names_refresh", target_type="report_version", target_id=vid,
+                             after={"reason": "built before chapters were named"})
+                n += 1
+        except Exception:  # noqa: BLE001 - tried again next tick
+            log.exception("chapter names refresh not queued for version %s", vid)
+    return n
