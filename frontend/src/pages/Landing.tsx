@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
-  IconChart, IconCheckCircle, IconDesign, IconDocument, IconGlobe, IconList, IconReports, IconShield, IconSparkle, IconUsers,
+  IconCalendar, IconChart, IconCheckCircle, IconDesign, IconDocument, IconGlobe, IconList, IconLock, IconReports, IconShield, IconSparkle, IconUsers,
 } from "../components/Icons";
 import { PublicBar, PublicFoot } from "../components/PublicChrome";
 import "../landing.css";
@@ -67,6 +67,35 @@ function useReveal() {
   }, []);
 }
 
+/** A CSS animation delay, for staggered pieces of an illustration. */
+const d = (sec: number): CSSProperties => ({ ["--d" as string]: `${sec}s` });
+
+/** Counts up to `to` the first time it scrolls into view. The server, and anyone who prefers
+ * less motion, sees the final number. */
+function CountUp({ to }: { to: number }) {
+  const ref = useRef<HTMLElement>(null);
+  const [n, setN] = useState(to);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || reducedMotion() || !("IntersectionObserver" in window)) return;
+    let raf = 0;
+    const io = new IntersectionObserver(([e]) => {
+      if (!e.isIntersecting) return;
+      io.disconnect();
+      const t0 = performance.now();
+      const step = (t: number) => {
+        const p = Math.min(1, (t - t0) / 1400);
+        setN(Math.round(to * (1 - Math.pow(1 - p, 3))));
+        if (p < 1) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
+    }, { threshold: 0.4 });
+    io.observe(el);
+    return () => { io.disconnect(); cancelAnimationFrame(raf); };
+  }, [to]);
+  return <strong ref={ref}>{n.toLocaleString("en-US")}</strong>;
+}
+
 /** Heading with the brand's pink full stop. */
 function H({ as: Tag = "h2", children, className }: { as?: "h1" | "h2"; children: ReactNode; className?: string }) {
   return <Tag className={className}>{children}<span className="dot">.</span></Tag>;
@@ -76,7 +105,9 @@ function Eyebrow({ children }: { children: ReactNode }) {
   return <p className="lp-eyebrow">{children}</p>;
 }
 
-// ---------------------------------------------------------------- hero: a PDF file becomes a page on a phone
+// ---------------------------------------------------------------- hero: a PDF file becomes a live page on a phone
+// One 7-second loop: a spark carries the PDF across, the page builds on the phone, it goes live,
+// and the link is sent. Every piece's resting state is the finished picture (prerender, reduced motion).
 
 function HeroPicture() {
   return (
@@ -86,12 +117,19 @@ function HeroPicture() {
         <strong>Product guide.pdf</strong>
         <span>48 MB · download to view</span>
       </div>
-      <div className="eh-arrow"><svg viewBox="0 0 64 64"><path d="M8 32h44M38 18l14 14-14 14" /></svg><span>PublishPDF</span></div>
+      <div className="eh-arrow"><svg viewBox="0 0 64 64"><path d="M8 32h44M38 18l14 14-14 14" /></svg><span className="eh-spark" /><span>PublishPDF</span></div>
       <div className="eh-phone">
         <div className="eh-screen">
-          <div className="eh-url"><IconGlobe size={12} /> northwind.com/guide</div>
-          <div className="eh-body"><strong>Trail Collection</strong><p>Our lightest tent weighs 1.2 kg and packs down to 40 cm.</p><b /><i /><i className="s" /></div>
+          <div className="eh-url"><IconLock size={11} /> northwind.com/guide</div>
+          <div className="eh-body">
+            <strong style={d(0)}>Trail Collection</strong>
+            <p style={d(.12)}>Our lightest tent weighs 1.2 kg and packs down to 40 cm.</p>
+            <b style={d(.24)} />
+            <i style={d(.36)} /><i className="s" style={d(.44)} />
+          </div>
+          <span className="eh-shine" />
         </div>
+        <span className="eh-live"><span className="dot" /> Live · 1,248 views</span>
       </div>
       <p className="eh-msg">Here&apos;s our product guide: <em>northwind.com/guide</em></p>
     </div>
@@ -101,7 +139,7 @@ function HeroPicture() {
 // ---------------------------------------------------------------- a page beats an attachment
 
 const PDF_ISSUES = ["Has to be downloaded first", "Pinch and zoom on phones", "Hard for search and AI to read", "A new version means a new file", "No idea who opened it", "Too big for some inboxes"];
-const PAGE_WINS = ["Opens at once in any browser", "Re-flows or fits on phones", "Real text search and AI can read", "Same link when you update it", "See who reads it", "The PDF still one click away"];
+const PAGE_WINS = ["Opens at once in any browser", "Fits any phone screen", "Search and AI can read it", "Same link when you update it", "See who reads it", "The PDF still one click away"];
 
 function PageVsPdf() {
   return (
@@ -109,10 +147,14 @@ function PageVsPdf() {
       <div className="gap-card bad">
         <p className="gap-label">Sharing a PDF file</p>
         <h3>An attachment people have to open</h3>
-        <ul className="gap-issues">{PDF_ISSUES.map((t) => <li key={t}><span aria-hidden>×</span>{t}</li>)}</ul>
+        <ul className="gap-issues">{PDF_ISSUES.map((t, k) => <li key={t} style={{ ["--k" as string]: k }}><span aria-hidden>×</span>{t}</li>)}</ul>
         <div className="gap-chat">
           <p className="gap-q">Can you send me the product guide?</p>
-          <p className="gap-a bad">Product-guide-final-v3.pdf · 48 MB. Download to view.</p>
+          <div className="gap-a bad dl">
+            <span>Product-guide-final-v3.pdf · 48 MB</span>
+            <span className="dl-bar" aria-hidden><i /></span>
+            <span className="dl-t"><span className="dl-spin" aria-hidden /> Downloading… 2 min left</span>
+          </div>
         </div>
       </div>
 
@@ -124,10 +166,15 @@ function PageVsPdf() {
       <div className="gap-card ok">
         <p className="gap-label">Sharing a PublishPDF page</p>
         <h3>A link that just opens</h3>
-        <ul className="gap-issues">{PAGE_WINS.map((t) => <li key={t}><span aria-hidden>✓</span>{t}</li>)}</ul>
+        <ul className="gap-issues">{PAGE_WINS.map((t, k) => <li key={t} style={{ ["--k" as string]: k }}><span aria-hidden>✓</span>{t}</li>)}</ul>
         <div className="gap-chat">
           <p className="gap-q">Can you send me the product guide?</p>
           <p className="gap-a ok">Here it is: <em>northwind.com/guide</em></p>
+          <div className="unfurl" aria-hidden>
+            <b />
+            <span><strong>Northwind product guide</strong><small>northwind.com</small></span>
+            <span className="unfurl-ok">Opened</span>
+          </div>
         </div>
       </div>
       <p className="gap-note">Illustrative example with a fictional company.</p>
@@ -135,13 +182,15 @@ function PageVsPdf() {
   );
 }
 
-// ---------------------------------------------------------------- three steps
+// ---------------------------------------------------------------- three steps, each a small looping scene
 
 function ThreeSteps() {
   return (
     <ol className="steps3">
       <li className="step3" data-reveal>
-        <div className="step3-pic" aria-hidden><div className="pic-drop"><span className="pdf">PDF</span>Drop your PDF here</div></div>
+        <div className="step3-pic" aria-hidden>
+          <div className="pic-drop"><span className="pdf">PDF</span><span className="tx t1">Drop your PDF here</span><span className="tx t2">Uploaded ✓</span></div>
+        </div>
         <span className="step3-n">1</span>
         <h3>Upload your PDF</h3>
         <p>Drag in any PDF: a brochure, a guide, class notes or a report. Scanned pages work too.</p>
@@ -150,7 +199,7 @@ function ThreeSteps() {
         <div className="step3-pic" aria-hidden>
           <div className="pic-looks">
             <div><span className="page"><i /><b /><i /><i /></span>Exact PDF look</div>
-            <div><span className="phone on"><i /><b /><i /><i /></span>Web page</div>
+            <div><span className="phone"><i /><b /><i /><i /></span>Web page</div>
           </div>
         </div>
         <span className="step3-n">2</span>
@@ -158,7 +207,10 @@ function ThreeSteps() {
         <p>Keep it looking exactly like the PDF, or turn it into a web page that fits any phone.</p>
       </li>
       <li className="step3" data-reveal>
-        <div className="step3-pic" aria-hidden><div className="pic-link"><IconGlobe size={14} /> northwind.com/guide <span className="b">Copy link</span></div></div>
+        <div className="step3-pic" aria-hidden>
+          <div className="pic-link"><IconGlobe size={14} /> northwind.com/guide <span className="b"><span className="c1">Copy link</span><span className="c2">Copied ✓</span></span></div>
+          <svg className="pic-cursor" viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z" /></svg>
+        </div>
         <span className="step3-n">3</span>
         <h3>Share the link</h3>
         <p>Send it, post it or print it. It opens straight away in any browser, with nothing to download.</p>
@@ -167,25 +219,117 @@ function ThreeSteps() {
   );
 }
 
-// ---------------------------------------------------------------- what people publish
+// ---------------------------------------------------------------- what people publish: a live showcase
+// Tabs on the left, the page on the right, changing every few seconds (paused on hover or click).
 
-const USES: [ReactNode, string, string][] = [
-  [<IconDocument size={20} />, "Brochures and catalogues", "Product ranges, price lists and lookbooks that customers open on their phones instead of downloading."],
-  [<IconList size={20} />, "Guides and manuals", "Long manuals and handbooks with a chapter menu, words you can search, and links that work."],
-  [<IconReports size={20} />, "Papers, theses and ebooks", "Research papers, theses, class notes and ebooks that anyone can read, search and link to."],
-  [<IconUsers size={20} />, "Menus, flyers and programmes", "Menus, event programmes and newsletters behind one link you can print, post or send."],
-  [<IconChart size={20} />, "Financial and investor reports", "Results, annual reports and investor decks, with every number checked against the PDF before it goes live."],
-  [<IconGlobe size={20} />, "Anything you'd attach", "If you'd email it as a PDF, share it as a page instead, with the PDF still a click away."],
+type UseCase = { key: string; c: string; icon: ReactNode; title: string; body: string; url: string; chip: string };
+const USES: UseCase[] = [
+  { key: "brochure", c: "#1F8CFF", icon: <IconDocument size={18} />, title: "Brochures and catalogues", url: "northwind.com/catalogue", chip: "Opened on 312 phones today",
+    body: "Product ranges, price lists and lookbooks that customers open on their phones instead of downloading." },
+  { key: "guide", c: "#7C5CFF", icon: <IconList size={18} />, title: "Guides and manuals", url: "help.northwind.com/tent-manual", chip: "Found on Google: “how to set up the tent”",
+    body: "Long manuals and handbooks with a chapter menu, words you can search, and links that work." },
+  { key: "notes", c: "#00A3A3", icon: <IconReports size={18} />, title: "Papers, theses and class notes", url: "riverside.edu/theses/urban-heat", chip: "Quoted in an AI answer",
+    body: "Research papers, theses, class notes and ebooks that anyone can read, search and link to." },
+  { key: "menu", c: "#F08A24", icon: <IconCalendar size={18} />, title: "Menus, flyers and programmes", url: "caferosa.in/menu", chip: "Scanned from the table's QR code",
+    body: "Menus, event programmes and newsletters behind one link you can print, post or send." },
+  { key: "report", c: "#FF2D7E", icon: <IconChart size={18} />, title: "Financial and investor reports", url: "investors.northwind.com/annual-report", chip: "Every number matches the PDF",
+    body: "Results, annual reports and investor decks, with every number checked against the PDF before it goes live." },
+  { key: "any", c: "#22B07D", icon: <IconGlobe size={18} />, title: "Anything you'd attach", url: "priya.design/portfolio", chip: "Shared as one link",
+    body: "CVs, portfolios, invitations and forms: if you'd email it as a PDF, share it as a page instead." },
 ];
 
+function UseCaseMock({ k }: { k: string }) {
+  switch (k) {
+    case "brochure": return (<>
+      <div className="m-hero m-in"><small>New season</small><strong>Trail Collection</strong><span>Light gear for long walks</span></div>
+      <div className="m-grid">{[["Trail tent", "₹14,990"], ["Day pack", "₹4,490"], ["Trek poles", "₹2,990"]].map(([n, p], i) => (
+        <div key={n} className="m-prod m-in" style={d(.15 + i * .12)}><b /><span>{n}</span><em>{p}</em></div>))}</div>
+    </>);
+    case "guide": return (
+      <div className="m-guide">
+        <ul className="m-side">{["Getting started", "Setting up", "Care and cleaning", "Troubleshooting"].map((t, i) => <li key={t} className={i === 1 ? "on" : ""}>{i + 1}. {t}</li>)}</ul>
+        <div className="m-main">
+          <strong className="m-title m-in">2. Setting up your tent</strong>
+          <ol>{["Lay the footprint flat", "Clip the poles together", "Pull each corner tight"].map((t, i) => <li key={t} className="m-in" style={d(.12 + i * .12)}>{t}</li>)}</ol>
+          <p className="m-tip m-in" style={d(.5)}>Tip: pitch with the door away from the wind.</p>
+        </div>
+      </div>);
+    case "notes": return (<>
+      <small className="m-kick m-in">Thesis · Riverside University · 2026</small>
+      <strong className="m-title m-in" style={d(.08)}>Urban heat in coastal cities</strong>
+      <span className="m-by m-in" style={d(.16)}>Priya Sharma · Department of Geography</span>
+      <span className="m-label">Abstract</span>
+      <span className="m-lines m-in" style={d(.24)}><i /><i /><i className="s" /></span>
+      <p className="m-quote m-in" style={d(.4)}>Shaded streets were up to 4 °C cooler at midday.</p>
+      <span className="m-btn m-in" style={d(.55)}>Cite this page</span>
+    </>);
+    case "menu": return (
+      <div className="m-menu">
+        <strong className="m-cafe m-in">Café Rosa</strong>
+        <small className="m-kick m-in" style={d(.08)}>Breakfast · served all day</small>
+        <ul>{[["Masala omelette", "220"], ["Avocado toast", "260"], ["Banana pancakes", "240"], ["Filter coffee", "90"]].map(([n, p], i) => (
+          <li key={n} className="m-in" style={d(.16 + i * .1)}><span>{n}</span><i /><em>₹{p}</em></li>))}</ul>
+        <span className="m-btn m-in" style={d(.6)}>Today&apos;s special: mango lassi</span>
+      </div>);
+    case "report": return (<>
+      <small className="m-kick m-in">Annual report 2025–26</small>
+      <strong className="m-title m-in" style={d(.08)}>A year of steady growth</strong>
+      <div className="m-kpis">{[["Revenue", "₹1,234 Cr"], ["Profit", "₹48.2 Cr"], ["Growth", "12.4%"]].map(([l, v], i) => (
+        <div key={l} className="m-kpi m-in" style={d(.16 + i * .12)}><span>{l}</span><strong>{v}</strong><em>✓ matches the PDF</em></div>))}</div>
+      <div className="m-bars">{[38, 52, 47, 66, 74, 88].map((h, i) => <b key={i} style={{ height: `${h}%`, ...d(.3 + i * .07) }} />)}</div>
+    </>);
+    default: return (<>
+      <div className="m-pf m-in"><span className="m-avatar" /><span><strong className="m-title">Priya Sharma</strong><small className="m-kick">Product designer · Portfolio</small></span></div>
+      <div className="m-grid">{["Travel app", "Café brand", "Library signs"].map((t, i) => (
+        <div key={t} className="m-prod m-in" style={d(.15 + i * .12)}><b /><span>{t}</span></div>))}</div>
+      <span className="m-btn m-in" style={d(.55)}>Download the PDF</span>
+    </>);
+  }
+}
+
+function UseCases() {
+  const [i, setI] = useState(0);
+  const [paused, setPaused] = useState(false);
+  useEffect(() => {
+    if (paused || reducedMotion()) return;
+    const t = setTimeout(() => setI((x) => (x + 1) % USES.length), 5000);
+    return () => clearTimeout(t);
+  }, [i, paused]);
+  const u = USES[i];
+  return (
+    <div className="uc" data-reveal onMouseEnter={() => setPaused(true)} onMouseLeave={() => setPaused(false)}>
+      <div className="uc-tabs" role="tablist" aria-label="What people publish">
+        {USES.map((s, k) => (
+          <button key={s.key} type="button" role="tab" aria-selected={k === i} className={`uc-tab${k === i ? " on" : ""}`}
+            style={{ ["--c" as string]: s.c }} onClick={() => { setI(k); setPaused(true); }}>
+            <span className="lp-chip">{s.icon}</span>
+            <strong>{s.title}</strong>
+            <span className="uc-body">{s.body}</span>
+            {k === i && !paused && <span className="uc-timer" />}
+          </button>
+        ))}
+      </div>
+      <div className="uc-stage" style={{ ["--c" as string]: u.c }} aria-hidden>
+        <div className="uc-glow" />
+        <div className="uc-win">
+          <div className="uc-bar"><span className="uc-dots"><i /><i /><i /></span><span className="uc-url"><IconLock size={11} /><span key={u.url}>{u.url}</span></span></div>
+          <div className="uc-page" key={u.key}><UseCaseMock k={u.key} /></div>
+        </div>
+        <span className="uc-chip" key={`chip-${u.key}`}><IconCheckCircle size={14} /> {u.chip}</span>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- found on Google and in AI answers
+// Two looping scenes: a search is typed and the page comes up; a question is asked and the answer cites it.
 
 function FoundBy() {
   return (
     <div className="found" data-reveal>
       <div className="found-card">
         <p className="found-label">In search results</p>
-        <div className="found-search"><IconSparkle size={14} /> lightest trail tent</div>
+        <div className="found-search"><IconSparkle size={14} /> <span className="q">lightest trail tent</span><span className="caret" /></div>
         <div className="found-result">
           <small>northwind.com › guide</small>
           <strong>Trail Collection · Northwind Outdoor product guide</strong>
@@ -197,7 +341,10 @@ function FoundBy() {
         <p className="found-label">In AI answers</p>
         <div className="found-chat">
           <p className="gap-q">Which Northwind tent is the lightest?</p>
-          <p className="gap-a ok">The Trail tent, at 1.2 kg. Source: <em>northwind.com/guide</em></p>
+          <div className="found-ans">
+            <span className="typing" aria-hidden><i /><i /><i /></span>
+            <p className="gap-a ok">The Trail tent, at 1.2 kg. Source: <em>northwind.com/guide</em></p>
+          </div>
         </div>
       </div>
       <p className="found-note">Illustrative example with a fictional company. No one can promise a ranking or what an AI will say.</p>
@@ -220,7 +367,7 @@ function Readers() {
     <div className="proof">
       <div className="proof-card" data-reveal>
         <div className="proof-head"><span className="proof-title">Product guide · last 30 days</span><span className="proof-live"><i /> live</span></div>
-        <div className="reads-big"><strong>1,248</strong><span>people opened it</span></div>
+        <div className="reads-big"><CountUp to={1248} /><span>people opened it</span></div>
         <p className="reads-sub">Visits from search engines and AI assistants</p>
         <ul className="crawl">
           {VISITS.map(([who, v], k) => (
@@ -293,6 +440,25 @@ const REPORT_CHECKS: [ReactNode, string, string][] = [
   [<IconUsers size={20} />, "A person for anything unsure", "If a check isn't sure, you see it next to the PDF before anything goes live."],
 ];
 
+const MATCHES: [string, string][] = [["Revenue", "1,234.56"], ["Net profit", "48.20"], ["Growth", "12.4%"], ["Dividend per share", "3.50"]];
+
+/** Each figure on the page is compared with the PDF, one after another. */
+function MatchCheck() {
+  return (
+    <div className="match" data-reveal aria-hidden>
+      <div className="match-head"><span>In the PDF</span><span /><span>On the page</span><span /></div>
+      {MATCHES.map(([label, v], k) => (
+        <div key={label} className="match-row" style={{ ["--k" as string]: k }}>
+          <span className="match-v"><small>{label}</small>{v}</span>
+          <span className="match-line"><i /></span>
+          <span className="match-v"><small>{label}</small>{v}</span>
+          <span className="match-ok">✓ Match</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- page
 
 export default function Landing() {
@@ -308,7 +474,7 @@ export default function Landing() {
         <section className="lp-hero">
           <div className="lp-hero-copy">
             <p className="lp-pill"><span className="pulse" aria-hidden /> PDF in. Link out.</p>
-            <h1>Turn any PDF into a page you can <span className="em">share</span><span className="dot">.</span></h1>
+            <h1>Turn any PDF into a page you can <span className="nowrap"><span className="em">share</span><span className="dot">.</span></span></h1>
             <p className="lp-lead">Upload a PDF and get a web page with a link anyone can open: no download, easy to read on a phone, and easy to find on Google and in AI answers. Keep the exact PDF look or turn it into a web page.</p>
             <div className="lp-cta">
               <Link className="button primary lg" to="/login">Start free trial <span aria-hidden>→</span></Link>
@@ -343,15 +509,7 @@ export default function Landing() {
             <H>Any PDF you'd rather share as a page</H>
             <p>People publish brochures, guides, class notes, menus and reports. Whatever it is, it gets its own page and its own link.</p>
           </div>
-          <div className="features">
-            {USES.map(([icon, title, body]) => (
-              <div className="feature" key={title} data-reveal>
-                <span className="lp-chip">{icon}</span>
-                <h3>{title}</h3>
-                <p>{body}</p>
-              </div>
-            ))}
-          </div>
+          <UseCases />
         </section>
 
         <section className="lp-section lp-split lp-floor" id="styles">
@@ -395,16 +553,20 @@ export default function Landing() {
             <H>Every number, checked</H>
             <p>For results, annual reports and investor decks, each figure goes through nine automatic checks before the page goes live.</p>
           </div>
-          <div className="features three">
-            {REPORT_CHECKS.map(([icon, title, body]) => (
-              <div className="feature" key={title} data-reveal>
-                <span className="lp-chip">{icon}</span>
-                <h3>{title}</h3>
-                <p>{body}</p>
-              </div>
-            ))}
+          <div className="acc">
+            <div className="acc-list">
+              {REPORT_CHECKS.map(([icon, title, body]) => (
+                <div className="feature" key={title} data-reveal>
+                  <span className="lp-chip">{icon}</span>
+                  <div><h3>{title}</h3><p>{body}</p></div>
+                </div>
+              ))}
+            </div>
+            <div>
+              <MatchCheck />
+              <p className="lp-promise" data-reveal><IconCheckCircle size={18} /> If a number on the page doesn't match the PDF exactly, the page can't go live.</p>
+            </div>
           </div>
-          <p className="lp-promise" data-reveal><IconCheckCircle size={18} /> If a number on the page doesn't match the PDF exactly, the page can't go live.</p>
         </section>
 
         <section className="lp-section lp-floor" id="features">
