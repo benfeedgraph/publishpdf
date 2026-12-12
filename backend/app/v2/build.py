@@ -1292,7 +1292,6 @@ def chapters_to_name(schema: dict) -> list[dict]:
     figures = doc.get("figures") or {}
     front = site_v2.front_section(doc)
     secs = [s for s in doc["sections"] if not front or s["id"] != front["id"]]
-    titles = {p.get("page"): (p.get("title") or "").strip() for p in doc.get("pages") or []}
     out = []
     for k, s in enumerate(secs):
         if not site_v2.weak_name(s["heading_plain"]):
@@ -1303,8 +1302,8 @@ def chapters_to_name(schema: dict) -> list[dict]:
                 break
             group.append(nxt)
         lines: list[str] = []
-        if titles.get(s.get("first_page")) and not site_v2.weak_name(titles[s["first_page"]]):
-            lines.append(f"Page title: {titles[s['first_page']]}")
+        if (pn := site_v2.page_name(doc, s.get("first_page"))):
+            lines.append(f"Page title: {pn}")
         for g in group:
             if g["heading_plain"]:
                 lines.append(f"Heading: {g['heading_plain']}")

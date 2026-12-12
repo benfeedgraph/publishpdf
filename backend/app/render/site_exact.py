@@ -129,7 +129,6 @@ def _named(doc: dict, starts: list[tuple[int, str]], page_count: int) -> list[tu
     (chapter_names), else the first heading in the chapter that names something, else the PDF
     page's own title; otherwise it stays as it is."""
     secs = [s for s in doc.get("sections") or [] if s.get("first_page")]
-    page_titles = {p.get("page"): (p.get("title") or "").strip() for p in doc.get("pages") or []}
     out = []
     for k, (first, title) in enumerate(starts):
         if site_v2.weak_name(title):
@@ -139,7 +138,7 @@ def _named(doc: dict, starts: list[tuple[int, str]], page_count: int) -> list[tu
                            for n in [site_v2.chapter_name(doc, x)] if n), None) \
                 or next((x["heading_plain"] for x in inside if not site_v2.weak_name(x.get("heading_plain"))), None) \
                 or next((n for x in inside for n in [site_v2.chapter_name(doc, x)] if n), None) \
-                or (page_titles.get(first) if not site_v2.weak_name(page_titles.get(first)) else None)
+                or site_v2.page_name(doc, first)
             title = better or title
         out.append((first, title))
     return out

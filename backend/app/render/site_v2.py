@@ -1894,13 +1894,18 @@ def chapters(doc: dict, front_id: str | None) -> list[dict] | None:
 def _group_title(doc: dict, group: list[dict]) -> str:
     """A web page's name in the contents: its first section's heading; when that names nothing
     (a divider's "001"), the name written for it, else the first heading in the page that does,
-    else its first section's heading or page."""
+    else the PDF page's own title, else its first section's heading. A section with no heading
+    at all: the name written for it, else its page ("Page 3")."""
     lead = group[0]
     if not weak_name(lead["heading_plain"]):
         return lead["heading_plain"]
     named = chapter_name(doc, lead)
     if named:
         return named
+    if not lead["heading_plain"]:
+        # (no heading at all: the web page shows its name as its title, so a heading from its
+        # content would be on it twice; it is named by its page)
+        return _title_of(lead)
     figures = doc.get("figures") or {}
     for s in group:
         if not weak_name(s["heading_plain"]):
@@ -1908,7 +1913,18 @@ def _group_title(doc: dict, group: list[dict]) -> str:
         for b in s["blocks"]:
             if b["type"] == "heading" and not weak_name(t := _plain(b.get("runs"), figures)):
                 return t
-    return _title_of(lead)
+    return page_name(doc, lead.get("first_page")) or _title_of(lead)
+
+
+def page_name(doc: dict, page: int | None) -> str | None:
+    """A PDF page's own title (as printed, else as the model read the page), when it names something."""
+    for p in doc.get("pages") or []:
+        if p.get("page") == page:
+            for t in (p.get("title"), p.get("model_title")):
+                t = " ".join(str(t or "").split())
+                if not weak_name(t) and len(t) <= 90:
+                    return t
+    return None
 
 
 def _title_of(s: dict) -> str:
