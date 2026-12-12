@@ -904,6 +904,36 @@ def apply_bulk_review(s: Session, ctx: Context, v: ReportVersion, issues: list[V
     return len(issues)
 
 
+def apply_review_batch(s: Session, ctx: Context, v: ReportVersion,
+                       decisions: list[tuple[ValidationIssue, str, str | None]], note: str | None = None) -> bool:
+    """One pass through the review list, saved together: each item confirmed, corrected
+    (`edit` with the value as printed) or marked as not a figure. All or nothing: a correction
+    that isn't a valid value refuses the whole batch, naming it, so nothing is half-saved.
+    Each figure is recorded and audited as if decided on its own. Returns whether the page
+    needs a rebuild (a correction or "not a figure"); the caller then applies it, once."""
+    _require_draft(v)
+    schema = deepcopy(v.schema_json)
+    done: set[str] = set()
+    changes = False
+    for i, action, value in decisions:
+        if i.fid:
+            if i.fid in done:
+                continue
+            try:
+                _figure_action_on(s, ctx, v, schema, i.fid, action, value, note)
+            except ReportError as e:
+                where = f"page {i.page}, " if i.page else ""
+                raise ReportError(f"{where}“{value or ''}”: {e}", e.status, field=f"issue:{i.id}") from e
+            done.add(i.fid)
+            changes = changes or action != "confirm"
+        elif action == "confirm":
+            _acknowledge_on(s, ctx, schema, i, note)
+        else:
+            raise ReportError("Only 'Confirm correct' applies to an item that isn't one figure.")
+    _save_schema(s, ctx, v, schema)
+    return changes
+
+
 def _figure_action_on(s: Session, ctx: Context, v: ReportVersion, schema: dict, fid: str, action: str,
                       new_raw: str | None, note: str | None) -> dict:
     f = schema["figures"].get(fid)

@@ -79,3 +79,42 @@ def test_bulk_confirm_resolves_many_issues_with_one_recheck(admin_client):
     now = client.get(f"{base}/issues").json()["issues"]
     for i in pick:
         assert all(x["status"] == "resolved" for x in now if x["fid"] == i["fid"] and x["check"] == i["check"])
+
+
+def test_whole_review_is_saved_in_one_call_all_or_nothing(admin_client):
+    """Step 1's one-click review: confirmations, corrections and "not a figure" in one call;
+    a correction that isn't a valid value refuses the batch, naming the item, and saves nothing."""
+    client, t, _ = admin_client
+    up = upload(client, t, "acme_q2fy26_results_scanned.pdf", period="q2")
+    rid, vid = up["report_id"], up["version"]["id"]
+    drain()
+    base = f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}"
+    by_fid: dict[str, dict] = {}
+    for i in client.get(f"{base}/issues", params={"status": "open"}).json()["issues"]:
+        if i["fid"] and i["check"] not in ("rendered_page", "schema", "reviewer_flag") and i["figure"] \
+                and i["figure"]["kind"] in ("number", "percent"):
+            by_fid.setdefault(i["fid"], i)
+    assert len(by_fid) >= 3
+    ok, fix, junk = list(by_fid.values())[:3]
+
+    # a bad correction: nothing is saved, and the error names the item
+    r = client.post(f"{base}/issues/review", json={"items": [
+        {"issue_id": ok["id"], "action": "confirm"},
+        {"issue_id": fix["id"], "action": "edit", "value": "twelve"}]})
+    assert r.status_code == 400, r.text
+    assert r.json().get("field") == f"issue:{fix['id']}"
+    still = {i["id"]: i["status"] for i in client.get(f"{base}/issues").json()["issues"]}
+    assert still[ok["id"]] == "open" and still[fix["id"]] == "open"
+
+    r = client.post(f"{base}/issues/review", json={"items": [
+        {"issue_id": ok["id"], "action": "confirm"},
+        {"issue_id": fix["id"], "action": "edit", "value": "1,234"},
+        {"issue_id": junk["id"], "action": "not_a_figure"}]})
+    assert r.status_code == 200, r.text
+    assert r.json()["decided"] == 3 and r.json()["rebuilding"] is True     # one rebuild, started at once
+    assert client.post(f"{base}/issues/review", json={"items": [{"issue_id": ok["id"], "action": "confirm"}]}).status_code == 409
+    trail = {x["fid"]: x["action"] for x in client.get(f"{base}/reviews").json()["reviews"]}
+    assert trail[ok["fid"]] == "confirm" and trail[fix["fid"]] == "edit" and trail[junk["fid"]] == "not_a_figure"
+    drain()
+    v = _version(client, t, rid, vid)
+    assert v["status"] in ("needs_review", "validation_issues") and not v.get("changes_pending")

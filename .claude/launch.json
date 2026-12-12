@@ -3,7 +3,7 @@
   "configurations": [
     {
       "name": "api-local",
-      "runtimeExecutable": "/private/tmp/claude-501/s/627791890436/scratchpad/local-api.sh",
+      "runtimeExecutable": "/private/tmp/claude-501/s/709688207885/scratchpad/local-api.sh",
       "runtimeArgs": [],
       "port": 8000
     },

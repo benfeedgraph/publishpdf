@@ -6,6 +6,7 @@ import { api, CHECK_LABEL, post, toDecide, useTenantRole, type Report, type Vers
 import { useMe } from "../../App";
 import { IconAlert, IconCheck, IconSparkle } from "../../components/Icons";
 import { Button, Spinner } from "../../components/Spinner";
+import QuickReview from "./QuickReview";
 import ValidationTab from "./ValidationTab";
 import WizardFooter from "./WizardFooter";
 import { readBuild } from "./buildNotice";
@@ -126,7 +127,14 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
   const allConfirmed = notConfirmed === null ? (cons?.["0"] ?? 0) === 0 : notConfirmed === 0;
   // Same rule as the stepper: the step is done once the version is out of processing,
   // failed and validation_issues.
-  const toReview = () => document.getElementById("review-items")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  // An admin decides everything in one place (QuickReview); the full list with filters, and
+  // the notes that need no action, stay one click away instead of below it.
+  const quick = isAdmin && version.published_at === null;
+  const [fullList, setFullList] = useState(false);
+  const showAll = () => {
+    setFullList(true);
+    requestAnimationFrame(() => document.getElementById("review-items")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  };
   // Step 1 is finished once nothing is left to decide and the checks are done. (While a
   // re-check runs, the one progress card at the top says so; nothing else here spins.)
   const finished = !processing && open === 0 && version.status !== "validation_issues";
@@ -181,13 +189,13 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             </div>
           </div>
 
-          {!processing && open > 0 && (
+          {!processing && open > 0 && quick && <QuickReview tenantId={tenantId} report={report} version={version} onShowAll={showAll} />}
+          {!processing && open > 0 && !quick && (
             <div className="callout bad next-step" role="status">
               <div>
-                <strong>Your turn: {open} item{open === 1 ? "" : "s"} need{open === 1 ? "s" : ""} a decision before this can be published.</strong>{" "}
-                Each one shows the exact spot in the PDF next to what we read. Confirm it, correct it, or mark it as not a figure.
+                <strong>{open} item{open === 1 ? "" : "s"} need{open === 1 ? "s" : ""} a decision before this can be published.</strong>{" "}
+                A workspace admin approves them. If something looks wrong, flag it below.
               </div>
-              <Button className="primary" onClick={toReview}>Review {open} item{open === 1 ? "" : "s"} ↓</Button>
             </div>
           )}
           {/* (once Step 1 is finished, the one green "All figures are checked." below says it) */}
@@ -204,7 +212,6 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
         </>
       )}
 
-      {s && !processing && isAdmin && version.published_at === null && <AiCheckCard tenantId={tenantId} reportId={report.id} versionId={version.id} flagged={open} />}
       {s && (s.blocking > 0 || s.warnings > 0 || finished) && (
         <div id="review-items" style={{ scrollMarginTop: 16 }}>
           {finished && (
@@ -214,11 +221,17 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
               <Button className="primary" onClick={onContinue}>Continue to {STEP.review.title} →</Button>
             </div>
           )}
-          {(s.blocking > 0 || s.warnings > 0) && <>
+          {(s.blocking > 0 || s.warnings > 0) && (quick ? (
+            <details className="card how-checked" open={fullList} onToggle={(e) => setFullList(e.currentTarget.open)}>
+              <summary>{s.blocking > 0 && !finished ? "Full list with filters" : `Notes · no action needed${s.warnings ? ` (${s.warnings})` : ""}`}</summary>
+              {(s.blocking === 0 || finished) && <p className="muted small">Nothing here stops publishing. Look through them if you like.</p>}
+              {fullList && <ValidationTab tenantId={tenantId} report={report} version={version} embedded />}
+            </details>
+          ) : <>
             <h2>{s.blocking > 0 && !finished ? "Items to review" : "Notes"}</h2>
             {(s.blocking === 0 || finished) && <p className="muted small">Nothing here stops publishing. Use the filters to look through them if you like.</p>}
             <ValidationTab tenantId={tenantId} report={report} version={version} embedded />
-          </>}
+          </>)}
         </div>
       )}
       {s && ((cons && consTotal > 0) || s.agents) && (
@@ -271,6 +284,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           )}
         </details>
       )}
+      {s && !processing && isAdmin && version.published_at === null && <AiCheckCard tenantId={tenantId} reportId={report.id} versionId={version.id} flagged={open} />}
       {isAdmin && !processing && version.published_at === null && (
         <p className="muted small">
           Checks improved since this ran?{" "}

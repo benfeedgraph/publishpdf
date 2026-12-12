@@ -31,6 +31,7 @@ from app.reports import (
     ReportError,
     acknowledge_issue,
     apply_bulk_review,
+    apply_review_batch,
     apply_changes,
     changes_pending,
     apply_design,
@@ -1116,6 +1117,63 @@ def resolve_issues_bulk(report_id: uuid.UUID, version_id: uuid.UUID, body: BulkR
                 other.status, other.resolution, other.resolved_by = "resolved", body.action, ctx.user_id
                 other.resolved_at = func.now()
         return {"resolved": n, "revalidating": True, "version": version_json(v)}
+
+
+class ReviewItemIn(BaseModel):
+    issue_id: uuid.UUID
+    action: str = Field(pattern="^(confirm|edit|not_a_figure)$")
+    value: str | None = Field(default=None, max_length=100)
+
+
+class ReviewBatchIn(BaseModel):
+    items: list[ReviewItemIn] = Field(min_length=1, max_length=500)
+    note: str | None = Field(default=None, max_length=2000)
+
+
+@router.post("/{report_id}/versions/{version_id}/issues/review")
+def review_issues(report_id: uuid.UUID, version_id: uuid.UUID, body: ReviewBatchIn,
+                  ctx: Context = Depends(require("report.edit_figure"))) -> dict:
+    """Step 1's whole review in one click: every item on the list confirmed, corrected or
+    marked as not a figure, saved together (all or nothing). Confirmations need no rebuild;
+    if anything changes the page, it is rebuilt and re-checked once, straight away."""
+    with db.session(ctx) as s:
+        v = _get_version(s, report_id, version_id)
+        wanted = {d.issue_id: d for d in body.items}
+        if len(wanted) != len(body.items):
+            raise HTTPException(400, "Each item can be decided only once.")
+        issues = list(s.scalars(select(ValidationIssue).where(ValidationIssue.version_id == v.id,
+                                                              ValidationIssue.id.in_(wanted))))
+        if len(issues) != len(wanted):
+            raise HTTPException(404, "Some of these items aren't part of this version. Refresh and try again.")
+        if any(i.status != "open" for i in issues):
+            raise HTTPException(409, "Some of these items were already decided. Refresh and try again.")
+        if any(i.check_name in NOT_BULK for i in issues):
+            raise HTTPException(409, "Page-build problems and colleagues' flags need their own answer.")
+        # the same figure flagged by several checks is one decision: its first item's answer
+        order = {d.issue_id: n for n, d in enumerate(body.items)}
+        issues.sort(key=lambda i: order[i.id])
+        try:
+            rebuild = apply_review_batch(s, ctx, v, [(i, wanted[i.id].action, wanted[i.id].value) for i in issues],
+                                         body.note)
+            for i in issues:
+                i.status, i.resolution, i.resolved_by = "resolved", wanted[i.id].action, ctx.user_id
+                i.resolved_at = func.now()
+            fids = {i.fid for i in issues if i.fid}
+            if fids:
+                action_of = {}
+                for i in issues:
+                    if i.fid:
+                        action_of.setdefault(i.fid, wanted[i.id].action)
+                for other in s.scalars(select(ValidationIssue).where(
+                        ValidationIssue.version_id == v.id, ValidationIssue.run_no.in_({i.run_no for i in issues}),
+                        ValidationIssue.fid.in_(fids), ValidationIssue.status == "open",
+                        ValidationIssue.id.not_in(set(wanted)), ValidationIssue.check_name.not_in(NOT_BULK))):
+                    other.status, other.resolution, other.resolved_by = "resolved", action_of[other.fid], ctx.user_id
+                    other.resolved_at = func.now()
+            job = apply_changes(s, ctx, v) if rebuild else None
+        except ReportError as e:
+            raise _err(e) from e
+        return {"decided": len(issues), "rebuilding": job is not None, "version": version_json(v)}
 
 
 class FigureActionIn(BaseModel):
