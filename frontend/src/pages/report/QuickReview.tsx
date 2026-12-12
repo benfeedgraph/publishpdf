@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, CHECK_LABEL, post, type Report, type VersionDetail } from "../../api";
+import PageZoom from "../../components/PageZoom";
 import PdfCrop from "../../components/PdfCrop";
 import { Button, SkeletonRows, Spinner } from "../../components/Spinner";
 import { decisionsLocked, groupByFigure, issuesQuery, type IssueGroup } from "./ValidationTab";
@@ -51,13 +52,56 @@ interface AiState { last: { status: string } | null }
  * touches what's wrong (types the right value, or says it isn't a number), then one click
  * saves every decision together, with at most one rebuild.
  */
+/** Where a text check's item is: what the PDF prints there and what the web page says (the API's
+ * /issues/{id}/evidence). `at` is what the web page has in place of the PDF's words ("" = nothing). */
+type Spot = { before: string; match?: string; at?: string; after: string };
+type Evidence = { words: string[]; missing: boolean; pdf: (Spot & { bbox: number[]; match: string }) | null; web: Spot | null };
+
+function useEvidence(base: string, issueId: string, on: boolean) {
+  return useQuery({
+    queryKey: ["evidence", issueId],
+    queryFn: () => api<Evidence>(`${base}/issues/${issueId}/evidence`),
+    enabled: on, staleTime: Infinity, retry: false,
+  });
+}
+
+const norm = (t: string) => t.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
+
+/** "…its manufacturing base…" against "…its [missing] base…": the item in one look. */
+function Compare({ ev, message }: { ev: Evidence; message: string }) {
+  const pdf = ev.pdf!;
+  const web = ev.web;
+  const word = pdf.match.replace(/[-‐­]\s+/g, "");
+  const dup = message.match(/on (?:its|the) web pages? (\d+) times?, (\d+) in the PDF/);
+  const verdict = dup ? `The web page shows this ${dup[1]} times; the PDF prints it ${dup[2] === "1" ? "once" : `${dup[2]} times`}.`
+    : !web ? `We couldn't find this spot on the web page. Open the web page and look for “${word}”.`
+    : web.at && norm(web.at) === norm(word) ? `This spot is right on the web page. “${word}” is missing in another place on this page: open the web page to look.`
+    : web.at ? `The web page says “${web.at}” where the PDF says “${word}”.`
+    : `The web page leaves out “${word}” here.`;
+  return (
+    <div className="qr-compare">
+      <p className="qr-verdict">{verdict}</p>
+      <dl>
+        <dt>PDF</dt>
+        <dd>…{pdf.before} <mark>{pdf.match}</mark> {pdf.after}…</dd>
+        {web && !dup && <>
+          <dt>Web page</dt>
+          <dd>…{web.before} {web.at ? <mark className="bad">{web.at}</mark> : <ins className="gap" title="Missing on the web page">missing</ins>} {web.after}…</dd>
+        </>}
+      </dl>
+    </div>
+  );
+}
+
 /** The check's own words, without the page (shown under it) and the generic last sentence. */
 function plain(message: string) {
   return message.replace(/^Page \d+:\s*/, "").replace(/\s*Compare it with the PDF\.\s*$/, "");
 }
 
-export default function QuickReview({ tenantId, report, version, onShowAll }: {
+export default function QuickReview({ tenantId, report, version, onShowAll, onDone }: {
   tenantId: string; report: Report; version: VersionDetail; onShowAll: () => void;
+  /** Called once everything on the list was decided (rebuilding: corrections are being applied). */
+  onDone?: (rebuilding: boolean) => void;
 }) {
   const qc = useQueryClient();
   const base = `/api/tenants/${tenantId}/reports/${report.id}/versions/${version.id}`;
@@ -97,6 +141,7 @@ export default function QuickReview({ tenantId, report, version, onShowAll }: {
   const [errKey, setErrKey] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
+  const [zoom, setZoom] = useState<{ page: number; bbox?: number[] | null; title: string; say?: string } | null>(null);
   const get = (k: string): Choice => choice[k] ?? { action: "confirm" };
   const set = (k: string, c: Choice) => { setChoice((m) => ({ ...m, [k]: c })); if (errKey === k) { setErrKey(null); setErr(null); } };
 
@@ -138,6 +183,8 @@ export default function QuickReview({ tenantId, report, version, onShowAll }: {
       setSaved(`Saved: ${parts.join(", ")}.${r.rebuilding ? " Updating the web page with your corrections now." : ""}`);
       await Promise.all([qc.invalidateQueries({ queryKey: ["version", version.id] }), qc.invalidateQueries({ queryKey: ["report", report.id] })]);
       qc.invalidateQueries({ queryKey: ["issues", version.id] });
+      // everything on the list decided: straight on to the next step (no second click)
+      if (tally.skip === 0 && faults.length === 0 && items.length <= shown.length) onDone?.(r.rebuilding);
     },
     onError: (e: Error) => {
       setErr(e.message);
@@ -200,17 +247,8 @@ export default function QuickReview({ tenantId, report, version, onShowAll }: {
           return (
             <li key={g.key} id={`qr-${g.key}`} className={`qr-card ${wrong ? "is-wrong" : c.action === "skip" ? "is-skip" : "is-ok"} ${errKey === g.key ? "has-error" : ""}`}>
               {note && <span className="qr-tag">Note · doesn't stop publishing</span>}
-              {pg && i.bbox
-                ? <PdfCrop src={`${base}/pages/${i.page}.png?zoom=2`} pageWidth={pg.width} pageHeight={pg.height} bbox={i.bbox}
-                    label={`Page ${i.page} of the PDF`} {...(isFigure ? {} : { mx: 24, my: 28 })} />
-                : pg ? <a className="qr-page" href={`${base}/pages/${i.page}.png?zoom=2`} target="_blank" rel="noreferrer" title="Open this PDF page large">
-                    <img src={`${base}/pages/${i.page}.png?zoom=1`} alt={`Page ${i.page} of the PDF`} loading="lazy" style={{ aspectRatio: `${pg.width} / ${pg.height}` }} /></a>
-                  : null}
-              <div className="qr-read" title={g.all.map((x) => x.message).join("\n")}>
-                {isFigure && read != null ? <code className="qr-value">{read}</code> : <span className="qr-say">{plain(i.message)}</span>}
-                <span className="muted small">{i.page ? `Page ${i.page}` : ""}{!isFigure ? "" : second ? ` · second reading: ${second}` : ` · ${why}`}
-                  {!isFigure && <>{" · "}<a href={`${base}/preview`} target="_blank" rel="noreferrer">Open the web page ↗</a></>}</span>
-              </div>
+              <Shown base={base} g={g} pg={pg} isFigure={isFigure} read={read} second={second} why={why}
+                onZoom={(z) => setZoom(z)} />
               <div className="qr-choice" role="group" aria-label={`Is ${read ?? "this"} right?`}>
                 <button type="button" className={c.action === "confirm" ? "on ok" : ""} aria-pressed={c.action === "confirm"} onClick={() => set(g.key, { action: "confirm" })}>✓ {isFigure ? "Correct" : "Looks right"}</button>
                 {isFigure
@@ -238,6 +276,11 @@ export default function QuickReview({ tenantId, report, version, onShowAll }: {
         })}
       </ul>
 
+      {zoom && (() => {
+        const pg = version.pages.find((p) => p.page === zoom.page);
+        return pg ? <PageZoom src={`${base}/pages/${zoom.page}.png?zoom=2`} pageWidth={pg.width} pageHeight={pg.height} bbox={zoom.bbox}
+          title={zoom.title} onClose={() => setZoom(null)}>{zoom.say}</PageZoom> : null;
+      })()}
       {err && !errKey && <p className="error small" role="alert">{err}</p>}
       {locked && <p className="muted small">Re-reading the PDF. Saving unlocks automatically when it finishes.</p>}
       {items.length > shown.length && <p className="muted small">Showing {shown.length} of {items.length}. The rest appear here as soon as you save these.</p>}
@@ -254,5 +297,46 @@ export default function QuickReview({ tenantId, report, version, onShowAll }: {
         <Button className="primary qr-go" disabled={blocked || save.isPending} busy={save.isPending} busyLabel="Saving" onClick={() => save.mutate()}>{label}</Button>
       </div>
     </section>
+  );
+}
+
+type Zoom = { page: number; bbox?: number[] | null; title: string; say?: string };
+
+/** A card's picture and what it's about: for a figure, the crop and the value we read; for a text
+ * check, the exact words outlined and the PDF's sentence against the web page's. A click on the
+ * picture opens the page large, in a pop-up. */
+function Shown({ base, g, pg, isFigure, read, second, why, onZoom }: {
+  base: string; g: IssueGroup; pg?: { page: number; width: number; height: number }; isFigure: boolean;
+  read: string | null; second: string | null; why: string; onZoom: (z: Zoom) => void;
+}) {
+  const i = g.lead;
+  const text = i.check === "completeness" && !!i.page;
+  const ev = useEvidence(base, i.id, text);
+  const spot = text && ev.data?.pdf ? ev.data : null;
+  const bbox = spot ? spot.pdf!.bbox : i.bbox;
+  const title = `Page ${i.page} of your PDF`;
+  const say = spot ? undefined : plain(i.message);
+  const open = () => i.page && onZoom({ page: i.page, bbox, title, say });
+  return (
+    <>
+      {pg && (bbox
+        ? <button type="button" className="qr-zoom" onClick={open} title="See the whole page, large">
+            <PdfCrop src={`${base}/pages/${i.page}.png?zoom=2`} pageWidth={pg.width} pageHeight={pg.height} bbox={bbox}
+              label={title} {...(isFigure ? {} : spot ? { mx: 150, my: 46 } : { mx: 24, my: 28 })} />
+            <span className="qr-zoom-hint" aria-hidden>⤢ Larger</span>
+          </button>
+        : <button type="button" className="qr-zoom qr-page" onClick={open} title="See the whole page, large">
+            <img src={`${base}/pages/${i.page}.png?zoom=1`} alt={title} loading="lazy" style={{ aspectRatio: `${pg.width} / ${pg.height}` }} />
+            <span className="qr-zoom-hint" aria-hidden>⤢ Larger</span>
+          </button>)}
+      <div className="qr-read" title={g.all.map((x) => x.message).join("\n")}>
+        {isFigure && read != null ? <code className="qr-value">{read}</code>
+          : spot ? <Compare ev={spot} message={i.message} />
+          : text && ev.isPending ? <span className="muted small">Finding the spot…</span>
+          : <span className="qr-say">{plain(i.message)}</span>}
+        <span className="muted small">{i.page ? `Page ${i.page}` : ""}{!isFigure ? "" : second ? ` · second reading: ${second}` : ` · ${why}`}
+          {!isFigure && <>{" · "}<a href={`${base}/preview`} target="_blank" rel="noreferrer">Open the web page ↗</a></>}</span>
+      </div>
+    </>
   );
 }

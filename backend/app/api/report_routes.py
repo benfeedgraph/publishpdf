@@ -1027,6 +1027,55 @@ class ResolveIn(BaseModel):
     note: str | None = Field(default=None, max_length=2000)
 
 
+_WEB_TEXTS: OrderedDict[str, dict[str, str]] = OrderedDict()     # bundle key -> {file: its text}, a few kept
+
+
+def _web_texts(ctx: Context, bundle: str) -> dict[str, str]:
+    """Each built web page's text as a reader gets it (app.v2.build.site_text), per bundle."""
+    if bundle in _WEB_TEXTS:
+        _WEB_TEXTS.move_to_end(bundle)
+        return _WEB_TEXTS[bundle]
+    from app.v2.build import site_text
+    names = [n for n in json.loads(storage.get(ctx, bundle + "_files.json")) if n.endswith(".html")]
+    got = storage.get_many(ctx, [bundle + n for n in names])
+    texts = {}
+    for n in names:
+        raw = got.get(bundle + n) or b""
+        # (the exact edition's page marker is kept apart: it says which web page shows a PDF page)
+        marks = " ".join(re.findall(r'<figure class="exact-page" id="(p\d+)"', raw.decode("utf-8", "replace")))
+        texts[n] = marks + "\n" + site_text({n: raw})
+    _WEB_TEXTS[bundle] = texts
+    while len(_WEB_TEXTS) > 4:
+        _WEB_TEXTS.popitem(last=False)
+    return texts
+
+
+@router.get("/{report_id}/versions/{version_id}/issues/{issue_id}/evidence")
+def issue_evidence(report_id: uuid.UUID, version_id: uuid.UUID, issue_id: uuid.UUID,
+                   ctx: Context = Depends(require("report.view"))) -> dict:
+    """What a text check's item is about, to show beside its picture: the words it names, where the
+    PDF page prints them (to outline), the sentence they are in, and what the web page says there."""
+    from app import text_evidence
+    with db.session(ctx) as s:
+        v = _get_version(s, report_id, version_id)
+        i = s.get(ValidationIssue, issue_id)
+        if i is None or i.version_id != v.id:
+            raise HTTPException(404, "Issue not found.")
+        page, message, near, bundle, sha = i.page, i.message, i.bbox, v.bundle_key, v.source_sha256
+    if i.check_name != "completeness" or not page or not text_evidence.quoted(message):
+        return {"words": [], "missing": False, "pdf": None, "web": None}
+    pdf = storage.get(ctx, source_key(sha))
+    web = None
+    if bundle:
+        try:
+            texts = _web_texts(ctx, bundle)
+            mine = [t for t in texts.values() if f"p{page} " in t.split("\n", 1)[0] + " "]
+            web = "\n".join(t.split("\n", 1)[1] for t in (mine or list(texts.values())))
+        except Exception:  # noqa: BLE001 - the PDF side is still shown
+            log.exception("web text not read for version %s", version_id)
+    return text_evidence.evidence(pdf, page, message, web, near)
+
+
 @router.post("/{report_id}/versions/{version_id}/issues/{issue_id}/resolve")
 def resolve_issue(report_id: uuid.UUID, version_id: uuid.UUID, issue_id: uuid.UUID, body: ResolveIn,
                   ctx: Context = Depends(require("report.edit_figure"))) -> dict:

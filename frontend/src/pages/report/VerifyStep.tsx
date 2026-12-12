@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { pagesFor } from "../../allowance";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type React from "react";
 import { api, CHECK_LABEL, post, toDecide, useTenantRole, type Report, type VersionDetail } from "../../api";
 import { useMe } from "../../App";
@@ -138,6 +138,11 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
   // Step 1 is finished once nothing is left to decide and the checks are done. (While a
   // re-check runs, the one progress card at the top says so; nothing else here spins.)
   const finished = !processing && open === 0 && version.status !== "validation_issues";
+  // Approved with corrections: the web page is rebuilt with them first, then on to Step 2 by itself.
+  const [goOn, setGoOn] = useState(false);
+  useEffect(() => {
+    if (goOn && finished) { setGoOn(false); onContinue(); }
+  }, [goOn, finished, onContinue]);
 
   if (version.status === "failed") {
     return (
@@ -189,7 +194,8 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             </div>
           </div>
 
-          {!processing && quick && (open > 0 || s.blocking > 0 || s.warnings > 0) && <QuickReview tenantId={tenantId} report={report} version={version} onShowAll={showAll} />}
+          {!processing && quick && (open > 0 || s.blocking > 0 || s.warnings > 0) && <QuickReview tenantId={tenantId} report={report} version={version} onShowAll={showAll}
+            onDone={(rebuilding) => (rebuilding ? setGoOn(true) : onContinue())} />}
           {!processing && open > 0 && !quick && (
             <div className="callout bad next-step" role="status">
               <div>

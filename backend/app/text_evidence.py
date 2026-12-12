@@ -41,7 +41,7 @@ def pdf_spots(pdf_bytes: bytes, page: int, phrase: list[str], limit: int = 12) -
     with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
         if not 1 <= page <= doc.page_count:
             return []
-        words = doc[page - 1].get_text("words", sort=True)
+        words = doc[page - 1].get_text("words")          # (in the order the page is written: reading order)
     # each printed word's tokens, flattened, remembering which printed word each came from
     flat: list[tuple[str, int]] = [(t, k) for k, w in enumerate(words) for t in tokens(w[4])]
     seq = [t for t, _ in flat]
@@ -90,8 +90,13 @@ def web_spot(web_text: str, spot: dict) -> dict | None:
     i = find(lead)
     if i is not None:
         start = flat[i + len(lead) - 1][1] + 1               # the raw word after the lead-in
-        j = find(tail)
-        end = flat[j][1] if j is not None and flat[j][1] >= start and flat[j][1] - start <= n_match + 3 else start + n_match
+        end = start + n_match
+        for n in (3, 2, 1):                                  # where what follows the spot starts again
+            at = [k for k in range(i + len(lead), min(len(seq), i + len(lead) + n_match + 4))
+                  if tail[:n] and seq[k:k + n] == tail[:n]]
+            if at:
+                end = flat[at[0]][1]
+                break
         return {"before": " ".join(raw[max(0, start - CONTEXT_WORDS):start]), "at": " ".join(raw[start:end]),
                 "after": " ".join(raw[end:end + CONTEXT_WORDS])}
     j = find(tail)
@@ -102,14 +107,25 @@ def web_spot(web_text: str, spot: dict) -> dict | None:
     return None
 
 
-def evidence(pdf_bytes: bytes, page: int, message: str, web_text: str | None) -> dict:
+def _inside(box: list[float], near: list[float] | None) -> bool:
+    if not near or len(near) != 4:
+        return False
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    return near[0] - 2 <= cx <= near[2] + 2 and near[1] - 2 <= cy <= near[3] + 2
+
+
+def evidence(pdf_bytes: bytes, page: int, message: str, web_text: str | None,
+             near: list[float] | None = None) -> dict:
     """The item's spot, for Step 1: {words, missing, pdf: {bbox, before, match, after} | None,
     web: {before, at, after} | None}. For a missing word printed more than once on the page, the
-    place the web page doesn't have it."""
+    place the web page doesn't have it (the check counts a chapter's words, so the copy it lacks
+    can be any of them), first looked for inside `near` (the element the check outlined)."""
     words = quoted(message)
     missing = is_missing(message)
     phrase = words[:1] if missing else words
     spots = pdf_spots(pdf_bytes, page, phrase)
+    # (the place the check outlined first: the element it found the word missing from)
+    spots.sort(key=lambda sp: not _inside(sp["bbox"], near))
     pick, web = (spots[0] if spots else None), None
     if spots and web_text:
         found = [(sp, web_spot(web_text, sp)) for sp in spots]
