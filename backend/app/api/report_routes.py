@@ -1147,8 +1147,10 @@ def review_issues(report_id: uuid.UUID, version_id: uuid.UUID, body: ReviewBatch
             raise HTTPException(404, "Some of these items aren't part of this version. Refresh and try again.")
         if any(i.status != "open" for i in issues):
             raise HTTPException(409, "Some of these items were already decided. Refresh and try again.")
-        if any(i.check_name in NOT_BULK for i in issues):
-            raise HTTPException(409, "Page-build problems and colleagues' flags need their own answer.")
+        # (a colleague's flag is answered here too, each on its own card; a page-build fault can't
+        # be waived by anyone)
+        if any(i.check_name in ("rendered_page", "schema") for i in issues):
+            raise HTTPException(409, "A page-build problem can't be approved. Re-read the PDF to fix it.")
         # the same figure flagged by several checks is one decision: its first item's answer
         order = {d.issue_id: n for n, d in enumerate(body.items)}
         issues.sort(key=lambda i: order[i.id])
@@ -1170,6 +1172,15 @@ def review_issues(report_id: uuid.UUID, version_id: uuid.UUID, body: ReviewBatch
                         ValidationIssue.id.not_in(set(wanted)), ValidationIssue.check_name.not_in(NOT_BULK))):
                     other.status, other.resolution, other.resolved_by = "resolved", action_of[other.fid], ctx.user_id
                     other.resolved_at = func.now()
+            flagged = {i.fid for i in issues if i.check_name == "reviewer_flag"}
+            if flagged:
+                # flags are carried across runs: every copy is answered
+                for other in s.scalars(select(ValidationIssue).where(
+                        ValidationIssue.version_id == v.id, ValidationIssue.check_name == "reviewer_flag",
+                        ValidationIssue.status == "open", ValidationIssue.id.not_in(set(wanted)))):
+                    if other.fid in flagged:
+                        other.status, other.resolution, other.resolved_by = "resolved", "confirm", ctx.user_id
+                        other.resolved_at = func.now()
             job = apply_changes(s, ctx, v) if rebuild else None
         except ReportError as e:
             raise _err(e) from e

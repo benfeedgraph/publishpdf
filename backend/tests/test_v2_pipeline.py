@@ -734,3 +734,28 @@ def test_a_title_a_picture_prints_again_in_its_text_layer_is_no_doubled_element(
     found = v2build.page_text_check(doc, {base: twice.encode()})
     # (shown once more as text, it is doubled: 3 times on the page, 2 printed)
     assert any("Sustainability" in i.message and "3 times" in i.message and i.severity == "blocking" for i in found)
+
+
+def test_a_lost_word_is_outlined_where_it_is_in_the_pdf():
+    # (Step 1 shows the reviewer that spot of the PDF page, so "a word isn't on the web page" can
+    # be checked by eye instead of hunting through the page)
+    doc = {"schema_version": "2.0", "figures": {},
+           "metadata": {"company": "Acme", "report_type": "quarterly_results", "fiscal_year": 2027, "period": "q2",
+                        "source_pdf": {"page_count": 1}},
+           "pages": [{"page": 3}],
+           "sections": [{"id": "s1", "pages": [3], "heading": [{"t": "Our plants"}],
+                         "heading_ids": ["p3-t1"], "heading_text": "Our plants", "blocks": [
+                             {"id": "b1", "type": "paragraph", "runs": [{"t": "Quality first, always and everywhere"}],
+                              "ids": ["p3-t2"], "source": {"page": 3, "bbox": [40, 100, 300, 120]}},
+                             {"id": "b2", "type": "paragraph", "runs": [{"t": "Modern manufacturing across India"}],
+                              "ids": ["p3-t3"], "source": {"page": 3, "bbox": [40, 200, 300, 230]}}]}]}
+    base = "fy2027/q2/results/index.html"
+    page = ("<html><body><article><h1>Our plants</h1><p>Quality first, always and everywhere</p>"
+            "<p>Modern across India</p></article></body></html>")
+    [lost] = v2build.page_text_check(doc, {base: page.encode()})
+    assert "manufacturing" in lost.message and lost.page == 3
+    assert lost.bbox == [40, 200, 300, 230]
+    doubled = page.replace("<p>Modern across India</p>", "<p>Modern manufacturing across India</p>"
+                           "<p>Quality first, always and everywhere</p>")
+    [twice] = v2build.page_text_check(doc, {base: doubled.encode()})
+    assert "2 times" in twice.message and twice.bbox == [40, 100, 300, 120]

@@ -189,7 +189,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
             </div>
           </div>
 
-          {!processing && open > 0 && quick && <QuickReview tenantId={tenantId} report={report} version={version} onShowAll={showAll} />}
+          {!processing && quick && (open > 0 || s.blocking > 0 || s.warnings > 0) && <QuickReview tenantId={tenantId} report={report} version={version} onShowAll={showAll} />}
           {!processing && open > 0 && !quick && (
             <div className="callout bad next-step" role="status">
               <div>
@@ -223,8 +223,7 @@ export default function VerifyStep({ tenantId, report, version, onContinue }: { 
           )}
           {(s.blocking > 0 || s.warnings > 0) && (quick ? (
             <details className="card how-checked" open={fullList} onToggle={(e) => setFullList(e.currentTarget.open)}>
-              <summary>{s.blocking > 0 && !finished ? "Full list with filters" : `Notes · no action needed${s.warnings ? ` (${s.warnings})` : ""}`}</summary>
-              {(s.blocking === 0 || finished) && <p className="muted small">Nothing here stops publishing. Look through them if you like.</p>}
+              <summary>Full list with filters (including items already decided)</summary>
               {fullList && <ValidationTab tenantId={tenantId} report={report} version={version} embedded />}
             </details>
           ) : <>

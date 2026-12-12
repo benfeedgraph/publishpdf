@@ -975,17 +975,27 @@ def _text_elements(x: Any):
             yield from _text_elements(v)
 
 
-def document_words(schema: dict) -> list[tuple[int, str, list[str], str]]:
-    """(page, the element's text, its words, its section's id) for every heading and element of
-    the document that shows the PDF's own text pieces, in document order (table header rows aside:
-    the web page repeats them over each page's rows, by design)."""
+def document_words(schema: dict) -> list[tuple[int, str, list[str], str, list[float] | None]]:
+    """(page, the element's text, its words, its section's id, where it is on its PDF page) for
+    every heading and element of the document that shows the PDF's own text pieces, in document
+    order (table header rows aside: the web page repeats them over each page's rows, by design).
+    The place is the element's own box, else its block's (when on the same page), else None."""
     from app.v2.verify import runs_text
     figures = schema.get("figures") or {}
+
+    def box(x: dict, page: int) -> list[float] | None:
+        src = x.get("source") if isinstance(x.get("source"), dict) else None
+        b = (src or {}).get("bbox")
+        if (src or {}).get("page") not in (None, page) or not isinstance(b, list) or len(b) != 4:
+            return None
+        return b if b[2] > b[0] and b[3] > b[1] else None
+
     out = []
     for s in schema.get("sections") or []:
         if s.get("heading_ids") and s.get("heading"):
             t = runs_text(s["heading"], figures)
-            out.append((_page_of_id(s["heading_ids"][0]) or 0, t, _words(t), s.get("id")))
+            pg = _page_of_id(s["heading_ids"][0]) or 0
+            out.append((pg, t, _words(t), s.get("id"), box(s, pg)))
         for b in s.get("blocks") or []:
             if b.get("type") in ("page_marker", "header_footer", "decoration"):
                 continue
@@ -994,8 +1004,8 @@ def document_words(schema: dict) -> list[tuple[int, str, list[str], str]]:
                 src["page_groups"] = [{k: v for k, v in g.items() if k != "header_rows"} for g in b.get("page_groups") or []]
             for el in _text_elements(src):
                 t = runs_text(el["runs"], figures)
-                out.append((_page_of_id(el["ids"][0]) or (b.get("source") or {}).get("page") or 0, t, _words(t),
-                            s.get("id")))
+                pg = _page_of_id(el["ids"][0]) or (b.get("source") or {}).get("page") or 0
+                out.append((pg, t, _words(t), s.get("id"), box(el, pg) or box(b, pg)))
     return out
 
 
@@ -1119,7 +1129,7 @@ def page_text_check(schema: dict, files: dict[str, bytes], page_files: dict[int,
     if page_files is not None:
         # the exact edition: a page's words are on the web page that shows that page (a section can
         # run over two chapters' pages), so each element is looked for by its page
-        doc = [(page, text, ws, f"page:{page}") for page, text, ws, _ in doc]
+        doc = [(page, text, ws, f"page:{page}", at) for page, text, ws, _, at in doc]
         where = {f"page:{n}": f for n, f in page_files.items() if f in files}
     else:
         where = section_files(schema, files)
@@ -1131,23 +1141,31 @@ def page_text_check(schema: dict, files: dict[str, bytes], page_files: dict[int,
     flat = {f: " " + "  ".join(" ".join(ws) for seg in t.split(BLOCK_MARK) for ws in [_words(seg)] if ws) + " "
             for f, t in blocked.items()}
     lost: dict[int, list[str]] = {}
+    lost_at: dict[tuple[int, str], list[float]] = {}     # (page, word): the element it is in, on the PDF
     total: Counter = Counter()
     for f in texts:
-        mine = [(page, ws) for page, _, ws, sid in doc if where.get(sid) == f]
-        need = Counter(w for _, ws in mine for w in ws)
+        mine = [(page, ws, at) for page, _, ws, sid, at in doc if where.get(sid) == f]
+        need = Counter(w for _, ws, _ in mine for w in ws)
         short = {w: n - have[f][w] for w, n in need.items() if n > have[f][w]}
-        for page, ws in mine:
+        for page, ws, at in mine:
             total[page] += len(ws)
             for w in ws:
                 if short.get(w, 0) > 0:
                     short[w] -= 1
                     lost.setdefault(page, []).append(w)
+                    if at and (page, w) not in lost_at:
+                        lost_at[(page, w)] = at
     issues = []
     for page, ws in sorted(lost.items()):
-        sample = " ".join(sorted(set(ws), key=lambda w: (-len(w), w))[:6])
+        order = sorted(set(ws), key=lambda w: (-len(w), w))
+        # outline where the first example is in the PDF, so the reviewer can find it at a glance
+        first = next((w for w in order if (page, w) in lost_at), order[0])
+        order = [first] + [w for w in order if w != first]
+        sample = " ".join(order[:6])
         issues.append(Issue("completeness", "blocking",
                             f"Page {page}: {len(ws)} of its {total[page]} words aren't on the web page "
                             f"(e.g. “{sample}”). Compare it with the PDF.", None, page or None, None,
+                            lost_at.get((page, first)),
                             expected=str(total[page]), actual=str(total[page] - len(ws))))
     # doubled: on its own web page (blocking), or only across the site's pages (a note: a heading a
     # contents page also lists, a statement's signatures on each statement)
@@ -1155,11 +1173,11 @@ def page_text_check(schema: dict, files: dict[str, bytes], page_files: dict[int,
     # how often the PDF prints these words: as an element, or inside a longer element ("On behalf
     # of the Board" inside each statement's signature block), or in a cut's text layer (a picture's own
     # printed lines, each a piece of the PDF shown once: the next slide's title printed in its picture)
-    printed = {f: " ".join(" " + " ".join(ws) + " " for _, _, ws, sid in doc if where.get(sid) == f)
+    printed = {f: " ".join(" " + " ".join(ws) + " " for _, _, ws, sid, _ in doc if where.get(sid) == f)
                + _cut_layers_text(files[f]) for f in flat}
     every = " ".join(printed[f] for f in sorted(printed))
     seen: set[str] = set()
-    for page, text, ws, sid in doc:
+    for page, text, ws, sid, at in doc:
         if sid not in where or len(ws) < 5:
             continue
         key = " " + " ".join(ws) + " "
@@ -1172,12 +1190,12 @@ def page_text_check(schema: dict, files: dict[str, bytes], page_files: dict[int,
         if here > want_here:
             issues.append(Issue("completeness", "blocking",
                                 f"Page {page}: “{text.strip()[:80]}” is on its web page {here} times, "
-                                f"{want_here} in the PDF. Compare it with the PDF.", None, page or None, None,
+                                f"{want_here} in the PDF. Compare it with the PDF.", None, page or None, None, at,
                                 expected=str(want_here), actual=str(here)))
         elif got > want:
             issues.append(Issue("completeness", "warning",
                                 f"Page {page}: “{text.strip()[:80]}” is on the web pages {got} times, "
-                                f"{want} in the PDF. Compare it with the PDF.", None, page or None, None,
+                                f"{want} in the PDF. Compare it with the PDF.", None, page or None, None, at,
                                 expected=str(want), actual=str(got)))
     return issues
 
