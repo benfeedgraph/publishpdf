@@ -11,6 +11,7 @@ import "./styles.css";
 import "./ux-b.css";
 import "./billing.css";
 import "./theme-intelidex.css";
+import "./guide.css";
 
 // Light or dark: index.html already set it before the first paint; from here on follow the device and other tabs.
 initTheme();
