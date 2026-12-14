@@ -169,6 +169,9 @@ def test_the_web_page_ends_with_the_locked_pages():
     html = site_v2.render_report_v2(doc, theme=theme, locked={"from_page": 11, "page_count": 40})[
         "fy2026/annual-report/index.html"].decode()
     assert "Pages 11–40 are locked" in html and 'data-nocheck="locked"' in html and ".v2-locked{" in html
+    # the note leads to the plans: an Upgrade button to the platform's pricing page
+    assert 'class="v2-upgrade" href="http://dashboard.example.com/pricing"' in html and ">Upgrade</a>" in html
+    assert "v2-upgrade" not in plain
     # (site chrome: the page check doesn't read its numbers as figures)
     from app import validation
     assert not [i for i in validation.check_rendered_html(doc, html, "index.html") if "40" in (i.actual or "")]

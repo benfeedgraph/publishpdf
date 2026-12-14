@@ -171,13 +171,30 @@ tbody tr:last-child td, tbody tr:last-child th { border-bottom: 0; }
 tbody tr:hover { background: #FBFAF6; }
 .table-scroll { overflow-x: auto; max-width: 100%; }
 table.audit { table-layout: fixed; width: 100%; }
-table.audit th:nth-child(1) { width: 168px; }
+table.audit th:nth-child(1) { width: 150px; }
 table.audit th:nth-child(2) { width: 18%; }
-table.audit th:nth-child(3) { width: 20%; }
+table.audit th:nth-child(3) { width: 17%; }
+table.audit th:nth-child(4) { width: 24%; }
 table.audit td { vertical-align: top; }
+.audit-head { justify-content: space-between; }
+.audit-head h1 { margin: 0; }
+.audit-filters { margin: 12px 0; }
+.audit-filters select { width: auto; }
+.audit-filters input[type="search"] { flex: 1; min-width: 200px; }
+.audit-who { display: inline-flex; align-items: center; gap: 7px; }
+.audit-avatar { flex: none; display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; font-size: 10.5px; font-weight: 700; background: var(--accent-50); color: var(--accent); }
+.audit-avatar.system { background: var(--surface-2); color: var(--muted); }
+.badge.role { background: rgba(139, 92, 246, .12); color: #6D3FD0; border-color: transparent; }
+.badge.muted { background: var(--surface-2); color: var(--muted); }
+.audit-changes { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; font-size: .8rem; }
+.audit-changes li { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; min-width: 0; }
+.audit-field { color: var(--muted); }
+.audit-old, .audit-new { font-family: var(--mono); font-size: .76rem; padding: 1px 6px; border-radius: 4px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.audit-old { background: var(--danger-bg); color: var(--danger); text-decoration: line-through; }
+.audit-new { background: var(--ok-bg); color: var(--ok); }
+.audit-arrow { color: var(--muted); }
 .wrap, .payload, .payload pre { overflow-wrap: anywhere; word-break: break-word; }
 .payload pre { margin: 0; white-space: pre-wrap; font: inherit; font-family: var(--mono); font-size: .78rem; background: none; color: inherit; padding: 0; max-height: none; }
-.payload:not(.open) pre { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .payload .link { display: inline-block; margin-top: 4px; font-size: .8rem; }
 button.secondary.danger { color: var(--danger); border-color: #E8CACA; background: var(--danger-bg); }
 button.secondary.danger:hover:not(:disabled) { background: #F3DEDE; border-color: #E8CACA; }

@@ -331,7 +331,7 @@ def render_report_exact(schema: dict, *, theme: dict, disclaimer: str | None = N
         alternates=[{"type": "text/markdown", "href": href("report.md"), "title": "Markdown version"},
                     {"type": "application/json", "href": href("figures.json"), "title": "Figures as JSON"},
                     {"type": "text/csv", "href": href("figures.csv"), "title": "Figures as CSV"}],
-        locked=locked, nav=nav,
+        locked=locked, upgrade_href=site_v2.upgrade_href() if locked else None, nav=nav,
     )
     tmpl = site._ENV.get_template("exact.html")
     files: dict[str, bytes] = {}

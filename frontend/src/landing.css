@@ -332,6 +332,14 @@ body:has(> #root > .lp) { background: #07090A; }
 .pr-price strong { font-size: 2.2rem; font-weight: 500; letter-spacing: -.045em; color: var(--bone); }
 .pr-price span { color: var(--quiet); font-size: .86rem; }
 .pr-usd { margin: -6px 0 0; color: var(--mute); font-size: .8rem; }
+.pr-deal { margin: -6px 0 0; color: var(--pink); font-size: .8rem; font-weight: 500; }
+.pr-deal + .pr-usd { margin-top: -8px; }
+.pr-billing { display: flex; width: max-content; margin: 0 auto 34px; padding: 4px; gap: 4px; border-radius: 999px; background: var(--card); border: 1px solid var(--wire); }
+.pr-billing button { display: inline-flex; align-items: center; gap: 8px; padding: 9px 20px; border: 0; border-radius: 999px; background: transparent; color: var(--quiet); font: inherit; font-size: .92rem; font-weight: 500; cursor: pointer; }
+.pr-billing button:hover { color: var(--bone); }
+.pr-billing button.on { background: var(--bone); color: var(--card); }
+.pr-billing button:focus-visible { outline: 2px solid var(--azure); outline-offset: 2px; }
+.pr-save { padding: 2px 8px; border-radius: 999px; background: var(--pink); color: #fff; font-family: var(--ff-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
 .pr-credits { margin: 4px 0 0; padding: 12px 14px; border-radius: 8px; background: var(--floor); border: 1px solid var(--wire); display: grid; gap: 2px; }
 .pr-credits strong { font-family: var(--ff-mono); font-weight: 500; font-size: .92rem; color: var(--bone); }
 .pr-credits span { font-size: .8rem; color: var(--quiet); }

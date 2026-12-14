@@ -25,6 +25,7 @@ from app.config import get_settings
 from app.extraction.dates import FiscalYearError, parse_date, parse_fiscal_year
 from app.extraction.numbers import try_parse_number
 from app.extraction.schema_builder import PIPELINE_VERSION, period_label, schema_sha256
+from app.extraction.tokens import ISO_CURRENCIES, parse_reporting_unit
 from app.models import (
     Domain,
     FigureReview,
@@ -164,7 +165,7 @@ def design_for(st: TenantSettings, override: dict | None) -> tuple[str, dict, li
     return design_key(theme, effective_disclaimer(st)), theme, adjustments
 
 
-PDF_DESIGN_VERSION = 1      # bump when analyze.analyze_pdf changes what it proposes
+PDF_DESIGN_VERSION = 2      # bump when analyze.analyze_pdf changes what it proposes
 
 
 def pdf_design_key(sha: str) -> str:
@@ -491,11 +492,20 @@ def validate_metadata(meta: dict[str, Any]) -> dict[str, Any]:
     out["period"] = period
     cur = str(meta.get("currency", "")).upper().strip()
     if len(cur) != 3 or not cur.isalpha():
-        raise ReportError("Currency must be a 3-letter code like INR or USD.")
+        raise ReportError("Currency must be a 3-letter code like INR or USD.", field="currency")
+    if cur not in ISO_CURRENCIES:
+        raise ReportError(f"{cur} isn't a currency code. Use one like INR, USD or EUR.", field="currency")
     out["currency"] = cur
     unit = str(meta.get("reporting_unit", "")).strip()[:40]
     if not unit:
-        raise ReportError("Enter the reporting unit, e.g. ₹ crore.")
+        raise ReportError("Enter the reporting unit, e.g. ₹ crore.", field="reporting_unit")
+    parsed = parse_reporting_unit(unit)
+    if parsed is None:
+        raise ReportError("Enter the reporting unit as a currency and a scale, e.g. ₹ crore, ₹ lakh or USD million.",
+                          field="reporting_unit")
+    if parsed[1] and parsed[1] != cur:
+        raise ReportError(f"The reporting unit is in {parsed[1]}, but the currency is {cur}. Make them match.",
+                          field="reporting_unit")
     out["reporting_unit"] = unit
     for k in ("period_start", "period_end"):
         v = meta.get(k)
@@ -1285,8 +1295,21 @@ def preview_archive(nav: dict, this_href: str) -> dict:
             "more_note": None if others else "No earlier reports published yet."}
 
 
+def manifest_missing_live(s: Session, manifest: dict | None) -> bool:
+    """Whether a published report's page is missing from the site's manifest (so its address
+    would answer "Not found" though the dashboard shows it live)."""
+    paths = (manifest or {}).get("paths", {})
+    return any(site.report_base_path(v.schema_json["metadata"]) not in paths for _, v in _live_reports(s))
+
+
 def rebuild_site(s: Session, ctx: Context) -> dict:
-    """Write site/manifest.json (path -> storage key) and the tenant index pages."""
+    """Write site/manifest.json (path -> storage key) and the tenant index pages.
+
+    One rebuild at a time per workspace (the lock lasts until the caller commits): two that
+    overlapped — a publish and a settings save, say — could each read the live reports before
+    the other committed, and the one written last dropped the other's report from the manifest.
+    The report then read "Live" in the dashboard while its address answered "Not found"."""
+    s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"site_manifest:{ctx.require_tenant()}"})
     tenant = s.get(Tenant, ctx.require_tenant())
     assert tenant is not None
     st = settings_for(s, ctx)

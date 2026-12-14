@@ -307,14 +307,21 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
   useEffect(() => {
     window.clearTimeout(timer.current);
     setPending(true);
+    // Each change cancels the preview still on its way: a quick run of changes used to queue a
+    // full render per change until the server's proxy gave up on them.
+    const ctl = new AbortController();
     timer.current = window.setTimeout(async () => {
       const n = ++seq.current;
+      const ask = () => fetch(`/api/tenants/${tenantId}/theme/preview`, {
+        method: "POST", headers: { "Content-Type": "application/json", "X-PPDF-CSRF": "1" },
+        body: JSON.stringify({ theme, report_id: reportId, page }), signal: ctl.signal,
+      });
       try {
-        const res = await fetch(`/api/tenants/${tenantId}/theme/preview`, {
-          method: "POST", headers: { "Content-Type": "application/json", "X-PPDF-CSRF": "1" },
-          body: JSON.stringify({ theme, report_id: reportId, page }),
-        });
+        let res = await ask();
+        // A gateway that timed out (no answer from the app itself): ask once more.
+        if ([502, 503, 504].includes(res.status) && n === seq.current) res = await ask();
         if (n !== seq.current) return;
+        if (res.status === 204) return;           // overtaken by a newer preview, which is drawn instead
         if (res.ok) {
           // The preview's base is about:srcdoc (so its links can't load the dashboard inside
           // the frame); its images and fonts need this site's address spelled out.
@@ -324,13 +331,14 @@ function LivePreview({ tenantId, reportId, theme }: { tenantId: string; reportId
           const body = await res.json().catch(() => ({} as { detail?: unknown }));
           setFailed(typeof body.detail === "string" ? body.detail : "The preview couldn't be drawn. Your design is unaffected, so try again.");
         }
-      } catch {
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;      // replaced by a newer change
         if (n === seq.current) setFailed("The preview couldn't be loaded. Check your connection and try again.");
       } finally {
-        if (n === seq.current) setPending(false);
+        if (n === seq.current && !ctl.signal.aborted) setPending(false);
       }
     }, 300);
-    return () => window.clearTimeout(timer.current);
+    return () => { window.clearTimeout(timer.current); ctl.abort(); };
   }, [tenantId, reportId, theme, page]);
   return (
     <div className="card live-preview">

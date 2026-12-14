@@ -172,12 +172,27 @@ FALLBACK_PRIMARY = "#1F4FD1"
 FALLBACK_SECONDARY = "#0F766E"
 
 
+# A brand colour reads as an accent (links, buttons, the hero) at this contrast with the page's
+# background or more. A paler one is a tint the document fills table bands and panels with.
+ACCENT_CONTRAST = 3.0
+# A second accent drawn less than this share of the first's weight is a stray (one red logo on a
+# navy report), not the document's second colour: a deeper shade of the first is used instead.
+SECONDARY_SHARE = 0.05
+
+
 def palette_from_counts(colors: Counter[str], *, background: str | None = None) -> dict:
+    bg = background or "#FFFFFF"
     saturated = [c for c, _ in colors.most_common() if _sat_light(c)[0] > 0.25 and 0.15 < _sat_light(c)[1] < 0.85]
     darks = [c for c, _ in colors.most_common() if _sat_light(c)[1] < 0.25]
-    primary = saturated[0] if saturated else FALLBACK_PRIMARY
-    secondary = next((c for c in saturated[1:] if theming.contrast(c, primary) > 1.4), None) or FALLBACK_SECONDARY
-    bg = background or "#FFFFFF"
+    # (the strongest brand colour leads, not the most-drawn pale tint of it: a report fills its
+    # table bands with a light shade of its navy over far more area than it prints the navy itself)
+    accents = [c for c in saturated if theming.contrast(c, bg) >= ACCENT_CONTRAST] or saturated
+    primary = accents[0] if accents else FALLBACK_PRIMARY
+    weight = colors.get(primary, 0.0)
+    secondary = next((c for c in accents[1:] if theming.contrast(c, primary) > 1.4
+                      and colors.get(c, 0.0) >= SECONDARY_SHARE * weight), None)
+    if secondary is None:
+        secondary = theming._mix(primary, "#000000", 0.35) if accents else FALLBACK_SECONDARY
     text = darks[0] if darks else "#1B1D21"
     return {"primary": primary, "secondary": secondary, "text": text, "background": bg,
             "header_bg": bg, "header_text": text}

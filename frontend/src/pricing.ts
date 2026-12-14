@@ -98,3 +98,16 @@ export const PAGE_COSTS: [string, string][] = [
 
 export const inrPrice = (n: number) =>
   new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(n);
+
+/** Whole US dollars, the way the pricing page leads with them: "$29", "$2,990". */
+export const usdPrice = (n: number) =>
+  new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 0 }).format(n);
+
+export type Billing = "monthly" | "yearly";
+
+/** A year is billed as this many months: two months free. */
+export const YEAR_BILLED_MONTHS = 10;
+
+/** What one billing period costs, in whole units of the plan's currency. */
+export const periodPrice = (monthly: number, billing: Billing) =>
+  billing === "yearly" ? monthly * YEAR_BILLED_MONTHS : monthly;

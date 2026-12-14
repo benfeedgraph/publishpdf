@@ -18,9 +18,18 @@ after(() => vite?.close());
 test("the pricing page shows every plan with its price", () => {
   const html = server.render("/pricing");
   for (const p of pricing.PUBLIC_PLANS) assert.ok(html.includes(`>${p.name}</h2>`), p.name);
-  assert.ok(html.includes("₹2,499") && html.includes("₹7,999"), "Starter and Pro in rupees");
-  assert.ok(html.includes("$29 / month") && html.includes("$99 / month"), "and in dollars");
+  const t = text(html);
+  assert.ok(t.includes("$29 / month") && t.includes("$99 / month"), "Starter and Pro lead in dollars");
+  assert.ok(t.includes("₹2,499 / month + GST in India") && t.includes("₹7,999 / month + GST in India"), "with rupees for India");
+  assert.ok(t.includes("Monthly") && t.includes("Yearly") && t.includes("2 months free"), "a monthly / yearly switch");
   assert.ok(html.includes("Most popular"));
+});
+
+test("a yearly plan costs ten months", () => {
+  assert.equal(pricing.periodPrice(29, "yearly"), 290);
+  assert.equal(pricing.periodPrice(7999, "yearly"), 79990);
+  assert.equal(pricing.periodPrice(99, "monthly"), 99);
+  assert.equal(pricing.usdPrice(990), "$990");
 });
 
 test("it states the trial's terms and the top-ups", () => {

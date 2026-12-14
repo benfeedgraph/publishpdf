@@ -72,6 +72,42 @@ def test_new_email_signs_up_and_owns_a_workspace(client, monkeypatch):
     assert r.status_code == 200, r.text
 
 
+def test_signed_in_account_with_no_workspace_can_make_one(client, monkeypatch):
+    # Removed from their team (or their workspace was deleted): signed in, with nowhere to go
+    # until they make a workspace of their own.
+    monkeypatch.setattr(get_settings(), "mfa_required_for_admins", False)     # the product default
+    u = make_user()
+    client.post("/api/auth/code", json={"email": u.email})
+    r = client.post("/api/auth/code/verify", json={"email": u.email, "code": _last_code(u.email)})
+    assert r.json()["status"] == "signed_in" and r.json()["me"]["tenants"] == []
+
+    assert client.post("/api/auth/workspace", json={"company": "  "}).status_code == 400
+    r = client.post("/api/auth/workspace", json={"company": "Kumari Labs"})
+    assert r.status_code == 200, r.text
+    me = r.json()["me"]
+    assert me["tenants"][0]["name"] == "Kumari Labs" and me["tenants"][0]["role"] == "client_admin"
+    assert client.get("/api/auth/me").json() == me
+
+    again = client.post("/api/auth/workspace", json={"company": "Second Co"})
+    assert again.status_code == 400 and "already" in again.json()["detail"]
+
+
+def test_making_a_workspace_follows_the_self_signup_setting(client, monkeypatch):
+    monkeypatch.setattr(get_settings(), "allow_self_signup", False)
+    u = make_user()
+    client.post("/api/auth/code", json={"email": u.email})
+    client.post("/api/auth/code/verify", json={"email": u.email, "code": _last_code(u.email)})
+    r = client.post("/api/auth/workspace", json={"company": "Kumari Labs"})
+    assert r.status_code == 400 and "invitation" in r.json()["detail"]
+    assert client.get("/api/auth/me").json()["tenants"] == []
+
+
+def test_making_a_workspace_needs_a_sign_in():
+    anon = TestClient(__import__("app.main", fromlist=["app"]).app)
+    anon.headers["x-ppdf-csrf"] = "1"
+    assert anon.post("/api/auth/workspace", json={"company": "Kumari Labs"}).status_code == 401
+
+
 def test_wrong_codes_are_limited_and_codes_are_single_use(client):
     u = make_user()
     client.post("/api/auth/code", json={"email": u.email})

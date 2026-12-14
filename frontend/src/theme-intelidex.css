@@ -407,3 +407,8 @@ ol.steps li.current { background: var(--ix-azure); color: #fff; border-color: tr
 :root[data-theme="dark"] .bo-radio { background: var(--surface-2); }
 :root[data-theme="dark"] .bo-credits { color: #B9A8FF; }
 :root[data-theme="dark"] .sk { background-image: linear-gradient(90deg, #161C20 0%, #20272D 50%, #161C20 100%); }
+
+/* audit log: the change pills and role badge on dark surfaces */
+:root[data-theme="dark"] .audit-old { background: rgba(239, 68, 68, .14); color: #F59A9A; }
+:root[data-theme="dark"] .audit-new { background: rgba(34, 197, 94, .14); color: #7EDBA2; }
+:root[data-theme="dark"] .badge.role { background: rgba(167, 139, 250, .16); color: #C4B5FD; }

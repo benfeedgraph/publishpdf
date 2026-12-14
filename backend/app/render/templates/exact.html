@@ -13,6 +13,9 @@
   <div class="v2-locked-note"><div>
     <strong>Pages {{ locked.from_page }}–{{ locked.page_count }} are locked</strong>
     <p>This web edition was made on the PublishPDF free trial, which converts the first {{ locked.from_page - 1 }} pages of a PDF. Upgrade to convert all {{ locked.page_count }} pages.</p>
+    {%- if upgrade_href %}
+    <a class="v2-upgrade" href="{{ upgrade_href }}" target="_blank" rel="noopener">Upgrade</a>
+    {%- endif %}
   </div></div>
 </section>
 {%- endif %}

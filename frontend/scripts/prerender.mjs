@@ -28,7 +28,7 @@ const landingDirectory = join(dist, PUBLIC_HOME);
 mkdirSync(landingDirectory, { recursive: true });
 writeFileSync(join(landingDirectory, "index.html"), landing);
 
-const pricingDescription = "PublishPDF plans: a 7-day free trial, then Starter at ₹2,499 for about 450 pages a month or Pro at ₹7,999 for about 1,800 pages a month. Every PDF becomes a hosted page with a link you can share.";
+const pricingDescription = "PublishPDF plans: a 7-day free trial, then Starter at $29 for about 450 pages a month or Pro at $99 for about 1,800 pages a month, with two months free on yearly plans. Every PDF becomes a hosted page with a link you can share.";
 const pricing = shell
   .replace('<div id="root"></div>', `<div id="root">${render("/pricing")}</div>`)
   .replace('<meta name="robots" content="noindex, nofollow" />', '<meta name="robots" content="index, follow" />')

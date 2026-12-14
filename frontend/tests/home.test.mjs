@@ -24,11 +24,22 @@ test("a signed-in visitor gets a dashboard button to their workspace", () => {
   assert.equal(enter.dashboardPath(me({ tenants: [], admin: true })), "/admin/tenants");
 });
 
+test("a signed-in visitor in no workspace is sent to make one, not back to the home page", () => {
+  // Otherwise the header says Sign in, and the sign-in page sends them home again: a loop.
+  const orphan = me({ tenants: [] });
+  assert.equal(enter.workspacePath(orphan), "/login");
+  assert.equal(enter.dashboardPath(orphan), "/login");
+  assert.equal(enter.needsWorkspace(orphan), true);
+  assert.equal(enter.needsWorkspace(me()), false);
+  assert.equal(enter.needsWorkspace(me({ tenants: [], admin: true })), false);
+  assert.equal(enter.needsWorkspace(me({ tenants: [], full: false })), false, "MFA first");
+  assert.equal(enter.needsWorkspace(null), false);
+});
+
 test("everyone else sees Sign in", () => {
   assert.equal(enter.dashboardPath(undefined), null);
   assert.equal(enter.dashboardPath(null), null);
   assert.equal(enter.dashboardPath(me({ full: false })), null, "half signed in (MFA pending)");
-  assert.equal(enter.dashboardPath(me({ tenants: [] })), null, "no workspace and not an admin: nowhere else to go");
 });
 
 test("the prerendered English home and pricing pages are taken over in place for everyone", () => {

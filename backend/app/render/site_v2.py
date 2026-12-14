@@ -986,6 +986,132 @@ def picture_seen(pdf_bytes: bytes | None, n: int, p) -> bool:
         return True
 
 
+COMPOSED_PAGE_SHARE = 0.03  # a picture covering at least this share of its page is looked at as a composition
+COMPOSED_LAYERS = 0.05      # other shapes and pictures printed on or under it covering this share of it
+COMPOSED_DIFF = 48          # a pixel whose colour the page prints this far (of 255) from the file's ...
+COMPOSED_SHARE = 0.12       # ... over this share of the picture: the page prints something else than the file
+COMPOSED_SIDE = 240         # pixels on the longer side the picture and its place on the page are compared at
+COMPOSED_KINDS_NOT = ("logo", "icon", "qr_code")
+COMPOSED_SEE_THROUGH = 0.15  # the file is see-through over at least this share of it: shaped to be laid on something
+
+
+def _layers_on(p, page: list) -> float:
+    """The share of picture `p` other pictures and filled shapes of its page are printed on or
+    under: a frame or panel holding the whole picture (its ground, hidden where the picture is
+    opaque) doesn't count, nor do plain shapes, hidden layers or covered copies."""
+    box = tuple(p.bbox)
+    boxes = []
+    for q in page:
+        if q is p or q.kind not in ("image", "drawing"):
+            continue
+        if q.kind == "image" and (not _real(q) or q.data.get("covered_copy") or q.data.get("hidden")):
+            continue
+        if q.kind == "drawing" and not q.data.get("fill"):
+            continue
+        if cutouts._inside(box, q.bbox, 1.0):
+            continue
+        inter = cutouts._inter(q.bbox, box)
+        if cutouts._area(inter) > 0:
+            boxes.append(inter)
+    return cutouts._union_area(boxes, box) / max(cutouts._area(box), 1e-9) if boxes else 0.0
+
+
+def printed_unlike_file(src, n: int, p, data: bytes, words: list) -> bool:
+    """Whether page `n` prints picture piece `p` unlike its own file: a see-through file
+    (COMPOSED_SEE_THROUGH) laid on a coloured shape that shows through it, with other pictures and
+    shapes printed over it (a cover's collage cut out in the company's mark). The page's place of the picture and the file
+    drawn on white differ by COMPOSED_DIFF in COMPOSED_SHARE of it or more; the words printed
+    there (`words`, shown as text) are left out of the comparison. Can't tell: False."""
+    try:
+        import io
+        import pymupdf
+        from PIL import Image, ImageChops, ImageDraw
+        page = src[n - 1]
+        if page.rotation:
+            return False
+        clip = pymupdf.Rect(p.bbox) & page.rect
+        if clip.is_empty or clip.width < 1 or clip.height < 1:
+            return False
+        zoom = COMPOSED_SIDE / max(clip.width, clip.height)
+        pix = page.get_pixmap(clip=clip, matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        printed = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
+        with Image.open(io.BytesIO(data)) as im:
+            # (only a file shaped to be laid on something — a cut-out collage, see-through over
+            # COMPOSED_SEE_THROUGH of it — is a composition's part: an opaque photo the page crops
+            # into a smaller frame shows its file, as before)
+            alpha = im.convert("RGBA").getchannel("A").resize((64, 64))
+            if sum(alpha.histogram()[:128]) < COMPOSED_SEE_THROUGH * 64 * 64:
+                return False
+            # (the file as it lies in its whole box; the part the page cuts off is not compared)
+            full = (p.bbox[2] - p.bbox[0], p.bbox[3] - p.bbox[1])
+            sx, sy = pix.width / max(clip.width, 1e-9), pix.height / max(clip.height, 1e-9)
+            fw, fh = max(1, round(full[0] * sx)), max(1, round(full[1] * sy))
+            rgba = im.convert("RGBA").resize((fw, fh))
+        ox, oy = round((clip.x0 - p.bbox[0]) * sx), round((clip.y0 - p.bbox[1]) * sy)
+        rgba = rgba.crop((ox, oy, ox + pix.width, oy + pix.height))
+        own = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        own.alpha_composite(rgba)
+        diff = ImageChops.difference(printed, own.convert("RGB")).split()
+        delta = ImageChops.lighter(ImageChops.lighter(diff[0], diff[1]), diff[2])
+        mask = Image.new("L", delta.size, 255)
+        draw = ImageDraw.Draw(mask)
+        for w in words:
+            r = (pymupdf.Rect(w.bbox) & clip)
+            if not r.is_empty:
+                draw.rectangle([(r.x0 - clip.x0) * sx, (r.y0 - clip.y0) * sy, (r.x1 - clip.x0) * sx, (r.y1 - clip.y0) * sy], fill=0)
+        counts = delta.histogram(mask=mask)
+        total = sum(counts)
+        return total > 0 and sum(counts[COMPOSED_DIFF + 1:]) >= COMPOSED_SHARE * total
+    except Exception:  # noqa: BLE001 - can't tell: its own file, as before
+        return False
+
+
+def composed_pictures(doc: dict, pp: dict, pdf_bytes: bytes | None, images: dict | None) -> list[str]:
+    """Image blocks whose picture the page prints as a composition rather than as its file
+    (printed_unlike_file): a picture of COMPOSED_PAGE_SHARE of its page or more, with other
+    pictures or filled shapes laid on or under COMPOSED_LAYERS of it. Such a block is marked
+    `printed_look` and cut as printed (plan_units, cutouts.cut(whole=True)), never shown as its
+    bare file: the file alone changes the look (a cover's product collage without the shape
+    it is clipped into, the photos and arrows laid over it). Returns the blocks' ids."""
+    if not pdf_bytes or not images:
+        return []
+    out: list[str] = []
+    src = None
+    try:
+        for s in doc.get("sections") or []:
+            for b in s.get("blocks") or []:
+                n = _page_of(b)
+                if b.get("type") != "image" or b.get("image_kind") in COMPOSED_KINDS_NOT or n not in pp:
+                    continue
+                page = pp[n]
+                on_page = {q.id: q for q in page}
+                pics = [on_page[i] for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "image"
+                        and _real(on_page[i]) and on_page[i].data.get("file")
+                        and not on_page[i].data.get("covered_copy") and not on_page[i].data.get("hidden")]
+                if not pics:
+                    continue
+                p = max(pics, key=lambda q: cutouts._area(q.bbox))
+                page_area = max(q.bbox[2] for q in page) * max(q.bbox[3] for q in page)
+                if cutouts._area(p.bbox) < COMPOSED_PAGE_SHARE * max(page_area, 1e-9):
+                    continue
+                if _layers_on(p, page) < COMPOSED_LAYERS:
+                    continue
+                data = images.get(str(p.data["file"]))
+                if not data:
+                    continue
+                if src is None:
+                    import pymupdf
+                    src = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+                words = [q for q in page if q.kind == "text"]
+                if printed_unlike_file(src, n, p, data, words):
+                    b["printed_look"] = True
+                    out.append(b["id"])
+    finally:
+        if src is not None:
+            src.close()
+    return out
+
+
 def unseen_pictures(doc: dict, pp: dict, pdf_bytes: bytes | None, units: dict | None = None) -> list[str]:
     """Pictures of image blocks the page clips away (picture_seen) are shown nowhere: a block of only
     such pictures is no block. Only a picture a clip of its page cuts across is tried; a block cut
@@ -2227,7 +2353,17 @@ LOCKED_CSS = """
 .v2-locked-note div{background:var(--c-bg,#fff);border:1px solid var(--c-border);border-radius:12px;padding:20px 24px;max-width:430px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
 .v2-locked-note strong{display:block;font-size:1.08em;margin-bottom:.35em}
 .v2-locked-note p{margin:0;color:var(--c-muted);font-size:.95em;line-height:1.55}
+.v2-locked-note a.v2-upgrade{display:inline-block;margin-top:14px;padding:9px 20px;border-radius:999px;background:var(--c-primary);color:var(--c-on-primary);font-weight:600;font-size:.95em;text-decoration:none;box-shadow:0 2px 8px rgba(0,0,0,.12)}
+.v2-locked-note a.v2-upgrade:hover{filter:brightness(1.08)}
+.v2-locked-note a.v2-upgrade:focus-visible{outline:2px solid var(--c-focus,var(--c-primary));outline-offset:2px}
 """
+
+
+def upgrade_href() -> str:
+    """Where a free-trial build's "Upgrade" button leads: the platform's public pricing page
+    (it opens for anyone, signed in or not; the site itself may be on the client's domain)."""
+    from app.config import get_settings
+    return f"{get_settings().dashboard_url}/pricing"
 
 V2_CSS = """
 /* ---- v2: the report document drawn as web content (no picture cut-outs, no laid-over text) ---- */
@@ -3861,7 +3997,11 @@ def plan_units(doc: dict, pp: dict, images: dict | None = None) -> dict[str, dic
         # words on it — a banner, a chevron, a box and its label — is cut as printed)
         # (assemble's "cut": false — other blocks' words fill much of its area — is advice only: those
         # words are removed from the cut, and the cut's own checks, here and in cutouts, decide)
-        picture = b.get("type") == "image" and (b.get("image_kind") not in PICTURE_FILES or _words_on_own_picture(b, pp.get(n)))
+        # (a picture the page prints as a composition — clipped into a shape, laid over a coloured
+        # one, other photos and shapes printed on it — is cut as printed: its file alone looks unlike
+        # the page, composed_pictures)
+        picture = b.get("type") == "image" and (b.get("image_kind") not in PICTURE_FILES or _words_on_own_picture(b, pp.get(n))
+                                                or bool(b.get("printed_look")))
         if b.get("type") == "image" and (not picture or _text_card(b, pp.get(n), blocks, images)):
             continue
         tiles = b.get("type") == "kpi_tiles"
@@ -4018,6 +4158,8 @@ def plan_units(doc: dict, pp: dict, images: dict | None = None) -> dict[str, dic
                             far_text=far_text(b, set(rg["far"]), on_page, clip_a))
         units[b["id"]] = _unit(n, own, pp[n], clip, content, hidden_n, used)
         units[b["id"]]["page_w"] = page_rect[2] - page_rect[0]
+        if b.get("printed_look"):
+            units[b["id"]]["whole"] = True
         units[b["id"]]["grounds"] = set(ground_n)
         if alt and alt[2]:
             alt_unit["grounds"] = set(ground_n)
@@ -4394,7 +4536,7 @@ def make_cuts(doc: dict, units: dict, pdf_bytes: bytes, *, text_as_path: bool) -
                 c = cutouts.cut(src, n, u["own"], u["others"], uid=f"{b['id']}-cut", title=title, desc=desc, axis_ref=axis_ref,
                                 text_as_path=text_as_path, figures=figs, page=u.get("pieces"),
                                 content=u.get("content"), hidden=u.get("hidden"), used=claimed,
-                                alts=u.get("alts") or {}, grounds=u.get("grounds") or ())
+                                alts=u.get("alts") or {}, grounds=u.get("grounds") or (), whole=bool(u.get("whole")))
                 if c is None and u.get("alt"):
                     # (the cut stretched by its far words is refused: cut without them, the words
                     # shown beside it; a block only the stretched cut took in shows as itself)
@@ -4690,6 +4832,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
     if pdf_bytes and pieces:
         doc = copy.deepcopy(doc)
         pp = cutouts.page_pieces(pieces)
+        composed_pictures(doc, pp, pdf_bytes, images)
         units = plan_units(doc, pp, images)
         drop_grounds(doc, pp)
         unseen_pictures(doc, pp, pdf_bytes, units)
@@ -4782,7 +4925,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         hero_heading_of=front["id"] if front_in_hero else in_hero[1] if in_hero else None, hero_anchor=hero_anchor,
         sections_by_id={s["id"]: s for s in sections},
         # a free-trial build: the PDF's pages from locked.from_page on are shown blurred (app.trial)
-        locked=locked,
+        locked=locked, upgrade_href=upgrade_href() if locked else None,
     )
     # a picture of one flat colour alone (a box or band whose words are elsewhere) isn't shown
     if images:

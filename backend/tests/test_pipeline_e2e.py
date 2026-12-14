@@ -402,6 +402,12 @@ def test_upload_rejects_non_pdf_and_bad_metadata(admin_client):
     r = client.post(f"/api/tenants/{t.id}/reports", files={"file": ("a.pdf", data, "application/pdf")},
                     data={**META, "currency": "rupees"})
     assert r.status_code == 400 and "3-letter" in r.json()["detail"]
+    for bad, says in ((dict(currency="987"), "3-letter"), (dict(currency="XYZ"), "isn't a currency code"),
+                      (dict(reporting_unit="ghy crore"), "currency and a scale"),
+                      (dict(reporting_unit="USD million"), "Make them match")):
+        r = client.post(f"/api/tenants/{t.id}/reports", files={"file": ("a.pdf", data, "application/pdf")},
+                        data={**META, **bad})
+        assert r.status_code == 400 and says in r.json()["detail"], bad
 
 
 def _cut_off_pdf() -> bytes:
@@ -459,26 +465,55 @@ def test_ga4_only_on_that_tenants_published_pages(admin_client, client):
     drain()
     admin.post(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/publish", json={"confirm_reviewed": True})
     assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "bad"}).status_code == 400
-    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-TEST12345"}).status_code == 200
+    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-83930202029G"}).status_code == 400
+    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-TEST123456"}).status_code == 200
 
     from app.public import app as public_app, clear_caches
     clear_caches()
     pub = TestClient(public_app)
     page = pub.get("/fy2026/q4/results/", headers={"host": f"{t.slug}.preview.platform.example.com",
                                                     "user-agent": "Mozilla/5.0"}).text
-    assert "G-TEST12345" in page and 'id="ppdf-consent"' in page          # banner on by default
+    assert "G-TEST123456" in page and 'id="ppdf-consent"' in page          # banner on by default
     # not in the dashboard preview, not on other tenants
-    assert "G-TEST12345" not in admin.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/preview/").text
+    assert "G-TEST123456" not in admin.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/preview/").text
     other = make_tenant()
     ou = make_user()
     add_member(other, ou, Role.client_admin)
-    assert "G-TEST12345" not in pub.get("/", headers={"host": f"{other.slug}.preview.platform.example.com"}).text
+    assert "G-TEST123456" not in pub.get("/", headers={"host": f"{other.slug}.preview.platform.example.com"}).text
     # crawler visits are counted per crawler
     pub.get("/fy2026/q4/results/", headers={"host": f"{t.slug}.preview.platform.example.com",
                                              "user-agent": "Mozilla/5.0 (compatible; GPTBot/1.2)"})
     stats = admin.get(f"/api/tenants/{t.id}/analytics/stats").json()
     rep = next(r for r in stats["reports"] if r["report_id"] == rid)
     assert rep["views"] >= 1 and rep["crawlers"].get("GPTBot") == 1
+
+
+def test_a_live_report_missing_from_the_manifest_is_served_again(admin_client):
+    """A rebuild that lost a race left the manifest without a live report: its address
+    answered "Not found" though the dashboard said Live. The public site repairs it."""
+    import json as _json
+    from app import storage
+    from app.public import app as public_app, clear_caches
+    from app.reports import SITE_MANIFEST
+    from app.tenancy import worker_context
+    admin, t, _ = admin_client
+    up = upload(admin, t, "acme_q2fy26_results.pdf", period="q4")
+    rid, vid = up["report_id"], up["version"]["id"]
+    drain()
+    assert admin.post(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/publish",
+                      json={"confirm_reviewed": True}).status_code == 200
+    ctx = worker_context(t.id)
+    manifest = _json.loads(storage.get(ctx, SITE_MANIFEST))
+    stale = {**manifest, "paths": {k: v for k, v in manifest["paths"].items() if not v.get("report_id")}}
+    storage.put(ctx, SITE_MANIFEST, _json.dumps(stale).encode(), "application/json")
+    clear_caches()
+    pub = TestClient(public_app)
+    host = {"host": f"{t.slug}.preview.platform.example.com"}
+    r = pub.get("/en-us/fy2026/q4/results/", headers=host)
+    assert r.status_code == 200 and "Not found" not in r.text
+    # a stray address under a complete manifest stays a plain "Not found", with no rebuild
+    clear_caches()
+    assert pub.get("/en-us/no/such/page/", headers=host).status_code == 404
 
 
 def test_rendered_html_is_identical_across_themes(admin_client):

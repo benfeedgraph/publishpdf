@@ -1,9 +1,10 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { IconCheckCircle, IconShield } from "../components/Icons";
 import { PublicBar, PublicFoot } from "../components/PublicChrome";
 import "../landing.css";
 import { pagesFor } from "../allowance";
-import { inrPrice, PAGE_COSTS, PUBLIC_PLANS, TOP_UPS, TRIAL } from "../pricing";
+import { type Billing, inrPrice, PAGE_COSTS, periodPrice, PUBLIC_PLANS, TOP_UPS, TRIAL, usdPrice, YEAR_BILLED_MONTHS } from "../pricing";
 
 /* The public pricing page (/pricing), prerendered like the landing page. Prices come from
  * ../pricing.ts; the server charges what its settings say, which match them. */
@@ -15,11 +16,14 @@ const FAQS: [string, string][] = [
   ["Why are some pages blurred on the trial?", `The trial converts the first ${TRIAL.pages} pages of each PDF. Later pages are shown blurred on the web page and in the PDF, so you can see how the whole PDF would look. Any paid plan converts every page.`],
   ["Do unused pages carry over?", "A plan's monthly pages start again each month. Pages you add with a top-up don't expire and are used after the month's pages run out."],
   ["Do published pages stay online?", "Yes. Pages you published stay online, also after a trial ends, and the link stays the same when you publish a new version."],
-  ["Is GST included?", "Indian prices are shown before GST; 18% GST is added at checkout, with a GST invoice. International prices are in US dollars."],
-  ["Can I cancel?", "Yes. Plans are monthly and nothing renews without your say. Cancel any time and the plan runs until the end of the month you paid for."],
+  ["Is GST included?", "Prices are in US dollars. Customers in India pay the rupee price shown under each plan, before GST; 18% GST is added at checkout, with a GST invoice."],
+  ["How does yearly billing work?", `A yearly plan is billed once a year at the price of ${YEAR_BILLED_MONTHS} months, so two months are free. You get the same pages each month as on the monthly plan.`],
+  ["Can I cancel?", "Yes. Nothing renews without your say. Cancel any time and the plan runs until the end of the month or year you paid for."],
 ];
 
 export default function Pricing() {
+  const [billing, setBilling] = useState<Billing>("monthly");
+  const per = billing === "yearly" ? "year" : "month";
   return (
     <div className="lp pr">
       <PublicBar />
@@ -27,10 +31,19 @@ export default function Pricing() {
         <section className="lp-section pr-hero">
           <div className="lp-head">
             <p className="lp-kicker">Pricing</p>
-            <h1>Simple monthly plans, priced by the pages you publish<span className="dot">.</span></h1>
+            <h1>Simple plans, priced by the pages you publish<span className="dot">.</span></h1>
             <p>Start with a {TRIAL.days}-day free trial on your own PDFs. Every plan turns your PDFs into pages with a link you can share; pick the one with the pages you need each month.</p>
           </div>
         </section>
+
+        <div className="pr-billing" role="group" aria-label="Billing period">
+          {(["monthly", "yearly"] as const).map((b) => (
+            <button key={b} type="button" aria-pressed={billing === b} className={billing === b ? "on" : undefined} onClick={() => setBilling(b)}>
+              {b === "monthly" ? "Monthly" : "Yearly"}
+              {b === "yearly" && <span className="pr-save">2 months free</span>}
+            </button>
+          ))}
+        </div>
 
         <section className="pr-plans" aria-label="Plans">
           {PUBLIC_PLANS.map((p) => (
@@ -39,11 +52,14 @@ export default function Pricing() {
               <h2>{p.name}</h2>
               <p className="pr-blurb">{p.blurb}</p>
               <div className="pr-price">
-                {p.inr === null ? <strong>Custom</strong> : p.inr === 0 ? <strong>Free</strong> : (
-                  <><strong>{inrPrice(p.inr)}</strong><span>/ month + GST</span></>
+                {p.usd === null ? <strong>Custom</strong> : p.usd === 0 ? <strong>Free</strong> : (
+                  <><strong>{usdPrice(periodPrice(p.usd, billing))}</strong><span>/ {per}</span></>
                 )}
               </div>
-              <p className="pr-usd">{p.usd ? `$${p.usd} / month for international customers` : p.inr === 0 ? `For ${TRIAL.days} days, no card needed` : "Priced for your allowance"}</p>
+              {p.usd && p.inr ? (<>
+                {billing === "yearly" && <p className="pr-deal">2 months free · save {usdPrice(p.usd * (12 - YEAR_BILLED_MONTHS))} a year</p>}
+                <p className="pr-usd">{inrPrice(periodPrice(p.inr, billing))} / {per} + GST in India</p>
+              </>) : <p className="pr-usd">{p.usd === 0 ? `For ${TRIAL.days} days, no card needed` : "Priced for your allowance"}</p>}
               <p className="pr-credits"><strong>{p.allowance}</strong><span>{p.buys}</span></p>
               <ul>{p.features.map((f) => <li key={f}><IconCheckCircle size={16} />{f}</li>)}</ul>
               <Link className={`button ${p.popular || p.key === "free" ? "primary" : "secondary"} lg`} to="/login">{p.cta}</Link>

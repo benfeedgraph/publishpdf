@@ -1335,7 +1335,7 @@ def mark_svg(src: pymupdf.Document, pno: int, mark: Piece, uid: str, height_em: 
 def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], *, uid: str, title: str, desc: str,
         text_as_path: bool = True, pictures_at: str = "cuts/", figures: list | None = None,
         page: list[Piece] | None = None, content=None, hidden=None, used: set | None = None,
-        alts: dict[str, str] | None = None, grounds=(), axis_ref: str | None = None) -> Cut | None:
+        alts: dict[str, str] | None = None, grounds=(), axis_ref: str | None = None, whole: bool = False) -> Cut | None:
     """The block cut from its own page (see the module's docstring), or None: nothing to cut, or the
     cut would be a shell or show a light word on nothing — then the unit's pieces show as they are.
 
@@ -1345,7 +1345,9 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     slices nothing it shows, takes out the frames left empty, and `Cut.shown` lists every piece it
     shows; `used` (the pictures and loose frames earlier cuts show) gains those this one shows.
     `alts`: {picture piece id: its alt text} for the pictures shown in the cut (a photo of a collage
-    taken into it), each named in the SVG by its own words."""
+    taken into it), each named in the SVG by its own words. `whole`: the page prints the block's one
+    picture unlike its file (a composition, site_v2.composed_pictures): the area is cut as printed,
+    never handed back as the bare file."""
     page_rect = tuple(src[pno - 1].rect)
     if page is not None:
         away = {p.id for p in marks_elsewhere(own, page, set(content) if content is not None else {p.id for p in others})}
@@ -1353,7 +1355,7 @@ def cut(src: pymupdf.Document, pno: int, own: list[Piece], others: list[Piece], 
     clip = area_of(own, page_rect)
     if not clip or _area(clip) <= 0:
         return None
-    pic = picture_of(own, clip)
+    pic = None if whole else picture_of(own, clip)
     if pic is not None and pic.data.get("file"):
         return Cut("picture", file=pic.data["file"], width=pic.bbox[2] - pic.bbox[0], height=pic.bbox[3] - pic.bbox[1],
                    clip=tuple(pic.bbox), shown={pic.id})

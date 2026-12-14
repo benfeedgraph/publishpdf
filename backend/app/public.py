@@ -110,6 +110,7 @@ def load_manifest(site: Site) -> dict | None:
 def clear_caches() -> None:
     _HOST_CACHE.clear()
     _MANIFEST_CACHE.clear()
+    _LAST_REPAIR.clear()
 
 
 # ------------------------------------------------------------------ crawler classification
@@ -210,6 +211,34 @@ CSP = ("default-src 'self'; img-src 'self' data: https://www.google-analytics.co
        "script-src 'self' 'unsafe-inline' https://www.googletagmanager.com; "
        "connect-src 'self' https://*.google-analytics.com https://*.analytics.google.com https://www.googletagmanager.com; "
        "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+
+
+# A report's address that isn't in the manifest, while the report is live, means the manifest
+# lost a race with another rebuild (or couldn't be read): rebuild it, at most once a minute per
+# workspace so stray addresses can't turn every "Not found" into a rebuild.
+REPAIR_EVERY = 60.0
+_LAST_REPAIR: dict = {}
+
+
+def _repair_manifest(site: Site) -> bool:
+    """Rebuild the site's manifest when a live report is missing from it. True when it was
+    rebuilt (the request can be answered again from the new one)."""
+    now = time.monotonic()
+    if now - _LAST_REPAIR.get(site.tenant_id, -REPAIR_EVERY) < REPAIR_EVERY:
+        return False
+    _LAST_REPAIR[site.tenant_id] = now
+    from app.reports import manifest_missing_live, rebuild_site
+    try:
+        with db.session(worker_context(site.tenant_id)) as s:  # type: ignore[arg-type]
+            if not manifest_missing_live(s, load_manifest(site)):
+                return False
+            log.warning("site manifest for tenant %s was missing a live report: rebuilding it", site.tenant_id)
+            rebuild_site(s, worker_context(site.tenant_id))  # type: ignore[arg-type]
+    except Exception:  # noqa: BLE001 - a repair must never break serving
+        log.exception("site manifest repair failed")
+        return False
+    _MANIFEST_CACHE.pop(site.tenant_id, None)
+    return True
 
 
 def _settings(tenant_id) -> TenantSettings | None:
@@ -374,6 +403,12 @@ def _serve(site: Site, host: str, req_path: str, request: Request, mount: str = 
         page = req_path.removeprefix("/" + public_urls.LOCALE).rstrip("/") + "/"
         if page in public_urls.WORKSPACE_PAGES:
             return RedirectResponse(mount + page + qs, status_code=301, headers=headers)
+        if localized and _repair_manifest(site):
+            # a published report was missing from the manifest: it's back, so serve it now
+            return _serve(site, host, req_path, request, mount)
+        if manifest is None:
+            _log_hit(site, host, req_path, None, 404, ua)
+            return _not_found(headers, "Nothing has been published here yet.", mount)
         return _not_found(headers, "That page doesn't exist.", mount)
     if req_path == "/robots.txt" and hidden:
         return PlainTextResponse(robots_txt("allow_all", preview=True), headers=headers)

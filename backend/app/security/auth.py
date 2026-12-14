@@ -282,19 +282,45 @@ def complete_signup(signup_token: str, name: str, company: str, ip: str | None, 
             raise AuthError("An account already exists for this email. Sign in instead.")
         user = User(email=st, name=name)
         s.add(user)
-        from app import slugs
-        slug = slugs.workspace_slug(company, lambda x: s.scalars(select(Tenant).where(Tenant.slug == x)).first() is not None)
-        from app import plans
-        # New workspaces start on the Free plan and its monthly AI credit allowance.
-        tenant = Tenant(slug=slug, name=company, plan=plans.DEFAULT_PLAN,
-                        ai_monthly_credit_limit=plans.allowance_for(plans.DEFAULT_PLAN))
-        s.add(tenant)
         s.flush()
-        s.add(Membership(tenant_id=tenant.id, user_id=user.id, role=Role.client_admin.value))
-        audit.record(s, system_context(), "auth.signup", tenant_id=tenant.id, actor_user_id=user.id,
-                     target_type="user", target_id=user.id, after={"email": st, "company": company, "slug": slug}, ip=ip)
+        _create_workspace(s, user, company, "auth.signup", ip)
         _ = SignupToken
         return _create_session(s, user.id, ip, user_agent)
+
+
+def _create_workspace(s: Session, user: User, company: str, action: str, ip: str | None) -> Tenant:
+    """A new workspace on the Free plan (and its monthly AI credit allowance), with `user` as its admin."""
+    from app import plans, slugs
+
+    slug = slugs.workspace_slug(company, lambda x: s.scalars(select(Tenant).where(Tenant.slug == x)).first() is not None)
+    tenant = Tenant(slug=slug, name=company, plan=plans.DEFAULT_PLAN,
+                    ai_monthly_credit_limit=plans.allowance_for(plans.DEFAULT_PLAN))
+    s.add(tenant)
+    s.flush()
+    s.add(Membership(tenant_id=tenant.id, user_id=user.id, role=Role.client_admin.value))
+    audit.record(s, system_context(), action, tenant_id=tenant.id, actor_user_id=user.id,
+                 target_type="user", target_id=user.id, after={"email": user.email, "company": company, "slug": slug}, ip=ip)
+    return tenant
+
+
+def create_own_workspace(state: AuthState, company: str, name: str | None, ip: str | None) -> None:
+    """A signed-in person who belongs to no workspace (removed from their team, or their
+    workspace was deleted) makes their own, as a new sign-up would. Without this they are
+    signed in with nowhere to go."""
+    company = company.strip()[:200]
+    if not company:
+        raise AuthError("Enter your company's name.")
+    if not get_settings().allow_self_signup:
+        raise AuthError("Ask your administrator for an invitation to a workspace.")
+    with db.session(system_context()) as s:
+        user = s.get(User, state.user.id)
+        if user is None:
+            raise AuthError("Please sign in again.")
+        if s.scalars(select(Membership).where(Membership.user_id == user.id)).first() is not None:
+            raise AuthError("You already belong to a workspace.")
+        if name and name.strip() and not user.name:
+            user.name = name.strip()[:120]
+        _create_workspace(s, user, company, "auth.workspace_created", ip)
 
 
 # --------------------------------------------------------------------------- sessions

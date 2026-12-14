@@ -21,12 +21,12 @@ pytestmark = pytest.mark.usefixtures("old_reader")
 
 def test_the_platform_tag_always_waits_for_consent_and_is_never_doubled():
     assert analytics_tags(None, True, None) == ([], [])
-    assert analytics_tags("G-WORK1234", True, None) == ([], ["G-WORK1234"])
+    assert analytics_tags("G-WORK123456", True, None) == ([], ["G-WORK123456"])
     assert analytics_tags(None, True, "G-PLAT1234") == ([], ["G-PLAT1234"])
-    assert analytics_tags("G-WORK1234", True, "G-PLAT1234") == ([], ["G-WORK1234", "G-PLAT1234"])
+    assert analytics_tags("G-WORK123456", True, "G-PLAT1234") == ([], ["G-WORK123456", "G-PLAT1234"])
     # a workspace that turned its banner off (with a recorded reason) loads its own tag at once;
     # PublishPDF's still waits for the visitor to accept
-    assert analytics_tags("G-WORK1234", False, "G-PLAT1234") == (["G-WORK1234"], ["G-PLAT1234"])
+    assert analytics_tags("G-WORK123456", False, "G-PLAT1234") == (["G-WORK123456"], ["G-PLAT1234"])
     # the same ID in both places is configured once
     assert analytics_tags("G-PLAT1234", True, "G-PLAT1234") == ([], ["G-PLAT1234"])
     assert analytics_tags("G-PLAT1234", False, "G-PLAT1234") == ([], ["G-PLAT1234"])
@@ -39,16 +39,16 @@ def _configured(html: str) -> list[str]:
 
 
 def test_one_banner_for_both_tags_and_one_loader():
-    both = ga_snippet([], ["G-WORK1234", "G-PLAT1234"])
+    both = ga_snippet([], ["G-WORK123456", "G-PLAT1234"])
     assert both.count('id="ppdf-consent"') == 1 and both.count("gtag/js?id=") == 1
-    assert _configured(both) == ["G-WORK1234", "G-PLAT1234"]
-    mixed = ga_snippet(["G-WORK1234"], ["G-PLAT1234"])
-    assert 'id="ppdf-consent"' in mixed and _configured(mixed) == ["G-WORK1234", "G-PLAT1234"]
-    assert 'id="ppdf-consent"' not in ga_snippet(["G-WORK1234"], [])
+    assert _configured(both) == ["G-WORK123456", "G-PLAT1234"]
+    mixed = ga_snippet(["G-WORK123456"], ["G-PLAT1234"])
+    assert 'id="ppdf-consent"' in mixed and _configured(mixed) == ["G-WORK123456", "G-PLAT1234"]
+    assert 'id="ppdf-consent"' not in ga_snippet(["G-WORK123456"], [])
     assert ga_snippet([], []) == ""
     # the older call form still means the same
-    assert 'id="ppdf-consent"' in ga_snippet("G-WORK1234", True)
-    assert 'id="ppdf-consent"' not in ga_snippet("G-WORK1234", False)
+    assert 'id="ppdf-consent"' in ga_snippet("G-WORK123456", True)
+    assert 'id="ppdf-consent"' not in ga_snippet("G-WORK123456", False)
 
 
 def test_a_setting_that_isnt_a_ga4_id_adds_no_tag(monkeypatch):
@@ -77,17 +77,17 @@ def test_the_platform_tag_is_on_every_workspaces_published_pages(admin_client, m
     page = pub.get("/fy2026/q4/results/", headers=host).text
     assert 'id="ppdf-consent"' in page and _configured(page) == ["G-PLAT1234"]
     # with its own tag too: both behind one banner
-    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-WORK1234"}).status_code == 200
+    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-WORK123456"}).status_code == 200
     clear_caches()
     page = pub.get("/fy2026/q4/results/", headers=host).text
-    assert page.count('id="ppdf-consent"') == 1 and _configured(page) == ["G-WORK1234", "G-PLAT1234"]
+    assert page.count('id="ppdf-consent"') == 1 and _configured(page) == ["G-WORK123456", "G-PLAT1234"]
     # banner turned off by the workspace: its own tag at once, PublishPDF's still after consent
-    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-WORK1234", "consent_banner_enabled": False,
+    assert admin.put(f"/api/tenants/{t.id}/analytics", json={"ga4_measurement_id": "G-WORK123456", "consent_banner_enabled": False,
                                                              "consent_banner_off_ack": "Legal confirmed"}).status_code == 200
     clear_caches()
     page = pub.get("/fy2026/q4/results/", headers=host).text
-    assert 'id="ppdf-consent"' in page and _configured(page) == ["G-WORK1234", "G-PLAT1234"]
-    assert re.search(r'ppdfGA\(\["G-WORK1234"\]\)', page)
+    assert 'id="ppdf-consent"' in page and _configured(page) == ["G-WORK123456", "G-PLAT1234"]
+    assert re.search(r'ppdfGA\(\["G-WORK123456"\]\)', page)
     # never in the dashboard's preview
     assert "G-PLAT1234" not in admin.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/preview/").text
     # Another published workspace on the same platform origin has its own consent and destinations.

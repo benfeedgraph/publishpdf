@@ -115,7 +115,7 @@ function Authenticated() {
             ) : data.user.is_platform_admin ? (
               <Navigate to="/admin/tenants" replace />
             ) : (
-              <p className="muted">You aren't a member of any workspace yet. Ask your admin for an invitation.</p>
+              <Navigate to="/login" replace />
             )
           }
         />

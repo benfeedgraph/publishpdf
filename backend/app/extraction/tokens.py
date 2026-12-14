@@ -292,5 +292,38 @@ def detect_unit(text: str) -> tuple[str | None, str | None]:
     return UNIT_CANON[m["unit"].lower()], CURRENCY_CODES.get(cur.lower()) if cur else None
 
 
+# Active ISO 4217 currency codes: what a report's "Currency" field may hold.
+ISO_CURRENCIES = frozenset("""
+AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BGN BHD BIF BMD BND BOB BRL BSD BTN BWP BYN BZD
+CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD
+GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT
+LAK LBP LKR LRD LSL LYD MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR
+NZD OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP SLE SLL SOS SRD
+SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD UYU UZS VES VND VUV WST XAF XCD
+XCG XOF XPF YER ZAR ZMW ZWG ZWL
+""".split())
+
+# A reporting unit as a person types it: an optional currency (sign or code), an optional "in",
+# then the scale, and nothing else ("₹ crore", "Rs. in lakhs", "USD million"; not "ghy crore").
+_UNIT_FIELD_RE = re.compile(
+    r"\s*(?:(?P<cur>₹|Rs\.?|US\$|\$|€|£|[A-Za-z]{3})\s*)?(?:in\s+)?"
+    r"(?P<unit>crores?|cr\.?|lakhs?|lacs?|millions?|mn|billions?|bn|thousands?|'000)\s*", re.I)
+
+
+def parse_reporting_unit(text: str) -> tuple[str, str | None] | None:
+    """('crore', 'INR') for a whole reporting-unit field like '₹ crore'; None when the field
+    is anything else (a stray word, a typo, an unknown currency)."""
+    m = _UNIT_FIELD_RE.fullmatch(text or "")
+    if not m:
+        return None
+    cur = m["cur"]
+    code = None
+    if cur:
+        code = CURRENCY_CODES.get(cur.lower()) or (cur.upper() if cur.upper() in ISO_CURRENCIES else None)
+        if code is None:
+            return None
+    return UNIT_CANON[m["unit"].lower()], code
+
+
 def all_units_mentioned(text: str) -> set[str]:
     return {UNIT_CANON[m["unit"].lower()] for m in _UNIT_RE.finditer(text)}

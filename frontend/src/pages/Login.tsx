@@ -3,7 +3,8 @@ import { useEffect, useRef, useState, type ClipboardEvent, type FormEvent, type 
 import { useNavigate } from "react-router-dom";
 import { post, type Me } from "../api";
 import { useMe } from "../App";
-import { enterApp, workspacePath } from "../enter";
+import { enterApp, needsWorkspace, workspacePath } from "../enter";
+import { forgetMe } from "../session";
 import { Logo } from "../components/Brand";
 import { IconCheckCircle } from "../components/Icons";
 import { Button, Spinner } from "../components/Spinner";
@@ -20,16 +21,19 @@ export default function Login() {
   const [company, setCompany] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [demoError, setDemoError] = useState<string | null>(null);
-  const [busy, setBusy] = useState<null | "code" | "demo" | "verify" | "signup">(null);
+  const [busy, setBusy] = useState<null | "code" | "demo" | "verify" | "signup" | "signout">(null);
   const [resendIn, setResendIn] = useState(0);
   const boxes = useRef<(HTMLInputElement | null)[]>([]);
   const qc = useQueryClient();
   const navigate = useNavigate();
   // Already signed in (e.g. "Start free trial" on the website): straight to the dashboard.
+  // Signed in but in no workspace (removed from a team, or the workspace was deleted): stay
+  // here and make one; there is nowhere else to send them.
   const me = useMe().data;
+  const orphan = needsWorkspace(me);
   useEffect(() => {
-    if (me?.fully_authenticated) navigate(workspacePath(me), { replace: true });
-  }, [me, navigate]);
+    if (me?.fully_authenticated && !orphan) navigate(workspacePath(me), { replace: true });
+  }, [me, orphan, navigate]);
 
   useEffect(() => {
     if (resendIn <= 0) return;
@@ -89,6 +93,28 @@ export default function Login() {
     }
   }
 
+  async function createWorkspace(e: FormEvent) {
+    e.preventDefault();
+    setBusy("signup");
+    setError(null);
+    try {
+      await done(await post<{ me?: Me | null }>("/api/auth/workspace", { company, name: me?.user.name ? undefined : name }));
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function signOut() {
+    setBusy("signout");
+    try { await post("/api/auth/logout"); } catch { /* signed out here either way */ } finally { setBusy(null); }
+    forgetMe();
+    qc.setQueryData(["me"], null);
+    setStep("email");
+    setError(null);
+  }
+
   async function done(signedIn?: { me?: Me | null }) {
     await enterApp(qc, navigate, signedIn);
   }
@@ -143,7 +169,29 @@ export default function Login() {
       </aside>
       <main className="auth-main">
         <div className="auth-card">
-          {step === "email" && (
+          {orphan && me && (
+            <form onSubmit={createWorkspace}>
+              <h1>Create your workspace</h1>
+              <p className="muted">You're signed in as <strong style={{ color: "var(--text)" }}>{me.user.email}</strong>, but you aren't in a workspace any more. Create one and you'll be its admin, or ask your company's admin to invite you to theirs.</p>
+              {!me.user.name && (
+                <label className="field">
+                  <span className="label">Your name</span>
+                  <input required autoFocus value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" />
+                </label>
+              )}
+              <label className="field">
+                <span className="label">Company name</span>
+                <input required autoFocus={!!me.user.name} value={company} onChange={(e) => setCompany(e.target.value)} autoComplete="organization" placeholder="e.g. Acme Industries Limited" />
+              </label>
+              {error && <p className="error" role="alert">{error}</p>}
+              <Button className="primary lg" disabled={busy !== null} busy={busy === "signup"} busyLabel="Creating your workspace">Create workspace</Button>
+              <div className="row" style={{ marginTop: 14 }}>
+                <Button type="button" className="link" disabled={busy !== null} busy={busy === "signout"} busyLabel="Signing out" onClick={signOut}>Use a different email</Button>
+              </div>
+            </form>
+          )}
+
+          {!orphan && step === "email" && (
             <form onSubmit={sendCode}>
               <h1>Sign in or create an account</h1>
               <p className="muted">Enter your email and we'll send you a 6-digit code. No password needed.</p>
@@ -156,7 +204,7 @@ export default function Login() {
             </form>
           )}
 
-          {step === "email" && (
+          {!orphan && step === "email" && (
             <div className="auth-demo">
               <p className="auth-or">or</p>
               <button type="button" className="demo-card" disabled={busy !== null} onClick={useDemo}>
@@ -170,7 +218,7 @@ export default function Login() {
             </div>
           )}
 
-          {step === "code" && (
+          {!orphan && step === "code" && (
             <form onSubmit={(e) => { e.preventDefault(); verify(digits.join("")); }}>
               <h1>Check your email</h1>
               <p className="muted">We sent a 6-digit code to <strong style={{ color: "var(--text)" }}>{email}</strong>. It expires in 10 minutes.</p>
@@ -194,7 +242,7 @@ export default function Login() {
             </form>
           )}
 
-          {step === "profile" && (
+          {!orphan && step === "profile" && (
             <form onSubmit={signup}>
               <h1>Create your workspace</h1>
               <p className="muted">You're new here. Tell us who you are, and you'll be the admin of your company's workspace.</p>

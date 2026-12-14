@@ -5,7 +5,7 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 
 from app import db
-from app.api.deps import auth_state, client_ip, partial_auth
+from app.api.deps import auth_state, client_ip, full_auth, partial_auth
 from app.config import get_settings
 from app.models import Membership, Tenant
 from app.security import auth
@@ -101,6 +101,22 @@ def signup(body: SignupIn, request: Request, response: Response) -> dict:
         raise HTTPException(400, str(e)) from e
     _set_session_cookie(response, token)
     return _signed_in(token)
+
+
+class WorkspaceIn(BaseModel):
+    company: str
+    name: str | None = None
+
+
+@router.post("/workspace")
+def create_workspace(body: WorkspaceIn, request: Request, state: AuthState = Depends(full_auth)) -> dict:
+    """A signed-in person with no workspace makes their own (they become its admin)."""
+    try:
+        auth.create_own_workspace(state, body.company, body.name, client_ip(request))
+    except AuthError as e:
+        raise HTTPException(400, str(e)) from e
+    fresh = resolve_session(request.cookies.get(get_settings().session_cookie_name))
+    return {"status": "signed_in", "me": me(fresh) if fresh is not None else None}
 
 
 @router.post("/verify")

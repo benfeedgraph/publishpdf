@@ -461,11 +461,66 @@ def _preview_memo(key: tuple) -> dict:
 
         def size(m: dict) -> int:
             drawing = (m.get("artwork") or (None, {}))[1]
-            return sum(len(b) for part in ("art", "web_crops") for b in (drawing.get(part) or {}).values())
+            pdf = (m.get("inputs") or {}).get("pdf") or b""
+            return len(pdf) + sum(len(b) for part in ("art", "web_crops") for b in (drawing.get(part) or {}).values())
         while len(_preview_memos) > 1 and (len(_preview_memos) > PREVIEW_KEEP_REPORTS
                                            or sum(size(m) for m in _preview_memos.values()) > PREVIEW_KEEP_BYTES):
             _preview_memos.popitem(last=False)
         return memo
+
+
+# Each change in the design editor asks for a new preview, and a quick run of changes used to
+# queue several full renders in this process until the proxy in front gave up on them. Only a
+# person's newest request is worth drawing: one render runs at a time per workspace, and a
+# request that the same person's newer one overtook while it waited answers at once, unrendered.
+_preview_turns: dict[str, threading.Lock] = {}
+_preview_latest: dict[tuple[str, str], int] = {}
+
+
+def _preview_turn(ctx: Context) -> tuple[threading.Lock, tuple[str, str], int]:
+    who = (str(ctx.tenant_id), str(ctx.user_id))
+    with _preview_lock:
+        turn = _preview_turns.setdefault(who[0], threading.Lock())
+        _preview_latest[who] = ticket = _preview_latest.get(who, 0) + 1
+    return turn, who, ticket
+
+
+def _preview_overtaken(who: tuple[str, str], ticket: int) -> bool:
+    with _preview_lock:
+        return _preview_latest.get(who, 0) != ticket
+
+
+def _preview_inputs(ctx: Context, memo: dict | None, sha: str | None, ext_key: str | None,
+                    bundle_key: str | None, stored_base: str | None) -> tuple[bytes | None, list | None, set[str]]:
+    """(the source PDF, the extract's stored pieces, the stored page's file names) of the report
+    previewed: the same in every design, so read from storage once per report version and kept
+    with its drawing (`memo`), not again on every change in the editor."""
+    if memo is not None and "inputs" in memo:
+        got = memo["inputs"]
+        return got["pdf"], got["pieces"], got["stored"]
+    pdf = None
+    if sha:
+        from app.reports import source_key
+        try:
+            pdf = storage.get(ctx, source_key(sha))
+        except Exception:  # noqa: BLE001 - no stored PDF: preview the text layout instead
+            pdf = None
+    pieces = None
+    if ext_key:
+        from app.v2 import build as v2build
+        try:
+            pieces = v2build.stored_pieces(json.loads(storage.get(ctx, ext_key)))
+        except Exception:  # noqa: BLE001 - charts drawn from their data instead
+            pieces = None
+    stored: set[str] = set()
+    if stored_base and bundle_key:
+        try:
+            stored = set(json.loads(storage.get(ctx, bundle_key + "_files.json")))
+        except Exception:  # noqa: BLE001 - inline everything instead
+            stored = set()
+    if memo is not None:
+        memo["inputs"] = {"pdf": pdf, "pieces": pieces, "stored": stored}
+    return pdf, pieces, stored
 
 
 def _site_home_to_first_page(html: str, page: str) -> str:
@@ -480,11 +535,21 @@ def _site_home_to_first_page(html: str, page: str) -> str:
 def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     """Live preview for the theme editor: renders the tenant's latest report (or a
     sample) with the given tokens. Identical HTML structure; only CSS differs."""
-    from fastapi.responses import HTMLResponse
     try:
-        t = theming.validate(body.get("theme", {}))
+        theming.validate(body.get("theme", {}))
     except theming.ThemeError as e:
         raise HTTPException(400, str(e)) from e
+    turn, who, ticket = _preview_turn(ctx)
+    with turn:
+        if _preview_overtaken(who, ticket):
+            # a newer preview of this workspace is on its way: the editor shows that one
+            return Response(status_code=204, headers={"X-Preview-Superseded": "1"})
+        return _draw_theme_preview(body, ctx)
+
+
+def _draw_theme_preview(body: dict, ctx: Context):
+    from fastapi.responses import HTMLResponse
+    t = theming.validate(body.get("theme", {}))
     used, _ = theming.enforce(t)
     # Which of the report's web pages to show ("" = the first): its Contents entries open them.
     page = body.get("page") or ""
@@ -510,13 +575,8 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
         edition = edition_of(s, v.id) if v is not None else "web"
         st = settings_for(s, ctx)
         disclaimer = effective_disclaimer(st)
-    pdf = None
-    if sha:
-        from app.reports import source_key
-        try:
-            pdf = storage.get(ctx, source_key(sha))
-        except Exception:  # noqa: BLE001 - no stored PDF: preview the text layout instead
-            pdf = None
+    memo = _preview_memo(memo_key) if memo_key else None
+    pdf, stored_pieces, stored = _preview_inputs(ctx, memo, sha, ext_key, bundle_key, stored_base)
     from app.v2 import build as v2build
     logo = f"{APP_ORIGIN}/api/tenants/{ctx.tenant_id}/theme/logo" if used.get("logo") else None
     v2 = v2build.is_v2(schema)
@@ -529,30 +589,18 @@ def theme_preview(body: dict, ctx: Context = Depends(require("report.view"))):
     elif v2:
         # v2: drawing the document is quick, so the preview shows every page; the PDF's own pictures
         # are linked from the stored page (below)
-        pieces = None
-        if ext_key:
-            try:
-                pieces = v2build.stored_pieces(json.loads(storage.get(ctx, ext_key)))
-            except Exception:  # noqa: BLE001 - charts drawn from their data instead
-                pieces = None
         files, _ = v2build.render_v2(schema, theme=used, disclaimer=disclaimer, logo_src=logo, pdf_bytes=pdf,
-                                     pieces=pieces)
+                                     pieces=stored_pieces)
     else:
         # The first few pages are enough to judge a design, and keep the preview instant.
         files = site.render_report(schema, theme=used, disclaimer=disclaimer, pdf_bytes=pdf, max_pages=PREVIEW_PAGES,
-                                   logo_src=logo, memo=_preview_memo(memo_key) if memo_key and pdf else None)
+                                   logo_src=logo, memo=memo if pdf else None)
     base = site.report_base_path(schema["metadata"]).lstrip("/")
     # A long report is one web page per chapter: <base><slug>/index.html after the first.
     pages = {k[len(base):-len("/index.html")] for k in files if k.startswith(base) and k.endswith("/index.html")}
     page = page if page in pages else ""
     html = files[base + (page + "/" if page else "") + "index.html"].decode()
     import base64
-    stored: set[str] = set()
-    if stored_base and bundle_key:
-        try:
-            stored = set(json.loads(storage.get(ctx, bundle_key + "_files.json")))
-        except Exception:  # noqa: BLE001 - inline everything instead
-            stored = set()
     pictures = (".webp", ".woff2") + ((".png", ".jpg", ".jpeg", ".gif", ".svg") if v2 else ())
     for name, data in files.items():
         if name.endswith(pictures):
@@ -649,14 +697,16 @@ class AnalyticsIn(BaseModel):
     consent_banner_off_ack: str | None = Field(default=None, max_length=500)
 
 
-GA4_RE = re.compile(r"^G-[A-Z0-9]{4,12}$")
+# A GA4 web stream's Measurement ID is "G-" and exactly 10 letters or digits.
+GA4_RE = re.compile(r"^G-[A-Z0-9]{10}$")
 
 
 @router.put("/analytics")
 def put_analytics(body: AnalyticsIn, ctx: Context = Depends(require("analytics.manage"))) -> dict:
     gid = (body.ga4_measurement_id or "").strip().upper() or None
     if gid and not GA4_RE.match(gid):
-        raise HTTPException(400, "A GA4 Measurement ID looks like G-XXXXXXXXXX (from GA4 Admin → Data streams).")
+        raise HTTPException(400, "A GA4 Measurement ID is G- followed by 10 letters or digits, like G-XXXXXXXXXX "
+                                 "(from GA4 Admin → Data streams).")
     if not body.consent_banner_enabled and not (body.consent_banner_off_ack or "").strip():
         raise HTTPException(400, "To turn off the consent banner, confirm you have another lawful basis for "
                                  "analytics cookies in your markets.")

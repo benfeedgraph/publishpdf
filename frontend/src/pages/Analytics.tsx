@@ -5,6 +5,8 @@ import { useMe } from "../App";
 import { Button, SkeletonRows, Spinner } from "../components/Spinner";
 import { useTenantId } from "../workspace";
 
+const GA4_ID = /^G-[A-Z0-9]{10}$/;
+
 interface Stats {
   days: number;
   reports: { report_id: string; label: string; views: number; crawlers: Record<string, number> }[];
@@ -29,7 +31,9 @@ export default function Analytics() {
     onSuccess: () => { setMsg("Saved. Your published pages use this from the next visit."); qc.invalidateQueries({ queryKey: ["settings", tenantId] }); },
     onError: (e: Error) => setMsg(e.message),
   });
-  function submit(e: FormEvent) { e.preventDefault(); save.mutate(); }
+  // A GA4 web stream's Measurement ID: "G-" and exactly 10 letters or digits (the server checks the same).
+  const gidBad = !!gid.trim() && !GA4_ID.test(gid.trim());
+  function submit(e: FormEvent) { e.preventDefault(); if (!gidBad) save.mutate(); }
 
   const maxDay = Math.max(1, ...(stats.data?.daily.map((d) => d.views + d.crawler_visits) ?? [1]));
   const crawlers = new Map<string, number>();
@@ -53,13 +57,15 @@ export default function Analytics() {
         </ol>
         <p className="muted small">Your ID is added only to your published report pages, never to this dashboard, PublishPDF's website or
           anyone else's site. Without an ID, the visit counts below still work.</p>
-        <label className="field"><span className="label">Your GA4 Measurement ID</span><input value={gid} disabled={!isAdmin} onChange={(e) => setGid(e.target.value.toUpperCase())} placeholder="G-XXXXXXXXXX" pattern="G-[A-Z0-9]{4,12}" /></label>
+        <label className="field"><span className="label">Your GA4 Measurement ID</span><input value={gid} disabled={!isAdmin} onChange={(e) => setGid(e.target.value.toUpperCase().trim())} placeholder="G-XXXXXXXXXX"
+          aria-invalid={gidBad || undefined} aria-describedby="ga4-note" />
+          {gidBad && <span className="error small" id="ga4-note" role="alert">A Measurement ID is G- followed by 10 letters or digits, like G-AB12CD34EF. Copy it from GA4 Admin → Data streams.</span>}</label>
         <label className="check"><input type="checkbox" checked={banner} disabled={!isAdmin} onChange={(e) => setBanner(e.target.checked)} /> Show a cookie consent banner (analytics load only after a visitor accepts)</label>
         {!banner && (
           <label className="field"><span className="label">Why no banner? (recorded in the audit log)</span>
             <input required value={ack} onChange={(e) => setAck(e.target.value)} placeholder="e.g. Legal confirmed another lawful basis for our markets" /></label>
         )}
-        {isAdmin && <div><Button className="primary" busy={save.isPending} busyLabel="Saving">Save</Button></div>}
+        {isAdmin && <div><Button className="primary" busy={save.isPending} busyLabel="Saving" disabled={gidBad}>Save</Button></div>}
         {msg && <p className="small" role="status">{msg}</p>}
       </form>
 

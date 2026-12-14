@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, ApiError, isUpgradeNeeded, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type ReportType } from "../api";
+import { currencyError, unitError, unitSuggestions } from "../reportFields";
 import type { TrialState } from "../pages/Credits";
 import { UpgradeDialog } from "./BillingUi";
 import { IconCheck, IconClose, IconUpload } from "./Icons";
@@ -189,8 +190,10 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
   }
 
   const estimate: Estimate | undefined = data.estimates?.[edition];
+  const curError = currencyError(currency);
+  const unitErr = unitError(unit, currency);
   const detailsOk = !!company.trim() && !!type && !!fy.trim() && !fyCheck?.error && (type === "annual_report" || !!period)
-    && !!currency.trim() && !!unit.trim();
+    && !!currency.trim() && !curError && !!unit.trim() && !unitErr;
   const designOk = design !== "website" || !!siteTheme;
   const canNext = at === 0 ? detailsOk : at === 2 ? designOk : true;
 
@@ -218,6 +221,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
       navigate(reportPath(ws, { id: r.report_id, slug: r.report_slug }));
     } catch (err) {
       if (err instanceof ApiError && err.field === "fiscal_year") { setFyCheck({ key: fyKey, error: err.message }); setAt(0); }
+      else if (err instanceof ApiError && (err.field === "currency" || err.field === "reporting_unit")) { setError(err.message); setAt(0); }
       else if (isUpgradeNeeded(err)) setUpgrade(err.message);
       else setError((err as Error).message);
       setBusy(false);
@@ -290,9 +294,16 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
                 : fyCheck?.shown ? <span className="hint" id="fy-note">Shown as {fyCheck.shown}</span> : null}</label>
             <label className="field"><span className="label">Period <Tag k="period" /></span>
               <select required value={type === "annual_report" ? "fy" : period} disabled={type === "annual_report"} onChange={(e) => setPeriod(e.target.value)}><option value="" disabled hidden />{PERIOD_OPTIONS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-            <label className="field"><span className="label">Currency <Tag k="currency" /></span><input required maxLength={3} value={currency} onChange={(e) => setCurrency(e.target.value.toUpperCase())} /></label>
-            <label className="field span2"><span className="label">Reporting unit <Tag k="reporting_unit" /></span><input required value={unit} onChange={(e) => setUnit(e.target.value)} />
-              <span className="hint">Used only where a table doesn't state its unit. Those tables are flagged for you to confirm.</span></label>
+            <label className="field"><span className="label">Currency <Tag k="currency" /></span>
+              <input required maxLength={3} value={currency} placeholder="e.g. INR" aria-invalid={!!curError || undefined} aria-describedby="currency-note"
+                onChange={(e) => setCurrency(e.target.value.toUpperCase().replace(/[^A-Z]/g, ""))} />
+              {curError && <span className="error small" id="currency-note" role="alert">{curError}</span>}</label>
+            <label className="field span2"><span className="label">Reporting unit <Tag k="reporting_unit" /></span>
+              <input required value={unit} list="unit-options" placeholder="e.g. ₹ crore" aria-invalid={!!unitErr || undefined} aria-describedby="unit-note"
+                onChange={(e) => setUnit(e.target.value)} />
+              <datalist id="unit-options">{unitSuggestions(currency).map((u) => <option key={u} value={u} />)}</datalist>
+              {unitErr ? <span className="error small" id="unit-note" role="alert">{unitErr}</span>
+                : <span className="hint" id="unit-note">Used only where a table doesn't state its unit. Those tables are flagged for you to confirm.</span>}</label>
           </div>
         </>}
         {at === 1 && <>
