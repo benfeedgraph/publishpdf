@@ -88,6 +88,17 @@
         "3017"
       ],
       "port": 3017
+    },
+    {
+      "name": "intelidex-decomposer",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "/Users/ashisingh/Downloads/feedgraph-ecosystem/intelidex-decomposer",
+        "run",
+        "dev"
+      ],
+      "port": 5050
     }
   ]
 }
