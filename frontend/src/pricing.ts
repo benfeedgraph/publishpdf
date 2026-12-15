@@ -13,7 +13,7 @@ export const PROJECT_PAGES = 30;
 export interface PublicPlan {
   key: "free" | "starter" | "pro" | "enterprise";
   name: string;
-  /** Whole rupees a month, before GST; null = agreed with each customer. */
+  /** Whole rupees a month, the amount charged; null = agreed with each customer. */
   inr: number | null;
   /** The international price, whole US dollars a month. */
   usd: number | null;
@@ -110,7 +110,7 @@ export const planCopy = (trial: TrialTerms = TRIAL): PublicPlan[] => [
 
 export const PUBLIC_PLANS: PublicPlan[] = planCopy();
 
-/** Top-ups: credits (the server's CREDIT_PACKS), whole rupees before GST. Shown as pages. */
+/** Top-ups: credits (the server's CREDIT_PACKS), whole rupees, the amount charged. Shown as pages. */
 export const TOP_UPS: [number, number][] = [[250, 1499], [500, 2749], [1000, 4999]];
 
 /** Measured on 23 real 30-page PDFs: how many pages of the allowance each type uses. A light,

@@ -494,6 +494,8 @@ def test_saved_methods_come_from_razorpay_with_only_display_fields(client, rzp):
         stored = json.dumps([dict(x._mapping) for x in s.execute(text("SELECT * FROM payment_methods WHERE tenant_id = :t"),
                                                                  {"t": t.id}).all()], default=str)
     assert "Stand1nTok3n" not in stored and card["id"] in stored
+    assert _q("SELECT count(*) AS n FROM payment_methods WHERE tenant_id = :t AND (expiry_month IS NOT NULL OR expiry_year IS NOT NULL)",
+              t=t.id).n == 0, "no card expiry is kept"
     # Make the UPI ID the default, then remove the card: Razorpay's token is deleted first.
     upi_id = r["methods"][1]["id"]
     r = client.post(f"/api/tenants/{t.id}/billing/payment-methods/{upi_id}/default").json()

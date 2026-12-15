@@ -222,7 +222,7 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
     <div className="card change-plan">
       <div className="card-head">
         <h2>Change plan</h2>
-        <span className="muted small">Prices in INR before 18% GST · paid monthly through Razorpay</span>
+        <span className="muted small">Prices in INR · paid monthly through Razorpay</span>
       </div>
       {notice && <div className={`callout ${notice.kind} small notice`} role="status">{notice.body}</div>}
       {data.next && (
@@ -247,7 +247,7 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
               <div className="plan-price">
                 {p.trial ? <><strong>Free</strong><span>for {data.trial?.days ?? 7} days</span></>
                   : c.price === 0 ? <strong>Free</strong>
-                  : c.price !== null ? <><strong>{inr(c.price)}</strong><span>/ month + GST</span></>
+                  : c.price !== null ? <><strong>{inr(c.price)}</strong><span>/ month</span></>
                   : <strong>Custom</strong>}
               </div>
               {c.limits ? (

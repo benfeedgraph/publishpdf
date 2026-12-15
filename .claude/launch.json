@@ -73,6 +73,21 @@
         "--strictPort"
       ],
       "port": 5181
+    },
+    {
+      "name": "feedgraph-marketing-dev",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "--prefix",
+        "/Users/ashisingh/Downloads/feedgraph-ecosystem/feedgraph-website/artifacts/feedgraph-marketing",
+        "next",
+        "dev",
+        "--webpack",
+        "/Users/ashisingh/Downloads/feedgraph-ecosystem/feedgraph-website/artifacts/feedgraph-marketing",
+        "-p",
+        "3017"
+      ],
+      "port": 3017
     }
   ]
 }

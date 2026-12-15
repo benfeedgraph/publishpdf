@@ -20,7 +20,7 @@ test("the pricing page shows every plan with its price", () => {
   for (const p of pricing.PUBLIC_PLANS) assert.ok(html.includes(`>${p.name}</h2>`), p.name);
   const t = text(html);
   assert.ok(t.includes("$29 / month") && t.includes("$99 / month"), "Starter and Pro lead in dollars");
-  assert.ok(t.includes("₹2,499 / month + GST in India") && t.includes("₹7,999 / month + GST in India"), "with rupees for India");
+  assert.ok(t.includes("₹2,499 / month in India") && t.includes("₹7,999 / month in India"), "with rupees for India");
   assert.ok(t.includes("Monthly") && t.includes("Yearly") && t.includes("2 months free"), "a monthly / yearly switch");
   assert.ok(html.includes("Most popular"));
 });

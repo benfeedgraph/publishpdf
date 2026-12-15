@@ -10,34 +10,39 @@ export interface Business {
   /** Registered office, one line per entry. */
   address: string[];
   supportEmail: string;
-  phone: string;
   /** When someone answers, in the time zone named. */
   hours: string;
   /** The city whose courts the Terms name. */
   jurisdiction: string;
-  /** Grievance Officer (IT Rules 2011, DPDP Act 2023): a named person and an email. */
+  /** Phone for support; empty: not shown (Razorpay accepts complaints by email alone). */
+  phone: string;
+  /** Who handles complaints (Razorpay Terms Part I §6.2, IT Rules 2011, DPDP Act 2023), and where. */
   grievanceOfficer: { name: string; email: string };
   /** When these policies last changed, as shown on every page. */
   updated: string;
 }
 
-// TODO before going live: replace every value marked FILL IN with the company's real details.
-// Razorpay compares them with the KYC documents, so they must match exactly.
+// Razorpay compares these with the KYC documents, so they must match them exactly. The address is
+// the one on the company's Udyam registration, as FeedGraph's legal pages give it.
 export const BUSINESS: Business = {
   legalName: "Intelidex AI Private Limited",
   brand: "PublishPDF",
   website: "https://publishpdf.ai",
-  address: ["FILL IN: registered office, line 1", "FILL IN: city, state, PIN code", "India"],
-  supportEmail: "support@publishpdf.ai",
-  phone: "FILL IN: +91 phone number",
+  address: ["Clover Highlands, NIBM Road, Khondhwa KH", "Pune, Maharashtra 411048", "India"],
+  /** Intelidex, the parent company, answers support for all its products. */
+  supportEmail: "support@intelidex.ai",
+  phone: "",
   hours: "Monday to Friday, 10:00 to 18:00 IST, except public holidays",
-  jurisdiction: "FILL IN: city",
-  grievanceOfficer: { name: "FILL IN: officer's name", email: "grievance@publishpdf.ai" },
+  jurisdiction: "Pune, Maharashtra",
+  grievanceOfficer: { name: "Intelidex Support", email: "support@intelidex.ai" },
   updated: "15 December 2026",
 };
 
 /** How long after a payment a refund can be asked for, and how long one takes to arrive. */
 export const REFUND_TERMS = { requestDays: 7, processingDays: "5–7 working days" };
+
+/** How soon a complaint gets an answer (Razorpay Terms Part I §6.2: within 5 business days). */
+export const COMPLAINT_REPLY = "5 business days";
 
 export type LegalKey = "terms" | "privacy" | "refunds" | "shipping" | "contact";
 

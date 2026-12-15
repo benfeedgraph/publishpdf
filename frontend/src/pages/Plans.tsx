@@ -38,7 +38,7 @@ export default function Plans() {
               )}
           </Section>
           <p className="muted small plans-foot">
-            Prices are before 18% GST and charged monthly; nothing renews by itself. Building pages and all nine figure checks
+            Prices are in rupees and charged monthly; nothing renews by itself. Building pages and all nine figure checks
             are free on every plan. <a href="/pricing" target="_blank" rel="noreferrer">See the pricing page</a>.
           </p>
         </>

@@ -95,13 +95,12 @@ def _display(token: dict[str, Any]) -> dict[str, Any] | None:
     last4 = str(card.get("last4") or "")
     upi = f"{vpa.get('username')}@{vpa.get('handle')}" if vpa.get("username") and vpa.get("handle") else None
 
-    def num(v):
-        return int(v) if isinstance(v, (int, str)) and str(v).isdigit() else None
-
+    # Only what RBI's tokenisation rules let a merchant keep (the last four digits and the network
+    # or issuer) and Razorpay's token id: never the expiry date (Razorpay Terms Part I §6.1(iii)-(iv)).
     return {"razorpay_token_id": tid, "method": method,
             "brand": card.get("network") or token.get("bank") or token.get("wallet") or None,
             "last4": last4 if len(last4) == 4 and last4.isdigit() else None, "vpa": upi,
-            "expiry_month": num(card.get("expiry_month")), "expiry_year": num(card.get("expiry_year")),
+            "expiry_month": None, "expiry_year": None,
             "recurring": bool(token.get("recurring"))}
 
 

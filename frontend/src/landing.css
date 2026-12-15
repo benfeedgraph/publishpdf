@@ -811,7 +811,7 @@ body:has(> #root > .lp) { background: #07090A; }
 .lg-doc section { margin-top: 40px; scroll-margin-top: 84px; }
 .lg-doc h2 { color: var(--bone); font-size: 1.3rem; letter-spacing: -.02em; line-height: 1.3; margin: 0 0 12px; }
 .lg-doc p { margin: 0 0 14px; }
-.lg-doc ul { margin: 0 0 14px; padding-left: 1.2em; display: grid; gap: 8px; }
+.lg-doc ul, .lg-doc ol { margin: 0 0 14px; padding-left: 1.2em; display: grid; gap: 8px; }
 .lg-doc li::marker { color: var(--azure); }
 .lg-doc strong { color: var(--bone); font-weight: 600; }
 .lg-doc a { color: var(--azure); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }

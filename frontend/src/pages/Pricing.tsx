@@ -18,7 +18,7 @@ const FAQS: [string, string][] = [
   ["Why are some pages blurred on the trial?", `The trial converts the first ${TRIAL.pages} pages of each PDF. Later pages are shown blurred on the web page and in the PDF, so you can see how the whole PDF would look. Any paid plan converts every page.`],
   ["Do unused pages carry over?", "A plan's monthly pages start again each month. Pages you add with a top-up don't expire and are used after the month's pages run out."],
   ["Do published pages stay online?", "Yes. Pages you published stay online, also after a trial ends, and the link stays the same when you publish a new version."],
-  ["Is GST included?", "Prices are in US dollars. Customers in India pay the rupee price shown under each plan, before GST; 18% GST is added at checkout, with a GST invoice."],
+  ["Is anything added at checkout?", "No. Prices are in US dollars, and customers in India pay the rupee price shown under each plan. The price shown is the price you pay: no tax or fee is added at checkout."],
   ["How does yearly billing work?", `A yearly plan is billed once a year at the price of ${YEAR_BILLED_MONTHS} months, so two months are free. You get the same pages each month as on the monthly plan.`],
   ["Can I cancel?", "Yes. Nothing renews without your say. Cancel any time and the plan runs until the end of the month or year you paid for."],
 ];
@@ -128,7 +128,7 @@ export default function Pricing() {
               </div>
               {p.usd && p.inr ? (<>
                 {billing === "yearly" && <p className="pr-deal" key="deal">2 months free · save {usdPrice(p.usd * (12 - YEAR_BILLED_MONTHS))} a year</p>}
-                <p className="pr-usd"><Tween value={periodPrice(p.inr, billing)} format={inrPrice} /> / {per} + GST in India</p>
+                <p className="pr-usd"><Tween value={periodPrice(p.inr, billing)} format={inrPrice} /> / {per} in India</p>
               </>) : <p className="pr-usd">{p.usd === 0 ? `For ${TRIAL.days} days, no card needed` : "Priced for your allowance"}</p>}
               <PlanLimits plan={p} kind="pr" animate />
               <ul>{p.features.map((f, k) => <li key={f} style={{ ["--k" as string]: k }}><IconCheckCircle size={16} />{f}</li>)}</ul>
@@ -152,7 +152,7 @@ export default function Pricing() {
             <h2>Add pages any month<span className="dot">.</span></h2>
             <p className="pr-note">Add pages on any paid plan. They don't expire and are used after your monthly pages.</p>
             <table className="pr-table">
-              <thead><tr><th scope="col">Extra pages</th><th scope="col">Price (+ GST)</th><th scope="col">Per page</th></tr></thead>
+              <thead><tr><th scope="col">Extra pages</th><th scope="col">Price</th><th scope="col">Per page</th></tr></thead>
               <tbody>{TOP_UPS.map(([c, r]) => (
                 <tr key={c}><td>About {pagesFor(c).toLocaleString("en-IN")}</td><td>{inrPrice(r)}</td><td>₹{(r / pagesFor(c)).toFixed(2)}</td></tr>
               ))}</tbody>
