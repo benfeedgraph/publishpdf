@@ -75,7 +75,7 @@ def test_client_admin_must_enrol_mfa_but_can_reach_enrolment(client):
     blocked = client.get(f"/api/tenants/{t.id}")
     assert blocked.status_code == 403 and blocked.json()["detail"] == "mfa_enrollment_required"
     me = client.get("/api/auth/me").json()          # the gate's way out stays open
-    assert me["mfa"] == {"required": True, "enrolled": False, "verified": False}
+    assert me["mfa"] == {"required": True, "enrolled": False, "verified": False, "recovery_codes_left": None}
     complete_mfa(client, me)
     assert client.get(f"/api/tenants/{t.id}").status_code == 200
 

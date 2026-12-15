@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type FormEvent } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { api, post, put, useTenantRole } from "../api";
 import { useMe } from "../App";
 import { Button } from "../components/Spinner";
+import { ConfirmChange, RecoveryCodes } from "../components/TwoFactorParts";
 import { useTenantId, useWorkspaceSlug } from "../workspace";
 import { workspacePath } from "../paths";
 
@@ -71,24 +72,89 @@ export default function Settings() {
 function TwoFactor() {
   const me = useMe();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const [enrol, setEnrol] = useState<{ otpauth_uri: string; qr_svg: string } | null>(null);
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState<null | "enrol" | "confirm">(null);
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [change, setChange] = useState<null | "disable" | "codes">(null);
   if (!me.data) return null;
   const on = me.data.mfa.enrolled;
+  const left = me.data.mfa.recovery_codes_left ?? 0;
+  const email = me.data.user.email;
+  const refresh = () => qc.invalidateQueries({ queryKey: ["me"] });
+
+  async function confirmChange(c: string, via: "app" | "email") {
+    try {
+      if (change === "disable") {
+        await post("/api/auth/mfa/disable", { code: c, via });
+        setMsg("Two-factor is off. You'll sign in with the code we email you.");
+      } else {
+        const r = await post<{ recovery_codes: string[] }>("/api/auth/mfa/recovery-codes", { code: c, via });
+        setCodes(r.recovery_codes);
+        setMsg(null);
+      }
+      setChange(null);
+      await refresh();
+    } catch (e) {
+      if ((e as Error).message.startsWith("Too many incorrect")) {     // the session was signed out
+        qc.clear();
+        navigate("/login", { replace: true });
+      }
+      throw e;
+    }
+  }
+
   return (
     <div className="card" style={{ marginTop: 16 }}>
       <h2>Two-factor sign-in (optional)</h2>
-      {on ? <p className="ok-text">On. You'll be asked for a code from your authenticator app each time you sign in.</p> : (
+      {codes ? <RecoveryCodes codes={codes} onDone={() => { setCodes(null); setMsg("Two-factor is on."); }} /> : on ? (
+        <>
+          <p className="ok-text">On. You'll be asked for a code from your authenticator app each time you sign in.</p>
+          <p className={`small ${left === 0 ? "error" : "muted"}`}>
+            {left === 0
+              ? "You have no recovery codes. Get some now, so you can still sign in if you lose your phone."
+              : `${left} recovery code${left === 1 ? "" : "s"} left, for signing in without your phone.`}
+          </p>
+          {change ? (
+            <ConfirmChange
+              key={change}
+              email={email}
+              intro={change === "disable"
+                ? "To turn off two-factor, confirm it's you. You'll then sign in with the code we email you only."
+                : "To get new recovery codes, confirm it's you. Your old recovery codes will stop working."}
+              submitLabel={change === "disable" ? "Turn off two-factor" : "Get new codes"}
+              busyLabel={change === "disable" ? "Turning off two-factor" : "Making new codes"}
+              danger={change === "disable"}
+              onConfirm={confirmChange}
+              onCancel={() => setChange(null)}
+            />
+          ) : (
+            <div className="btn-row">
+              <Button className="secondary" onClick={() => { setMsg(null); setChange("codes"); }}>
+                {left === 0 ? "Get recovery codes" : "Get new recovery codes"}
+              </Button>
+              <Button className="secondary danger" onClick={() => { setMsg(null); setChange("disable"); }}>Turn off two-factor</Button>
+            </div>
+          )}
+        </>
+      ) : (
         <>
           <p className="muted small">Add a second step with an authenticator app (Google Authenticator, 1Password…) on top of the email code.</p>
-          {!enrol && <Button className="secondary" busy={busy === "enrol"} busyLabel="Setting up" onClick={async () => { setBusy("enrol"); try { setEnrol(await post("/api/auth/mfa/enroll")); } catch (e) { setMsg((e as Error).message); } finally { setBusy(null); } }}>Set up two-factor</Button>}
+          {!enrol && <Button className="secondary" busy={busy === "enrol"} busyLabel="Setting up" onClick={async () => { setBusy("enrol"); setMsg(null); try { setEnrol(await post("/api/auth/mfa/enroll")); } catch (e) { setMsg((e as Error).message); } finally { setBusy(null); } }}>Set up two-factor</Button>}
           {enrol && (
             <form className="stack" onSubmit={async (e) => {
               e.preventDefault();
               setBusy("confirm");
-              try { await post("/api/auth/mfa/confirm", { code }); await qc.invalidateQueries({ queryKey: ["me"] }); setEnrol(null); setMsg("Two-factor is on."); }
+              try {
+                const r = await post<{ recovery_codes: string[] }>("/api/auth/mfa/confirm", { code });
+                setEnrol(null);
+                setCode("");
+                setMsg(null);
+                setCodes(r.recovery_codes);
+                await refresh();
+              }
               catch (err) { setMsg((err as Error).message); }
               finally { setBusy(null); }
             }}>

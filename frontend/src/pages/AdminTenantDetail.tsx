@@ -51,7 +51,13 @@ function TenantDetail({ id }: { id: string }) {
         </div>
         <div className="card">
           <h2>Users</h2>
-          <ul className="plain">{d.members.map((m) => <li key={m.user_id}>{m.email} · {ROLE_LABEL[m.role]}{m.role === "client_admin" && !m.mfa_enrolled && <span className="muted small"> (2FA not set up)</span>}</li>)}</ul>
+          <ul className="plain">{d.members.map((m) => (
+            <li key={m.user_id}>
+              {m.email} · {ROLE_LABEL[m.role]}
+              {m.role === "client_admin" && !m.mfa_enrolled && <span className="muted small"> (2FA not set up)</span>}
+              {m.mfa_enrolled && <> <span className="muted small">· 2FA on</span> <ResetMfa userId={m.user_id} email={m.email} tenantId={id} /></>}
+            </li>
+          ))}</ul>
         </div>
       </div>
       <div className="card">
@@ -131,5 +137,23 @@ function PlanForm({ tenantId, plan, requested, limit }: { tenantId: string; plan
       <span className="muted small">Current: {plan ?? "none"}{requested ? ` · requested ${requested}` : ""}. Saving sets the monthly limit below.</span>
       {msg && <span className="small" role="status">{msg}</span>}
     </form>
+  );
+}
+
+
+/** Turn two-factor off for a member who is locked out (lost phone, no recovery codes). */
+function ResetMfa({ userId, email, tenantId }: { userId: string; email: string; tenantId: string }) {
+  const qc = useQueryClient();
+  const reset = useMutation({
+    mutationFn: () => post(`/api/admin/users/${userId}/mfa/reset`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["admin-tenant", tenantId] }),
+  });
+  return (
+    <>
+      <Button className="link danger" busy={reset.isPending} busyLabel="Resetting two-factor" onClick={() => {
+        if (window.confirm(`Turn off two-factor for ${email}? Only do this once you're sure it's them asking (they've lost their phone and recovery codes). They'll get an email saying it was reset.`)) reset.mutate();
+      }}>Reset 2FA</Button>
+      {reset.isError && <span className="error small"> {reset.error.message}</span>}
+    </>
   );
 }
