@@ -231,6 +231,32 @@ def _hero_reads(bg: str) -> bool:
             and contrast(WHITE, _over(WHITE, bg, HERO_BTN_TINT)) >= NORMAL)
 
 
+def is_light_accent(colour: str, ink: str) -> bool:
+    """A bright brand colour (a fluorescent cyan, a yellow, a lime): white text can't sit on it,
+    but dark text reads on it as it is. Such a colour is shown as given, as a fill with dark text
+    (the hero's main button, the rule above its title), never darkened into the hero behind white
+    text, where it would turn into a muddy shade nobody chose."""
+    return contrast(WHITE, colour) < LARGE_OR_UI and contrast(ink, colour) >= NORMAL
+
+
+def hero_plan(c: dict) -> dict:
+    """Which brand colours the hero is built from. The deep ones make its background (white text
+    reads on them with little or no shading); a light one (is_light_accent) is its accent, shown
+    exactly as given. With no deep brand colour the background is built from the text colour."""
+    ink = c["text"] if luminance(c["text"]) < 0.2 else "#111111"     # dark text, for on a bright colour
+    deep = [x for x in (c["secondary"], c["primary"]) if not is_light_accent(x, ink)]
+    accent = next((x for x in (c["secondary"], c["primary"]) if is_light_accent(x, ink)), None)
+    if len(deep) == 2:                                     # the two brand colours, as the hero always was
+        a, b = _mix(deep[0], HERO_DARK, 0.22), _mix(deep[1], HERO_DARK, 0.40)
+    elif deep:                                             # one deep colour: a gradient of its own shades
+        a, b = _mix(deep[0], HERO_DARK, 0.55), _mix(deep[0], HERO_DARK, 0.12)
+    else:                                                  # all light: a deep shade of the text colour
+        base = c["text"] if luminance(c["text"]) < 0.2 else "#1B1D21"
+        a, b = _mix(base, HERO_DARK, 0.30), _mix(base, c["primary"], 0.22)
+    glow = c["primary"] if c["primary"] in deep else (deep[0] if deep else b)
+    return {"a": a, "b": b, "glow": glow, "accent": accent, "ink": ink}
+
+
 def page_surfaces(c: dict) -> list[str]:
     """Every background body text, links and secondary text sit on."""
     return [c["background"], c["surface"],
@@ -249,8 +275,14 @@ def page_colors(theme: dict) -> dict[str, tuple[str, str, str]]:
     # hovered buttons shift 12% away from their text colour, so the hover never reads worse
     hover = _mix(primary, BLACK if luminance(on_primary) > luminance(primary) else WHITE, 0.12)
     deep = _mix(primary, BLACK, 0.18)                      # .doc thead th
-    hero_a = _mix(c["secondary"], HERO_DARK, 0.22)         # the hero's gradient, as the CSS mixed it
-    hero_b = _mix(primary, HERO_DARK, 0.40)
+    hero = hero_plan(c)
+    hero_a, hero_b = hero["a"], hero["b"]                  # the hero's gradient (hero_plan)
+    if hero["accent"]:     # a bright brand colour: the main button filled with it as given, dark text on it
+        btn, btn_ink = hero["accent"], readable(hero["ink"], [hero["accent"]])
+        rule = hero["accent"]
+    else:                  # the white button, its text in the second brand colour
+        btn, btn_ink = WHITE, readable(c["secondary"], [WHITE, _mix(WHITE, BLACK, 0.05)])
+        rule = _mix(primary, WHITE, 0.70)
     out = {
         "link": (readable(primary, pages), primary, "Links and primary-coloured text on the page"),
         "focus": (readable(primary, pages, LARGE_OR_UI), primary, "Keyboard focus ring on the page"),
@@ -258,12 +290,13 @@ def page_colors(theme: dict) -> dict[str, tuple[str, str, str]]:
         "primary-hover": (hover, hover, "Hovered primary button"),
         "primary-deep": (deep, deep, "Table header band"),
         "on-primary-deep": (readable(WHITE, [deep]), WHITE, "Table header text on its band"),
-        "secondary-ink": (readable(c["secondary"], [WHITE, _mix(WHITE, BLACK, 0.05)]), c["secondary"],
-                          "Hero button text on its white button"),
+        "secondary-ink": (btn_ink, c["secondary"] if btn == WHITE else hero["ink"], "Hero button text on its button"),
+        "hero-btn": (btn, btn, "Hero's main button"),
+        "hero-rule": (rule, rule, "Rule above the hero's title"),
         "negative": (readable("#B42318", pages), "#B42318", "Negative figures in tables"),
         "hero-a": (_shade_behind(hero_a, _hero_reads), hero_a, "Hero background behind white text"),
         "hero-b": (_shade_behind(hero_b, _hero_reads), hero_b, "Hero background behind white text"),
-        "hero-glow": (_shade_behind(primary, _hero_reads), primary, "Hero glow behind white text"),
+        "hero-glow": (_shade_behind(hero["glow"], _hero_reads), hero["glow"], "Hero glow behind white text"),
     }
     return out
 
@@ -321,7 +354,7 @@ def page_contrast(theme: dict) -> list[dict]:
             ("Focus ring", d["focus"], pages, 1.0, LARGE_OR_UI),
             ("Primary button / label bar text", d["on-primary"], [c["primary"], d["primary-hover"]], NAV_OPACITY, NORMAL),
             ("Table header text", d["on-primary-deep"], [d["primary-deep"]], 1.0, NORMAL),
-            ("Hero button text", d["secondary-ink"], [WHITE], 1.0, NORMAL),
+            ("Hero button text", d["secondary-ink"], [d["hero-btn"]], 1.0, NORMAL),
             ("Negative figures", d["negative"], pages, 1.0, NORMAL),
             ("Hero text", WHITE, hero, 1.0, NORMAL),
             ("Hero subtitle", WHITE, hero, HERO_SUB_ALPHA, NORMAL)]

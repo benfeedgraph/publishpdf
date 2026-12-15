@@ -1750,7 +1750,7 @@ WEB_CSS = """
 .web-hero-in{position:relative;max-width:1120px;margin:0 auto;padding:clamp(52px,8vw,116px) 24px clamp(44px,6vw,88px);display:grid;gap:clamp(28px,5vw,72px);align-items:center}
 .web-hero-in.has-cover{grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr)}
 .web-eyebrow{margin:0 0 20px;display:inline-flex;align-items:center;gap:12px;color:rgba(255,255,255,.9);font-weight:700;letter-spacing:.16em;text-transform:uppercase;font-size:.8em}
-.web-eyebrow::before{content:"";width:30px;height:2px;border-radius:2px;background:color-mix(in srgb,var(--c-primary) 30%, #fff)}
+.web-eyebrow::before{content:"";width:30px;height:2px;border-radius:2px;background:var(--c-hero-rule)}
 .web-hero h1{margin:0;color:#fff;font-size:clamp(2.5em,5.8vw,4.3em);line-height:1.02;letter-spacing:-.022em;text-wrap:balance}
 .web-cover-line{margin:18px 0 0;color:rgba(255,255,255,.86);font-size:1.05em;line-height:1.5}
 .web-hero h1.web-hero-title{font-size:clamp(1.9em,3.8vw,3em);line-height:1.22;letter-spacing:-.015em}
@@ -1759,8 +1759,8 @@ WEB_CSS = """
 .web-actions{display:flex;gap:12px;flex-wrap:wrap;margin:clamp(28px,4vw,40px) 0 0}
 .web-hero .btn{background:rgba(255,255,255,.1);color:#fff;border-color:rgba(255,255,255,.28);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .web-hero .btn:hover{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5)}
-.web-hero .btn-primary{background:#fff;color:var(--c-secondary-ink);border-color:#fff;box-shadow:0 12px 32px -12px rgba(0,0,0,.55)}
-.web-hero .btn-primary:hover{background:#fff;filter:brightness(.95)}
+.web-hero .btn-primary{background:var(--c-hero-btn);color:var(--c-secondary-ink);border-color:var(--c-hero-btn);box-shadow:0 12px 32px -12px rgba(0,0,0,.55)}
+.web-hero .btn-primary:hover{background:var(--c-hero-btn);filter:brightness(.95)}
 .web-hero .btn .arr{display:inline-block;transition:transform .15s}
 .web-hero .btn-primary:hover .arr{transform:translateY(2px)}
 .web-cover{margin:0;justify-self:end;width:100%;max-width:400px;border-radius:14px;overflow:hidden;background:#fff;

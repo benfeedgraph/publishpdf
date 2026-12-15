@@ -86,19 +86,17 @@ def _alert(s, ctx: Context, d: Domain) -> None:
     with db.session(system_context()) as ss:
         platform = ss.scalars(select(User.email).where(User.is_platform_admin.is_(True))).all()
     company = tenant.name if tenant else ""
+    from app import emails
+    ws = tenant.slug if tenant is not None and getattr(tenant, "slug", None) else f"t/{ctx.tenant_id}"
+    link = f"{get_settings().dashboard_url}/{ws}/domain"
     if d.failure_code == "cert_expiring":
-        until = f" It is valid until {d.cert_expires_at:%d %b %Y, %H:%M} UTC." if d.cert_expires_at else ""
-        subject = f"Certificate not renewed yet: {d.hostname} ({company})"
-        body = (f"The SSL certificate for your report site {d.hostname} hasn't renewed yet. The site is still up.{until}\n\n"
-                "If your domain has CAA records, they must allow certificates from one of: "
-                f"{get_settings().acme_ca_domains}. The PublishPDF team has been sent this message as well.")
+        until = f"{d.cert_expires_at:%d %b %Y, %H:%M} UTC" if d.cert_expires_at else None
+        mail = emails.domain_cert_not_renewed(d.hostname, company, until, get_settings().acme_ca_domains, link)
     else:
-        subject = f"Action needed: {d.hostname} ({company})"
-        body = (f"Your report site {d.hostname} has a problem and may not be reachable:\n\n{d.failure_reason}\n\n"
-                "Fix the DNS record(s) shown in Domain settings, then press “Check now”.")
+        mail = emails.domain_problem(d.hostname, company, d.failure_reason or "", link)
     for to in sorted(set(admins) | set(platform)):
         try:
-            emailer.send(to, subject, body)
+            emailer.send_mail(to, mail, soon=False)
         except Exception:  # noqa: BLE001 - an alert failure must not break monitoring
             log.exception("failed to send domain alert")
 

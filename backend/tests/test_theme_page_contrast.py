@@ -61,3 +61,27 @@ def test_readable_moves_a_colour_by_lightness_only_as_far_as_needed():
     out = theming.readable("#C9DDFF", ["#FFFFFF"])
     assert 4.5 <= theming.contrast(out, "#FFFFFF") < 4.7
     assert theming.readable("#14151F", ["#FFFFFF"]) == "#14151F"
+
+
+def test_a_bright_brand_colour_is_shown_as_given_not_darkened_into_the_hero():
+    """A fluorescent cyan can't sit behind the hero's white text: it fills the hero's main button
+    (dark text on it) and the rule over the title, exactly as given, and the hero is built from
+    the deep brand colour (the pink) instead of turning the cyan into a muddy teal."""
+    from app.render import analyze
+    from app.render import theme as T
+    t, _ = T.enforce(analyze.palette_proposal(["#D11F87", "#56EDEE", "#FFFFFF", "#111827"])["theme"])
+    d = {k: v[0] for k, v in T.page_colors(t).items()}
+    assert d["hero-btn"] == "#56EDEE" and d["hero-rule"] == "#56EDEE"
+    assert d["secondary-ink"] == "#111827"                         # dark text on the cyan
+    assert "#56EDEE" not in (d["hero-a"], d["hero-b"])
+    hero = [r for r in T.page_contrast(t) if r["what"].startswith("Hero")]
+    assert hero and all(r["ok"] for r in hero)
+    assert f"--c-hero-btn: #56EDEE;" in T.css_variables(t)
+
+
+def test_two_deep_brand_colours_keep_the_white_hero_button():
+    from app.render import analyze
+    from app.render import theme as T
+    t, _ = T.enforce(analyze.palette_proposal(["#1F4FD1", "#0F766E", "#FFFFFF", "#111827"])["theme"])
+    d = {k: v[0] for k, v in T.page_colors(t).items()}
+    assert d["hero-btn"] == "#FFFFFF" and d["secondary-ink"] == "#0F766E"

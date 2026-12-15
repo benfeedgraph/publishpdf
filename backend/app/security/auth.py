@@ -28,7 +28,7 @@ from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import and_, func, select, text
 from sqlalchemy.orm import Session, aliased
 
-from app import audit, db, emailer
+from app import audit, db, emailer, emails
 from app.config import get_settings
 from app.models import AuthSession, Invite, LoginToken, Membership, Tenant, User
 from app.tenancy import Context, Role, system_context, user_context
@@ -82,10 +82,7 @@ def request_magic_link(email: str, ip: str | None = None) -> str | None:
         s.add(LoginToken(user_id=user.id, token_hash=hash_token(token),
                          expires_at=_now() + timedelta(minutes=settings.magic_link_ttl_minutes)))
     link = f"{settings.dashboard_url}/auth/verify?token={quote(token)}"
-    emailer.send_soon(email, "Your sign-in link",
-                 f"Click to sign in:\n\n{link}\n\n"
-                 f"This link expires in {settings.magic_link_ttl_minutes} minutes and works once.\n"
-                 "If you didn't ask for it, you can ignore this email.")
+    emailer.send_mail(email, emails.sign_in_link(link, settings.magic_link_ttl_minutes))
     if settings.env == "development" and settings.email_backend == "console":
         return link
     return None
@@ -251,9 +248,7 @@ def request_email_code(email: str, ip: str | None = None) -> str | None:
         if user is not None and user.disabled_at is not None:
             return None
         code = _new_email_code(s, email, ip)
-    emailer.send_soon(email, f"{code} is your PublishPDF code",
-                 f"Your sign-in code is:\n\n    {code}\n\nIt expires in {settings.email_code_ttl_minutes} minutes. "
-                 "If you didn't ask for it, you can ignore this email.")
+    emailer.send_mail(email, emails.sign_in_code(code, settings.email_code_ttl_minutes))
     if settings.env == "development" and settings.email_backend == "console":
         return code
     return None
@@ -548,12 +543,7 @@ def verify_totp(state: AuthState, code: str, ip: str | None = None) -> VerifyRes
         left = len(_load_totp(user).recovery)
         audit.record(s, state.base_context(), "auth.mfa_recovery_code_used", target_type="user",
                      target_id=user.id, after={"recovery_codes_left": left}, ip=ip)
-    emailer.send_soon(state.user.email, "A PublishPDF recovery code was used",
-                      "Someone signed in to your PublishPDF account with one of your two-factor recovery codes"
-                      f" instead of the authenticator app. You have {left} recovery codes left.\n\n"
-                      "If this was you and you no longer have your authenticator app, open Settings and turn"
-                      " two-factor off, then set it up again on your new phone.\n"
-                      "If it wasn't you, sign in and turn two-factor off and on again right away, and contact support.")
+    emailer.send_mail(state.user.email, emails.recovery_code_used(left))
     return VerifyResult(used_recovery_code=True, recovery_codes_left=left)
 
 
@@ -598,10 +588,7 @@ def send_security_email_code(state: AuthState, ip: str | None = None) -> str | N
     email = normalize_email(state.user.email)
     with db.session(system_context()) as s:
         code = _new_email_code(s, email, ip)
-    emailer.send_soon(email, f"{code} is your PublishPDF security code",
-                      f"Your code to confirm a change to two-factor sign-in is:\n\n    {code}\n\n"
-                      f"It expires in {settings.email_code_ttl_minutes} minutes. If you didn't ask for it,"
-                      " someone may be signed in to your account: sign out everywhere and contact support.")
+    emailer.send_mail(email, emails.security_code(code, settings.email_code_ttl_minutes))
     if settings.env == "development" and settings.email_backend == "console":
         return code
     return None
@@ -632,10 +619,7 @@ def disable_totp(state: AuthState, code: str, via: str, ip: str | None = None) -
         user.totp_enabled_at = None
         audit.record(s, state.base_context(), "auth.mfa_disabled", target_type="user", target_id=user.id,
                      after={"confirmed_with": via}, ip=ip)
-    emailer.send_soon(state.user.email, "Two-factor sign-in was turned off",
-                      "Two-factor sign-in was turned off for your PublishPDF account. You'll now sign in with"
-                      " the code we email you only.\n\n"
-                      "If this wasn't you, sign in, turn it back on in Settings and contact support.")
+    emailer.send_mail(state.user.email, emails.mfa_turned_off())
 
 
 def regenerate_recovery_codes(state: AuthState, code: str, via: str, ip: str | None = None) -> list[str]:
@@ -672,10 +656,7 @@ def admin_reset_totp(admin: AuthState, user_id: uuid.UUID, ip: str | None = None
         user.totp_enabled_at = None
         audit.record(s, admin.base_context(), "auth.mfa_reset_by_admin", target_type="user",
                      target_id=user.id, after={"email": email}, ip=ip)
-    emailer.send_soon(email, "Two-factor sign-in was reset",
-                      "A PublishPDF administrator turned off two-factor sign-in for your account, as you asked."
-                      " Sign in with the code we email you; if your role needs two-factor you'll be asked to set"
-                      " it up again on your phone.\n\nIf you didn't ask for this, contact support right away.")
+    emailer.send_mail(email, emails.mfa_reset_by_admin())
     return email
 
 
@@ -698,9 +679,8 @@ def create_invite(s: Session, ctx: Context, email: str, role: Role) -> Invite:
     audit.record(s, ctx, "team.invite_sent", target_type="invite", target_id=invite.id,
                  after={"email": email, "role": role.value})
     link = f"{settings.dashboard_url}/invite?token={quote(token)}"
-    emailer.send(email, f"You're invited to {tenant.name if tenant else 'a workspace'}",
-                 f"You've been invited as {role.value.replace('_', ' ')}.\n\nAccept:\n{link}\n\n"
-                 f"This invitation expires in {settings.invite_ttl_days} days.")
+    emailer.send_mail(email, emails.invite(tenant.name if tenant else None, role.value, link,
+                                           settings.invite_ttl_days), soon=False)
     return invite
 
 

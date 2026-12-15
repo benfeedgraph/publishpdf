@@ -41,15 +41,8 @@ def build_finished(s, ctx, v, *, run: int, blocking: int) -> None:
     from app.models import Report
     report = s.get(Report, v.report_id)
     name = report.company_name if report is not None else "Your PDF"
-    if blocking:
-        subject = f"{name}: your web page is ready, {blocking} figure{'s' if blocking != 1 else ''} to confirm"
-        body = (f"The web page for your PDF is built and checked.\n\n"
-                f"{blocking} figure{'s need' if blocking != 1 else ' needs'} your decision before it can go live. "
-                f"Confirm {'them' if blocking != 1 else 'it'} here:\n{_link(s, ctx, v, 'verify')}\n")
-    else:
-        subject = f"{name}: your web page is ready to publish"
-        body = f"The web page for your PDF is built and every check passed.\n\nReview and publish it here:\n{_link(s, ctx, v, 'publish')}\n"
-    _send(to, subject, body)
+    from app import emails
+    _send(to, emails.build_ready(name, _link(s, ctx, v, "verify" if blocking else "publish"), blocking))
 
 
 def build_failed(s, ctx, v, message: str) -> None:
@@ -59,14 +52,16 @@ def build_failed(s, ctx, v, message: str) -> None:
     to = _recipient(s, v)
     if not to:
         return
-    _send(to, "We couldn't build the web page for your PDF",
-          f"{message}\n\nOpen it to try again:\n{_link(s, ctx, v, 'verify')}\n")
+    from app import emails
+    from app.models import Report
+    report = s.get(Report, v.report_id)
+    _send(to, emails.build_failed(message, _link(s, ctx, v, "verify"), report.company_name if report is not None else None))
 
 
-def _send(to: str, subject: str, body: str) -> None:
+def _send(to: str, mail) -> None:
     from app import emailer
     try:
-        emailer.send_soon(to, subject, body)
+        emailer.send_mail(to, mail)
     except Exception:  # noqa: BLE001 - a missed email never fails a build
         log.exception("build email not sent")
 

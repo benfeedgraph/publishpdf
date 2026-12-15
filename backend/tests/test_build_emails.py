@@ -16,7 +16,7 @@ from app import emailer, jobs
 def _real_email(monkeypatch) -> list[str]:
     sent: list[str] = []
 
-    def slow_send(to, subject, body):        # a mail server's round trips
+    def slow_send(to, subject, body, html=None):  # a mail server's round trips
         time.sleep(0.3)
         sent.append(subject)
     monkeypatch.setattr(emailer, "get_settings", lambda: SimpleNamespace(email_backend="smtp"))

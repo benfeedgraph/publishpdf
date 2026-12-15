@@ -46,6 +46,18 @@
         "--strictPort"
       ],
       "port": 4173
+    },
+    {
+      "name": "email-previews",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "4400",
+        "-d",
+        "/private/tmp/claude-501/s/299353613534/scratchpad/emails"
+      ],
+      "port": 4400
     }
   ]
 }

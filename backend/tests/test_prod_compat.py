@@ -126,7 +126,8 @@ def test_a_published_report_rebuilt_by_v2_keeps_its_live_address(admin_client, v
     with db.session(worker_context(t.id)) as s:          # published: its pages are live at old_path
         s.get(Report, uuid.UUID(rid)).live_version_id = uuid.UUID(vid1)
     monkeypatch.setattr(cfg, "pipeline_v2", True)
-    rid2, vid2 = _create(client, t, _pdf() + b"\n% corrected\n")
+    # a corrected PDF, added as the report's next version (the person's choice in the form)
+    rid2, vid2 = _create(client, t, _pdf() + b"\n% corrected\n", version_of=rid)
     assert rid2 == rid
     drain()
     schema = client.get(_base(t, rid, vid2) + "/schema").json()
