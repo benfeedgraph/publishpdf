@@ -37,8 +37,13 @@ export function firstRenderIsPrerendered(pathname: string): boolean {
   return home === PUBLIC_HOME || pathname === "/pricing";
 }
 
+/** Where this browser notes its last sign-in: the guided tour is offered again after each one
+ *  until it's finished or skipped (components/GettingStarted.tsx). */
+export const TOUR_SIGNED_IN = "ppdf:tour:signed-in";
+
 /** `signedIn` is the sign-in response: it already says who is signed in, so no second call. */
 export async function enterApp(qc: QueryClient, navigate: NavigateFunction, signedIn?: { me?: Me | null }) {
+  try { localStorage.setItem(TOUR_SIGNED_IN, String(Date.now())); } catch { /* the tour just waits */ }
   const me = signedIn?.me ?? await api<Me>("/api/auth/me");
   qc.setQueryData(["me"], me);
   navigate(workspacePath(me), { replace: true });

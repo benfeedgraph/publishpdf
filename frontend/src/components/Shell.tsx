@@ -8,6 +8,7 @@ import { IconBuilding, IconChart, IconDesign, IconGauge, IconGlobe, IconHistory,
 import { Logo, Mark } from "./Brand";
 import { Button } from "./Spinner";
 import TrialBanner from "./TrialBanner";
+import GettingStarted from "./GettingStarted";
 import ThemeToggle from "./ThemeToggle";
 import { PUBLIC_HOME, workspacePath } from "../paths";
 import { useWorkspace } from "../workspace";
@@ -94,6 +95,7 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
       <main className="content">
         {tenantId && slug && <TrialBanner tenantId={tenantId} slug={slug} />}
         {children}
+        {tenantId && slug && isAdmin && <GettingStarted me={me} tenantId={tenantId} ws={slug} />}
       </main>
     </div>
   );
