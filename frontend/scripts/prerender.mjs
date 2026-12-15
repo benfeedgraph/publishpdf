@@ -39,7 +39,7 @@ const pricing = shell
 if (!pricing.includes('class="lp pr"')) throw new Error("prerender produced no pricing markup");
 writeFileSync(join(dist, "pricing.html"), pricing);
 
-// The policy pages (src/legal.ts): terms, privacy, refunds, shipping and contact.
+// The policy pages (src/legal.ts): terms, privacy, refunds, shipping, about and contact.
 const attr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 for (const p of LEGAL_PAGES) {
   const title = attr(`${p.title} · PublishPDF`);

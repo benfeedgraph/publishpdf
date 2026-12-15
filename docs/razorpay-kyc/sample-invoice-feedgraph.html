@@ -1,0 +1,31 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Sample invoice · FeedGraph</title><style>
+*{box-sizing:border-box} body{font:13px/1.5 -apple-system,Helvetica,Arial,sans-serif;color:#1a1a1a;margin:0}
+.page{width:186mm;margin:0 auto;padding:12mm 0;position:relative}
+.wm{position:fixed;top:40%;left:0;right:0;text-align:center;font-size:110px;font-weight:700;color:rgba(200,0,0,.07);transform:rotate(-24deg);letter-spacing:.1em}
+.top{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #1a1a1a;padding-bottom:10px}
+h1{font-size:24px;margin:0;letter-spacing:.04em} .brand{font-size:18px;font-weight:700}
+.muted{color:#666} .small{font-size:11px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin:16px 0}
+.box h3{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:#666;margin:0 0 4px}
+table{width:100%;border-collapse:collapse;margin-top:6px} th,td{padding:8px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}
+th{background:#f4f4f4;font-size:11px;text-transform:uppercase;letter-spacing:.06em} td.n,th.n{text-align:right}
+.tot td{font-weight:700;border-top:2px solid #1a1a1a;border-bottom:none}
+.note{margin-top:18px;padding:10px 12px;background:#f7f7f7;border-left:3px solid #999;font-size:12px}
+.foot{margin-top:28px;font-size:11px;color:#666;border-top:1px solid #ddd;padding-top:8px}
+</style></head><body>
+<div class="wm">SAMPLE</div><div class="page">
+<div class="top"><div><div class="brand">FeedGraph</div><div class="muted small">https://feedgraph.ai</div></div>
+<div style="text-align:right"><h1>INVOICE</h1><div class="small muted">Sample for payment-gateway review. Not a demand for payment.</div></div></div>
+<div class="grid">
+<div class="box"><h3>From</h3><strong>Intelidex AI Private Limited</strong><br>Clover Highlands, NIBM Road, Khondhwa KH<br>Pune, Maharashtra 411048, India<br>support@intelidex.ai<br><span class="small muted">FeedGraph is a product of Intelidex AI Private Limited.</span></div>
+<div class="box"><h3>Invoice details</h3>Invoice no.: <strong>FG-2026-0001</strong><br>Invoice date: 15 December 2026<br>Payment: Razorpay, paid in full<br>Payment ID: pay_SAMPLE000000002</div>
+<div class="box"><h3>Billed to</h3><strong>Sample Customer Private Limited</strong><br>Billing contact: accounts@example.com<br>Mumbai, Maharashtra, India</div>
+<div class="box"><h3>Service period</h3>15 December 2026 to 14 January 2027</div>
+</div>
+<table><thead><tr><th>#</th><th>Description</th><th class="n">Qty</th><th class="n">Rate</th><th class="n">Amount</th></tr></thead>
+<tbody><tr><td>1</td><td>FeedGraph Starter plan, one month: product feed management for one connected store, up to 1,000 active products, 2,000 AI credits</td><td class="n">1</td><td class="n">₹26,000.00</td><td class="n">₹26,000.00</td></tr>
+<tr class="tot"><td></td><td colspan="3">Total (INR)</td><td class="n">₹26,000.00</td></tr></tbody></table>
+<p><strong>Amount in words:</strong> Rupees Twenty-Six Thousand only</p>
+<div class="note">The supplier is not registered under GST, so no GST is charged on this invoice. The price shown on https://feedgraph.ai/pricing is the price charged.</div>
+<div class="foot">Online software service, delivered electronically: nothing is shipped. Refunds follow the Cancellation and Refund Policy at https://feedgraph.ai. Questions about this invoice: support@intelidex.ai. This is a computer-generated invoice and needs no signature.</div>
+</div></body></html>

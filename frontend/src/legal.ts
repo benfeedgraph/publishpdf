@@ -1,4 +1,4 @@
-/* The business details and the list of policy pages (terms, privacy, refunds, delivery, contact)
+/* The business details and the list of policy pages (terms, privacy, refunds, delivery, about, contact)
  * that a payment gateway such as Razorpay checks for on the website before it accepts payments.
  * Every page reads the company's details from BUSINESS, so they are changed here once. */
 
@@ -44,7 +44,7 @@ export const REFUND_TERMS = { requestDays: 7, processingDays: "5–7 working day
 /** How soon a complaint gets an answer (Razorpay Terms Part I §6.2: within 5 business days). */
 export const COMPLAINT_REPLY = "5 business days";
 
-export type LegalKey = "terms" | "privacy" | "refunds" | "shipping" | "contact";
+export type LegalKey = "terms" | "privacy" | "refunds" | "shipping" | "about" | "contact";
 
 export interface LegalPage {
   key: LegalKey;
@@ -64,6 +64,8 @@ export const LEGAL_PAGES: LegalPage[] = [
     description: "How to cancel a PublishPDF plan, when a payment is refunded and how long a refund takes." },
   { key: "shipping", path: "/legal/shipping", title: "Shipping and Delivery Policy",
     description: "PublishPDF is an online service: nothing is shipped. How and when a plan or top-up is delivered after payment." },
+  { key: "about", path: "/about", title: "About us",
+    description: "Who runs PublishPDF: Intelidex AI Private Limited, what the service does, what it costs and how to reach us." },
   { key: "contact", path: "/contact", title: "Contact us",
     description: "How to reach PublishPDF for support, billing, refunds and privacy requests." },
 ];

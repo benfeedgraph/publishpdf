@@ -32,7 +32,7 @@ function Terms() {
     <Section id="plans" title="3. Free trial, plans and payment">
       <ul>
         <li><strong>Free trial.</strong> A new workspace may use {B.brand} free for {TRIAL.days} days, within the trial's limits, with no card needed.</li>
-        <li><strong>Prices.</strong> Prices are shown on the <Link to="/pricing">pricing page</Link> in US dollars, and in Indian rupees for customers in India. The price shown is the price charged: nothing is added at checkout. Taxes in other countries are the customer's to account for.</li>
+        <li><strong>Prices.</strong> Prices are shown on the <Link to="/pricing">pricing page</Link> in US dollars and, beneath each, in Indian rupees. Payments are currently taken in Indian rupees only, at the rupee price shown. The price shown is the price charged: nothing is added at checkout. Taxes in other countries are the customer's to account for.</li>
         <li><strong>Payment.</strong> Payments are taken by our payment partner, Razorpay, by card, UPI, net banking or another method Razorpay offers. We never see or store your full card number.</li>
         <li><strong>Billing periods.</strong> A monthly plan is paid one month at a time; a yearly plan is paid once a year at the price of {YEAR_BILLED_MONTHS} months. Nothing is charged automatically: to continue after a period ends you pay for the next one.</li>
         <li><strong>Allowance.</strong> Each plan includes a number of pages a month. Unused monthly pages do not carry over. Pages bought as a top-up do not expire and are used after the month's pages.</li>
@@ -244,7 +244,35 @@ function Contact() {
   </>);
 }
 
-const BODIES: Record<LegalKey, () => JSX.Element> = { terms: Terms, privacy: Privacy, refunds: Refunds, shipping: Shipping, contact: Contact };
+function About() {
+  return (<>
+    <p>{B.brand} is an online service run by {B.legalName}, a private limited company registered in India, with its registered office in Pune, Maharashtra. {B.legalName} also makes <a href="https://feedgraph.ai" rel="noopener">FeedGraph</a>, a commerce data platform for online stores.</p>
+    <Section id="what" title="What we do">
+      <p>{B.brand} turns PDF documents, such as brochures, guides, reports and papers, into web pages with their own link. A page can be read on any phone without a download, found by search engines and AI assistants, and published on a preview site or a domain you connect. You upload a PDF, check the page {B.brand} makes from it, and publish it.</p>
+    </Section>
+    <Section id="who" title="Who it is for">
+      <p>Businesses, institutions and individuals who publish documents and want them read online: marketing teams, publishers, schools and universities, and companies sharing reports with customers or investors.</p>
+    </Section>
+    <Section id="pricing" title="What it costs">
+      <p>A new workspace can try {B.brand} free for {TRIAL.days} days, with no card needed. After that, plans are paid monthly or as one-time top-ups, at the prices on our <Link to="/pricing">pricing page</Link>. Payments are taken by Razorpay. Cancellation and refunds are covered by our {to("refunds")}, and how a plan is delivered by our {to("shipping")}.</p>
+    </Section>
+    <Section id="company" title="Company details">
+      <ul>
+        <li><strong>Legal name:</strong> {B.legalName}</li>
+        <li><strong>Registered office:</strong> {B.address.join(", ")}</li>
+        <li><strong>Email:</strong> <Mail /></li>
+        {B.phone && <li><strong>Phone:</strong> {B.phone}</li>}
+        <li><strong>Support hours:</strong> {B.hours}</li>
+      </ul>
+      <p>More ways to reach us are on the {to("contact")} page.</p>
+    </Section>
+  </>);
+}
+
+const BODIES: Record<LegalKey, () => JSX.Element> = { terms: Terms, privacy: Privacy, refunds: Refunds, shipping: Shipping, about: About, contact: Contact };
+
+/** The small heading above each page's title. */
+const KICKER: Partial<Record<LegalKey, string>> = { about: "Company", contact: "Contact" };
 
 export default function Legal({ page }: { page: LegalKey }) {
   const meta = legalPage(page);
@@ -255,9 +283,9 @@ export default function Legal({ page }: { page: LegalKey }) {
       <main>
         <section className="lp-section lg-hero">
           <div className="lp-head">
-            <p className="lp-kicker">{page === "contact" ? "Contact" : "Legal"}</p>
+            <p className="lp-kicker">{KICKER[page] ?? "Legal"}</p>
             <h1>{meta.title}<span className="dot">.</span></h1>
-            {page !== "contact" && <p>Last updated {B.updated}</p>}
+            {!KICKER[page] && <p>Last updated {B.updated}</p>}
           </div>
         </section>
         <div className="lg-wrap">

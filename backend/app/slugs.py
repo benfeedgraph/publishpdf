@@ -15,7 +15,7 @@ from collections.abc import Callable
 # in frontend/src/App.tsx, the API and preview sites the dashboard's domain forwards, and the
 # dashboard's own static folders). A workspace is never given one of these.
 RESERVED_WORKSPACE_SLUGS = frozenset({
-    "admin", "api", "app", "assets", "auth", "brand", "contact", "en-us", "healthz", "invite", "legal", "login",
+    "about", "admin", "api", "app", "assets", "auth", "brand", "contact", "en-us", "healthz", "invite", "legal", "login",
     "logout", "mfa", "pricing", "signup", "sites", "static", "t",
 })
 
