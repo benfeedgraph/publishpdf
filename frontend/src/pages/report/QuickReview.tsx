@@ -43,14 +43,16 @@ async function saveTheOldWay(base: string, items: Item[]): Promise<{ decided: nu
   return { decided: items.length, rebuilding: changes.some((x) => done.has(x.issue_id)) };
 }
 
-type Choice ={ action: "confirm" } | { action: "edit"; value: string } | { action: "not_a_figure" } | { action: "skip" };
+type Choice = { action: "undecided" } | { action: "confirm" } | { action: "edit"; value: string } | { action: "not_a_figure" } | { action: "skip" };
 interface AiState { last: { status: string } | null }
 
 /**
  * Step 1's review on one screen: every figure that needs a person, all at once, each as the
- * spot in the PDF next to what we read. Everything starts as "Correct"; the reviewer only
- * touches what's wrong (types the right value, or says it isn't a number), then one click
- * saves every decision together, with at most one rebuild.
+ * spot in the PDF next to what we read. Nothing starts decided: each item is one a check found
+ * doubtful, so the reviewer marks each Correct or Wrong (typing the right value, or saying it
+ * isn't a number). Items marked "Correct" by default were approved by one click without anyone
+ * looking, wrong figures included. One click saves every decision made, with at most one rebuild;
+ * an item not decided yet stays open (and, if it stops publishing, still stops it).
  */
 /** Where a text check's item is: what the PDF prints there and what the web page says (the API's
  * /issues/{id}/evidence). `at` is what the web page has in place of the PDF's words ("" = nothing). */
@@ -142,26 +144,27 @@ export default function QuickReview({ tenantId, report, version, onShowAll, onDo
   const [err, setErr] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [zoom, setZoom] = useState<{ page: number; bbox?: number[] | null; title: string; say?: string } | null>(null);
-  const get = (k: string): Choice => choice[k] ?? { action: "confirm" };
+  const get = (k: string): Choice => choice[k] ?? { action: "undecided" };
   const set = (k: string, c: Choice) => { setChoice((m) => ({ ...m, [k]: c })); if (errKey === k) { setErrKey(null); setErr(null); } };
 
-  const tally = { ok: 0, fixed: 0, junk: 0, skip: 0, missing: 0 };
+  const tally = { ok: 0, fixed: 0, junk: 0, skip: 0, missing: 0, open: 0 };
   for (const g of shown) {
     const c = get(g.key);
-    if (c.action === "confirm") tally.ok++;
+    if (c.action === "undecided") tally.open++;
+    else if (c.action === "confirm") tally.ok++;
     else if (c.action === "not_a_figure") tally.junk++;
     else if (c.action === "skip") tally.skip++;
     else if (!c.value.trim()) tally.missing++;
     else if (c.value.trim() === g.lead.figure?.raw) tally.ok++;
     else tally.fixed++;
   }
-  const deciding = shown.length - tally.skip;
+  const deciding = shown.length - tally.skip - tally.open;
 
   const save = useMutation({
     mutationFn: async () => {
       const items = shown.flatMap((g) => {
         const c = get(g.key);
-        if (c.action === "skip") return [];
+        if (c.action === "skip" || c.action === "undecided") return [];
         const one = c.action === "edit" && c.value.trim() === g.lead.figure?.raw ? { action: "confirm" as const } : c;
         return g.all.filter((i) => i.status === "open" && !FAULT.includes(i.check)).map((i) => ({
           issue_id: i.id, action: one.action as "confirm" | "edit" | "not_a_figure", ...(one.action === "edit" ? { value: one.value.trim() } : {}),
@@ -184,7 +187,7 @@ export default function QuickReview({ tenantId, report, version, onShowAll, onDo
       await Promise.all([qc.invalidateQueries({ queryKey: ["version", version.id] }), qc.invalidateQueries({ queryKey: ["report", report.id] })]);
       qc.invalidateQueries({ queryKey: ["issues", version.id] });
       // everything on the list decided: straight on to the next step (no second click)
-      if (tally.skip === 0 && faults.length === 0 && items.length <= shown.length) onDone?.(r.rebuilding);
+      if (tally.skip === 0 && tally.open === 0 && faults.length === 0 && items.length <= shown.length) onDone?.(r.rebuilding);
     },
     onError: (e: Error) => {
       setErr(e.message);
@@ -216,7 +219,7 @@ export default function QuickReview({ tenantId, report, version, onShowAll, onDo
   if (items.length === 0) return faultNote || null;
 
   const allOk = tally.fixed + tally.junk + tally.missing === 0;
-  const label = allOk && tally.skip === 0 ? `Approve all ${shown.length}` : `Save ${deciding} decision${deciding === 1 ? "" : "s"}`;
+  const label = allOk && tally.skip === 0 && tally.open === 0 ? `Approve all ${shown.length}` : `Save ${deciding} decision${deciding === 1 ? "" : "s"}`;
   const blocked = tally.missing > 0 || deciding === 0 || locked;
 
   return (
@@ -225,7 +228,7 @@ export default function QuickReview({ tenantId, report, version, onShowAll, onDo
         <div>
           <h2 className="qr-title">Check {shown.length === 1 ? "this item" : `these ${shown.length} items`} against your PDF</h2>
           <p className="muted small">Everything we'd like you to look at is here, in one list. Each picture is the spot in your PDF (outlined in red).
-            {" "}All are marked <strong>Correct</strong>. Only click <strong>Wrong</strong> on any that don't match. Then save once.</p>
+            {" "}Compare each one with your PDF and mark it <strong>Correct</strong> or <strong>Wrong</strong>: nothing is approved until you choose. Then save once.</p>
         </div>
         <span className="btn-row">
           <button type="button" className="link small" onClick={() => setChoice({})} disabled={!Object.keys(choice).length}>Reset</button>
@@ -245,7 +248,7 @@ export default function QuickReview({ tenantId, report, version, onShowAll, onDo
           const isFigure = !!i.fid && i.check !== "reviewer_flag";
           const note = g.lead.severity !== "blocking";
           return (
-            <li key={g.key} id={`qr-${g.key}`} className={`qr-card ${wrong ? "is-wrong" : c.action === "skip" ? "is-skip" : "is-ok"} ${errKey === g.key ? "has-error" : ""}`}>
+            <li key={g.key} id={`qr-${g.key}`} className={`qr-card ${wrong ? "is-wrong" : c.action === "skip" ? "is-skip" : c.action === "undecided" ? "is-open" : "is-ok"} ${errKey === g.key ? "has-error" : ""}`}>
               {note && <span className="qr-tag">Note · doesn't stop publishing</span>}
               <Shown base={base} g={g} pg={pg} isFigure={isFigure} read={read} second={second} why={why}
                 onZoom={(z) => setZoom(z)} />
@@ -288,6 +291,7 @@ export default function QuickReview({ tenantId, report, version, onShowAll, onDo
       <p className="muted small qr-foot">Every decision is logged with your name and the time. <button type="button" className="link small" onClick={onShowAll}>Prefer the full list with filters?</button></p>
       <div className="qr-bar">
         <span className="qr-tally">
+          {tally.open > 0 && <span className="warn-text">{tally.open} still to check</span>}
           <span className="ok-text">✓ {tally.ok} correct</span>
           {tally.fixed > 0 && <span>✎ {tally.fixed} corrected</span>}
           {tally.junk > 0 && <span>✗ {tally.junk} not a number</span>}

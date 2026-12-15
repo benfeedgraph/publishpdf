@@ -49,8 +49,11 @@ def status(s, tenant_id) -> dict[str, Any] | None:
                     {"t": tenant_id}).one()
     if not applies(row.plan):
         return None
+    # PDFs uploaded: a draft made from another version (a design change, an edit after
+    # publishing) is not a new PDF, and a build that failed doesn't use up a PDF.
     recent = s.execute(text("""SELECT created_at FROM report_versions
                                WHERE tenant_id = :t AND created_at > now() - interval '24 hours'
+                                 AND created_from_version_id IS NULL AND status <> 'failed'
                                ORDER BY created_at"""), {"t": tenant_id}).scalars().all()
     ends = row.trial_started_at + timedelta(days=cfg.trial_days)
     ended = row.now >= ends
@@ -59,7 +62,7 @@ def status(s, tenant_id) -> dict[str, Any] | None:
     left = max(0.0, (ends - row.now).total_seconds())
     return {"started_at": row.trial_started_at.isoformat(), "ends_at": ends.isoformat(), "ended": ended,
             "days": cfg.trial_days, "days_left": 0 if ended else max(1, int(-(-left // 86400))),
-            "daily_pdfs": cfg.trial_daily_pdfs, "pdfs_today": len(recent),
+            "daily_pdfs": cfg.trial_daily_pdfs, "pdfs_today": min(len(recent), cfg.trial_daily_pdfs),
             "next_upload_at": next_upload.isoformat() if next_upload else None,
             "pages": cfg.trial_pages, "credits": cfg.trial_credits}
 

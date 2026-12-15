@@ -52,3 +52,16 @@ test("audit changes list each field's before and after", () => {
   assert.equal(audit.summary({ ...e, before: null, after: { run: 2, passed: 63 } }), "run: 2 · passed: 63");
   assert.match(audit.toCsv([e]), /^When,Who,Action,Summary,Before,After\n/);
 });
+
+test("an upload is offered as a new version only of a report of the same year, period and type", () => {
+  const reports = [
+    { id: "a", fiscal_year: 2026, period: "q2", report_type: "quarterly_results" },
+    { id: "b", fiscal_year: 2026, period: "q3", report_type: "quarterly_results" },
+    { id: "c", fiscal_year: 2026, period: "q2", report_type: "investor_presentation" },
+  ];
+  assert.deepEqual(fields.samePeriodReports(reports, 2026, "q2", "quarterly_results").map((r) => r.id), ["a"]);
+  assert.deepEqual(fields.samePeriodReports(reports, 2025, "q2", "quarterly_results"), []);
+  // the Year box not read yet, or no period or type chosen: nothing is offered
+  assert.deepEqual(fields.samePeriodReports(reports, undefined, "q2", "quarterly_results"), []);
+  assert.deepEqual(fields.samePeriodReports(reports, 2026, "", "quarterly_results"), []);
+});

@@ -229,6 +229,28 @@ def _read_incoming(ctx: Context, key: str) -> bytes:
     return data
 
 
+SCANNED_PDF = ("This PDF is a scan: its pages are pictures with no text in them, so it can't be turned into a "
+               "web page yet. If you have the original file (exported from Word, InDesign, Canva or similar), "
+               "upload that PDF instead.")
+
+
+def _refuse_a_scan(data: bytes) -> None:
+    """A PDF whose every page is a picture is refused at once (ReportError, field "file"), not
+    after the person has filled in its details, picked a look and a design and started the build,
+    which then stopped with "This PDF is a scan". A PDF with some scanned pages is built: those
+    pages show their pictures and are flagged for review. (Only for the v2 reader, which every
+    production build uses; the old reader, in development, reads scans with OCR.)"""
+    from app.v2.pieces import has_text
+    if not get_settings().pipeline_v2:
+        return
+    try:
+        text_found = has_text(data)
+    except Exception:  # noqa: BLE001 - not a readable PDF: store_source says why, in its own words
+        return
+    if not text_found:
+        raise ReportError(SCANNED_PDF, 422, field="file")
+
+
 @router.post("/inspect")
 async def inspect(file: UploadFile | None = File(None), incoming: str | None = Form(None),
                   filename: str | None = Form(None), ctx: Context = Depends(require("report.upload"))) -> dict:
@@ -238,6 +260,7 @@ async def inspect(file: UploadFile | None = File(None), incoming: str | None = F
     if key:
         data, name = _read_incoming(ctx, key), filename or name
     try:
+        _refuse_a_scan(data)
         with db.session(ctx) as s:
             trial_state = trial.check_upload(s, ctx)
             src = store_source(s, ctx, data, name)      # says why a file isn't a usable PDF
@@ -351,6 +374,9 @@ class CreateIn(BaseModel):
     landing: bool = False
     # The most the chosen option could spend, as the person saw it (checked again here).
     credits_shown: int | None = Field(default=None, ge=0)
+    # Add the PDF as the next version of this report (a corrected PDF of the same period), as
+    # the person chose in the form. None (the default): a report of its own.
+    version_of: uuid.UUID | None = None
 
 
 @router.post("/create", status_code=201)
@@ -370,8 +396,9 @@ def create_from_source(body: CreateIn, ctx: Context = Depends(require("report.up
             landing = body.landing and build_modes.landing_available(src.page_count)
             v = create_version(s, ctx, src,
                                body.model_dump(exclude={"source_file_id", "build_mode", "credits_shown", "landing",
-                                                        "edition", "design", "theme_override"}),
-                               build_mode=body.build_mode, landing=landing, edition=body.edition)
+                                                        "edition", "design", "theme_override", "version_of"}),
+                               build_mode=body.build_mode, landing=landing, edition=body.edition,
+                               version_of=body.version_of)
             _set_upload_design(s, ctx, v, body.design, body.theme_override)
             return {"report_id": str(v.report_id), "report_slug": report_slugs(s, [v.report_id]).get(v.report_id),
                     "version": version_json(v)}

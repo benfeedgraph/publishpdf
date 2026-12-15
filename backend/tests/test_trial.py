@@ -175,3 +175,76 @@ def test_the_web_page_ends_with_the_locked_pages():
     # (site chrome: the page check doesn't read its numbers as figures)
     from app import validation
     assert not [i for i in validation.check_rendered_html(doc, html, "index.html") if "40" in (i.actual or "")]
+
+
+def test_drafts_and_failed_builds_dont_use_up_the_days_pdfs(trial_client):
+    """The banner once said "8 of 3 PDFs": every design change and edit made a draft, and every
+    failed build, and each was counted as a PDF. Only PDFs uploaded and not failed count."""
+    client, t = trial_client
+    made = []
+    for i, period in enumerate(["q1", "q2", "q3"]):
+        ins = _inspect(client, t, _pdf(2 + i)).json()
+        r = _create(client, t, ins, period)
+        assert r.status_code == 201, r.text
+        made.append(r.json()["version"]["id"])
+    with db.session(system_context()) as s:
+        for _ in range(4):      # drafts from a design change or an edit: not new PDFs
+            s.execute(text("""INSERT INTO report_versions (tenant_id, report_id, version_no, source_file_id,
+                                  source_sha256, status, created_from_version_id, created_by)
+                              SELECT tenant_id, report_id, version_no + 10 + (SELECT count(*) FROM report_versions),
+                                     source_file_id, source_sha256, 'processing', id, created_by
+                              FROM report_versions WHERE id = :v"""), {"v": made[0]})
+    st = client.get(f"/api/tenants/{t.id}/plan").json()["trial"]
+    assert st["pdfs_today"] == 3 and st["daily_pdfs"] == 3        # never "7 of 3"
+    assert _inspect(client, t, _pdf(2)).status_code == 402
+    with db.session(system_context()) as s:
+        s.execute(text("UPDATE report_versions SET status = 'failed' WHERE id = :v"), {"v": made[1]})
+    assert client.get(f"/api/tenants/{t.id}/plan").json()["trial"]["pdfs_today"] == 2
+    assert _inspect(client, t, _pdf(2)).status_code == 200        # the failed one's place is free again
+
+
+def _spend(t, vid, credits: float) -> None:
+    with db.session(system_context()) as s:
+        s.execute(text("""INSERT INTO ai_usage (tenant_id, version_id, feature, provider, model, usd, credits)
+                          VALUES (:t, :v, 'v2_read', 'gemini', 'm', 0.01, :c)"""),
+                  {"t": t.id, "v": vid, "c": credits})
+
+
+def test_a_failed_trial_build_gives_its_credits_back(trial_client):
+    import uuid
+
+    from app import pipeline
+    from app.tenancy import tenant_context
+    client, t = trial_client
+    ins = _inspect(client, t, _pdf(2)).json()
+    vid = uuid.UUID(_create(client, t, ins).json()["version"]["id"])
+    ctx = tenant_context(None, t.id, Role.client_admin)
+    _spend(t, vid, 12.5)
+    assert client.get(f"/api/tenants/{t.id}/plan").json()["allowance"]["used"] == 13
+    pipeline._fail(ctx, vid, "We couldn't read this PDF right now. Please try again.")
+    assert client.get(f"/api/tenants/{t.id}/plan").json()["allowance"]["used"] == 0
+    pipeline._fail(ctx, vid, "again")                              # nothing new spent: nothing more given back
+    _spend(t, vid, 3)                                              # "Try again" spends, then fails again
+    pipeline._fail(ctx, vid, "again")
+    assert client.get(f"/api/tenants/{t.id}/plan").json()["allowance"]["used"] == 0
+    with db.session(system_context()) as s:
+        refunds = s.execute(text("SELECT credits FROM ai_usage WHERE version_id = :v AND feature = 'refund' "
+                                 "ORDER BY id"), {"v": vid}).scalars().all()
+    assert [float(c) for c in refunds] == [-12.5, -3.0]
+
+
+def test_a_failed_build_on_a_paid_plan_is_still_charged(trial_client):
+    import uuid
+
+    from app import pipeline
+    from app.tenancy import tenant_context
+    client, t = trial_client
+    ins = _inspect(client, t, _pdf(2)).json()
+    vid = uuid.UUID(_create(client, t, ins).json()["version"]["id"])
+    with db.session(system_context()) as s:
+        s.execute(text("UPDATE tenants SET plan = 'pro', ai_monthly_credit_limit = 2000 WHERE id = :t"), {"t": t.id})
+    _spend(t, vid, 4)
+    pipeline._fail(tenant_context(None, t.id, Role.client_admin), vid, "failed")
+    with db.session(system_context()) as s:
+        assert s.scalar(text("SELECT count(*) FROM ai_usage WHERE version_id = :v AND feature = 'refund'"),
+                        {"v": vid}) == 0

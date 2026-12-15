@@ -111,9 +111,32 @@ def test_a_full_build_reads_with_v2_and_publishes(admin_client, v2_on, old_reade
     assert old_reader_calls == []
 
 
-def test_a_scanned_pdf_stops_with_the_scan_message(admin_client, v2_on, old_reader_calls):  # noqa: F811
+def test_a_scanned_pdf_is_refused_as_soon_as_it_is_dropped(admin_client, v2_on, old_reader_calls):  # noqa: F811
+    """Not after the person has filled in its details, chosen a look and a design and started the
+    build, as it used to be; nothing is stored and no trial PDF is used."""
     client, t, _ = admin_client
-    rid, vid = _create(client, t, _scanned_pdf(2))
+    r = client.post(f"/api/tenants/{t.id}/reports/inspect",
+                    files={"file": ("scan.pdf", _scanned_pdf(2), "application/pdf")})
+    assert r.status_code == 422 and r.json()["field"] == "file"
+    assert r.json()["detail"].startswith("This PDF is a scan: its pages are pictures with no text in them")
+    with db.session(system_context()) as s:
+        assert s.scalar(text("SELECT count(*) FROM source_files WHERE tenant_id = :t"), {"t": t.id}) == 0
+    # a PDF with real text on one page and scans on the rest is built (its scanned pages flagged)
+    from tests.test_v2_pipeline import _scanned_after_text
+    ok = client.post(f"/api/tenants/{t.id}/reports/inspect",
+                     files={"file": ("mixed.pdf", _scanned_after_text(), "application/pdf")})
+    assert ok.status_code == 200, ok.text
+    assert v2_on.requests == [] and old_reader_calls == []
+
+
+def test_a_scanned_pdf_stops_with_the_scan_message(admin_client, v2_on, old_reader_calls):  # noqa: F811
+    """Should one reach the build all the same (the one-step upload API), it still stops there."""
+    from tests.test_v2_pipeline import META
+    client, t, _ = admin_client
+    r = client.post(f"/api/tenants/{t.id}/reports", files={"file": ("scan.pdf", _scanned_pdf(2), "application/pdf")},
+                    data=META)
+    assert r.status_code == 201, r.text
+    rid, vid = r.json()["report_id"], r.json()["version"]["id"]
     drain()
     v, why = _stopped(client, t, rid, vid)
     assert v["status"] == "failed" and v["error"] == (

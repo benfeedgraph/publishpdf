@@ -71,9 +71,11 @@ def _set_stage(ctx: Context, vid: uuid.UUID, stage: str) -> None:
 
 def _fail(ctx: Context, vid: uuid.UUID, message: str) -> None:
     with db.session(ctx) as s:
-        s.execute(update(ReportVersion).where(ReportVersion.id == vid, ReportVersion.published_at.is_(None))
-                  .values(status="failed", error_plain=message))
-    from app import notify
+        failed = s.execute(update(ReportVersion).where(ReportVersion.id == vid, ReportVersion.published_at.is_(None))
+                           .values(status="failed", error_plain=message)).rowcount
+    from app import ai_usage, notify
+    if failed:
+        ai_usage.refund_failed_build(ctx, vid)  # (free trial only: a failed build costs it nothing)
     notify.failed(ctx, vid, message)
 
 

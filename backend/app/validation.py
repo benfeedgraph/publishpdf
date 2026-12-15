@@ -1108,6 +1108,84 @@ def check_period_unit(schema: dict, checked: set[str] | None = None) -> list[Iss
                             issues.append(_fig_issue("period_unit", "blocking", f,
                                                      "This value's period doesn't match its column header.",
                                                      expected=colp["raw"], actual=f["period"]["raw"]))
+    return issues + check_currency_signs(schema)
+
+
+_BACKTICK_NUMBER = re.compile(r"`\s?[\d(]")
+
+
+def check_currency_signs(schema: dict) -> list[Issue]:
+    """Currency signs the other checks can't see (they compare digits, and skip the sign):
+    - a value shown with one currency's sign in a table whose printed unit names another
+      ("$1,234" under "(₹ in crore)"), or, outside such a table, another than the report's;
+    - a backtick before a number: a rupee font's ₹ (typed on the backtick key) that couldn't be
+      read as ₹, so the web page would print "` 1,234" or lose the sign.
+    Both are notes (warnings): a person compares the sign with the PDF."""
+    from app.extraction.tokens import CURRENCY_CODES, try_parse_number
+    figures = schema.get("figures") or {}
+    report_cur = str((schema.get("metadata") or {}).get("currency") or "").upper()
+    issues: list[Issue] = []
+    flagged: set[str] = set()
+    noted_pages: set[int] = set()
+
+    def sign_of(raw: str) -> tuple[str, str] | None:
+        p = try_parse_number(raw)
+        sym = p.currency_symbol if p else None
+        code = CURRENCY_CODES.get(sym.lower()) if sym else None
+        return (sym, code) if sym and code else None
+
+    def look(runs: list, src: dict | None, sec_id: str | None, table_cur: str | None) -> None:
+        for k, r in enumerate(runs):
+            if not isinstance(r, dict):
+                continue
+            fid = r.get("f")
+            f = figures.get(fid) if fid else None
+            if f is not None:
+                if fid in flagged or f.get("status", "active") != "active":
+                    continue
+                before = runs[k - 1].get("t", "") if k and isinstance(runs[k - 1], dict) else ""
+                raw = f.get("raw") or ""
+                if "`" in raw or before.rstrip().endswith("`"):
+                    flagged.add(fid)
+                    issues.append(_fig_issue("period_unit", "warning", f,
+                                             "A backtick (`) is printed before this value where the PDF most likely "
+                                             "shows ₹ (a rupee font). Check the currency sign against the PDF.",
+                                             expected="₹", actual="`"))
+                    continue
+                got = sign_of(raw)
+                want = table_cur or (report_cur if re.fullmatch(r"[A-Z]{3}", report_cur) else None)
+                if got and want and got[1] != want:
+                    flagged.add(fid)
+                    where = "its table's unit is in" if table_cur else "the report's currency is"
+                    issues.append(_fig_issue("period_unit", "warning", f,
+                                             f"This value is shown with {got[0]} ({got[1]}), but {where} {want}. "
+                                             "Check the currency sign against the PDF.", expected=want, actual=got[1]))
+            elif src and _BACKTICK_NUMBER.search(str(r.get("t") or "")):
+                page = src.get("page")
+                if page not in noted_pages:
+                    noted_pages.add(page)
+                    issues.append(Issue("period_unit", "warning",
+                                        "A backtick (`) is printed before a number on this page where the PDF most "
+                                        "likely shows ₹ (a rupee font). Check the currency signs against the PDF.",
+                                        None, page, sec_id, src.get("bbox"), expected="₹", actual="`"))
+
+    def walk(x, src: dict | None, sec_id: str | None, table_cur: str | None) -> None:
+        if isinstance(x, dict):
+            src = x["source"] if isinstance(x.get("source"), dict) and "page" in x["source"] else src
+            if x.get("type") == "table":
+                cur = str(x.get("currency") or "").upper()
+                table_cur = cur if x.get("unit_source") == "caption" and re.fullmatch(r"[A-Z]{3}", cur) else None
+            if isinstance(x.get("runs"), list):
+                look(x["runs"], src, sec_id, table_cur)
+            for key, v in x.items():
+                if key not in ("runs", "source") and isinstance(v, (dict, list)):
+                    walk(v, src, sec_id, table_cur)
+        elif isinstance(x, list):
+            for v in x:
+                walk(v, src, sec_id, table_cur)
+
+    for sec in schema.get("sections") or []:
+        walk(sec.get("blocks") or [], None, sec.get("id"), None)
     return issues
 
 

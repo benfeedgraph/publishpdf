@@ -92,6 +92,40 @@ def record(ctx: Context, *, feature: str, provider: str, model: str, input_token
     return row
 
 
+REFUND_FEATURE = "refund"
+FEATURES[REFUND_FEATURE] = "Given back: a free-trial build that failed"
+
+
+def refund_failed_build(ctx: Context, version_id: uuid.UUID) -> float:
+    """On the free trial a build that fails doesn't use up the trial's credits: what it spent
+    since its last refund (a "Try again" that fails again is refunded again, only for itself)
+    is given back as one more ledger row with negative credits. The ledger stays append-only
+    and the money (usd) stays as spent. Paid plans are charged for failed builds as before.
+    Returns the credits given back. Never raises: a build that failed must still be marked so."""
+    from app import trial
+    try:
+        with db.session(ctx) as s:
+            plan = s.scalar(text("SELECT plan FROM tenants WHERE id = :t"), {"t": ctx.require_tenant()})
+            if not trial.applies(plan):
+                return 0.0
+            s.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"refund:{version_id}"})
+            spent = float(s.scalar(text("""
+                SELECT coalesce(sum(credits), 0) FROM ai_usage
+                WHERE version_id = :v AND feature <> :refund
+                  AND id > coalesce((SELECT max(id) FROM ai_usage WHERE version_id = :v AND feature = :refund), 0)
+            """), {"v": version_id, "refund": REFUND_FEATURE}))
+            if spent <= 0:
+                return 0.0
+            s.execute(text("""INSERT INTO ai_usage (tenant_id, version_id, feature, provider, model,
+                                  input_tokens, output_tokens, usd, credits, ok)
+                              VALUES (:t, :v, :f, 'publishpdf', '-', 0, 0, 0, :c, true)"""),
+                      {"t": ctx.require_tenant(), "v": version_id, "f": REFUND_FEATURE, "c": -round(spent, 4)})
+            return round(spent, 4)
+    except Exception:  # noqa: BLE001
+        log.exception("Failed build's trial credits NOT given back (version %s)", version_id)
+        return 0.0
+
+
 def draw_bought_credits(tenant_id: uuid.UUID, usage_id: int) -> float:
     """Take the part of one recorded request that lies beyond its month's limit from the
     workspace's bought credits (as many as there are), once: the ledger row is unique to the

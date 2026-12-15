@@ -556,7 +556,9 @@ def _draw_theme_preview(body: dict, ctx: Context):
     if not isinstance(page, str) or not re.fullmatch(r"(?:[a-z0-9][a-z0-9-]{0,200})?", page):
         raise HTTPException(400, "Unknown page.")
     with db.session(ctx) as s:
-        q = select(ReportVersion).where(ReportVersion.schema_json.is_not(None))
+        # (a deleted report's PDF is never previewed: the newest of the reports still listed is)
+        q = (select(ReportVersion).join(Report, Report.id == ReportVersion.report_id)
+             .where(ReportVersion.schema_json.is_not(None), Report.deleted_at.is_(None)))
         if body.get("report_id"):
             q = q.where(ReportVersion.report_id == body["report_id"])
         v = s.scalars(q.order_by(ReportVersion.created_at.desc())).first()

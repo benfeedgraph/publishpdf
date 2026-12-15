@@ -390,7 +390,18 @@ def _scanned_pdf(pages: int) -> bytes:
     return buf.getvalue()
 
 
-# (a scanned PDF stops the build: tests/test_v2_only.py)
+def _scanned_after_text() -> bytes:
+    """A page of real text, then two scanned pages: built, its scanned pages flagged for review."""
+    import pymupdf
+    doc = pymupdf.open(stream=_scanned_pdf(2), filetype="pdf")
+    page = doc.new_page(0)
+    page.insert_text((72, 100), "Acme Industries Limited: quarterly results", fontsize=14)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+# (a scanned PDF is refused at upload, and stops the build should it get there: tests/test_v2_only.py)
 
 
 def test_a_scanned_page_is_a_review_item():
