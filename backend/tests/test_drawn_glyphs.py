@@ -158,3 +158,14 @@ def test_a_sign_set_with_its_bracket_in_the_symbol_font_is_read_as_signs():
     spans = {"".join(c["c"] for c in s["chars"]).strip(): s for b in raw["blocks"] for ln in b.get("lines", ())
              for s in ln["spans"]}
     assert spans["(₹"].get("signs") and not spans["Revenue in Crores and more words here"].get("signs")
+
+
+def test_a_rupee_font_is_read_as_rupees_by_its_name_where_its_glyphs_cant_be_compared():
+    """Its glyph can't always be drawn to compare (a Type 3 or unembedded font, a page with too few
+    letters to calibrate on): a font named for the rupee still says "₹" for its backtick, and
+    another font's backtick stays a backtick."""
+    doc = pymupdf.open()
+    page = doc.new_page()
+    got = glyphs.page_rereads(page, {"Rupee_Foradian": {"`", "1", ","}, "ABCDEF+RupeeForadian": {"`"},
+                                     "Arial": {"`", "1"}})
+    assert got == {"Rupee_Foradian": {"`": "₹"}, "ABCDEF+RupeeForadian": {"`": "₹"}}

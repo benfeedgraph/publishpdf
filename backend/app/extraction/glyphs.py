@@ -215,6 +215,12 @@ def page_rereads(page, used: dict[str, set[str]]) -> dict[str, dict[str, str]]:
         signs = {c: s for c, s in reads.items() if s != c}
         if signs:
             out[name] = signs
+    # A rupee font ("Rupee Foradian", "Rupee"), made before ₹ had a key, draws ₹ on the backtick
+    # key: said by its name, also where its glyph can't be compared (a Type 3 or unembedded font,
+    # a page with too few letters to calibrate on), so the web page never prints "` 1,234".
+    for name, chars in used.items():
+        if "`" in chars and "rupee" in font_key(name):
+            out.setdefault(name, {})["`"] = "₹"
     return out
 
 

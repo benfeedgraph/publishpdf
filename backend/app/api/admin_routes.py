@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import undefer
 
 from app import audit, db, jobs
-from app.api.deps import admin_context
+from app.api.deps import admin_context, client_ip, platform_admin
 from app.api.tenant_routes import job_json
 from app.models import Job, Membership, Tenant
-from app.security.auth import create_invite
+from app.security.auth import AuthError, AuthState, admin_reset_totp, create_invite
 from app.tenancy import Context, Role, tenant_context
 
 router = APIRouter(prefix="/api/admin", tags=["admin"])
@@ -226,3 +226,13 @@ def issues_overview(ctx: Context = Depends(admin_context)) -> dict:
             v[sev] += n
         return {"by_check": sorted(by_check.values(), key=lambda c: -c["blocking"]),
                 "versions": sorted(versions.values(), key=lambda v: -v["blocking"])}
+
+
+@router.post("/users/{user_id}/mfa/reset")
+def reset_user_mfa(user_id: uuid.UUID, request: Request, state: AuthState = Depends(platform_admin)) -> dict:
+    """Turn two-factor off for someone locked out (lost phone, no recovery codes)."""
+    try:
+        email = admin_reset_totp(state, user_id, client_ip(request))
+    except AuthError as e:
+        raise HTTPException(404 if str(e) == "No such user." else 400, str(e)) from e
+    return {"status": "mfa_reset", "email": email}

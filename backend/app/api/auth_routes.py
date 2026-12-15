@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from typing import Literal
+
 from pydantic import BaseModel, EmailStr
 from sqlalchemy import select
 
@@ -157,21 +159,62 @@ def mfa_enroll(state: AuthState = Depends(partial_auth)) -> dict[str, str]:
 
 
 @router.post("/mfa/confirm")
-def mfa_confirm(body: CodeIn, state: AuthState = Depends(partial_auth)) -> dict[str, str]:
+def mfa_confirm(body: CodeIn, state: AuthState = Depends(partial_auth)) -> dict:
     try:
-        auth.confirm_totp_enrollment(state, body.code)
+        codes = auth.confirm_totp_enrollment(state, body.code)
     except AuthError as e:
         raise HTTPException(400, str(e)) from e
-    return {"status": "mfa_enrolled"}
+    return {"status": "mfa_enrolled", "recovery_codes": codes}
 
 
 @router.post("/mfa/verify")
-def mfa_verify(body: CodeIn, state: AuthState = Depends(partial_auth)) -> dict[str, str]:
+def mfa_verify(body: CodeIn, request: Request, state: AuthState = Depends(partial_auth)) -> dict:
+    """The second sign-in step: a code from the app, or one of the account's recovery codes."""
     try:
-        auth.verify_totp(state, body.code)
+        r = auth.verify_totp(state, body.code, client_ip(request))
     except AuthError as e:
         raise HTTPException(400, str(e)) from e
-    return {"status": "mfa_verified"}
+    return {"status": "mfa_verified", "used_recovery_code": r.used_recovery_code,
+            "recovery_codes_left": r.recovery_codes_left}
+
+
+class SecurityChangeIn(BaseModel):
+    """A fresh proof for a two-factor change: `via` "app" takes an app code or a recovery
+    code; "email" takes the code from POST /mfa/email-code."""
+    code: str
+    via: Literal["app", "email"] = "app"
+
+
+@router.post("/mfa/email-code", status_code=202)
+def mfa_email_code(request: Request, state: AuthState = Depends(full_auth)) -> dict:
+    """Email a code to confirm a two-factor change, for someone who no longer has the app."""
+    try:
+        dev_code = auth.send_security_email_code(state, client_ip(request))
+    except AuthError as e:
+        raise HTTPException(429, str(e)) from e
+    out: dict = {"message": f"We sent a 6-digit code to {state.user.email}."}
+    if dev_code:
+        out["dev_code"] = dev_code          # development + console email only
+    return out
+
+
+@router.post("/mfa/disable")
+def mfa_disable(body: SecurityChangeIn, request: Request, state: AuthState = Depends(full_auth)) -> dict:
+    try:
+        auth.disable_totp(state, body.code, body.via, client_ip(request))
+    except AuthError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"status": "mfa_disabled"}
+
+
+@router.post("/mfa/recovery-codes")
+def mfa_recovery_codes(body: SecurityChangeIn, request: Request, state: AuthState = Depends(full_auth)) -> dict:
+    """New recovery codes (the old ones stop working), shown once."""
+    try:
+        codes = auth.regenerate_recovery_codes(state, body.code, body.via, client_ip(request))
+    except AuthError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"recovery_codes": codes}
 
 
 @router.post("/logout")

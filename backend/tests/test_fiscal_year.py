@@ -97,12 +97,12 @@ def _inspect(client, t, name="acme_q2fy26_results.pdf"):
     return r.json()
 
 
-def _create(client, t, ins, fiscal_year, period="q2"):
+def _create(client, t, ins, fiscal_year, period="q2", **more):
     credits = next(o["max_credits"] for o in ins["build_options"]["options"] if o["mode"] == "layout")
     return client.post(f"/api/tenants/{t.id}/reports/create", json={
         "source_file_id": ins["source_file_id"], "company_name": "Acme Industries Limited",
         "report_type": "quarterly_results", "fiscal_year": fiscal_year, "period": period,
-        "currency": "INR", "reporting_unit": "₹ crore", "build_mode": "layout", "credits_shown": credits})
+        "currency": "INR", "reporting_unit": "₹ crore", "build_mode": "layout", "credits_shown": credits, **more})
 
 
 def test_the_form_takes_the_year_as_typed_and_files_it_under_the_year_it_ends(admin_client):
@@ -114,9 +114,10 @@ def test_the_form_takes_the_year_as_typed_and_files_it_under_the_year_it_ends(ad
     assert (rep["fiscal_year"], rep["fiscal_year_label"], rep["period_label"]) == (2026, "FY26", "Q2 FY26")
     assert rep["path"] == "/fy2026/q2/results/"                     # URLs keep the year it ends
 
-    # The same period written another way is the next version of the same report; the
-    # newest upload's way of writing the year is the one shown (as with the company name).
-    again = _create(client, t, _inspect(client, t), "2025-26")
+    # Added as the next version of the report (the person's choice in the form), the same period
+    # written another way is that report's; the newest upload's way of writing the year is the
+    # one shown (as with the company name).
+    again = _create(client, t, _inspect(client, t), "2025-26", version_of=rid)
     assert again.status_code == 201, again.text
     assert again.json()["report_id"] == rid and again.json()["version"]["version_no"] == 2
     rep = client.get(f"/api/tenants/{t.id}/reports/{rid}").json()
@@ -169,3 +170,25 @@ def test_the_published_page_writes_the_year_as_typed(admin_client):
     assert (meta["fiscal_year"], meta["fiscal_year_label"], meta["period_label"]) == (2026, "FY26", "Q2 FY26")
     page = client.get(f"/api/tenants/{t.id}/reports/{rid}/versions/{vid}/preview/").text
     assert "<title>Q2 FY26 Results · Acme Industries Limited" in page
+
+
+def test_two_pdfs_of_one_period_are_two_reports_unless_one_is_made_a_new_version(admin_client):
+    """Two brochures uploaded for the same year used to become versions of one report: the list
+    showed only the newest, and deleting it deleted both."""
+    client, t, _ = admin_client
+    a = _create(client, t, _inspect(client, t), "FY26")
+    b = _create(client, t, _inspect(client, t), "FY26")
+    assert a.status_code == 201 and b.status_code == 201, (a.text, b.text)
+    ra, rb = a.json()["report_id"], b.json()["report_id"]
+    assert ra != rb and b.json()["version"]["version_no"] == 1
+    assert a.json()["report_slug"] != b.json()["report_slug"]
+    listed = {x["id"] for x in client.get(f"/api/tenants/{t.id}/reports").json()["reports"]}
+    assert listed == {ra, rb}
+    # deleting one leaves the other
+    assert client.delete(f"/api/tenants/{t.id}/reports/{rb}").status_code == 204
+    assert {x["id"] for x in client.get(f"/api/tenants/{t.id}/reports").json()["reports"]} == {ra}
+    # a new version only of a report that's still there, and of the same period
+    gone = _create(client, t, _inspect(client, t), "FY26", version_of=rb)
+    assert gone.status_code == 404 and gone.json()["field"] == "version_of"
+    other = _create(client, t, _inspect(client, t), "FY26", period="q3", version_of=ra)
+    assert other.status_code == 409 and other.json()["field"] == "version_of"

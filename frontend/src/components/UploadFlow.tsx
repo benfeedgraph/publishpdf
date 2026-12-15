@@ -1,8 +1,8 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState, type DragEvent, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
-import { api, ApiError, isUpgradeNeeded, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type ReportType } from "../api";
-import { currencyError, unitError, unitSuggestions } from "../reportFields";
+import { api, ApiError, isUpgradeNeeded, PERIOD_OPTIONS, post, REPORT_TYPE_LABEL, upload, type Report, type ReportType } from "../api";
+import { currencyError, samePeriodReports, unitError, unitSuggestions } from "../reportFields";
 import type { TrialState } from "../pages/Credits";
 import { UpgradeDialog } from "./BillingUi";
 import { IconCheck, IconClose, IconUpload } from "./Icons";
@@ -91,7 +91,7 @@ export function Dropzone({ tenantId, compact = false }: { tenantId: string; comp
           <div className={`progress dz-progress ${progress === null ? "indeterminate" : ""}`} role="progressbar" aria-label="Upload progress"
             aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress ?? undefined}><span style={{ width: `${progress ?? 35}%` }} /></div>
         ) : (
-          <p className="muted small" style={{ margin: 0 }}>Brochures, guides, papers, menus and reports. Scanned pages and 100+ pages are fine.</p>
+          <p className="muted small" style={{ margin: 0 }}>Brochures, guides, papers, menus and reports, up to 100+ pages. The PDF needs real text: a fully scanned PDF can't be converted yet.</p>
         )}
         {error && <p className="error" style={{ marginTop: 10 }}>{error}</p>}
       </label>
@@ -152,19 +152,27 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
   // how the page will write it, or why it can't be read, shown under the box as you type.
   const shownPeriod = type === "annual_report" ? "fy" : period;
   const fyKey = `${fy}\u0000${shownPeriod}`;
-  const [checked, setFyCheck] = useState<{ key: string; shown?: string; error?: string } | null>(null);
+  const [checked, setFyCheck] = useState<{ key: string; shown?: string; year?: number; error?: string } | null>(null);
   const fyCheck = checked?.key === fyKey ? checked : null;
   useEffect(() => {
     if (!fy.trim()) return;
     let live = true;
     const t = setTimeout(() => {
       const q = new URLSearchParams({ value: fy, ...(shownPeriod ? { period: shownPeriod } : {}) });
-      api<{ shown: string }>(`/api/tenants/${tenantId}/reports/fiscal-year?${q}`)
-        .then((r) => { if (live) setFyCheck({ key: fyKey, shown: r.shown }); })
+      api<{ shown: string; fiscal_year: number }>(`/api/tenants/${tenantId}/reports/fiscal-year?${q}`)
+        .then((r) => { if (live) setFyCheck({ key: fyKey, shown: r.shown, year: r.fiscal_year }); })
         .catch((e: Error) => { if (live && e instanceof ApiError && e.field === "fiscal_year") setFyCheck({ key: fyKey, error: e.message }); });
     }, 300);
     return () => { live = false; clearTimeout(t); };
   }, [fy, shownPeriod, fyKey, tenantId]);
+  // A report of this year, period and type already in the workspace: this PDF is a page of its
+  // own unless the person chooses to make it that report's next version (a corrected PDF).
+  // Never chosen for them: two brochures of one year used to become one report, and deleting
+  // it deleted both.
+  const reports = useQuery({ queryKey: ["reports", tenantId], queryFn: () => api<{ reports: Report[] }>(`/api/tenants/${tenantId}/reports`) });
+  const matches = samePeriodReports(reports.data?.reports ?? [], fyCheck?.year, shownPeriod, type);
+  const [versionOf, setVersionOf] = useState<string>("");
+  const chosenVersionOf = matches.some((r) => r.id === versionOf) ? versionOf : "";
   // The design swatches are read while the person fills in the details (the PDF's design once per PDF).
   useEffect(() => {
     let live = true;
@@ -210,6 +218,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
         build_mode: mode, credits_shown: bo?.options.find((o) => o.mode === mode)?.max_credits ?? 0,
         landing: landing && edition === "web" && !!bo?.landing?.available, edition, design,
         theme_override: design === "website" ? siteTheme : null,
+        version_of: chosenVersionOf || null,
       });
       rememberBuild(r.version.id, estimate, notifyMe, {
         tenantId, reportId: r.report_id, name: company.trim() || "Your report",
@@ -221,7 +230,7 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
       navigate(reportPath(ws, { id: r.report_id, slug: r.report_slug }));
     } catch (err) {
       if (err instanceof ApiError && err.field === "fiscal_year") { setFyCheck({ key: fyKey, error: err.message }); setAt(0); }
-      else if (err instanceof ApiError && (err.field === "currency" || err.field === "reporting_unit")) { setError(err.message); setAt(0); }
+      else if (err instanceof ApiError && (err.field === "currency" || err.field === "reporting_unit" || err.field === "version_of")) { setError(err.message); setAt(0); }
       else if (isUpgradeNeeded(err)) setUpgrade(err.message);
       else setError((err as Error).message);
       setBusy(false);
@@ -305,6 +314,17 @@ function ConfirmModal({ tenantId, data, onClose }: { tenantId: string; data: Ins
               {unitErr ? <span className="error small" id="unit-note" role="alert">{unitErr}</span>
                 : <span className="hint" id="unit-note">Used only where a table doesn't state its unit. Those tables are flagged for you to confirm.</span>}</label>
           </div>
+          {matches.length > 0 && (
+            <fieldset className="callout info small same-period" aria-describedby="same-period-note">
+              <legend><strong>You already have {matches.length === 1 ? "a report" : `${matches.length} reports`} for {fyCheck?.shown ?? "this period"}</strong></legend>
+              <p className="muted" id="same-period-note" style={{ margin: "0 0 6px" }}>Is this PDF a different document, or a corrected copy of one of them?</p>
+              <label className="check"><input type="radio" name="version-of" checked={!chosenVersionOf} onChange={() => setVersionOf("")} /> A different document: make it a page of its own</label>
+              {matches.map((r) => (
+                <label key={r.id} className="check"><input type="radio" name="version-of" checked={chosenVersionOf === r.id} onChange={() => setVersionOf(r.id)} />
+                  {" "}A corrected copy: make it the next version of <strong>{r.company_name} · {r.period_label} {REPORT_TYPE_LABEL[r.report_type]}</strong>{r.live_version_id ? " (its live page stays until you publish this one)" : ""}</label>
+              ))}
+            </fieldset>
+          )}
         </>}
         {at === 1 && <>
           <fieldset className="build-picker">

@@ -45,3 +45,13 @@ export function unitSuggestions(currency: string): string[] {
   const scales = cur === "INR" || !cur ? ["crore", "lakh", "million", "billion", "thousand"] : ["million", "billion", "thousand"];
   return scales.map((s) => `${sign} ${s}`.trim());
 }
+
+/** The workspace's reports of the same year, period and report type as the form's: the PDF
+ * can be made the next version of one of them (a corrected copy) instead of a page of its own.
+ * `year`: the year the Year box was read as (the server's reading); unknown, nothing matches. */
+export function samePeriodReports<R extends { fiscal_year: number; period: string; report_type: string }>(
+  reports: R[], year: number | undefined, period: string, reportType: string,
+): R[] {
+  if (year == null || !period || !reportType) return [];
+  return reports.filter((r) => r.fiscal_year === year && r.period === period && r.report_type === reportType);
+}

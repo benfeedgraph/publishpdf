@@ -734,13 +734,31 @@ def item_numbers(s: Session, issues: list[ValidationIssue]) -> dict[uuid.UUID, i
 
 
 def create_version(s: Session, ctx: Context, src: SourceFile, raw_meta: dict[str, Any], *,
-                   build_mode: str | None = None, landing: bool = False, edition: str | None = None) -> ReportVersion:
+                   build_mode: str | None = None, landing: bool = False, edition: str | None = None,
+                   version_of: uuid.UUID | None = None, match_existing: bool = False) -> ReportVersion:
+    """File an uploaded PDF as a report. A new report, unless the person chose to add it as the
+    next version of one (`version_of`: a corrected PDF of the same period). Two different PDFs
+    of the same year and period (two brochures, say) used to become versions of one report
+    without anyone choosing it: the list then showed only the newest, and deleting it deleted
+    them all. `match_existing`: the one-step upload API's old rule, kept for its callers: the
+    report of the same year, period and type, if there is one."""
     meta = validate_metadata(raw_meta)
     tenant_id = ctx.require_tenant()
-    report = s.scalars(select(Report).where(Report.fiscal_year == meta["fiscal_year"],
-                                            Report.period == meta["period"],
-                                            Report.report_type == meta["report_type"],
-                                            Report.deleted_at.is_(None))).first()
+    report = None
+    if version_of is not None:
+        report = s.get(Report, version_of)
+        if report is None or report.deleted_at is not None:
+            raise ReportError("That report has been deleted. Upload this PDF as a new report instead.", 404,
+                              field="version_of")
+        if (report.fiscal_year, report.period, report.report_type) != \
+                (meta["fiscal_year"], meta["period"], meta["report_type"]):
+            raise ReportError("A new version must be for the same year, period and report type as the report. "
+                              "Upload this PDF as a new report instead.", 409, field="version_of")
+    elif match_existing:
+        report = s.scalars(select(Report).where(Report.fiscal_year == meta["fiscal_year"],
+                                                Report.period == meta["period"],
+                                                Report.report_type == meta["report_type"],
+                                                Report.deleted_at.is_(None))).first()
     if report is None:
         report = Report(tenant_id=tenant_id, created_by=ctx.user_id, **{k: meta[k] for k in (
             "company_name", "report_type", "fiscal_year", "period", "currency", "reporting_unit")})
@@ -773,7 +791,8 @@ def create_upload(s: Session, ctx: Context, data: bytes, filename: str, raw_meta
     if limit_source is not None:
         src = limit_source(src)
     landing = landing and page_count_of(src) >= build_modes_landing_min()
-    return create_version(s, ctx, src, raw_meta, build_mode=build_mode, landing=landing, edition=edition)
+    return create_version(s, ctx, src, raw_meta, build_mode=build_mode, landing=landing, edition=edition,
+                          match_existing=True)
 
 
 def page_count_of(src: SourceFile) -> int:

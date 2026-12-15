@@ -186,3 +186,24 @@ def test_a_live_version_previewed_beside_a_newer_draft_is_marked_as_published(ad
     assert NOT_YET not in page(live) and "This report" in page(live)
     assert NOT_YET in page(draft)
     assert _nav(client, t, rid)["latest"]["published"] is False                   # the report's newest: the draft
+
+
+def test_brand_and_design_never_previews_a_deleted_report(admin_client):
+    """Brand & design previews the newest report: once that report is deleted, the one before it."""
+    client, t, _ = admin_client
+    _report(client, t, "q1", publish=False)
+    q3 = _report(client, t, "q3", publish=False)
+    theme = client.get(f"/api/tenants/{t.id}/settings").json()["theme"]
+
+    def preview() -> str:
+        r = client.post(f"/api/tenants/{t.id}/theme/preview", json={"theme": theme})
+        assert r.status_code == 200, r.text
+        return r.text
+
+    assert "Q3 FY2026" in preview()
+    assert client.delete(f"/api/tenants/{t.id}/reports/{q3}").status_code == 204
+    html = preview()
+    assert "Q3 FY2026" not in html and "Q1 FY2026" in html
+    # a deleted report asked for by name isn't drawn either
+    r = client.post(f"/api/tenants/{t.id}/theme/preview", json={"theme": theme, "report_id": q3})
+    assert r.status_code == 200 and "Q3 FY2026" not in r.text

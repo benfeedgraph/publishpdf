@@ -15,6 +15,7 @@ Security properties:
 from __future__ import annotations
 
 import hashlib
+import json
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -129,7 +130,8 @@ def me_json(user: User, *, mfa_required: bool, mfa_enrolled: bool, mfa_verified:
     full = mfa_verified or not mfa_required
     return {
         "user": {"id": str(user.id), "email": user.email, "name": user.name, "is_platform_admin": user.is_platform_admin},
-        "mfa": {"required": mfa_required, "enrolled": mfa_enrolled, "verified": mfa_verified},
+        "mfa": {"required": mfa_required, "enrolled": mfa_enrolled, "verified": mfa_verified,
+                "recovery_codes_left": recovery_codes_left(user) if mfa_enrolled else None},
         "fully_authenticated": full,
         "tenants": [{"id": str(t.id), "slug": t.slug, "name": t.name, "status": t.status, "role": role}
                     for t, role in tenants] if full else [],
@@ -198,25 +200,57 @@ def _code_hash(email: str, code: str) -> str:
     return hashlib.sha256(f"{get_settings().app_secret_key}:{email}:{code}".encode()).hexdigest()
 
 
+def _check_code_rate(s: Session, email: str) -> None:
+    from app.models import EmailCode
+
+    recent = s.scalar(select(func.count()).select_from(EmailCode).where(
+        EmailCode.email == email, EmailCode.created_at > _now() - LOGIN_RATE_WINDOW))
+    if recent >= CODE_RATE_LIMIT:
+        raise AuthError("Too many codes requested. Wait a few minutes and try again.")
+
+
+def _new_email_code(s: Session, email: str, ip: str | None) -> str:
+    """Store a fresh 6-digit code for `email` (rate-limited) and return it, to be emailed."""
+    from app.models import EmailCode
+
+    _check_code_rate(s, email)
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    s.add(EmailCode(email=email, code_hash=_code_hash(email, code), ip=ip,
+                    expires_at=_now() + timedelta(minutes=get_settings().email_code_ttl_minutes)))
+    return code
+
+
+def _use_email_code(s: Session, email: str, code: str) -> None:
+    """Check the newest unused code emailed to `email` and use it up; AuthError if it's wrong."""
+    from app.models import EmailCode
+
+    code = "".join(ch for ch in code if ch.isdigit())
+    row = s.scalars(select(EmailCode).where(EmailCode.email == email, EmailCode.used_at.is_(None),
+                                            EmailCode.expires_at > func.now())
+                    .order_by(EmailCode.created_at.desc())).first()
+    if row is None:
+        raise AuthError("That code has expired. Request a new one.")
+    if row.attempts >= CODE_MAX_ATTEMPTS:
+        raise AuthError("Too many wrong codes. Request a new one.")
+    if not secrets.compare_digest(row.code_hash, _code_hash(email, code)):
+        row.attempts += 1
+        s.commit()
+        left = CODE_MAX_ATTEMPTS - row.attempts
+        raise AuthError("That code isn't right." + (f" {left} tries left." if left > 0 else " Request a new one."))
+    row.used_at = _now()
+
+
 def request_email_code(email: str, ip: str | None = None) -> str | None:
     """Send a 6-digit sign-in code to any address (existing account or not, so the
     response never reveals which). Returns the code only in local development with
     the console email backend."""
-    from app.models import EmailCode
-
     settings = get_settings()
     email = normalize_email(email)
     with db.session(system_context()) as s:
-        recent = s.scalar(select(func.count()).select_from(EmailCode).where(
-            EmailCode.email == email, EmailCode.created_at > _now() - LOGIN_RATE_WINDOW))
-        if recent >= CODE_RATE_LIMIT:
-            raise AuthError("Too many codes requested. Wait a few minutes and try again.")
         user = s.scalars(select(User).where(User.email == email)).first()
         if user is not None and user.disabled_at is not None:
             return None
-        code = f"{secrets.randbelow(10 ** 6):06d}"
-        s.add(EmailCode(email=email, code_hash=_code_hash(email, code), ip=ip,
-                        expires_at=_now() + timedelta(minutes=settings.email_code_ttl_minutes)))
+        code = _new_email_code(s, email, ip)
     emailer.send_soon(email, f"{code} is your PublishPDF code",
                  f"Your sign-in code is:\n\n    {code}\n\nIt expires in {settings.email_code_ttl_minutes} minutes. "
                  "If you didn't ask for it, you can ignore this email.")
@@ -232,24 +266,11 @@ class CodeResult:
 
 
 def verify_email_code(email: str, code: str, ip: str | None, user_agent: str | None) -> CodeResult:
-    from app.models import EmailCode, SignupToken
+    from app.models import SignupToken
 
     email = normalize_email(email)
-    code = "".join(ch for ch in code if ch.isdigit())
     with db.session(system_context()) as s:
-        row = s.scalars(select(EmailCode).where(EmailCode.email == email, EmailCode.used_at.is_(None),
-                                                EmailCode.expires_at > func.now())
-                        .order_by(EmailCode.created_at.desc())).first()
-        if row is None:
-            raise AuthError("That code has expired. Request a new one.")
-        if row.attempts >= CODE_MAX_ATTEMPTS:
-            raise AuthError("Too many wrong codes. Request a new one.")
-        if not secrets.compare_digest(row.code_hash, _code_hash(email, code)):
-            row.attempts += 1
-            s.commit()
-            left = CODE_MAX_ATTEMPTS - row.attempts
-            raise AuthError("That code isn't right." + (f" {left} tries left." if left > 0 else " Request a new one."))
-        row.used_at = _now()
+        _use_email_code(s, email, code)
         user = s.scalars(select(User).where(User.email == email)).first()
         if user is not None:
             if user.disabled_at is not None:
@@ -406,6 +427,69 @@ def logout(state: AuthState) -> None:
 
 
 # --------------------------------------------------------------------------- MFA (TOTP)
+#
+# The authenticator secret and the hashes of the account's recovery codes are kept together,
+# encrypted, in users.totp_secret_enc as JSON {"secret": ..., "recovery": [hash, ...]} (so
+# recovery codes need no schema change). Accounts set up before recovery codes existed hold the
+# bare secret, which reads as "no recovery codes left".
+
+RECOVERY_CODE_COUNT = 10
+# Letters only: a recovery code never looks like a 6-digit app code, so the two are told apart
+# by shape (a client can't choose which check runs).
+_RECOVERY_ALPHABET = "abcdefghjkmnpqrstuvwxyz"
+
+
+@dataclass
+class _Totp:
+    secret: str
+    recovery: list[str]
+
+
+def _load_totp(user: User) -> _Totp:
+    try:
+        raw = _fernet().decrypt((user.totp_secret_enc or "").encode()).decode()
+    except InvalidToken as e:
+        raise AuthError("Two-factor setup is corrupted; contact support.") from e
+    if raw.startswith("{"):
+        d = json.loads(raw)
+        return _Totp(secret=d["secret"], recovery=list(d.get("recovery") or []))
+    return _Totp(secret=raw, recovery=[])
+
+
+def _store_totp(user: User, t: _Totp) -> None:
+    blob = json.dumps({"secret": t.secret, "recovery": t.recovery})
+    user.totp_secret_enc = _fernet().encrypt(blob.encode()).decode()
+
+
+def _recovery_hash(user_id: uuid.UUID, code: str) -> str:
+    return hashlib.sha256(f"{get_settings().app_secret_key}:recovery:{user_id}:{code}".encode()).hexdigest()
+
+
+def _normalize_recovery(code: str) -> str:
+    return "".join(ch for ch in code.lower() if ch.isalnum())
+
+
+def _looks_like_recovery_code(code: str) -> bool:
+    return any(ch.isalpha() for ch in code)
+
+
+def _new_recovery_codes(user_id: uuid.UUID) -> tuple[list[str], list[str]]:
+    """(codes to show once, hashes to keep)."""
+    codes = []
+    for _ in range(RECOVERY_CODE_COUNT):
+        raw = "".join(secrets.choice(_RECOVERY_ALPHABET) for _ in range(10))
+        codes.append(f"{raw[:5]}-{raw[5:]}")
+    return codes, [_recovery_hash(user_id, _normalize_recovery(c)) for c in codes]
+
+
+def recovery_codes_left(user: User) -> int | None:
+    """How many unused recovery codes the account has; None when two-factor is off."""
+    if user.totp_enabled_at is None or not user.totp_secret_enc:
+        return None
+    try:
+        return len(_load_totp(user).recovery)
+    except AuthError:
+        return None
 
 
 def begin_totp_enrollment(state: AuthState) -> str:
@@ -416,12 +500,13 @@ def begin_totp_enrollment(state: AuthState) -> str:
     with db.session(state.base_context()) as s:
         user = s.get(User, state.user.id)
         assert user is not None
-        user.totp_secret_enc = _fernet().encrypt(secret.encode()).decode()
+        _store_totp(user, _Totp(secret=secret, recovery=[]))
     return pyotp.TOTP(secret).provisioning_uri(name=state.user.email,
                                               issuer_name=get_settings().totp_issuer)
 
 
-def confirm_totp_enrollment(state: AuthState, code: str) -> None:
+def confirm_totp_enrollment(state: AuthState, code: str) -> list[str]:
+    """Turn two-factor on. Returns the recovery codes, shown to the person exactly once."""
     if state.mfa_enrolled:
         raise AuthError("Two-factor authentication is already set up for this account.")
     with db.session(state.base_context()) as s:
@@ -429,33 +514,66 @@ def confirm_totp_enrollment(state: AuthState, code: str) -> None:
         assert user is not None
         if not user.totp_secret_enc:
             raise AuthError("Start two-factor setup first.")
+        if _looks_like_recovery_code(code):
+            raise AuthError("Enter the 6-digit code from your authenticator app.")
         _check_code(s, state, user, code)
+        codes, hashes = _new_recovery_codes(user.id)
+        t = _load_totp(user)
+        _store_totp(user, _Totp(secret=t.secret, recovery=hashes))
         user.totp_enabled_at = _now()
         s.execute(text("UPDATE sessions SET mfa_verified_at = now() WHERE id = :id"),
                   {"id": state.session_id})
         audit.record(s, state.base_context(), "auth.mfa_enrolled", target_type="user", target_id=user.id)
+    return codes
 
 
-def verify_totp(state: AuthState, code: str) -> None:
+@dataclass(frozen=True)
+class VerifyResult:
+    used_recovery_code: bool = False
+    recovery_codes_left: int | None = None
+
+
+def verify_totp(state: AuthState, code: str, ip: str | None = None) -> VerifyResult:
+    """Pass the sign-in's second step with an app code or one of the account's recovery codes."""
     if not state.mfa_enrolled:
         raise AuthError("Set up two-factor authentication first.")
     with db.session(state.base_context()) as s:
         user = s.get(User, state.user.id)
         assert user is not None
-        _check_code(s, state, user, code)
+        used = _check_code(s, state, user, code)
         s.execute(text("UPDATE sessions SET mfa_verified_at = now() WHERE id = :id"),
                   {"id": state.session_id})
+        if used != "recovery":
+            return VerifyResult()
+        left = len(_load_totp(user).recovery)
+        audit.record(s, state.base_context(), "auth.mfa_recovery_code_used", target_type="user",
+                     target_id=user.id, after={"recovery_codes_left": left}, ip=ip)
+    emailer.send_soon(state.user.email, "A PublishPDF recovery code was used",
+                      "Someone signed in to your PublishPDF account with one of your two-factor recovery codes"
+                      f" instead of the authenticator app. You have {left} recovery codes left.\n\n"
+                      "If this was you and you no longer have your authenticator app, open Settings and turn"
+                      " two-factor off, then set it up again on your new phone.\n"
+                      "If it wasn't you, sign in and turn two-factor off and on again right away, and contact support.")
+    return VerifyResult(used_recovery_code=True, recovery_codes_left=left)
 
 
-def _check_code(s: Session, state: AuthState, user: User, code: str) -> None:
-    try:
-        secret = _fernet().decrypt((user.totp_secret_enc or "").encode()).decode()
-    except InvalidToken as e:
-        raise AuthError("Two-factor setup is corrupted; contact support.") from e
-    if pyotp.TOTP(secret).verify(code.strip().replace(" ", ""), valid_window=1):
+def _check_code(s: Session, state: AuthState, user: User, code: str) -> str:
+    """Check an app code, or a recovery code (used up on success). Returns "app" or "recovery".
+    Wrong codes count against the session, which is revoked after too many."""
+    t = _load_totp(user)
+    if _looks_like_recovery_code(code):
+        h = _recovery_hash(user.id, _normalize_recovery(code))
+        ok = h in t.recovery
+        if ok:
+            _store_totp(user, _Totp(secret=t.secret, recovery=[x for x in t.recovery if x != h]))
+        method = "recovery"
+    else:
+        ok = pyotp.TOTP(t.secret).verify(code.strip().replace(" ", ""), valid_window=1)
+        method = "app"
+    if ok:
         s.execute(text("UPDATE sessions SET mfa_failed_attempts = 0 WHERE id = :id"),
                   {"id": state.session_id})
-        return
+        return method
     attempts = s.execute(text("""UPDATE sessions SET mfa_failed_attempts = mfa_failed_attempts + 1
                                  WHERE id = :id RETURNING mfa_failed_attempts"""),
                          {"id": state.session_id}).scalar_one()
@@ -465,6 +583,101 @@ def _check_code(s: Session, state: AuthState, user: User, code: str) -> None:
         raise AuthError("Too many incorrect codes. Sign in again.")
     s.commit()
     raise AuthError("That code is incorrect. Try again.")
+
+
+# Turning two-factor off, or replacing the recovery codes, needs a session that is already past
+# two-factor AND a fresh proof: a code from the app, a recovery code, or a code emailed to the
+# account. The emailed code is what lets someone who has lost their phone, but is still signed
+# in, turn it off.
+
+
+def send_security_email_code(state: AuthState, ip: str | None = None) -> str | None:
+    """Email a 6-digit code to confirm a two-factor change. Returns the code only in local
+    development with the console email backend."""
+    settings = get_settings()
+    email = normalize_email(state.user.email)
+    with db.session(system_context()) as s:
+        code = _new_email_code(s, email, ip)
+    emailer.send_soon(email, f"{code} is your PublishPDF security code",
+                      f"Your code to confirm a change to two-factor sign-in is:\n\n    {code}\n\n"
+                      f"It expires in {settings.email_code_ttl_minutes} minutes. If you didn't ask for it,"
+                      " someone may be signed in to your account: sign out everywhere and contact support.")
+    if settings.env == "development" and settings.email_backend == "console":
+        return code
+    return None
+
+
+def _confirm_change(s: Session, state: AuthState, user: User, code: str, via: str) -> None:
+    if via == "email":
+        # email_codes is only readable by the system (codes are for addresses, not users); the
+        # code is used up even if the change itself then fails, as a sign-in code would be.
+        with db.session(system_context()) as es:
+            _use_email_code(es, normalize_email(user.email), code)
+    else:
+        _check_code(s, state, user, code)
+
+
+def disable_totp(state: AuthState, code: str, via: str, ip: str | None = None) -> None:
+    """Turn two-factor off for the signed-in person. If their role requires it
+    (MFA_REQUIRED_FOR_ADMINS), they are asked to set it up again at their next sign-in."""
+    if not state.fully_authenticated:
+        raise AuthError("Finish signing in first.")
+    if not state.mfa_enrolled:
+        raise AuthError("Two-factor sign-in isn't on for this account.")
+    with db.session(state.base_context()) as s:
+        user = s.get(User, state.user.id)
+        assert user is not None
+        _confirm_change(s, state, user, code, via)
+        user.totp_secret_enc = None
+        user.totp_enabled_at = None
+        audit.record(s, state.base_context(), "auth.mfa_disabled", target_type="user", target_id=user.id,
+                     after={"confirmed_with": via}, ip=ip)
+    emailer.send_soon(state.user.email, "Two-factor sign-in was turned off",
+                      "Two-factor sign-in was turned off for your PublishPDF account. You'll now sign in with"
+                      " the code we email you only.\n\n"
+                      "If this wasn't you, sign in, turn it back on in Settings and contact support.")
+
+
+def regenerate_recovery_codes(state: AuthState, code: str, via: str, ip: str | None = None) -> list[str]:
+    """Replace the account's recovery codes (the old ones stop working). Shown once."""
+    if not state.fully_authenticated:
+        raise AuthError("Finish signing in first.")
+    if not state.mfa_enrolled:
+        raise AuthError("Turn on two-factor sign-in first.")
+    with db.session(state.base_context()) as s:
+        user = s.get(User, state.user.id)
+        assert user is not None
+        _confirm_change(s, state, user, code, via)
+        t = _load_totp(user)
+        codes, hashes = _new_recovery_codes(user.id)
+        _store_totp(user, _Totp(secret=t.secret, recovery=hashes))
+        audit.record(s, state.base_context(), "auth.mfa_recovery_codes_replaced", target_type="user",
+                     target_id=user.id, after={"confirmed_with": via}, ip=ip)
+    return codes
+
+
+def admin_reset_totp(admin: AuthState, user_id: uuid.UUID, ip: str | None = None) -> str:
+    """A platform admin turns two-factor off for someone who can't sign in (lost phone and no
+    recovery codes). Returns the person's email."""
+    if not admin.user.is_platform_admin:
+        raise AuthError("Platform admins only.")
+    with db.session(admin.base_context()) as s:
+        user = s.get(User, user_id)
+        if user is None:
+            raise AuthError("No such user.")
+        if user.totp_enabled_at is None and not user.totp_secret_enc:
+            raise AuthError("Two-factor sign-in isn't on for this person.")
+        email = user.email
+        user.totp_secret_enc = None
+        user.totp_enabled_at = None
+        audit.record(s, admin.base_context(), "auth.mfa_reset_by_admin", target_type="user",
+                     target_id=user.id, after={"email": email}, ip=ip)
+    emailer.send_soon(email, "Two-factor sign-in was reset",
+                      "A PublishPDF administrator turned off two-factor sign-in for your account, as you asked."
+                      " Sign in with the code we email you; if your role needs two-factor you'll be asked to set"
+                      " it up again on your phone.\n\nIf you didn't ask for this, contact support right away.")
+    return email
+
 
 
 # --------------------------------------------------------------------------- invites

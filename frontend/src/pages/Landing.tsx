@@ -33,7 +33,7 @@ const FEATURES: Feature[] = [
 ];
 
 const FAQS: [string, string][] = [
-  ["What kinds of PDF work?", "Almost any: brochures, catalogues, manuals, research papers, class notes, menus, newsletters and reports. Scanned pages work too, from a single page to several hundred."],
+  ["What kinds of PDF work?", "Almost any: brochures, catalogues, manuals, research papers, class notes, menus, newsletters and reports, from a single page to several hundred. The PDF needs real text, like one exported from Word, InDesign or Canva. A few scanned pages are fine, but a fully scanned PDF can't be converted yet."],
   ["How do I share the page?", "Every PDF you publish gets its own link. Send it in a message or an email, post it, or print it on a flyer: it opens in any browser, on phones too, with nothing to download."],
   ["Do I need my own website?", "No. The free trial gives you a link on our preview site. On a paid plan your pages can live on your own web address instead, such as docs.yourcompany.com."],
   ["Exact PDF look or web page: which should I pick?", "Exact PDF look shows every page just as it was printed, and long PDFs get a chapter menu. Web page turns it into a normal web page that fits any phone screen. You pick before anything is built."],
@@ -231,7 +231,7 @@ function ThreeSteps() {
         </div>
         <span className="step3-n">1</span>
         <h3>Upload your PDF</h3>
-        <p>Drag in any PDF: a brochure, a guide, class notes or a report. Scanned pages work too.</p>
+        <p>Drag in any PDF with real text: a brochure, a guide, class notes or a report.</p>
       </li>
       <li className="step3" data-reveal>
         <div className="step3-pic" aria-hidden>

@@ -658,6 +658,18 @@ def page_pieces(page: pymupdf.Page, files: dict | None = None, words: list | Non
     }
 
 
+def has_text(pdf_bytes: bytes) -> bool:
+    """Whether any page has words to read (pdf.text_layer_words, as pieces reads them). A PDF with
+    none is a scan, which v2 can't build (build.V2Scanned): the upload says so at once, before the
+    person fills in its details. Stops at the first page with words, so a PDF with text answers
+    from its first page."""
+    doc = px.open_pdf(pdf_bytes)
+    try:
+        return any(px.text_layer_words(page, turned_numbers=True)[0] for page in doc)
+    finally:
+        doc.close()
+
+
 def pieces(pdf_bytes: bytes) -> list[dict]:
     """Every page of the PDF read into pieces, in page order (see the module's description)."""
     doc = px.open_pdf(pdf_bytes)

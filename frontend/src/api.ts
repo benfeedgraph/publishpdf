@@ -35,7 +35,8 @@ export const isUpgradeNeeded = (e: unknown): e is ApiError => e instanceof ApiEr
 
 export interface Me {
   user: { id: string; email: string; name: string | null; is_platform_admin: boolean };
-  mfa: { required: boolean; enrolled: boolean; verified: boolean };
+  /** recovery_codes_left: unused recovery codes, null when two-factor is off. */
+  mfa: { required: boolean; enrolled: boolean; verified: boolean; recovery_codes_left?: number | null };
   fully_authenticated: boolean;
   tenants: { id: string; slug: string; name: string; status: string; role: Role }[];
 }
