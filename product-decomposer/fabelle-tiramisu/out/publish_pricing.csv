@@ -1,0 +1,8 @@
+location,channel,price,currency,qualifier,as_of,source
+Brand store,channel,475,INR,,2026-12-15,s1
+Amazon,channel,,INR,,2026-12-15,
+Flipkart,channel,,INR,,2026-12-15,
+BigBasket,channel,330.86,INR,131 g pack; from search result,2026-12-15,s2
+Blinkit,channel,,INR,,2026-12-15,
+Zepto,channel,,INR,,2026-12-15,
+Swiggy Instamart,channel,,INR,,2026-12-15,

@@ -35,6 +35,26 @@
       "destination": "/pricing.html"
     },
     {
+      "source": "/legal/terms",
+      "destination": "/legal/terms.html"
+    },
+    {
+      "source": "/legal/privacy",
+      "destination": "/legal/privacy.html"
+    },
+    {
+      "source": "/legal/refunds",
+      "destination": "/legal/refunds.html"
+    },
+    {
+      "source": "/legal/shipping",
+      "destination": "/legal/shipping.html"
+    },
+    {
+      "source": "/contact",
+      "destination": "/contact.html"
+    },
+    {
       "source": "/(.*)",
       "destination": "/app.html"
     }

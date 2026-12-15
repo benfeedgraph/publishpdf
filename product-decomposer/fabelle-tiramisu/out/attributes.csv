@@ -1,0 +1,249 @@
+system,node_id,node_name,node_type,level,attribute,data_type,value,unit,qualifier,block,block_name,facets,schema_path,status,page_status,confidence,canonical_source,canonical_tier,brand_owned,conflict,conflict_note,severity,all_values
+(product / variant level),family,Fabelle Classic Bar,product_group,0,family_name,text,Fabelle Classic Bar,,,01,Identity,model,name,filled,on_page,high,s1,T1,True,False,,,Fabelle Classic Bar [s1]
+(product / variant level),family,Fabelle Classic Bar,product_group,0,brand,text,Fabelle,,,01,Identity,model|what,brand,filled,on_page,high,s1,T1,True,True,Visible copy says Fabelle; Product JSON-LD brand is the store handle 'itc-fabelle',medium,Fabelle [s1] ; itc-fabelle [s1]
+(product / variant level),family,Fabelle Classic Bar,product_group,0,manufacturer,text,ITC Ltd,,inferred from site copyright footer,01,Identity,model|who,manufacturer,filled,on_page,medium,s1,T1,True,False,,,ITC Ltd [s1]
+(product / variant level),family,Fabelle Classic Bar,product_group,0,marketer,text,,,,01,Identity,who|trust,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),family,Fabelle Classic Bar,product_group,0,variants,list,,,,06,Formats & variants,model,hasVariant,blank,missing,,,,,False,,,
+(product / variant level),family,Fabelle Classic Bar,product_group,0,launch_date,date,,,,01,Identity,model|when,releaseDate,blank,missing,,,,,False,,,
+(product / variant level),family,Fabelle Classic Bar,product_group,0,category_path,text,Luxury chocolate,,typo on page; JSON-LD category 'Chocolate',01,Identity,what,category,filled,on_page,high,s1,T1,True,False,,,Luxury chocolate [s1]
+(product / variant level),family,Fabelle Classic Bar,product_group,0,heritage_story,text,,,,04,Origin,why|trust,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,product_name,text,Tiramisu - Milk Chocolate Bar filled with Coffee Mousse,,,01,Identity,model,name,filled,on_page,high,s1,T1,True,False,,,Tiramisu - Milk Chocolate Bar filled with Coffee Mousse [s1]
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,model_or_sku,text,FCH20300P,,"JSON-LD only, not in visible text",01,Identity,model,sku,filled,on_page,high,s1,T1,True,False,,,FCH20300P [s1]
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,gtin,text,8901725105907,,visible text only; missing from JSON-LD and Shopify barcode,01,Identity,model,gtin,filled,on_page,high,s1,T1,True,False,,,8901725105907 [s1]
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,aliases,list,Tiramisu Inspired Chocolate Bar,,subtitle,01,Identity,model|what,alternateName,filled,on_page,high,s1,T1,True,False,,,Tiramisu Inspired Chocolate Bar [s1]
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,not_to_be_confused_with,list,,,,01,Identity,model|comparison,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,position_in_range,text,,,,11,Comparison,model|comparison,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,status,enum,,,,01,Identity,model|when,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,one_liner,text,,,,02,Description,what,disambiguatingDescription,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,short_description,text,Creamy centre of mascarpone cheese and coffee mousse in a rich milk chocolate shell,,,02,Description,what,description,filled,on_page,high,s1,T1,True,False,,,Creamy centre of mascarpone cheese and coffee mousse in a rich milk chocolate shell [s1]
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,key_benefits,list,,,,02,Description,why,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,country_of_origin,text,,,,04,Origin,where|trust,countryOfOrigin,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,manufacturing_plant,text,,,,04,Origin,where|trust,countryOfAssembly,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,last_verified,date,,,,15,Governance,trust,dateModified,blank,missing,,,,,False,,,
+(product / variant level),tiramisu,Fabelle Tiramisu Milk Chocolate Bar,variant,1,data_owner,text,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+Pack & format,tiramisu.pack,Pack & format,system,2,net_weight,number,120,g,,06,Formats & variants,size|model,weight,filled,on_page,high,s1,T1,True,True,Brand page: 120 g at ₹475. BigBasket: 131 g at MRP ₹350. AI sees two packs under one name,medium,120 [s1] ; 131 [s2]
+Pack & format,tiramisu.pack,Pack & format,system,2,pack_type,text,,,,06,Formats & variants,shape|size,additionalProperty,blank,missing,,,,,False,,,
+Pack & format,tiramisu.pack,Pack & format,system,2,format,text,Centre-filled bar,,,06,Formats & variants,shape|what,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Centre-filled bar [s1]
+Pack & format,tiramisu.pack,Pack & format,system,2,unit_count,number,,units,,06,Formats & variants,size,additionalProperty,blank,missing,,,,,False,,,
+Pack & format,tiramisu.pack,Pack & format,system,2,serving_size,number,15,g,,06,Formats & variants,size|how,additionalProperty,filled,on_page,high,s1,T1,True,False,,,15 [s1]
+Pack & format,tiramisu.pack,Pack & format,system,2,servings_per_pack,number,8,servings,derived (tier D): net weight / serve size,06,Formats & variants,size|how,additionalProperty,filled,on_page,high,s1,T1,True,False,,,8 [s1]
+Pack & format,tiramisu.pack,Pack & format,system,2,pack_dimensions,text,,mm,,06,Formats & variants,size,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition,Composition,system,2,ingredient_list,text,"Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",,,03,Composition/Construction,what|material,ingredientStatement,filled,on_page,high,s1,T1,True,False,,,"Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs [s1]"
+Composition,tiramisu.composition,Composition,system,2,ingredient_count,number,,ingredients,,03,Composition/Construction,what,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition,Composition,system,2,hero_ingredients,list,Mascarpone cheese and coffee mousse,,marketing copy,03,Composition/Construction,what|why,additionalProperty,filled,on_page,high,s1,T1,True,True,"Description says mascarpone cheese; the ingredient list has no mascarpone, only cheese powder (1.2%) in a palmolein-based cheese mousse",high,Mascarpone cheese and coffee mousse [s1] ; Cheese powder (1.2%) in cheese mousse; soluble coffee powder (0.3%) in coffee mousse [s1]
+Composition,tiramisu.composition,Composition,system,2,key_ingredient_share,text,"Milk chocolate 65%; centre filling 35% (coffee mousse 17.5%, cheese mousse 15.5%)",%,,03,Composition/Construction,what|comparison,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Milk chocolate 65%; centre filling 35% (coffee mousse 17.5%, cheese mousse 15.5%) [s1]"
+Composition,tiramisu.composition.additives,Additives,subcomponent,3,emulsifiers,list,Lecithin (from soyabean); mono- and di-glycerides of fatty acids (from palm oil),,,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Lecithin (from soyabean); mono- and di-glycerides of fatty acids (from palm oil) [s1]
+Composition,tiramisu.composition.additives,Additives,subcomponent,3,flavouring_type,text,Nature identical flavouring substances,,,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Nature identical flavouring substances [s1]
+Composition,tiramisu.composition.additives,Additives,subcomponent,3,preservatives,list,,,,03,Composition/Construction,what|trust,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.additives,Additives,subcomponent,3,added_colours,list,,,,03,Composition/Construction,what|trust,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.additives,Additives,subcomponent,3,other_additives,list,Raising agent INS 500(ii); antioxidant INS 307b,,,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Raising agent INS 500(ii); antioxidant INS 307b [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,energy,number,597,kcal,approx. values,03,Composition/Construction,what|comparison,nutrition.calories,filled,on_page,high,s1,T1,True,False,,,597 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,protein,number,6.7,g,,03,Composition/Construction,what,nutrition.proteinContent,filled,on_page,high,s1,T1,True,False,,,6.7 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,carbohydrate,number,50.3,g,,03,Composition/Construction,what,nutrition.carbohydrateContent,filled,on_page,high,s1,T1,True,False,,,50.3 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,total_sugars,number,44.0,g,,03,Composition/Construction,what|comparison,nutrition.sugarContent,filled,on_page,high,s1,T1,True,False,,,44.0 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,added_sugars,number,36.0,g,,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,36.0 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,total_fat,number,41.0,g,,03,Composition/Construction,what,nutrition.fatContent,filled,on_page,high,s1,T1,True,False,,,41.0 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,saturated_fat,number,23.6,g,,03,Composition/Construction,what,nutrition.saturatedFatContent,filled,on_page,high,s1,T1,True,False,,,23.6 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,trans_fat,number,0.2,g,,03,Composition/Construction,what|trust,nutrition.transFatContent,filled,on_page,high,s1,T1,True,False,,,0.2 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,cholesterol,number,120.0,mg,,03,Composition/Construction,what,nutrition.cholesterolContent,filled,on_page,high,s1,T1,True,False,,,120.0 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,sodium,number,97.5,mg,,03,Composition/Construction,what,nutrition.sodiumContent,filled,on_page,high,s1,T1,True,False,,,97.5 [s1]
+Nutrition,tiramisu.nutrition.per100,Per 100 g,component,3,fibre,number,,g,,03,Composition/Construction,what,nutrition.fiberContent,blank,missing,,,,,False,,,
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,energy,number,89.6,kcal,derived (tier D): per 15 g serve,03,Composition/Construction,what|how,additionalProperty,filled,on_page,high,s1,T1,True,False,,,89.6 [s1]
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,rda_energy,number,4.5,%,per 15 g serve,03,Composition/Construction,what,additionalProperty,filled,on_page,high,s1,T1,True,False,,,4.5 [s1]
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,rda_added_sugars,number,10.8,%,per 15 g serve,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,10.8 [s1]
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,rda_saturated_fat,number,15.9,%,per 15 g serve,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,15.9 [s1]
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,rda_sodium,number,0.7,%,per 15 g serve,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,0.7 [s1]
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,rda_total_fat,number,9.3,%,per 15 g serve,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,9.3 [s1]
+Nutrition,tiramisu.nutrition.perserve,Per serve,component,3,rda_trans_fat,number,1.5,%,per 15 g serve,03,Composition/Construction,what|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,1.5 [s1]
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,contains_allergens,list,"Milk, Soy, Wheat",,,03,Composition/Construction,who|trust,allergenStatement,filled,on_page,high,s1,T1,True,False,,,"Milk, Soy, Wheat [s1]"
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,may_contain,list,Nut,,,03,Composition/Construction,who|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Nut [s1]
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,veg_mark,enum,,,,09,Compliance,who|trust,suitableForDiet,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,vegan,boolean,,,,03,Composition/Construction,who,suitableForDiet,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,jain_suitable,boolean,,,,03,Composition/Construction,who,suitableForDiet,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,gluten_free,boolean,False,,derived (tier D) from wheat in cereal crumbs,03,Composition/Construction,who,suitableForDiet,filled,on_page,high,s1,T1,True,False,,,False [s1]
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,egg_free,boolean,,,,03,Composition/Construction,who,suitableForDiet,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,palm_oil_free,boolean,False,,,03,Composition/Construction,who|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,False [s1]
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,no_msg,boolean,,,,03,Composition/Construction,who|why,additionalProperty,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,no_added_preservatives,boolean,,,,03,Composition/Construction,who|why,additionalProperty,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,halal,boolean,,,,09,Compliance,who|trust,additionalProperty,blank,missing,,,,,False,,,
+Allergens & diet,tiramisu.diet,Allergens & diet,system,2,organic,boolean,,,,09,Compliance,who|trust,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,descriptor,text,Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic,,,05,Experience,what|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic [s1]
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,sweet,number,,1-5,,05,Experience,comparison,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,salty,number,,1-5,,05,Experience,comparison,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,sour_tangy,number,,1-5,,05,Experience,comparison,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,bitter,number,,1-5,,05,Experience,comparison,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,heat_spice,number,,1-5,,05,Experience,comparison|who,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,texture,text,"Smooth, creamy centre",,,05,Experience,what,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Smooth, creamy centre [s1]"
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,aroma_notes,list,"Espresso, coffee",,,05,Experience,what,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Espresso, coffee [s1]"
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,finish,text,,,,05,Experience,what,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,intensity_measure,text,,,,05,Experience,comparison,additionalProperty,blank,missing,,,,,False,,,
+Taste & sensory,tiramisu.sensory,Taste & sensory,system,2,closest_to,text,Italian tiramisu,,,05,Experience,comparison,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Italian tiramisu [s1]
+Origin & sourcing,tiramisu.origin,Origin & sourcing,system,2,ingredient_sourcing,text,,,,04,Origin,where|trust,additionalProperty,blank,missing,,,,,False,,,
+Origin & sourcing,tiramisu.origin,Origin & sourcing,system,2,maker_credentials,text,Conched and perfected by ITC Master Chocolatiers,,,04,Origin,trust|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Conched and perfected by ITC Master Chocolatiers [s1]
+Storage & shelf life,tiramisu.storage,Storage & shelf life,system,2,shelf_life,number,,months,,07,Usage,when|ownership,additionalProperty,blank,missing,,,,,False,,,
+Storage & shelf life,tiramisu.storage,Storage & shelf life,system,2,storage_instructions,text,"Cool, dry place with low humidity",,,07,Usage,how|when,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Cool, dry place with low humidity [s1]"
+Storage & shelf life,tiramisu.storage,Storage & shelf life,system,2,storage_temperature,text,15-20,°C,,07,Usage,how|scenario,additionalProperty,filled,on_page,high,s1,T1,True,False,,,15-20 [s1]
+Storage & shelf life,tiramisu.storage,Storage & shelf life,system,2,after_opening,text,,,,07,Usage,how|when,additionalProperty,blank,missing,,,,,False,,,
+Storage & shelf life,tiramisu.storage,Storage & shelf life,system,2,heat_sensitivity,text,Softens and loses gloss at higher temperatures,,,07,Usage,scenario|where,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Softens and loses gloss at higher temperatures [s1]
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,how_to_use,text,,,,07,Usage,how,additionalProperty,blank,missing,,,,,False,,,
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,quantity_per_use,text,,,,07,Usage,how,additionalProperty,blank,missing,,,,,False,,,
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,cook_or_prep_time,number,,min,,07,Usage,how|when,additionalProperty,blank,missing,,,,,False,,,
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,pairings,list,,,,07,Usage,use_case|how,additionalProperty,blank,missing,,,,,False,,,
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,occasions,list,,,,07,Usage,use_case|when,additionalProperty,blank,missing,,,,,False,,,
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,gifting_suitable,boolean,,,,07,Usage,use_case|why,additionalProperty,blank,missing,,,,,False,,,
+Usage & occasions,tiramisu.usage,Usage & occasions,system,2,recipes,list,,,,07,Usage,how|use_case,additionalProperty,blank,missing,,,,,False,,,
+Label & compliance,tiramisu.compliance,Label & compliance,system,2,fssai_licence,text,,,,09,Compliance,trust,additionalProperty,blank,missing,,,,,False,,,
+Label & compliance,tiramisu.compliance,Label & compliance,system,2,manufacturer_address,text,,,,09,Compliance,trust|where,additionalProperty,blank,missing,,,,,False,,,
+Label & compliance,tiramisu.compliance,Label & compliance,system,2,marketer_address,text,,,,09,Compliance,trust|where,additionalProperty,blank,missing,,,,,False,,,
+Label & compliance,tiramisu.compliance,Label & compliance,system,2,regulatory_category,text,,,,09,Compliance,trust|what,additionalProperty,blank,missing,,,,,False,,,
+Label & compliance,tiramisu.compliance,Label & compliance,system,2,certifications,list,,,,09,Compliance,trust,hasCertification,blank,missing,,,,,False,,,
+Label & compliance,tiramisu.compliance,Label & compliance,system,2,net_quantity_declared,boolean,True,,,09,Compliance,trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,True [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,price,currency,475,INR,,08,Commercial,pricing|comparison,offers.price,filled,on_page,high,s1,T1,True,False,,,475 [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,price_qualifier,text,Inclusive of all taxes,,,08,Commercial,pricing,offers.description,filled,on_page,high,s1,T1,True,False,,,Inclusive of all taxes [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,mrp,currency,,INR,,08,Commercial,pricing,offers.price,blank,missing,,,,,False,,,
+Price & buying,tiramisu.commercial,Price & buying,system,2,price_per_unit,text,₹3.96 per g,,derived (tier D),08,Commercial,pricing|comparison,UnitPriceSpecification,filled,on_page,high,s1,T1,True,False,,,₹3.96 per g [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,current_offers,list,"10% off orders above ₹2,000 with code GET10",,site-wide banner,08,Commercial,pricing|when,offers.description,filled,on_page,high,s1,T1,True,False,,,"10% off orders above ₹2,000 with code GET10 [s1]"
+Price & buying,tiramisu.commercial,Price & buying,system,2,emi_options,text,,,,08,Commercial,pricing|how,additionalProperty,blank,missing,,,,,False,,,
+Price & buying,tiramisu.commercial,Price & buying,system,2,buy_online_url,url,https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse,,,08,Commercial,how|where,offers.url,filled,on_page,high,s1,T1,True,False,,,https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,delivery_time,number,1-4 days,days,varies by pincode,08,Commercial,when|where,offers.deliveryLeadTime,filled,on_page,high,s1,T1,True,False,,,1-4 days [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,delivery_cost,currency,,INR,,08,Commercial,pricing|where,offers.shippingDetails,blank,missing,,,,,False,,,
+Price & buying,tiramisu.commercial,Price & buying,system,2,return_policy,text,,,,08,Commercial,trust|how,hasMerchantReturnPolicy,blank,missing,,,,,False,,,
+Price & buying,tiramisu.commercial,Price & buying,system,2,availability,enum,In stock,,JSON-LD,08,Commercial,where|when,offers.availability,filled,on_page,high,s1,T1,True,False,,,In stock [s1]
+Price & buying,tiramisu.commercial,Price & buying,system,2,regional_availability,list,,,,08,Commercial,where|location,offers.eligibleRegion,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.warranty,Warranty / guarantee,service,3,term,text,,,,08,Commercial,ownership|trust,additionalProperty,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.warranty,Warranty / guarantee,service,3,type,text,,,,08,Commercial,ownership|how,additionalProperty,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.warranty,Warranty / guarantee,service,3,covers,text,,,,08,Commercial,ownership,additionalProperty,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.warranty,Warranty / guarantee,service,3,voided_by,list,,,,08,Commercial,trust,additionalProperty,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.support,Customer support,service,3,phone,text,,,,09,Compliance,how|where,telephone,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.support,Customer support,service,3,email,text,,,,09,Compliance,how,email,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.support,Customer support,service,3,hours,text,,,,09,Compliance,when,hoursAvailable,blank,missing,,,,,False,,,
+Ownership & services,tiramisu.services.support,Customer support,service,3,complaint_process,text,,,,09,Compliance,how|trust,additionalProperty,blank,missing,,,,,False,,,
+Reviews & ratings,tiramisu.reviews,Reviews & ratings,system,2,first_party_rating,number,5,score,single review; text is about Fabelle dark chocolate,14,Reviews,trust,aggregateRating.ratingValue,filled,on_page,high,s1,T1,True,True,"The only review (5 stars, also in JSON-LD aggregateRating) is about Fabelle dark chocolate, not this bar",high,5 [s1]
+Reviews & ratings,tiramisu.reviews,Reviews & ratings,system,2,first_party_review_count,number,1,reviews,,14,Reviews,trust,aggregateRating.reviewCount,filled,on_page,high,s1,T1,True,False,,,1 [s1]
+Reviews & ratings,tiramisu.reviews,Reviews & ratings,system,2,expert_review_verdicts,list,,,,14,Reviews,trust|comparison,review,blank,missing,,,,,False,,,
+Reviews & ratings,tiramisu.reviews,Reviews & ratings,system,2,common_praise,list,,,,14,Reviews,why|trust,additionalProperty,blank,missing,,,,,False,,,
+Reviews & ratings,tiramisu.reviews,Reviews & ratings,system,2,common_complaints,list,,,,14,Reviews,trust,additionalProperty,blank,missing,,,,,False,,,
+Media,tiramisu.media.pack_front,Pack front,media_asset,3,url,url,https://fabelle.in/cdn/shop/files/tiramisu_chocolate_large_f1ce955a-7cf9-4617-88d2-5d5bd3b661b9.avif,,,13,Media,what,image,filled,on_page,high,s1,T1,True,False,,,https://fabelle.in/cdn/shop/files/tiramisu_chocolate_large_f1ce955a-7cf9-4617-88d2-5d5bd3b661b9.avif [s1]
+Media,tiramisu.media.pack_front,Pack front,media_asset,3,alt_text,text,Tiramisu - Milk Chocolate Bar filled with Coffee Mousse,,same alt text on all 7 images,13,Media,what,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Tiramisu - Milk Chocolate Bar filled with Coffee Mousse [s1]
+Media,tiramisu.media.pack_back,Pack back (label legible),media_asset,3,url,url,,,,13,Media,what,image,blank,missing,,,,,False,,,
+Media,tiramisu.media.pack_back,Pack back (label legible),media_asset,3,alt_text,text,,,,13,Media,what,additionalProperty,blank,missing,,,,,False,,,
+Media,tiramisu.media.nutrition_panel,Nutrition panel,media_asset,3,url,url,,,,13,Media,what,image,blank,missing,,,,,False,,,
+Media,tiramisu.media.nutrition_panel,Nutrition panel,media_asset,3,alt_text,text,,,,13,Media,what,additionalProperty,blank,missing,,,,,False,,,
+Media,tiramisu.media.out_of_pack,Product out of pack,media_asset,3,url,url,,,,13,Media,what,image,blank,missing,,,,,False,,,
+Media,tiramisu.media.out_of_pack,Product out of pack,media_asset,3,alt_text,text,,,,13,Media,what,additionalProperty,blank,missing,,,,,False,,,
+Media,tiramisu.media.video,Video,media_asset,3,url,url,,,,13,Media,what,image,blank,missing,,,,,False,,,
+Media,tiramisu.media.video,Video,media_asset,3,alt_text,text,,,,13,Media,what,additionalProperty,blank,missing,,,,,False,,,
+Sustainability,tiramisu.sustain,Sustainability,system,2,packaging_material,text,,,,04,Origin,material|trust,additionalProperty,blank,missing,,,,,False,,,
+Sustainability,tiramisu.sustain,Sustainability,system,2,packaging_recyclable,boolean,,,,04,Origin,trust|how,additionalProperty,blank,missing,,,,,False,,,
+Sustainability,tiramisu.sustain,Sustainability,system,2,recycled_content,number,,%,,04,Origin,material|trust,additionalProperty,blank,missing,,,,,False,,,
+Sustainability,tiramisu.sustain,Sustainability,system,2,sourcing_programme,text,,,,04,Origin,trust|why,additionalProperty,blank,missing,,,,,False,,,
+Sustainability,tiramisu.sustain,Sustainability,system,2,lifecycle_co2,number,,kg CO2e,,04,Origin,why|trust,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.brand_store,Brand store,offer,3,available,boolean,True,,,08,Commercial,where|location,offers.availability,filled,on_page,high,s1,T1,True,False,,,True [s1]
+Where to buy,tiramisu.channels.brand_store,Brand store,offer,3,price,currency,475,INR,,08,Commercial,pricing|location|comparison,offers.price,filled,on_page,high,s1,T1,True,False,,,475 [s1]
+Where to buy,tiramisu.channels.brand_store,Brand store,offer,3,pack_or_config,text,120 g,,,06,Formats & variants,model|pricing,additionalProperty,filled,on_page,high,s1,T1,True,False,,,120 g [s1]
+Where to buy,tiramisu.channels.brand_store,Brand store,offer,3,listing_url,url,,,,08,Commercial,where|how,offers.url,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.brand_store,Brand store,offer,3,consistent_with_brand_page,boolean,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.amazon,Amazon,offer,3,available,boolean,,,,08,Commercial,where|location,offers.availability,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.amazon,Amazon,offer,3,price,currency,,INR,,08,Commercial,pricing|location|comparison,offers.price,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.amazon,Amazon,offer,3,pack_or_config,text,,,,06,Formats & variants,model|pricing,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.amazon,Amazon,offer,3,listing_url,url,,,,08,Commercial,where|how,offers.url,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.amazon,Amazon,offer,3,consistent_with_brand_page,boolean,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.flipkart,Flipkart,offer,3,available,boolean,,,,08,Commercial,where|location,offers.availability,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.flipkart,Flipkart,offer,3,price,currency,,INR,,08,Commercial,pricing|location|comparison,offers.price,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.flipkart,Flipkart,offer,3,pack_or_config,text,,,,06,Formats & variants,model|pricing,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.flipkart,Flipkart,offer,3,listing_url,url,,,,08,Commercial,where|how,offers.url,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.flipkart,Flipkart,offer,3,consistent_with_brand_page,boolean,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.bigbasket,BigBasket,offer,3,available,boolean,True,,,08,Commercial,where|location,offers.availability,filled,elsewhere_only,medium,s2,T4,False,False,,,True [s2]
+Where to buy,tiramisu.channels.bigbasket,BigBasket,offer,3,price,currency,330.86,INR,131 g pack; from search result,08,Commercial,pricing|location|comparison,offers.price,filled,elsewhere_only,medium,s2,T4,False,False,,,330.86 [s2]
+Where to buy,tiramisu.channels.bigbasket,BigBasket,offer,3,pack_or_config,text,131 g,,,06,Formats & variants,model|pricing,additionalProperty,filled,elsewhere_only,medium,s2,T4,False,False,,,131 g [s2]
+Where to buy,tiramisu.channels.bigbasket,BigBasket,offer,3,listing_url,url,https://www.bigbasket.com/pd/40185191/fabelle-tiramisu-centre-filled-chocolate-bar-rich-creamy-smooth-131-g/,,,08,Commercial,where|how,offers.url,filled,elsewhere_only,low,s2,T4,False,False,,,https://www.bigbasket.com/pd/40185191/fabelle-tiramisu-centre-filled-chocolate-bar-rich-creamy-smooth-131-g/ [s2]
+Where to buy,tiramisu.channels.bigbasket,BigBasket,offer,3,consistent_with_brand_page,boolean,False,,,15,Governance,trust,additionalProperty,filled,elsewhere_only,low,s2,T4,False,False,,,False [s2]
+Where to buy,tiramisu.channels.blinkit,Blinkit,offer,3,available,boolean,,,,08,Commercial,where|location,offers.availability,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.blinkit,Blinkit,offer,3,price,currency,,INR,,08,Commercial,pricing|location|comparison,offers.price,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.blinkit,Blinkit,offer,3,pack_or_config,text,,,,06,Formats & variants,model|pricing,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.blinkit,Blinkit,offer,3,listing_url,url,,,,08,Commercial,where|how,offers.url,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.blinkit,Blinkit,offer,3,consistent_with_brand_page,boolean,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.zepto,Zepto,offer,3,available,boolean,,,,08,Commercial,where|location,offers.availability,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.zepto,Zepto,offer,3,price,currency,,INR,,08,Commercial,pricing|location|comparison,offers.price,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.zepto,Zepto,offer,3,pack_or_config,text,,,,06,Formats & variants,model|pricing,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.zepto,Zepto,offer,3,listing_url,url,,,,08,Commercial,where|how,offers.url,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.zepto,Zepto,offer,3,consistent_with_brand_page,boolean,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.swiggy_instamart,Swiggy Instamart,offer,3,available,boolean,,,,08,Commercial,where|location,offers.availability,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.swiggy_instamart,Swiggy Instamart,offer,3,price,currency,,INR,,08,Commercial,pricing|location|comparison,offers.price,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.swiggy_instamart,Swiggy Instamart,offer,3,pack_or_config,text,,,,06,Formats & variants,model|pricing,additionalProperty,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.swiggy_instamart,Swiggy Instamart,offer,3,listing_url,url,,,,08,Commercial,where|how,offers.url,blank,missing,,,,,False,,,
+Where to buy,tiramisu.channels.swiggy_instamart,Swiggy Instamart,offer,3,consistent_with_brand_page,boolean,,,,15,Governance,trust,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),strawberry_cheesecake_bar,Strawberry Cheesecake Bar,variant,1,price,currency,475,INR,,08,Commercial,pricing|comparison,offers.price,filled,on_page,high,s1,T1,True,False,,,475 [s1]
+(product / variant level),strawberry_cheesecake_bar,Strawberry Cheesecake Bar,variant,1,key_difference,text,"Dessert-inspired milk chocolate, strawberry cheesecake flavour",,,11,Comparison,comparison|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Dessert-inspired milk chocolate, strawberry cheesecake flavour [s1]"
+(product / variant level),strawberry_cheesecake_bar,Strawberry Cheesecake Bar,variant,1,size_or_config,text,,,,06,Formats & variants,model|size|comparison,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),open_secret_milk_chocolate_bar,Open Secret Milk Chocolate Bar,variant,1,price,currency,575,INR,,08,Commercial,pricing|comparison,offers.price,filled,on_page,high,s1,T1,True,False,,,575 [s1]
+(product / variant level),open_secret_milk_chocolate_bar,Open Secret Milk Chocolate Bar,variant,1,key_difference,text,Milk chocolate topped with exotic nuts and berries,,,11,Comparison,comparison|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Milk chocolate topped with exotic nuts and berries [s1]
+(product / variant level),open_secret_milk_chocolate_bar,Open Secret Milk Chocolate Bar,variant,1,size_or_config,text,,,,06,Formats & variants,model|size|comparison,additionalProperty,blank,missing,,,,,False,,,
+(product / variant level),kunafa_bar,Kunafa Bar,variant,1,price,currency,845,INR,,08,Commercial,pricing|comparison,offers.price,filled,on_page,high,s1,T1,True,False,,,845 [s1]
+(product / variant level),kunafa_bar,Kunafa Bar,variant,1,key_difference,text,Pistachio kunafa-filled milk chocolate bar,,,11,Comparison,comparison|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Pistachio kunafa-filled milk chocolate bar [s1]
+(product / variant level),kunafa_bar,Kunafa Bar,variant,1,size_or_config,text,,,,06,Formats & variants,model|size|comparison,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.lindt_excellence,Lindt Excellence,competitor,3,price,currency,,INR,,11,Comparison,comparison|pricing,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.lindt_excellence,Lindt Excellence,competitor,3,size_or_config,text,,,,11,Comparison,comparison|size,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.lindt_excellence,Lindt Excellence,competitor,3,key_spec,text,,,,11,Comparison,comparison|performance,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.lindt_excellence,Lindt Excellence,competitor,3,our_advantage,text,,,,11,Comparison,comparison|why,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.lindt_excellence,Lindt Excellence,competitor,3,their_advantage,text,,,,11,Comparison,comparison,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.cadbury_dairy_milk_silk,Cadbury Dairy Milk Silk,competitor,3,price,currency,,INR,,11,Comparison,comparison|pricing,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.cadbury_dairy_milk_silk,Cadbury Dairy Milk Silk,competitor,3,size_or_config,text,,,,11,Comparison,comparison|size,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.cadbury_dairy_milk_silk,Cadbury Dairy Milk Silk,competitor,3,key_spec,text,,,,11,Comparison,comparison|performance,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.cadbury_dairy_milk_silk,Cadbury Dairy Milk Silk,competitor,3,our_advantage,text,,,,11,Comparison,comparison|why,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.cadbury_dairy_milk_silk,Cadbury Dairy Milk Silk,competitor,3,their_advantage,text,,,,11,Comparison,comparison,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.amul_india_single_origin_milk_chocolate,Amul India Single Origin Milk Chocolate,competitor,3,price,currency,,INR,,11,Comparison,comparison|pricing,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.amul_india_single_origin_milk_chocolate,Amul India Single Origin Milk Chocolate,competitor,3,size_or_config,text,,,,11,Comparison,comparison|size,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.amul_india_single_origin_milk_chocolate,Amul India Single Origin Milk Chocolate,competitor,3,key_spec,text,,,,11,Comparison,comparison|performance,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.amul_india_single_origin_milk_chocolate,Amul India Single Origin Milk Chocolate,competitor,3,our_advantage,text,,,,11,Comparison,comparison|why,additionalProperty,blank,missing,,,,,False,,,
+Competitors,tiramisu.competitors.amul_india_single_origin_milk_chocolate,Amul India Single Origin Milk Chocolate,competitor,3,their_advantage,text,,,,11,Comparison,comparison,additionalProperty,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.dessert_style_indulgence,Dessert-style indulgence,use_case,3,for_whom,text,,,,07,Usage,who|use_case,audience,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.dessert_style_indulgence,Dessert-style indulgence,use_case,3,not_for,text,,,,07,Usage,who|use_case,additionalProperty,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.dessert_style_indulgence,Dessert-style indulgence,use_case,3,verdict,enum,,,,07,Usage,scenario|why,additionalProperty,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.gifting,Gifting,use_case,3,for_whom,text,,,,07,Usage,who|use_case,audience,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.gifting,Gifting,use_case,3,not_for,text,,,,07,Usage,who|use_case,additionalProperty,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.gifting,Gifting,use_case,3,verdict,enum,,,,07,Usage,scenario|why,additionalProperty,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.pairing_with_coffee,Pairing with coffee,use_case,3,for_whom,text,,,,07,Usage,who|use_case,audience,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.pairing_with_coffee,Pairing with coffee,use_case,3,not_for,text,,,,07,Usage,who|use_case,additionalProperty,blank,missing,,,,,False,,,
+Use cases,tiramisu.usecases.pairing_with_coffee,Pairing with coffee,use_case,3,verdict,enum,,,,07,Usage,scenario|why,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.conched_and_perfected_by_itc_master_choc,Conched and perfected by ITC Master Chocolatiers,claim,3,claim_text,text,Conched and perfected by ITC Master Chocolatiers,,,10,Claims,trust|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Conched and perfected by ITC Master Chocolatiers [s1]
+Claims,tiramisu.claims.conched_and_perfected_by_itc_master_choc,Conched and perfected by ITC Master Chocolatiers,claim,3,claim_type,enum,Craft / process,,,10,Claims,trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Craft / process [s1]
+Claims,tiramisu.claims.conched_and_perfected_by_itc_master_choc,Conched and perfected by ITC Master Chocolatiers,claim,3,evidence,text,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.conched_and_perfected_by_itc_master_choc,Conched and perfected by ITC Master Chocolatiers,claim,3,verified,boolean,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.hand_crafted_chocolate_twist,Hand-crafted chocolate twist,claim,3,claim_text,text,Hand-crafted chocolate twist,,,10,Claims,trust|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Hand-crafted chocolate twist [s1]
+Claims,tiramisu.claims.hand_crafted_chocolate_twist,Hand-crafted chocolate twist,claim,3,claim_type,enum,Craft / process,,,10,Claims,trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Craft / process [s1]
+Claims,tiramisu.claims.hand_crafted_chocolate_twist,Hand-crafted chocolate twist,claim,3,evidence,text,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.hand_crafted_chocolate_twist,Hand-crafted chocolate twist,claim,3,verified,boolean,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.fast_and_melt_free_delivery,Fast and melt-free delivery,claim,3,claim_text,text,Fast and melt-free delivery in 1-4 days,,,10,Claims,trust|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Fast and melt-free delivery in 1-4 days [s1]
+Claims,tiramisu.claims.fast_and_melt_free_delivery,Fast and melt-free delivery,claim,3,claim_type,enum,Service,,,10,Claims,trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Service [s1]
+Claims,tiramisu.claims.fast_and_melt_free_delivery,Fast and melt-free delivery,claim,3,evidence,text,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.fast_and_melt_free_delivery,Fast and melt-free delivery,claim,3,verified,boolean,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.fresh_and_original,Fresh and original,claim,3,claim_text,text,Fresh and original,,,10,Claims,trust|why,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Fresh and original [s1]
+Claims,tiramisu.claims.fresh_and_original,Fresh and original,claim,3,claim_type,enum,Authenticity,,,10,Claims,trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Authenticity [s1]
+Claims,tiramisu.claims.fresh_and_original,Fresh and original,claim,3,evidence,text,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+Claims,tiramisu.claims.fresh_and_original,Fresh and original,claim,3,verified,boolean,,,,10,Claims,trust,additionalProperty,blank,missing,,,,,False,,,
+How-to guides,tiramisu.howto.how_to_store,How to store,service,3,steps,list,"Store in a cool, dry place at 15-20°C with low humidity",,,07,Usage,how,HowTo.step,filled,on_page,high,s1,T1,True,False,,,"Store in a cool, dry place at 15-20°C with low humidity [s1]"
+How-to guides,tiramisu.howto.how_to_store,How to store,service,3,you_need,list,,,,07,Usage,how,HowTo.tool,blank,missing,,,,,False,,,
+How-to guides,tiramisu.howto.how_to_store,How to store,service,3,total_time,text,,,,07,Usage,how|when,HowTo.totalTime,blank,missing,,,,,False,,,
+How-to guides,tiramisu.howto.how_to_store,How to store,service,3,warnings,list,Softens and loses gloss at higher temperatures,,,07,Usage,how|trust,additionalProperty,filled,on_page,high,s1,T1,True,False,,,Softens and loses gloss at higher temperatures [s1]
+How-to guides,tiramisu.howto.how_to_store,How to store,service,3,url,url,,,,07,Usage,how,HowTo,blank,missing,,,,,False,,,
+Colour & pack options,tiramisu.options.120_g_bar,120 g bar,option,3,official_name,text,,,,06,Formats & variants,colour|model,color,blank,missing,,,,,False,,,
+Colour & pack options,tiramisu.options.120_g_bar,120 g bar,option,3,finish,text,,,,06,Formats & variants,colour|material,additionalProperty,blank,missing,,,,,False,,,
+Colour & pack options,tiramisu.options.120_g_bar,120 g bar,option,3,image_url,url,,,,13,Media,colour,image,blank,missing,,,,,False,,,
+Colour & pack options,tiramisu.options.120_g_bar,120 g bar,option,3,price_delta,currency,,INR,,08,Commercial,colour|pricing,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.milk_chocolate,Milk chocolate shell,subcomponent,3,share,number,65,%,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,65 [s1]
+Composition,tiramisu.composition.milk_chocolate,Milk chocolate shell,subcomponent,3,ingredients,list,"Sugar, cocoa butter, milk solids, cocoa solids, lecithin (soy), nature identical flavouring",,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Sugar, cocoa butter, milk solids, cocoa solids, lecithin (soy), nature identical flavouring [s1]"
+Composition,tiramisu.composition.milk_chocolate,Milk chocolate shell,subcomponent,3,role,text,,,,03,Composition/Construction,what|why,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.milk_chocolate,Milk chocolate shell,subcomponent,3,origin,text,,,,04,Origin,where|trust,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.coffee_mousse,Coffee milk mousse,subcomponent,3,share,number,17.5,%,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,17.5 [s1]
+Composition,tiramisu.composition.coffee_mousse,Coffee milk mousse,subcomponent,3,ingredients,list,"Sugar, refined palmolein, cocoa solids, milk solids, soluble coffee powder (0.3%), emulsifiers, flavouring, iodized salt",,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Sugar, refined palmolein, cocoa solids, milk solids, soluble coffee powder (0.3%), emulsifiers, flavouring, iodized salt [s1]"
+Composition,tiramisu.composition.coffee_mousse,Coffee milk mousse,subcomponent,3,role,text,,,,03,Composition/Construction,what|why,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.coffee_mousse,Coffee milk mousse,subcomponent,3,origin,text,,,,04,Origin,where|trust,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.cheese_mousse,Cheese mousse,subcomponent,3,share,number,15.5,%,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,15.5 [s1]
+Composition,tiramisu.composition.cheese_mousse,Cheese mousse,subcomponent,3,ingredients,list,"Refined palmolein, sugar, milk solids, cheese powder (1.2%), cocoa butter, emulsifiers, flavouring",,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Refined palmolein, sugar, milk solids, cheese powder (1.2%), cocoa butter, emulsifiers, flavouring [s1]"
+Composition,tiramisu.composition.cheese_mousse,Cheese mousse,subcomponent,3,role,text,,,,03,Composition/Construction,what|why,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.cheese_mousse,Cheese mousse,subcomponent,3,origin,text,,,,04,Origin,where|trust,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.cereal_crumbs,Cereal crumbs,subcomponent,3,share,number,,%,,03,Composition/Construction,what|material,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.cereal_crumbs,Cereal crumbs,subcomponent,3,ingredients,list,"Sugar, refined wheat flour (maida), edible vegetable fat, milk solids, salt, malt extract, INS 500(ii), soy lecithin, INS 307b",,,03,Composition/Construction,what|material,additionalProperty,filled,on_page,high,s1,T1,True,False,,,"Sugar, refined wheat flour (maida), edible vegetable fat, milk solids, salt, malt extract, INS 500(ii), soy lecithin, INS 307b [s1]"
+Composition,tiramisu.composition.cereal_crumbs,Cereal crumbs,subcomponent,3,role,text,,,,03,Composition/Construction,what|why,additionalProperty,blank,missing,,,,,False,,,
+Composition,tiramisu.composition.cereal_crumbs,Cereal crumbs,subcomponent,3,origin,text,,,,04,Origin,where|trust,additionalProperty,blank,missing,,,,,False,,,

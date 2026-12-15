@@ -1,0 +1,8885 @@
+{
+ "meta": {
+  "product": "Fabelle Tiramisu Milk Chocolate Bar",
+  "brand": "Fabelle",
+  "family": "Fabelle Classic Bar",
+  "variant_id": "tiramisu",
+  "alias": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse",
+  "market": "IN",
+  "as_of": "2026-12-15",
+  "canonical_url": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse",
+  "page_source_id": "s1",
+  "assumptions": [
+   "Page read in a browser: plain fetch got HTTP 429 from the Shopify store. The facts are in the server HTML, but ingredients, nutrition, storage and delivery sit inside collapsed accordions.",
+   "Structured data is thin: Product JSON-LD has an empty description, brand 'itc-fabelle' (store handle) and no GTIN, although the page shows EAN 8901725105907.",
+   "Shopify product feed: barcode blank, weight 0, product_type blank, body_html empty. Feeds built from it carry no weight, EAN or description.",
+   "Meta and OG description is the generic 'Fabelle Chocolates store'. Breadcrumb is Home only, so there is no category path.",
+   "No veg mark, shelf life, FSSAI licence number, manufacturer address or country of origin in the page text. FSSAI appears as a logo image only.",
+   "Schema mode: page only, plus one BigBasket listing (from search results) recorded because it contradicts pack size and price."
+  ],
+  "category_template": "packaged-food",
+  "intents": [
+   "identity",
+   "spec",
+   "ingredients",
+   "nutrition",
+   "diet_allergen",
+   "taste",
+   "usage_recipe",
+   "storage",
+   "price",
+   "buy",
+   "compare",
+   "reviews",
+   "quality",
+   "safety",
+   "guarantee",
+   "support",
+   "suitability",
+   "sustainability",
+   "how_to",
+   "colour_design",
+   "gifting"
+  ]
+ },
+ "sources": [
+  {
+   "id": "s1",
+   "tier": "T1",
+   "title": "Fabelle Tiramisu product page (incl. its JSON-LD and Shopify product JSON)",
+   "url": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse?variant=54037190738195",
+   "accessed": "2026-12-15"
+  },
+  {
+   "id": "s2",
+   "tier": "T4",
+   "title": "BigBasket: Fabelle Tiramisu Centre Filled Chocolate Bar 131 g (search result)",
+   "url": "https://www.bigbasket.com/pd/40185191/fabelle-tiramisu-centre-filled-chocolate-bar-rich-creamy-smooth-131-g/",
+   "accessed": "2026-12-15"
+  }
+ ],
+ "nodes": [
+  {
+   "id": "family",
+   "type": "product_group",
+   "name": "Fabelle Classic Bar",
+   "parent": "",
+   "level": 0,
+   "attributes": [
+    {
+     "name": "family_name",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "model"
+     ],
+     "schema_path": "name",
+     "value": "Fabelle Classic Bar",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Fabelle Classic Bar",
+       "source": "s1",
+       "raw": "Brand: Fabelle Classic Bar"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "brand",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "model",
+      "what"
+     ],
+     "schema_path": "brand",
+     "value": "Fabelle",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Fabelle",
+       "source": "s1",
+       "raw": "Brand: Fabelle Classic Bar"
+      },
+      {
+       "value": "itc-fabelle",
+       "source": "s1",
+       "raw": "\"brand\":{\"name\":\"itc-fabelle\"}"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": true,
+     "conflict_note": "Visible copy says Fabelle; Product JSON-LD brand is the store handle 'itc-fabelle'",
+     "severity": "medium"
+    },
+    {
+     "name": "manufacturer",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "model",
+      "who"
+     ],
+     "schema_path": "manufacturer",
+     "value": "ITC Ltd",
+     "qualifier": "inferred from site copyright footer",
+     "values": [
+      {
+       "value": "ITC Ltd",
+       "source": "s1",
+       "raw": "COPYRIGHT © 2026 ITC LTD."
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "medium",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "marketer",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "who",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "variants",
+     "unit": "",
+     "data_type": "list",
+     "block": "06",
+     "facets": [
+      "model"
+     ],
+     "schema_path": "hasVariant",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "launch_date",
+     "unit": "",
+     "data_type": "date",
+     "block": "01",
+     "facets": [
+      "model",
+      "when"
+     ],
+     "schema_path": "releaseDate",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "category_path",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "category",
+     "value": "Luxury chocolate",
+     "qualifier": "typo on page; JSON-LD category 'Chocolate'",
+     "values": [
+      {
+       "value": "Luxury chocolate",
+       "source": "s1",
+       "raw": "Type: Luxury Choclate"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "heritage_story",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "why",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu",
+   "type": "variant",
+   "name": "Fabelle Tiramisu Milk Chocolate Bar",
+   "parent": "family",
+   "level": 1,
+   "attributes": [
+    {
+     "name": "product_name",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "model"
+     ],
+     "schema_path": "name",
+     "value": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse",
+       "source": "s1",
+       "raw": "H1 product title"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "model_or_sku",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "model"
+     ],
+     "schema_path": "sku",
+     "value": "FCH20300P",
+     "qualifier": "JSON-LD only, not in visible text",
+     "values": [
+      {
+       "value": "FCH20300P",
+       "source": "s1",
+       "raw": "\"sku\":\"FCH20300P\""
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "gtin",
+     "unit": "",
+     "data_type": "text",
+     "block": "01",
+     "facets": [
+      "model"
+     ],
+     "schema_path": "gtin",
+     "value": "8901725105907",
+     "qualifier": "visible text only; missing from JSON-LD and Shopify barcode",
+     "values": [
+      {
+       "value": "8901725105907",
+       "source": "s1",
+       "raw": "EAN Code: 8901725105907"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "aliases",
+     "unit": "",
+     "data_type": "list",
+     "block": "01",
+     "facets": [
+      "model",
+      "what"
+     ],
+     "schema_path": "alternateName",
+     "value": "Tiramisu Inspired Chocolate Bar",
+     "qualifier": "subtitle",
+     "values": [
+      {
+       "value": "Tiramisu Inspired Chocolate Bar",
+       "source": "s1",
+       "raw": "Tiramisu Inspired Chocolate Bar"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "not_to_be_confused_with",
+     "unit": "",
+     "data_type": "list",
+     "block": "01",
+     "facets": [
+      "model",
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "position_in_range",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "model",
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "status",
+     "unit": "",
+     "data_type": "enum",
+     "block": "01",
+     "facets": [
+      "model",
+      "when"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "one_liner",
+     "unit": "",
+     "data_type": "text",
+     "block": "02",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "disambiguatingDescription",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "short_description",
+     "unit": "",
+     "data_type": "text",
+     "block": "02",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "description",
+     "value": "Creamy centre of mascarpone cheese and coffee mousse in a rich milk chocolate shell",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Creamy centre of mascarpone cheese and coffee mousse in a rich milk chocolate shell",
+       "source": "s1",
+       "raw": "creamy center of Mascarpone cheese and coffee mousse"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_benefits",
+     "unit": "",
+     "data_type": "list",
+     "block": "02",
+     "facets": [
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "country_of_origin",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "countryOfOrigin",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "manufacturing_plant",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "countryOfAssembly",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "last_verified",
+     "unit": "",
+     "data_type": "date",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "dateModified",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "data_owner",
+     "unit": "",
+     "data_type": "text",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.pack",
+   "type": "system",
+   "name": "Pack & format",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "net_weight",
+     "unit": "g",
+     "data_type": "number",
+     "block": "06",
+     "facets": [
+      "size",
+      "model"
+     ],
+     "schema_path": "weight",
+     "value": 120,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 120,
+       "source": "s1",
+       "raw": "Weight: 120 gm"
+      },
+      {
+       "value": 131,
+       "source": "s2",
+       "raw": "131 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": true,
+     "conflict_note": "Brand page: 120 g at ₹475. BigBasket: 131 g at MRP ₹350. AI sees two packs under one name",
+     "severity": "medium"
+    },
+    {
+     "name": "pack_type",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "shape",
+      "size"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "format",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "shape",
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Centre-filled bar",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Centre-filled bar",
+       "source": "s1",
+       "raw": "CentreFill"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "unit_count",
+     "unit": "units",
+     "data_type": "number",
+     "block": "06",
+     "facets": [
+      "size"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "serving_size",
+     "unit": "g",
+     "data_type": "number",
+     "block": "06",
+     "facets": [
+      "size",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 15,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 15,
+       "source": "s1",
+       "raw": "%RDA per serve - 15 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "servings_per_pack",
+     "unit": "servings",
+     "data_type": "number",
+     "block": "06",
+     "facets": [
+      "size",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 8,
+     "qualifier": "derived (tier D): net weight / serve size",
+     "values": [
+      {
+       "value": 8,
+       "source": "s1",
+       "raw": "120 g / 15 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_dimensions",
+     "unit": "mm",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "size"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.composition",
+   "type": "system",
+   "name": "Composition",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "ingredient_list",
+     "unit": "",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "ingredientStatement",
+     "value": "Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",
+       "source": "s1",
+       "raw": "Milk chocolate (65%) ... Centre filling (35%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "ingredient_count",
+     "unit": "ingredients",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "hero_ingredients",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Mascarpone cheese and coffee mousse",
+     "qualifier": "marketing copy",
+     "values": [
+      {
+       "value": "Mascarpone cheese and coffee mousse",
+       "source": "s1",
+       "raw": "coffee mousse with mascarpone cheese"
+      },
+      {
+       "value": "Cheese powder (1.2%) in cheese mousse; soluble coffee powder (0.3%) in coffee mousse",
+       "source": "s1",
+       "raw": "Cheese powder (1.2%) ... Soluble coffee powder (0.3%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": true,
+     "conflict_note": "Description says mascarpone cheese; the ingredient list has no mascarpone, only cheese powder (1.2%) in a palmolein-based cheese mousse",
+     "severity": "high"
+    },
+    {
+     "name": "key_ingredient_share",
+     "unit": "%",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Milk chocolate 65%; centre filling 35% (coffee mousse 17.5%, cheese mousse 15.5%)",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Milk chocolate 65%; centre filling 35% (coffee mousse 17.5%, cheese mousse 15.5%)",
+       "source": "s1",
+       "raw": "Milk chocolate (65%); Centre filling (35%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.composition.additives",
+   "type": "subcomponent",
+   "name": "Additives",
+   "parent": "tiramisu.composition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "emulsifiers",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Lecithin (from soyabean); mono- and di-glycerides of fatty acids (from palm oil)",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Lecithin (from soyabean); mono- and di-glycerides of fatty acids (from palm oil)",
+       "source": "s1",
+       "raw": "Emulsifiers (Mono- and di-glycerides...)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "flavouring_type",
+     "unit": "",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Nature identical flavouring substances",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Nature identical flavouring substances",
+       "source": "s1",
+       "raw": "Nature identical flavouring substances"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "preservatives",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "added_colours",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "other_additives",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Raising agent INS 500(ii); antioxidant INS 307b",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Raising agent INS 500(ii); antioxidant INS 307b",
+       "source": "s1",
+       "raw": "Raising agent (INS 500(ii)) ... Antioxidant (INS 307b)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.nutrition",
+   "type": "system",
+   "name": "Nutrition",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.nutrition.per100",
+   "type": "component",
+   "name": "Per 100 g",
+   "parent": "tiramisu.nutrition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "energy",
+     "unit": "kcal",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "comparison"
+     ],
+     "schema_path": "nutrition.calories",
+     "value": 597,
+     "qualifier": "approx. values",
+     "values": [
+      {
+       "value": 597,
+       "source": "s1",
+       "raw": "Energy 597 kcal"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "protein",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.proteinContent",
+     "value": 6.7,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 6.7,
+       "source": "s1",
+       "raw": "Protein 6.7 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "carbohydrate",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.carbohydrateContent",
+     "value": 50.3,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 50.3,
+       "source": "s1",
+       "raw": "Carbohydrate 50.3 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "total_sugars",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "comparison"
+     ],
+     "schema_path": "nutrition.sugarContent",
+     "value": 44.0,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 44.0,
+       "source": "s1",
+       "raw": "Total Sugars 44.0 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "added_sugars",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 36.0,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 36.0,
+       "source": "s1",
+       "raw": "Added Sugars 36.0 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "total_fat",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.fatContent",
+     "value": 41.0,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 41.0,
+       "source": "s1",
+       "raw": "Total Fat 41.0 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "saturated_fat",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.saturatedFatContent",
+     "value": 23.6,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 23.6,
+       "source": "s1",
+       "raw": "Saturated fat 23.6 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "trans_fat",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "nutrition.transFatContent",
+     "value": 0.2,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 0.2,
+       "source": "s1",
+       "raw": "Trans fat ... 0.2 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "cholesterol",
+     "unit": "mg",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.cholesterolContent",
+     "value": 120.0,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 120.0,
+       "source": "s1",
+       "raw": "Cholesterol 120.0 mg"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "sodium",
+     "unit": "mg",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.sodiumContent",
+     "value": 97.5,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 97.5,
+       "source": "s1",
+       "raw": "Sodium 97.5 mg"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "fibre",
+     "unit": "g",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "nutrition.fiberContent",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.nutrition.perserve",
+   "type": "component",
+   "name": "Per serve",
+   "parent": "tiramisu.nutrition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "energy",
+     "unit": "kcal",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 89.6,
+     "qualifier": "derived (tier D): per 15 g serve",
+     "values": [
+      {
+       "value": 89.6,
+       "source": "s1",
+       "raw": "597 kcal x 0.15"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "rda_energy",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 4.5,
+     "qualifier": "per 15 g serve",
+     "values": [
+      {
+       "value": 4.5,
+       "source": "s1",
+       "raw": "597 kcal (4.5%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "rda_added_sugars",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 10.8,
+     "qualifier": "per 15 g serve",
+     "values": [
+      {
+       "value": 10.8,
+       "source": "s1",
+       "raw": "36.0 g (10.8%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "rda_saturated_fat",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 15.9,
+     "qualifier": "per 15 g serve",
+     "values": [
+      {
+       "value": 15.9,
+       "source": "s1",
+       "raw": "23.6 g (15.9%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "rda_sodium",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 0.7,
+     "qualifier": "per 15 g serve",
+     "values": [
+      {
+       "value": 0.7,
+       "source": "s1",
+       "raw": "97.5 mg (0.7%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "rda_total_fat",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 9.3,
+     "qualifier": "per 15 g serve",
+     "values": [
+      {
+       "value": 9.3,
+       "source": "s1",
+       "raw": "41.0 g (9.3%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "rda_trans_fat",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 1.5,
+     "qualifier": "per 15 g serve",
+     "values": [
+      {
+       "value": 1.5,
+       "source": "s1",
+       "raw": "0.2 g (1.5%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.diet",
+   "type": "system",
+   "name": "Allergens & diet",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "contains_allergens",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "who",
+      "trust"
+     ],
+     "schema_path": "allergenStatement",
+     "value": "Milk, Soy, Wheat",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Milk, Soy, Wheat",
+       "source": "s1",
+       "raw": "Contains Milk, Soy, Wheat"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "may_contain",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "who",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Nut",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Nut",
+       "source": "s1",
+       "raw": "May contains Nut"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "veg_mark",
+     "unit": "",
+     "data_type": "enum",
+     "block": "09",
+     "facets": [
+      "who",
+      "trust"
+     ],
+     "schema_path": "suitableForDiet",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "vegan",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who"
+     ],
+     "schema_path": "suitableForDiet",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "jain_suitable",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who"
+     ],
+     "schema_path": "suitableForDiet",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "gluten_free",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who"
+     ],
+     "schema_path": "suitableForDiet",
+     "value": false,
+     "qualifier": "derived (tier D) from wheat in cereal crumbs",
+     "values": [
+      {
+       "value": false,
+       "source": "s1",
+       "raw": "Refined wheat flour (Maida)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "egg_free",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who"
+     ],
+     "schema_path": "suitableForDiet",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "palm_oil_free",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": false,
+     "qualifier": "",
+     "values": [
+      {
+       "value": false,
+       "source": "s1",
+       "raw": "Refined palmolein"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "no_msg",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "no_added_preservatives",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "03",
+     "facets": [
+      "who",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "halal",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "09",
+     "facets": [
+      "who",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "organic",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "09",
+     "facets": [
+      "who",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.sensory",
+   "type": "system",
+   "name": "Taste & sensory",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "descriptor",
+     "unit": "",
+     "data_type": "text",
+     "block": "05",
+     "facets": [
+      "what",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic",
+       "source": "s1",
+       "raw": "layered, aromatic, and irresistibly elegant"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "sweet",
+     "unit": "1-5",
+     "data_type": "number",
+     "block": "05",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "salty",
+     "unit": "1-5",
+     "data_type": "number",
+     "block": "05",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "sour_tangy",
+     "unit": "1-5",
+     "data_type": "number",
+     "block": "05",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "bitter",
+     "unit": "1-5",
+     "data_type": "number",
+     "block": "05",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "heat_spice",
+     "unit": "1-5",
+     "data_type": "number",
+     "block": "05",
+     "facets": [
+      "comparison",
+      "who"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "texture",
+     "unit": "",
+     "data_type": "text",
+     "block": "05",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Smooth, creamy centre",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Smooth, creamy centre",
+       "source": "s1",
+       "raw": "smooth textures"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "aroma_notes",
+     "unit": "",
+     "data_type": "list",
+     "block": "05",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Espresso, coffee",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Espresso, coffee",
+       "source": "s1",
+       "raw": "artisanal espresso indulgence"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "finish",
+     "unit": "",
+     "data_type": "text",
+     "block": "05",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "intensity_measure",
+     "unit": "",
+     "data_type": "text",
+     "block": "05",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "closest_to",
+     "unit": "",
+     "data_type": "text",
+     "block": "05",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Italian tiramisu",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Italian tiramisu",
+       "source": "s1",
+       "raw": "reminiscent of the rich Italian Tiramisu"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.origin",
+   "type": "system",
+   "name": "Origin & sourcing",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "ingredient_sourcing",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "maker_credentials",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "trust",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Conched and perfected by ITC Master Chocolatiers",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Conched and perfected by ITC Master Chocolatiers",
+       "source": "s1",
+       "raw": "Conched and perfected by ITC Master Chocolatiers"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.storage",
+   "type": "system",
+   "name": "Storage & shelf life",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "shelf_life",
+     "unit": "months",
+     "data_type": "number",
+     "block": "07",
+     "facets": [
+      "when",
+      "ownership"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "storage_instructions",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "how",
+      "when"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Cool, dry place with low humidity",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Cool, dry place with low humidity",
+       "source": "s1",
+       "raw": "cool, dry place ... and low humidity"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "storage_temperature",
+     "unit": "°C",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "how",
+      "scenario"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "15-20",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "15-20",
+       "source": "s1",
+       "raw": "between 15-20C (59-68F)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "after_opening",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "how",
+      "when"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "heat_sensitivity",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "scenario",
+      "where"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Softens and loses gloss at higher temperatures",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Softens and loses gloss at higher temperatures",
+       "source": "s1",
+       "raw": "can soften and lose its gloss"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.usage",
+   "type": "system",
+   "name": "Usage & occasions",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "how_to_use",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "quantity_per_use",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "cook_or_prep_time",
+     "unit": "min",
+     "data_type": "number",
+     "block": "07",
+     "facets": [
+      "how",
+      "when"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pairings",
+     "unit": "",
+     "data_type": "list",
+     "block": "07",
+     "facets": [
+      "use_case",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "occasions",
+     "unit": "",
+     "data_type": "list",
+     "block": "07",
+     "facets": [
+      "use_case",
+      "when"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "gifting_suitable",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "07",
+     "facets": [
+      "use_case",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "recipes",
+     "unit": "",
+     "data_type": "list",
+     "block": "07",
+     "facets": [
+      "how",
+      "use_case"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.compliance",
+   "type": "system",
+   "name": "Label & compliance",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "fssai_licence",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "manufacturer_address",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "trust",
+      "where"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "marketer_address",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "trust",
+      "where"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "regulatory_category",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "trust",
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "certifications",
+     "unit": "",
+     "data_type": "list",
+     "block": "09",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "hasCertification",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "net_quantity_declared",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "09",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": true,
+     "qualifier": "",
+     "values": [
+      {
+       "value": true,
+       "source": "s1",
+       "raw": "Weight: 120 gm"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.commercial",
+   "type": "system",
+   "name": "Price & buying",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": 475,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 475,
+       "source": "s1",
+       "raw": "₹ 475 Inclusive of all taxes"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price_qualifier",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "pricing"
+     ],
+     "schema_path": "offers.description",
+     "value": "Inclusive of all taxes",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Inclusive of all taxes",
+       "source": "s1",
+       "raw": "INCLUSIVE OF ALL TAXES"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "mrp",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing"
+     ],
+     "schema_path": "offers.price",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price_per_unit",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "comparison"
+     ],
+     "schema_path": "UnitPriceSpecification",
+     "value": "₹3.96 per g",
+     "qualifier": "derived (tier D)",
+     "values": [
+      {
+       "value": "₹3.96 per g",
+       "source": "s1",
+       "raw": "₹475 / 120 g"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "current_offers",
+     "unit": "",
+     "data_type": "list",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "when"
+     ],
+     "schema_path": "offers.description",
+     "value": "10% off orders above ₹2,000 with code GET10",
+     "qualifier": "site-wide banner",
+     "values": [
+      {
+       "value": "10% off orders above ₹2,000 with code GET10",
+       "source": "s1",
+       "raw": "Get 10% off on orders above ₹2000 code: GET10"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "emi_options",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "buy_online_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "how",
+      "where"
+     ],
+     "schema_path": "offers.url",
+     "value": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse",
+       "source": "s1",
+       "raw": "canonical URL"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "delivery_time",
+     "unit": "days",
+     "data_type": "number",
+     "block": "08",
+     "facets": [
+      "when",
+      "where"
+     ],
+     "schema_path": "offers.deliveryLeadTime",
+     "value": "1-4 days",
+     "qualifier": "varies by pincode",
+     "values": [
+      {
+       "value": "1-4 days",
+       "source": "s1",
+       "raw": "Melt-Free Delivery in 1-4 days"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "delivery_cost",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "where"
+     ],
+     "schema_path": "offers.shippingDetails",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "return_policy",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "trust",
+      "how"
+     ],
+     "schema_path": "hasMerchantReturnPolicy",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "availability",
+     "unit": "",
+     "data_type": "enum",
+     "block": "08",
+     "facets": [
+      "where",
+      "when"
+     ],
+     "schema_path": "offers.availability",
+     "value": "In stock",
+     "qualifier": "JSON-LD",
+     "values": [
+      {
+       "value": "In stock",
+       "source": "s1",
+       "raw": "schema.org/InStock"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "regional_availability",
+     "unit": "",
+     "data_type": "list",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.eligibleRegion",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels",
+   "type": "system",
+   "name": "Where to buy",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.services",
+   "type": "system",
+   "name": "Ownership & services",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.services.warranty",
+   "type": "service",
+   "name": "Warranty / guarantee",
+   "parent": "tiramisu.services",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "term",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "ownership",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "type",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "ownership",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "covers",
+     "unit": "",
+     "data_type": "text",
+     "block": "08",
+     "facets": [
+      "ownership"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "voided_by",
+     "unit": "",
+     "data_type": "list",
+     "block": "08",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.services.support",
+   "type": "service",
+   "name": "Customer support",
+   "parent": "tiramisu.services",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "phone",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "how",
+      "where"
+     ],
+     "schema_path": "telephone",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "email",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "how"
+     ],
+     "schema_path": "email",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "hours",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "when"
+     ],
+     "schema_path": "hoursAvailable",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "complaint_process",
+     "unit": "",
+     "data_type": "text",
+     "block": "09",
+     "facets": [
+      "how",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.reviews",
+   "type": "system",
+   "name": "Reviews & ratings",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "first_party_rating",
+     "unit": "score",
+     "data_type": "number",
+     "block": "14",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "aggregateRating.ratingValue",
+     "value": 5,
+     "qualifier": "single review; text is about Fabelle dark chocolate",
+     "values": [
+      {
+       "value": 5,
+       "source": "s1",
+       "raw": "5.0, 1 review"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": true,
+     "conflict_note": "The only review (5 stars, also in JSON-LD aggregateRating) is about Fabelle dark chocolate, not this bar",
+     "severity": "high"
+    },
+    {
+     "name": "first_party_review_count",
+     "unit": "reviews",
+     "data_type": "number",
+     "block": "14",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "aggregateRating.reviewCount",
+     "value": 1,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 1,
+       "source": "s1",
+       "raw": "1 review"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "expert_review_verdicts",
+     "unit": "",
+     "data_type": "list",
+     "block": "14",
+     "facets": [
+      "trust",
+      "comparison"
+     ],
+     "schema_path": "review",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "common_praise",
+     "unit": "",
+     "data_type": "list",
+     "block": "14",
+     "facets": [
+      "why",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "common_complaints",
+     "unit": "",
+     "data_type": "list",
+     "block": "14",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.media",
+   "type": "system",
+   "name": "Media",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.media.pack_front",
+   "type": "media_asset",
+   "name": "Pack front",
+   "parent": "tiramisu.media",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "url",
+     "unit": "",
+     "data_type": "url",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "image",
+     "value": "https://fabelle.in/cdn/shop/files/tiramisu_chocolate_large_f1ce955a-7cf9-4617-88d2-5d5bd3b661b9.avif",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "https://fabelle.in/cdn/shop/files/tiramisu_chocolate_large_f1ce955a-7cf9-4617-88d2-5d5bd3b661b9.avif",
+       "source": "s1",
+       "raw": "og:image"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "alt_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse",
+     "qualifier": "same alt text on all 7 images",
+     "values": [
+      {
+       "value": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse",
+       "source": "s1",
+       "raw": "image alt"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.media.pack_back",
+   "type": "media_asset",
+   "name": "Pack back (label legible)",
+   "parent": "tiramisu.media",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "url",
+     "unit": "",
+     "data_type": "url",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "image",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "alt_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.media.nutrition_panel",
+   "type": "media_asset",
+   "name": "Nutrition panel",
+   "parent": "tiramisu.media",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "url",
+     "unit": "",
+     "data_type": "url",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "image",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "alt_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.media.out_of_pack",
+   "type": "media_asset",
+   "name": "Product out of pack",
+   "parent": "tiramisu.media",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "url",
+     "unit": "",
+     "data_type": "url",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "image",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "alt_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.media.video",
+   "type": "media_asset",
+   "name": "Video",
+   "parent": "tiramisu.media",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "url",
+     "unit": "",
+     "data_type": "url",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "image",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "alt_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "13",
+     "facets": [
+      "what"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.sustain",
+   "type": "system",
+   "name": "Sustainability",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": [
+    {
+     "name": "packaging_material",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "material",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "packaging_recyclable",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "04",
+     "facets": [
+      "trust",
+      "how"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "recycled_content",
+     "unit": "%",
+     "data_type": "number",
+     "block": "04",
+     "facets": [
+      "material",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "sourcing_programme",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "trust",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "lifecycle_co2",
+     "unit": "kg CO2e",
+     "data_type": "number",
+     "block": "04",
+     "facets": [
+      "why",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.options",
+   "type": "system",
+   "name": "Colour & pack options",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.bundles",
+   "type": "system",
+   "name": "Bundles & add-ons",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.accessories",
+   "type": "system",
+   "name": "Accessories",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.features",
+   "type": "system",
+   "name": "Features",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.usecases",
+   "type": "system",
+   "name": "Use cases",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.claims",
+   "type": "system",
+   "name": "Claims",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.howto",
+   "type": "system",
+   "name": "How-to guides",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.competitors",
+   "type": "system",
+   "name": "Competitors",
+   "parent": "tiramisu",
+   "level": 2,
+   "attributes": []
+  },
+  {
+   "id": "tiramisu.channels.brand_store",
+   "type": "offer",
+   "name": "Brand store",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": true,
+     "qualifier": "",
+     "values": [
+      {
+       "value": true,
+       "source": "s1",
+       "raw": "ADD TO CART"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": 475,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 475,
+       "source": "s1",
+       "raw": "₹ 475"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "120 g",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "120 g",
+       "source": "s1",
+       "raw": "Weight: 120 gm"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels.amazon",
+   "type": "offer",
+   "name": "Amazon",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels.flipkart",
+   "type": "offer",
+   "name": "Flipkart",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels.bigbasket",
+   "type": "offer",
+   "name": "BigBasket",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": true,
+     "qualifier": "",
+     "values": [
+      {
+       "value": true,
+       "source": "s2",
+       "raw": "listed"
+      }
+     ],
+     "canonical_source": "s2",
+     "confidence": "medium",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": 330.86,
+     "qualifier": "131 g pack; from search result",
+     "values": [
+      {
+       "value": 330.86,
+       "source": "s2",
+       "raw": "₹330.86 (MRP ₹350)"
+      }
+     ],
+     "canonical_source": "s2",
+     "confidence": "medium",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "131 g",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "131 g",
+       "source": "s2",
+       "raw": "131 g"
+      }
+     ],
+     "canonical_source": "s2",
+     "confidence": "medium",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": "https://www.bigbasket.com/pd/40185191/fabelle-tiramisu-centre-filled-chocolate-bar-rich-creamy-smooth-131-g/",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "https://www.bigbasket.com/pd/40185191/fabelle-tiramisu-centre-filled-chocolate-bar-rich-creamy-smooth-131-g/",
+       "source": "s2",
+       "raw": "listing URL"
+      }
+     ],
+     "canonical_source": "s2",
+     "confidence": "low",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": false,
+     "qualifier": "",
+     "values": [
+      {
+       "value": false,
+       "source": "s2",
+       "raw": "131 g / MRP ₹350 vs 120 g / ₹475"
+      }
+     ],
+     "canonical_source": "s2",
+     "confidence": "low",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels.blinkit",
+   "type": "offer",
+   "name": "Blinkit",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels.zepto",
+   "type": "offer",
+   "name": "Zepto",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.channels.swiggy_instamart",
+   "type": "offer",
+   "name": "Swiggy Instamart",
+   "parent": "tiramisu.channels",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "available",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "08",
+     "facets": [
+      "where",
+      "location"
+     ],
+     "schema_path": "offers.availability",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "location",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "pack_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "listing_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "08",
+     "facets": [
+      "where",
+      "how"
+     ],
+     "schema_path": "offers.url",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "consistent_with_brand_page",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "15",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "strawberry_cheesecake_bar",
+   "type": "variant",
+   "name": "Strawberry Cheesecake Bar",
+   "parent": "family",
+   "level": 1,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": 475,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 475,
+       "source": "s1",
+       "raw": "₹ 475"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_difference",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Dessert-inspired milk chocolate, strawberry cheesecake flavour",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Dessert-inspired milk chocolate, strawberry cheesecake flavour",
+       "source": "s1",
+       "raw": "Dessert Inspired Chocolate Bar"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "size_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "size",
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "open_secret_milk_chocolate_bar",
+   "type": "variant",
+   "name": "Open Secret Milk Chocolate Bar",
+   "parent": "family",
+   "level": 1,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": 575,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 575,
+       "source": "s1",
+       "raw": "₹ 575"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_difference",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Milk chocolate topped with exotic nuts and berries",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Milk chocolate topped with exotic nuts and berries",
+       "source": "s1",
+       "raw": "Topped With Exotic Nuts and Berries"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "size_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "size",
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "kunafa_bar",
+   "type": "variant",
+   "name": "Kunafa Bar",
+   "parent": "family",
+   "level": 1,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "pricing",
+      "comparison"
+     ],
+     "schema_path": "offers.price",
+     "value": 845,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 845,
+       "source": "s1",
+       "raw": "₹ 845"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_difference",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Pistachio kunafa-filled milk chocolate bar",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Pistachio kunafa-filled milk chocolate bar",
+       "source": "s1",
+       "raw": "Rich Pistachio Kunafa filled Milk Chocolate Bar"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "size_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "model",
+      "size",
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.competitors.lindt_excellence",
+   "type": "competitor",
+   "name": "Lindt Excellence",
+   "parent": "tiramisu.competitors",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "size_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "size"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_spec",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "performance"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "our_advantage",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "their_advantage",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "type": "competitor",
+   "name": "Cadbury Dairy Milk Silk",
+   "parent": "tiramisu.competitors",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "size_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "size"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_spec",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "performance"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "our_advantage",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "their_advantage",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "type": "competitor",
+   "name": "Amul India Single Origin Milk Chocolate",
+   "parent": "tiramisu.competitors",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "price",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "size_or_config",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "size"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "key_spec",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "performance"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "our_advantage",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "their_advantage",
+     "unit": "",
+     "data_type": "text",
+     "block": "11",
+     "facets": [
+      "comparison"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.usecases.dessert_style_indulgence",
+   "type": "use_case",
+   "name": "Dessert-style indulgence",
+   "parent": "tiramisu.usecases",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "for_whom",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "who",
+      "use_case"
+     ],
+     "schema_path": "audience",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "not_for",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "who",
+      "use_case"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verdict",
+     "unit": "",
+     "data_type": "enum",
+     "block": "07",
+     "facets": [
+      "scenario",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.usecases.gifting",
+   "type": "use_case",
+   "name": "Gifting",
+   "parent": "tiramisu.usecases",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "for_whom",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "who",
+      "use_case"
+     ],
+     "schema_path": "audience",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "not_for",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "who",
+      "use_case"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verdict",
+     "unit": "",
+     "data_type": "enum",
+     "block": "07",
+     "facets": [
+      "scenario",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.usecases.pairing_with_coffee",
+   "type": "use_case",
+   "name": "Pairing with coffee",
+   "parent": "tiramisu.usecases",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "for_whom",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "who",
+      "use_case"
+     ],
+     "schema_path": "audience",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "not_for",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "who",
+      "use_case"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verdict",
+     "unit": "",
+     "data_type": "enum",
+     "block": "07",
+     "facets": [
+      "scenario",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.claims.conched_and_perfected_by_itc_master_choc",
+   "type": "claim",
+   "name": "Conched and perfected by ITC Master Chocolatiers",
+   "parent": "tiramisu.claims",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "claim_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Conched and perfected by ITC Master Chocolatiers",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Conched and perfected by ITC Master Chocolatiers",
+       "source": "s1",
+       "raw": "Conched and perfected by ITC Master Chocolatiers"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "claim_type",
+     "unit": "",
+     "data_type": "enum",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Craft / process",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Craft / process",
+       "source": "s1",
+       "raw": "Behind the Creation"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "evidence",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verified",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.claims.hand_crafted_chocolate_twist",
+   "type": "claim",
+   "name": "Hand-crafted chocolate twist",
+   "parent": "tiramisu.claims",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "claim_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Hand-crafted chocolate twist",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Hand-crafted chocolate twist",
+       "source": "s1",
+       "raw": "a hand-crafted chocolate twist"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "claim_type",
+     "unit": "",
+     "data_type": "enum",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Craft / process",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Craft / process",
+       "source": "s1",
+       "raw": "Product Description"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "evidence",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verified",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.claims.fast_and_melt_free_delivery",
+   "type": "claim",
+   "name": "Fast and melt-free delivery",
+   "parent": "tiramisu.claims",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "claim_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Fast and melt-free delivery in 1-4 days",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Fast and melt-free delivery in 1-4 days",
+       "source": "s1",
+       "raw": "FAST AND MELT FREE DELIVERY"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "claim_type",
+     "unit": "",
+     "data_type": "enum",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Service",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Service",
+       "source": "s1",
+       "raw": "trust strip"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "evidence",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verified",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.claims.fresh_and_original",
+   "type": "claim",
+   "name": "Fresh and original",
+   "parent": "tiramisu.claims",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "claim_text",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Fresh and original",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Fresh and original",
+       "source": "s1",
+       "raw": "FRESH AND ORIGINAL"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "claim_type",
+     "unit": "",
+     "data_type": "enum",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Authenticity",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Authenticity",
+       "source": "s1",
+       "raw": "trust strip"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "evidence",
+     "unit": "",
+     "data_type": "text",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "verified",
+     "unit": "",
+     "data_type": "boolean",
+     "block": "10",
+     "facets": [
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.howto.how_to_store",
+   "type": "service",
+   "name": "How to store",
+   "parent": "tiramisu.howto",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "steps",
+     "unit": "",
+     "data_type": "list",
+     "block": "07",
+     "facets": [
+      "how"
+     ],
+     "schema_path": "HowTo.step",
+     "value": "Store in a cool, dry place at 15-20°C with low humidity",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Store in a cool, dry place at 15-20°C with low humidity",
+       "source": "s1",
+       "raw": "Storage Information"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "you_need",
+     "unit": "",
+     "data_type": "list",
+     "block": "07",
+     "facets": [
+      "how"
+     ],
+     "schema_path": "HowTo.tool",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "total_time",
+     "unit": "",
+     "data_type": "text",
+     "block": "07",
+     "facets": [
+      "how",
+      "when"
+     ],
+     "schema_path": "HowTo.totalTime",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "warnings",
+     "unit": "",
+     "data_type": "list",
+     "block": "07",
+     "facets": [
+      "how",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Softens and loses gloss at higher temperatures",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Softens and loses gloss at higher temperatures",
+       "source": "s1",
+       "raw": "can soften and lose its gloss"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "url",
+     "unit": "",
+     "data_type": "url",
+     "block": "07",
+     "facets": [
+      "how"
+     ],
+     "schema_path": "HowTo",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.options.120_g_bar",
+   "type": "option",
+   "name": "120 g bar",
+   "parent": "tiramisu.options",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "official_name",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "colour",
+      "model"
+     ],
+     "schema_path": "color",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "finish",
+     "unit": "",
+     "data_type": "text",
+     "block": "06",
+     "facets": [
+      "colour",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "image_url",
+     "unit": "",
+     "data_type": "url",
+     "block": "13",
+     "facets": [
+      "colour"
+     ],
+     "schema_path": "image",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "price_delta",
+     "unit": "INR",
+     "data_type": "currency",
+     "block": "08",
+     "facets": [
+      "colour",
+      "pricing"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.composition.milk_chocolate",
+   "type": "subcomponent",
+   "name": "Milk chocolate shell",
+   "parent": "tiramisu.composition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "share",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 65,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 65,
+       "source": "s1",
+       "raw": "Milk chocolate (65%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "ingredients",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Sugar, cocoa butter, milk solids, cocoa solids, lecithin (soy), nature identical flavouring",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Sugar, cocoa butter, milk solids, cocoa solids, lecithin (soy), nature identical flavouring",
+       "source": "s1",
+       "raw": "Sugar, Cocoa butter, Milk solids, Cocoa solids"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "role",
+     "unit": "",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "origin",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.composition.coffee_mousse",
+   "type": "subcomponent",
+   "name": "Coffee milk mousse",
+   "parent": "tiramisu.composition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "share",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 17.5,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 17.5,
+       "source": "s1",
+       "raw": "Coffee milk mousse (17.5%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "ingredients",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Sugar, refined palmolein, cocoa solids, milk solids, soluble coffee powder (0.3%), emulsifiers, flavouring, iodized salt",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Sugar, refined palmolein, cocoa solids, milk solids, soluble coffee powder (0.3%), emulsifiers, flavouring, iodized salt",
+       "source": "s1",
+       "raw": "Sugar, Refined palmolein, Cocoa solids, Milk solids"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "role",
+     "unit": "",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "origin",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.composition.cheese_mousse",
+   "type": "subcomponent",
+   "name": "Cheese mousse",
+   "parent": "tiramisu.composition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "share",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": 15.5,
+     "qualifier": "",
+     "values": [
+      {
+       "value": 15.5,
+       "source": "s1",
+       "raw": "Cheese mousse (15.5%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "ingredients",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Refined palmolein, sugar, milk solids, cheese powder (1.2%), cocoa butter, emulsifiers, flavouring",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Refined palmolein, sugar, milk solids, cheese powder (1.2%), cocoa butter, emulsifiers, flavouring",
+       "source": "s1",
+       "raw": "Refined palmolein, Sugar, Milk solids, Cheese powder (1.2%)"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "role",
+     "unit": "",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "origin",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  },
+  {
+   "id": "tiramisu.composition.cereal_crumbs",
+   "type": "subcomponent",
+   "name": "Cereal crumbs",
+   "parent": "tiramisu.composition",
+   "level": 3,
+   "attributes": [
+    {
+     "name": "share",
+     "unit": "%",
+     "data_type": "number",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "ingredients",
+     "unit": "",
+     "data_type": "list",
+     "block": "03",
+     "facets": [
+      "what",
+      "material"
+     ],
+     "schema_path": "additionalProperty",
+     "value": "Sugar, refined wheat flour (maida), edible vegetable fat, milk solids, salt, malt extract, INS 500(ii), soy lecithin, INS 307b",
+     "qualifier": "",
+     "values": [
+      {
+       "value": "Sugar, refined wheat flour (maida), edible vegetable fat, milk solids, salt, malt extract, INS 500(ii), soy lecithin, INS 307b",
+       "source": "s1",
+       "raw": "Sugar, Refined wheat flour (Maida), Edible vegetable fat"
+      }
+     ],
+     "canonical_source": "s1",
+     "confidence": "high",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "role",
+     "unit": "",
+     "data_type": "text",
+     "block": "03",
+     "facets": [
+      "what",
+      "why"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    },
+    {
+     "name": "origin",
+     "unit": "",
+     "data_type": "text",
+     "block": "04",
+     "facets": [
+      "where",
+      "trust"
+     ],
+     "schema_path": "additionalProperty",
+     "value": null,
+     "values": [],
+     "qualifier": "",
+     "canonical_source": "",
+     "confidence": "",
+     "conflict": false,
+     "conflict_note": "",
+     "severity": ""
+    }
+   ]
+  }
+ ],
+ "edges": [
+  {
+   "from": "tiramisu.pack",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.composition",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.composition.additives",
+   "type": "part_of",
+   "to": "tiramisu.composition",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.nutrition",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.nutrition.per100",
+   "type": "part_of",
+   "to": "tiramisu.nutrition",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.nutrition.perserve",
+   "type": "part_of",
+   "to": "tiramisu.nutrition",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.diet",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.sensory",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.origin",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.storage",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.usage",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.compliance",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.commercial",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.services",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.services.warranty",
+   "type": "part_of",
+   "to": "tiramisu.services",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.services.support",
+   "type": "part_of",
+   "to": "tiramisu.services",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.reviews",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.media",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.media.pack_front",
+   "type": "part_of",
+   "to": "tiramisu.media",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.media.pack_back",
+   "type": "part_of",
+   "to": "tiramisu.media",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.media.nutrition_panel",
+   "type": "part_of",
+   "to": "tiramisu.media",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.media.out_of_pack",
+   "type": "part_of",
+   "to": "tiramisu.media",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.media.video",
+   "type": "part_of",
+   "to": "tiramisu.media",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.sustain",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.options",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.bundles",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.accessories",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.features",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.usecases",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.claims",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.howto",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.competitors",
+   "type": "part_of",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.brand_store",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.amazon",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.flipkart",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.bigbasket",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.blinkit",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.zepto",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.channels.swiggy_instamart",
+   "type": "part_of",
+   "to": "tiramisu.channels",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.competitors.lindt_excellence",
+   "type": "part_of",
+   "to": "tiramisu.competitors",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "type": "part_of",
+   "to": "tiramisu.competitors",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "type": "part_of",
+   "to": "tiramisu.competitors",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.usecases.dessert_style_indulgence",
+   "type": "part_of",
+   "to": "tiramisu.usecases",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.usecases.gifting",
+   "type": "part_of",
+   "to": "tiramisu.usecases",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.usecases.pairing_with_coffee",
+   "type": "part_of",
+   "to": "tiramisu.usecases",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.claims.conched_and_perfected_by_itc_master_choc",
+   "type": "part_of",
+   "to": "tiramisu.claims",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.claims.hand_crafted_chocolate_twist",
+   "type": "part_of",
+   "to": "tiramisu.claims",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.claims.fast_and_melt_free_delivery",
+   "type": "part_of",
+   "to": "tiramisu.claims",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.claims.fresh_and_original",
+   "type": "part_of",
+   "to": "tiramisu.claims",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.howto.how_to_store",
+   "type": "part_of",
+   "to": "tiramisu.howto",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.options.120_g_bar",
+   "type": "part_of",
+   "to": "tiramisu.options",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.composition.milk_chocolate",
+   "type": "part_of",
+   "to": "tiramisu.composition",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.composition.coffee_mousse",
+   "type": "part_of",
+   "to": "tiramisu.composition",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.composition.cheese_mousse",
+   "type": "part_of",
+   "to": "tiramisu.composition",
+   "note": ""
+  },
+  {
+   "from": "tiramisu.composition.cereal_crumbs",
+   "type": "part_of",
+   "to": "tiramisu.composition",
+   "note": ""
+  },
+  {
+   "from": "family",
+   "type": "has_variant",
+   "to": "tiramisu",
+   "note": ""
+  },
+  {
+   "from": "family",
+   "type": "has_variant",
+   "to": "strawberry_cheesecake_bar",
+   "note": ""
+  },
+  {
+   "from": "family",
+   "type": "has_variant",
+   "to": "open_secret_milk_chocolate_bar",
+   "note": ""
+  },
+  {
+   "from": "family",
+   "type": "has_variant",
+   "to": "kunafa_bar",
+   "note": ""
+  },
+  {
+   "from": "tiramisu",
+   "type": "competes_with",
+   "to": "tiramisu.competitors.lindt_excellence",
+   "note": ""
+  },
+  {
+   "from": "tiramisu",
+   "type": "competes_with",
+   "to": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "note": ""
+  },
+  {
+   "from": "tiramisu",
+   "type": "competes_with",
+   "to": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "note": ""
+  }
+ ],
+ "gaps": [
+  {
+   "node": "family",
+   "attribute": "marketer",
+   "block": "01",
+   "facets": [
+    "who",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "family",
+   "attribute": "variants",
+   "block": "06",
+   "facets": [
+    "model"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "family",
+   "attribute": "launch_date",
+   "block": "01",
+   "facets": [
+    "model",
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "family",
+   "attribute": "heritage_story",
+   "block": "04",
+   "facets": [
+    "why",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "not_to_be_confused_with",
+   "block": "01",
+   "facets": [
+    "model",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "position_in_range",
+   "block": "11",
+   "facets": [
+    "model",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "status",
+   "block": "01",
+   "facets": [
+    "model",
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "one_liner",
+   "block": "02",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "key_benefits",
+   "block": "02",
+   "facets": [
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "country_of_origin",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "manufacturing_plant",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "last_verified",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu",
+   "attribute": "data_owner",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.pack",
+   "attribute": "pack_type",
+   "block": "06",
+   "facets": [
+    "shape",
+    "size"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.pack",
+   "attribute": "unit_count",
+   "block": "06",
+   "facets": [
+    "size"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.pack",
+   "attribute": "pack_dimensions",
+   "block": "06",
+   "facets": [
+    "size"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition",
+   "attribute": "ingredient_count",
+   "block": "03",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.additives",
+   "attribute": "preservatives",
+   "block": "03",
+   "facets": [
+    "what",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.additives",
+   "attribute": "added_colours",
+   "block": "03",
+   "facets": [
+    "what",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.nutrition.per100",
+   "attribute": "fibre",
+   "block": "03",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "veg_mark",
+   "block": "09",
+   "facets": [
+    "who",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "vegan",
+   "block": "03",
+   "facets": [
+    "who"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "jain_suitable",
+   "block": "03",
+   "facets": [
+    "who"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "egg_free",
+   "block": "03",
+   "facets": [
+    "who"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "no_msg",
+   "block": "03",
+   "facets": [
+    "who",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "no_added_preservatives",
+   "block": "03",
+   "facets": [
+    "who",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "halal",
+   "block": "09",
+   "facets": [
+    "who",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.diet",
+   "attribute": "organic",
+   "block": "09",
+   "facets": [
+    "who",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "sweet",
+   "block": "05",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "salty",
+   "block": "05",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "sour_tangy",
+   "block": "05",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "bitter",
+   "block": "05",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "heat_spice",
+   "block": "05",
+   "facets": [
+    "comparison",
+    "who"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "finish",
+   "block": "05",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sensory",
+   "attribute": "intensity_measure",
+   "block": "05",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.origin",
+   "attribute": "ingredient_sourcing",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.storage",
+   "attribute": "shelf_life",
+   "block": "07",
+   "facets": [
+    "when",
+    "ownership"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.storage",
+   "attribute": "after_opening",
+   "block": "07",
+   "facets": [
+    "how",
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "how_to_use",
+   "block": "07",
+   "facets": [
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "quantity_per_use",
+   "block": "07",
+   "facets": [
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "cook_or_prep_time",
+   "block": "07",
+   "facets": [
+    "how",
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "pairings",
+   "block": "07",
+   "facets": [
+    "use_case",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "occasions",
+   "block": "07",
+   "facets": [
+    "use_case",
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "gifting_suitable",
+   "block": "07",
+   "facets": [
+    "use_case",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usage",
+   "attribute": "recipes",
+   "block": "07",
+   "facets": [
+    "how",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.compliance",
+   "attribute": "fssai_licence",
+   "block": "09",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.compliance",
+   "attribute": "manufacturer_address",
+   "block": "09",
+   "facets": [
+    "trust",
+    "where"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.compliance",
+   "attribute": "marketer_address",
+   "block": "09",
+   "facets": [
+    "trust",
+    "where"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.compliance",
+   "attribute": "regulatory_category",
+   "block": "09",
+   "facets": [
+    "trust",
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.compliance",
+   "attribute": "certifications",
+   "block": "09",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.commercial",
+   "attribute": "mrp",
+   "block": "08",
+   "facets": [
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.commercial",
+   "attribute": "emi_options",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.commercial",
+   "attribute": "delivery_cost",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "where"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.commercial",
+   "attribute": "return_policy",
+   "block": "08",
+   "facets": [
+    "trust",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.commercial",
+   "attribute": "regional_availability",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.warranty",
+   "attribute": "term",
+   "block": "08",
+   "facets": [
+    "ownership",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.warranty",
+   "attribute": "type",
+   "block": "08",
+   "facets": [
+    "ownership",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.warranty",
+   "attribute": "covers",
+   "block": "08",
+   "facets": [
+    "ownership"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.warranty",
+   "attribute": "voided_by",
+   "block": "08",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.support",
+   "attribute": "phone",
+   "block": "09",
+   "facets": [
+    "how",
+    "where"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.support",
+   "attribute": "email",
+   "block": "09",
+   "facets": [
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.support",
+   "attribute": "hours",
+   "block": "09",
+   "facets": [
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.services.support",
+   "attribute": "complaint_process",
+   "block": "09",
+   "facets": [
+    "how",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.reviews",
+   "attribute": "expert_review_verdicts",
+   "block": "14",
+   "facets": [
+    "trust",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.reviews",
+   "attribute": "common_praise",
+   "block": "14",
+   "facets": [
+    "why",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.reviews",
+   "attribute": "common_complaints",
+   "block": "14",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.pack_back",
+   "attribute": "url",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.pack_back",
+   "attribute": "alt_text",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.nutrition_panel",
+   "attribute": "url",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.nutrition_panel",
+   "attribute": "alt_text",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.out_of_pack",
+   "attribute": "url",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.out_of_pack",
+   "attribute": "alt_text",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.video",
+   "attribute": "url",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.media.video",
+   "attribute": "alt_text",
+   "block": "13",
+   "facets": [
+    "what"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sustain",
+   "attribute": "packaging_material",
+   "block": "04",
+   "facets": [
+    "material",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sustain",
+   "attribute": "packaging_recyclable",
+   "block": "04",
+   "facets": [
+    "trust",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sustain",
+   "attribute": "recycled_content",
+   "block": "04",
+   "facets": [
+    "material",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sustain",
+   "attribute": "sourcing_programme",
+   "block": "04",
+   "facets": [
+    "trust",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.sustain",
+   "attribute": "lifecycle_co2",
+   "block": "04",
+   "facets": [
+    "why",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.brand_store",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.brand_store",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.amazon",
+   "attribute": "available",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.amazon",
+   "attribute": "price",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "location",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.amazon",
+   "attribute": "pack_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.amazon",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.amazon",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.flipkart",
+   "attribute": "available",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.flipkart",
+   "attribute": "price",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "location",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.flipkart",
+   "attribute": "pack_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.flipkart",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.flipkart",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.bigbasket",
+   "attribute": "available",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": true
+  },
+  {
+   "node": "tiramisu.channels.bigbasket",
+   "attribute": "price",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "location",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": true
+  },
+  {
+   "node": "tiramisu.channels.bigbasket",
+   "attribute": "pack_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": true
+  },
+  {
+   "node": "tiramisu.channels.bigbasket",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": true
+  },
+  {
+   "node": "tiramisu.channels.bigbasket",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": true
+  },
+  {
+   "node": "tiramisu.channels.blinkit",
+   "attribute": "available",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.blinkit",
+   "attribute": "price",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "location",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.blinkit",
+   "attribute": "pack_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.blinkit",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.blinkit",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.zepto",
+   "attribute": "available",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.zepto",
+   "attribute": "price",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "location",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.zepto",
+   "attribute": "pack_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.zepto",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.zepto",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.swiggy_instamart",
+   "attribute": "available",
+   "block": "08",
+   "facets": [
+    "where",
+    "location"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.swiggy_instamart",
+   "attribute": "price",
+   "block": "08",
+   "facets": [
+    "pricing",
+    "location",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.swiggy_instamart",
+   "attribute": "pack_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.swiggy_instamart",
+   "attribute": "listing_url",
+   "block": "08",
+   "facets": [
+    "where",
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.channels.swiggy_instamart",
+   "attribute": "consistent_with_brand_page",
+   "block": "15",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "strawberry_cheesecake_bar",
+   "attribute": "size_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "size",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "open_secret_milk_chocolate_bar",
+   "attribute": "size_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "size",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "kunafa_bar",
+   "attribute": "size_or_config",
+   "block": "06",
+   "facets": [
+    "model",
+    "size",
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.lindt_excellence",
+   "attribute": "price",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.lindt_excellence",
+   "attribute": "size_or_config",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "size"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.lindt_excellence",
+   "attribute": "key_spec",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "performance"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.lindt_excellence",
+   "attribute": "our_advantage",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.lindt_excellence",
+   "attribute": "their_advantage",
+   "block": "11",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "attribute": "price",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "attribute": "size_or_config",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "size"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "attribute": "key_spec",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "performance"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "attribute": "our_advantage",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.cadbury_dairy_milk_silk",
+   "attribute": "their_advantage",
+   "block": "11",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "attribute": "price",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "attribute": "size_or_config",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "size"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "attribute": "key_spec",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "performance"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "attribute": "our_advantage",
+   "block": "11",
+   "facets": [
+    "comparison",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.competitors.amul_india_single_origin_milk_chocolate",
+   "attribute": "their_advantage",
+   "block": "11",
+   "facets": [
+    "comparison"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.dessert_style_indulgence",
+   "attribute": "for_whom",
+   "block": "07",
+   "facets": [
+    "who",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.dessert_style_indulgence",
+   "attribute": "not_for",
+   "block": "07",
+   "facets": [
+    "who",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.dessert_style_indulgence",
+   "attribute": "verdict",
+   "block": "07",
+   "facets": [
+    "scenario",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.gifting",
+   "attribute": "for_whom",
+   "block": "07",
+   "facets": [
+    "who",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.gifting",
+   "attribute": "not_for",
+   "block": "07",
+   "facets": [
+    "who",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.gifting",
+   "attribute": "verdict",
+   "block": "07",
+   "facets": [
+    "scenario",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.pairing_with_coffee",
+   "attribute": "for_whom",
+   "block": "07",
+   "facets": [
+    "who",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.pairing_with_coffee",
+   "attribute": "not_for",
+   "block": "07",
+   "facets": [
+    "who",
+    "use_case"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.usecases.pairing_with_coffee",
+   "attribute": "verdict",
+   "block": "07",
+   "facets": [
+    "scenario",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.conched_and_perfected_by_itc_master_choc",
+   "attribute": "evidence",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.conched_and_perfected_by_itc_master_choc",
+   "attribute": "verified",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.hand_crafted_chocolate_twist",
+   "attribute": "evidence",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.hand_crafted_chocolate_twist",
+   "attribute": "verified",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.fast_and_melt_free_delivery",
+   "attribute": "evidence",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.fast_and_melt_free_delivery",
+   "attribute": "verified",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.fresh_and_original",
+   "attribute": "evidence",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.claims.fresh_and_original",
+   "attribute": "verified",
+   "block": "10",
+   "facets": [
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.howto.how_to_store",
+   "attribute": "you_need",
+   "block": "07",
+   "facets": [
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.howto.how_to_store",
+   "attribute": "total_time",
+   "block": "07",
+   "facets": [
+    "how",
+    "when"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.howto.how_to_store",
+   "attribute": "url",
+   "block": "07",
+   "facets": [
+    "how"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.options.120_g_bar",
+   "attribute": "official_name",
+   "block": "06",
+   "facets": [
+    "colour",
+    "model"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.options.120_g_bar",
+   "attribute": "finish",
+   "block": "06",
+   "facets": [
+    "colour",
+    "material"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.options.120_g_bar",
+   "attribute": "image_url",
+   "block": "13",
+   "facets": [
+    "colour"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.options.120_g_bar",
+   "attribute": "price_delta",
+   "block": "08",
+   "facets": [
+    "colour",
+    "pricing"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.milk_chocolate",
+   "attribute": "role",
+   "block": "03",
+   "facets": [
+    "what",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.milk_chocolate",
+   "attribute": "origin",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.coffee_mousse",
+   "attribute": "role",
+   "block": "03",
+   "facets": [
+    "what",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.coffee_mousse",
+   "attribute": "origin",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.cheese_mousse",
+   "attribute": "role",
+   "block": "03",
+   "facets": [
+    "what",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.cheese_mousse",
+   "attribute": "origin",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.cereal_crumbs",
+   "attribute": "share",
+   "block": "03",
+   "facets": [
+    "what",
+    "material"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.cereal_crumbs",
+   "attribute": "role",
+   "block": "03",
+   "facets": [
+    "what",
+    "why"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  },
+  {
+   "node": "tiramisu.composition.cereal_crumbs",
+   "attribute": "origin",
+   "block": "04",
+   "facets": [
+    "where",
+    "trust"
+   ],
+   "why_it_matters": "",
+   "filled_by_third_party": false
+  }
+ ],
+ "questions": [
+  {
+   "q": "Who makes Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "identity",
+   "facet": "",
+   "answered_by": [
+    "family#manufacturer"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Is Fabelle Tiramisu Milk Chocolate Bar the same as Tiramisu - Milk Chocolate Bar filled with Coffee Mousse?",
+   "intent": "identity",
+   "facet": "",
+   "answered_by": [
+    "tiramisu#aliases"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "What is the price of Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "price",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.commercial#price",
+    "tiramisu.commercial#mrp"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Are there any offers on Fabelle Tiramisu Milk Chocolate Bar right now?",
+   "intent": "price",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.commercial#current_offers"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Where can I buy Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "buy",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.commercial#buy_online_url",
+    "tiramisu.channels.brand_store#available"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Is Fabelle Tiramisu Milk Chocolate Bar available on Brand store?",
+   "intent": "buy",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.channels.brand_store#available",
+    "tiramisu.channels.brand_store#price"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "How long does delivery take?",
+   "intent": "buy",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.commercial#delivery_time"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Fabelle Tiramisu Milk Chocolate Bar vs Lindt Excellence: which is better?",
+   "intent": "compare",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.competitors.lindt_excellence#our_advantage",
+    "tiramisu.competitors.lindt_excellence#their_advantage"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What's the difference between Fabelle Tiramisu Milk Chocolate Bar and Strawberry Cheesecake Bar?",
+   "intent": "compare",
+   "facet": "",
+   "answered_by": [
+    "strawberry_cheesecake_bar#key_difference",
+    "strawberry_cheesecake_bar#price"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Fabelle Tiramisu Milk Chocolate Bar reviews: what do buyers say?",
+   "intent": "reviews",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.reviews#common_praise",
+    "tiramisu.reviews#common_complaints"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What is the rating of Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "reviews",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.reviews#first_party_rating",
+    "tiramisu.reviews#first_party_review_count"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "What is the warranty or guarantee on Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "guarantee",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.services.warranty#term"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Can I return Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "guarantee",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.commercial#return_policy"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What is the customer care number?",
+   "intent": "support",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.services.support#phone"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How do I complain about a faulty Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "support",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.services.support#complaint_process"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Who is Fabelle Tiramisu Milk Chocolate Bar best for?",
+   "intent": "suitability",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usecases.dessert_style_indulgence#for_whom",
+    "tiramisu.usecases.dessert_style_indulgence#verdict"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Who should not buy Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "suitability",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usecases.dessert_style_indulgence#not_for"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Is the packaging recyclable?",
+   "intent": "sustainability",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.sustain#packaging_recyclable"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How sustainable is Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "sustainability",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.sustain#sourcing_programme",
+    "tiramisu.sustain#recycled_content"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Where is Fabelle Tiramisu Milk Chocolate Bar made?",
+   "intent": "quality",
+   "facet": "",
+   "answered_by": [
+    "tiramisu#manufacturing_plant",
+    "tiramisu#country_of_origin"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How do I use Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "how_to",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.howto.how_to_store#steps"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "What colours or packs does Fabelle Tiramisu Milk Chocolate Bar come in?",
+   "intent": "colour_design",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.options.120_g_bar#official_name"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How much does a pack of Fabelle Tiramisu Milk Chocolate Bar weigh?",
+   "intent": "spec",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.pack#net_weight"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How many servings are in a pack?",
+   "intent": "spec",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.pack#servings_per_pack",
+    "tiramisu.pack#serving_size"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "What are the ingredients in Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "ingredients",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.composition#ingredient_list"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Does Fabelle Tiramisu Milk Chocolate Bar contain palm oil?",
+   "intent": "ingredients",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.diet#palm_oil_free",
+    "tiramisu.composition#ingredient_list"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Does it have preservatives or artificial colours?",
+   "intent": "ingredients",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.composition.additives#preservatives",
+    "tiramisu.composition.additives#added_colours"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How many calories are in Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "nutrition",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.nutrition.per100#energy",
+    "tiramisu.nutrition.perserve#energy"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "How much sugar is in Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "nutrition",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.nutrition.per100#total_sugars",
+    "tiramisu.nutrition.per100#added_sugars"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Is Fabelle Tiramisu Milk Chocolate Bar high in sodium?",
+   "intent": "nutrition",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.nutrition.per100#sodium"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Is Fabelle Tiramisu Milk Chocolate Bar vegetarian?",
+   "intent": "diet_allergen",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.diet#veg_mark"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Does Fabelle Tiramisu Milk Chocolate Bar contain nuts or gluten?",
+   "intent": "diet_allergen",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.diet#contains_allergens",
+    "tiramisu.diet#may_contain"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "Is it suitable for a Jain diet?",
+   "intent": "diet_allergen",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.diet#jain_suitable"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What does Fabelle Tiramisu Milk Chocolate Bar taste like?",
+   "intent": "taste",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.sensory#descriptor"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "How spicy or sweet is Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "taste",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.sensory#heat_spice",
+    "tiramisu.sensory#sweet"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How do I use Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "usage_recipe",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usage#how_to_use",
+    "tiramisu.usage#quantity_per_use"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What recipes can I make with Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "usage_recipe",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usage#recipes"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What does Fabelle Tiramisu Milk Chocolate Bar pair well with?",
+   "intent": "usage_recipe",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usage#pairings"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How long does Fabelle Tiramisu Milk Chocolate Bar last?",
+   "intent": "storage",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.storage#shelf_life"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "How should I store Fabelle Tiramisu Milk Chocolate Bar?",
+   "intent": "storage",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.storage#storage_instructions",
+    "tiramisu.storage#storage_temperature"
+   ],
+   "answerable_from_brand": true
+  },
+  {
+   "q": "What is the FSSAI licence number?",
+   "intent": "safety",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.compliance#fssai_licence"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Who manufactures it and where?",
+   "intent": "safety",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.compliance#manufacturer_address"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "Is Fabelle Tiramisu Milk Chocolate Bar a good gift?",
+   "intent": "gifting",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usage#gifting_suitable",
+    "tiramisu.usage#occasions"
+   ],
+   "answerable_from_brand": false
+  },
+  {
+   "q": "What occasions is Fabelle Tiramisu Milk Chocolate Bar good for?",
+   "intent": "gifting",
+   "facet": "",
+   "answered_by": [
+    "tiramisu.usage#occasions"
+   ],
+   "answerable_from_brand": false
+  }
+ ],
+ "publish": {
+  "one_liners": [],
+  "use_cases": [],
+  "scenarios": [
+   {
+    "title": "Dessert-style indulgence",
+    "who": "",
+    "situation": "",
+    "verdict": "",
+    "supporting": [],
+    "caveat": ""
+   },
+   {
+    "title": "Gifting",
+    "who": "",
+    "situation": "",
+    "verdict": "",
+    "supporting": [],
+    "caveat": ""
+   },
+   {
+    "title": "Pairing with coffee",
+    "who": "",
+    "situation": "",
+    "verdict": "",
+    "supporting": [],
+    "caveat": ""
+   }
+  ],
+  "comparison": {
+   "columns": [
+    "Strawberry Cheesecake Bar",
+    "Open Secret Milk Chocolate Bar",
+    "Kunafa Bar",
+    "Lindt Excellence",
+    "Cadbury Dairy Milk Silk",
+    "Amul India Single Origin Milk Chocolate"
+   ],
+   "rows": [
+    {
+     "attribute": "price",
+     "values": [
+      "475 INR",
+      "575 INR",
+      "845 INR",
+      "",
+      "",
+      ""
+     ],
+     "source": ""
+    },
+    {
+     "attribute": "key difference",
+     "values": [
+      "Dessert-inspired milk chocolate, strawberry cheesecake flavour",
+      "Milk chocolate topped with exotic nuts and berries",
+      "Pistachio kunafa-filled milk chocolate bar",
+      "",
+      "",
+      ""
+     ],
+     "source": ""
+    },
+    {
+     "attribute": "size or config",
+     "values": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "source": ""
+    },
+    {
+     "attribute": "key spec",
+     "values": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "source": ""
+    },
+    {
+     "attribute": "our advantage",
+     "values": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "source": ""
+    },
+    {
+     "attribute": "their advantage",
+     "values": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+     ],
+     "source": ""
+    }
+   ]
+  },
+  "pricing": [
+   {
+    "location": "Brand store",
+    "channel": "channel",
+    "price": 475,
+    "currency": "INR",
+    "qualifier": "",
+    "as_of": "2026-12-15",
+    "source": "s1"
+   },
+   {
+    "location": "Amazon",
+    "channel": "channel",
+    "price": null,
+    "currency": "INR",
+    "qualifier": "",
+    "as_of": "2026-12-15",
+    "source": ""
+   },
+   {
+    "location": "Flipkart",
+    "channel": "channel",
+    "price": null,
+    "currency": "INR",
+    "qualifier": "",
+    "as_of": "2026-12-15",
+    "source": ""
+   },
+   {
+    "location": "BigBasket",
+    "channel": "channel",
+    "price": 330.86,
+    "currency": "INR",
+    "qualifier": "131 g pack; from search result",
+    "as_of": "2026-12-15",
+    "source": "s2"
+   },
+   {
+    "location": "Blinkit",
+    "channel": "channel",
+    "price": null,
+    "currency": "INR",
+    "qualifier": "",
+    "as_of": "2026-12-15",
+    "source": ""
+   },
+   {
+    "location": "Zepto",
+    "channel": "channel",
+    "price": null,
+    "currency": "INR",
+    "qualifier": "",
+    "as_of": "2026-12-15",
+    "source": ""
+   },
+   {
+    "location": "Swiggy Instamart",
+    "channel": "channel",
+    "price": null,
+    "currency": "INR",
+    "qualifier": "",
+    "as_of": "2026-12-15",
+    "source": ""
+   }
+  ],
+  "five_w_one_h": [
+   {
+    "w": "identity",
+    "q": "Who makes Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "ITC Ltd",
+    "supporting": [
+     "family#manufacturer"
+    ]
+   },
+   {
+    "w": "identity",
+    "q": "Is Fabelle Tiramisu Milk Chocolate Bar the same as Tiramisu - Milk Chocolate Bar filled with Coffee Mousse?",
+    "a": "Tiramisu Inspired Chocolate Bar",
+    "supporting": [
+     "tiramisu#aliases"
+    ]
+   },
+   {
+    "w": "price",
+    "q": "What is the price of Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "475 INR",
+    "supporting": [
+     "tiramisu.commercial#price",
+     "tiramisu.commercial#mrp"
+    ]
+   },
+   {
+    "w": "price",
+    "q": "Are there any offers on Fabelle Tiramisu Milk Chocolate Bar right now?",
+    "a": "10% off orders above ₹2,000 with code GET10",
+    "supporting": [
+     "tiramisu.commercial#current_offers"
+    ]
+   },
+   {
+    "w": "buy",
+    "q": "Where can I buy Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse; Yes",
+    "supporting": [
+     "tiramisu.commercial#buy_online_url",
+     "tiramisu.channels.brand_store#available"
+    ]
+   },
+   {
+    "w": "buy",
+    "q": "Is Fabelle Tiramisu Milk Chocolate Bar available on Brand store?",
+    "a": "Yes; 475 INR",
+    "supporting": [
+     "tiramisu.channels.brand_store#available",
+     "tiramisu.channels.brand_store#price"
+    ]
+   },
+   {
+    "w": "buy",
+    "q": "How long does delivery take?",
+    "a": "1-4 days days",
+    "supporting": [
+     "tiramisu.commercial#delivery_time"
+    ]
+   },
+   {
+    "w": "compare",
+    "q": "Fabelle Tiramisu Milk Chocolate Bar vs Lindt Excellence: which is better?",
+    "a": "",
+    "supporting": [
+     "tiramisu.competitors.lindt_excellence#our_advantage",
+     "tiramisu.competitors.lindt_excellence#their_advantage"
+    ]
+   },
+   {
+    "w": "compare",
+    "q": "What's the difference between Fabelle Tiramisu Milk Chocolate Bar and Strawberry Cheesecake Bar?",
+    "a": "Dessert-inspired milk chocolate, strawberry cheesecake flavour; 475 INR",
+    "supporting": [
+     "strawberry_cheesecake_bar#key_difference",
+     "strawberry_cheesecake_bar#price"
+    ]
+   },
+   {
+    "w": "reviews",
+    "q": "Fabelle Tiramisu Milk Chocolate Bar reviews: what do buyers say?",
+    "a": "",
+    "supporting": [
+     "tiramisu.reviews#common_praise",
+     "tiramisu.reviews#common_complaints"
+    ]
+   },
+   {
+    "w": "reviews",
+    "q": "What is the rating of Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "1 reviews",
+    "supporting": [
+     "tiramisu.reviews#first_party_rating",
+     "tiramisu.reviews#first_party_review_count"
+    ]
+   },
+   {
+    "w": "guarantee",
+    "q": "What is the warranty or guarantee on Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.services.warranty#term"
+    ]
+   },
+   {
+    "w": "guarantee",
+    "q": "Can I return Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.commercial#return_policy"
+    ]
+   },
+   {
+    "w": "support",
+    "q": "What is the customer care number?",
+    "a": "",
+    "supporting": [
+     "tiramisu.services.support#phone"
+    ]
+   },
+   {
+    "w": "support",
+    "q": "How do I complain about a faulty Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.services.support#complaint_process"
+    ]
+   },
+   {
+    "w": "suitability",
+    "q": "Who is Fabelle Tiramisu Milk Chocolate Bar best for?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usecases.dessert_style_indulgence#for_whom",
+     "tiramisu.usecases.dessert_style_indulgence#verdict"
+    ]
+   },
+   {
+    "w": "suitability",
+    "q": "Who should not buy Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usecases.dessert_style_indulgence#not_for"
+    ]
+   },
+   {
+    "w": "sustainability",
+    "q": "Is the packaging recyclable?",
+    "a": "",
+    "supporting": [
+     "tiramisu.sustain#packaging_recyclable"
+    ]
+   },
+   {
+    "w": "sustainability",
+    "q": "How sustainable is Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.sustain#sourcing_programme",
+     "tiramisu.sustain#recycled_content"
+    ]
+   },
+   {
+    "w": "quality",
+    "q": "Where is Fabelle Tiramisu Milk Chocolate Bar made?",
+    "a": "",
+    "supporting": [
+     "tiramisu#manufacturing_plant",
+     "tiramisu#country_of_origin"
+    ]
+   },
+   {
+    "w": "how_to",
+    "q": "How do I use Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "Store in a cool, dry place at 15-20°C with low humidity",
+    "supporting": [
+     "tiramisu.howto.how_to_store#steps"
+    ]
+   },
+   {
+    "w": "colour_design",
+    "q": "What colours or packs does Fabelle Tiramisu Milk Chocolate Bar come in?",
+    "a": "",
+    "supporting": [
+     "tiramisu.options.120_g_bar#official_name"
+    ]
+   },
+   {
+    "w": "spec",
+    "q": "How much does a pack of Fabelle Tiramisu Milk Chocolate Bar weigh?",
+    "a": "",
+    "supporting": [
+     "tiramisu.pack#net_weight"
+    ]
+   },
+   {
+    "w": "spec",
+    "q": "How many servings are in a pack?",
+    "a": "8 servings; 15 g",
+    "supporting": [
+     "tiramisu.pack#servings_per_pack",
+     "tiramisu.pack#serving_size"
+    ]
+   },
+   {
+    "w": "ingredients",
+    "q": "What are the ingredients in Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",
+    "supporting": [
+     "tiramisu.composition#ingredient_list"
+    ]
+   },
+   {
+    "w": "ingredients",
+    "q": "Does Fabelle Tiramisu Milk Chocolate Bar contain palm oil?",
+    "a": "No; Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",
+    "supporting": [
+     "tiramisu.diet#palm_oil_free",
+     "tiramisu.composition#ingredient_list"
+    ]
+   },
+   {
+    "w": "ingredients",
+    "q": "Does it have preservatives or artificial colours?",
+    "a": "",
+    "supporting": [
+     "tiramisu.composition.additives#preservatives",
+     "tiramisu.composition.additives#added_colours"
+    ]
+   },
+   {
+    "w": "nutrition",
+    "q": "How many calories are in Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "597 kcal; 89.6 kcal",
+    "supporting": [
+     "tiramisu.nutrition.per100#energy",
+     "tiramisu.nutrition.perserve#energy"
+    ]
+   },
+   {
+    "w": "nutrition",
+    "q": "How much sugar is in Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "44.0 g; 36.0 g",
+    "supporting": [
+     "tiramisu.nutrition.per100#total_sugars",
+     "tiramisu.nutrition.per100#added_sugars"
+    ]
+   },
+   {
+    "w": "nutrition",
+    "q": "Is Fabelle Tiramisu Milk Chocolate Bar high in sodium?",
+    "a": "97.5 mg",
+    "supporting": [
+     "tiramisu.nutrition.per100#sodium"
+    ]
+   },
+   {
+    "w": "diet_allergen",
+    "q": "Is Fabelle Tiramisu Milk Chocolate Bar vegetarian?",
+    "a": "",
+    "supporting": [
+     "tiramisu.diet#veg_mark"
+    ]
+   },
+   {
+    "w": "diet_allergen",
+    "q": "Does Fabelle Tiramisu Milk Chocolate Bar contain nuts or gluten?",
+    "a": "Milk, Soy, Wheat; Nut",
+    "supporting": [
+     "tiramisu.diet#contains_allergens",
+     "tiramisu.diet#may_contain"
+    ]
+   },
+   {
+    "w": "diet_allergen",
+    "q": "Is it suitable for a Jain diet?",
+    "a": "",
+    "supporting": [
+     "tiramisu.diet#jain_suitable"
+    ]
+   },
+   {
+    "w": "taste",
+    "q": "What does Fabelle Tiramisu Milk Chocolate Bar taste like?",
+    "a": "Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic",
+    "supporting": [
+     "tiramisu.sensory#descriptor"
+    ]
+   },
+   {
+    "w": "taste",
+    "q": "How spicy or sweet is Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.sensory#heat_spice",
+     "tiramisu.sensory#sweet"
+    ]
+   },
+   {
+    "w": "usage_recipe",
+    "q": "How do I use Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usage#how_to_use",
+     "tiramisu.usage#quantity_per_use"
+    ]
+   },
+   {
+    "w": "usage_recipe",
+    "q": "What recipes can I make with Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usage#recipes"
+    ]
+   },
+   {
+    "w": "usage_recipe",
+    "q": "What does Fabelle Tiramisu Milk Chocolate Bar pair well with?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usage#pairings"
+    ]
+   },
+   {
+    "w": "storage",
+    "q": "How long does Fabelle Tiramisu Milk Chocolate Bar last?",
+    "a": "",
+    "supporting": [
+     "tiramisu.storage#shelf_life"
+    ]
+   },
+   {
+    "w": "storage",
+    "q": "How should I store Fabelle Tiramisu Milk Chocolate Bar?",
+    "a": "Cool, dry place with low humidity; 15-20 °C",
+    "supporting": [
+     "tiramisu.storage#storage_instructions",
+     "tiramisu.storage#storage_temperature"
+    ]
+   },
+   {
+    "w": "safety",
+    "q": "What is the FSSAI licence number?",
+    "a": "",
+    "supporting": [
+     "tiramisu.compliance#fssai_licence"
+    ]
+   },
+   {
+    "w": "safety",
+    "q": "Who manufactures it and where?",
+    "a": "",
+    "supporting": [
+     "tiramisu.compliance#manufacturer_address"
+    ]
+   },
+   {
+    "w": "gifting",
+    "q": "Is Fabelle Tiramisu Milk Chocolate Bar a good gift?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usage#gifting_suitable",
+     "tiramisu.usage#occasions"
+    ]
+   },
+   {
+    "w": "gifting",
+    "q": "What occasions is Fabelle Tiramisu Milk Chocolate Bar good for?",
+    "a": "",
+    "supporting": [
+     "tiramisu.usage#occasions"
+    ]
+   }
+  ]
+ }
+}

@@ -6,7 +6,12 @@
 
 - [PublishPDF](https://publishpdf.ai/en-us/): what PublishPDF does, and a demo to try it
 - [Pricing](https://publishpdf.ai/pricing): a 7-day free trial, then monthly plans by the pages you publish
+- [Contact](https://publishpdf.ai/contact): support, billing and privacy contacts
 
 ## Optional
 
+- [Terms and Conditions](https://publishpdf.ai/legal/terms)
+- [Privacy Policy](https://publishpdf.ai/legal/privacy)
+- [Cancellation and Refund Policy](https://publishpdf.ai/legal/refunds)
+- [Shipping and Delivery Policy](https://publishpdf.ai/legal/shipping)
 - [Sitemap](https://publishpdf.ai/sitemap.xml): the published sites that are open to search engines

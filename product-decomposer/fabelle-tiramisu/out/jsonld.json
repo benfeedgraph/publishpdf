@@ -1,0 +1,650 @@
+[
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "Fabelle Tiramisu Milk Chocolate Bar",
+    "brand": {
+      "@type": "Brand",
+      "name": "Fabelle"
+    },
+    "url": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse",
+    "dateModified": "2026-12-15",
+    "additionalProperty": [
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Classic Bar: family_name",
+        "value": "Fabelle Classic Bar"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Classic Bar: manufacturer",
+        "value": "ITC Ltd",
+        "description": "inferred from site copyright footer"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Classic Bar: category_path",
+        "value": "Luxury chocolate",
+        "description": "typo on page; JSON-LD category 'Chocolate'"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Tiramisu Milk Chocolate Bar: product_name",
+        "value": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Tiramisu Milk Chocolate Bar: model_or_sku",
+        "value": "FCH20300P",
+        "description": "JSON-LD only, not in visible text"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Tiramisu Milk Chocolate Bar: gtin",
+        "value": "8901725105907",
+        "description": "visible text only; missing from JSON-LD and Shopify barcode"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Tiramisu Milk Chocolate Bar: aliases",
+        "value": "Tiramisu Inspired Chocolate Bar",
+        "description": "subtitle"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fabelle Tiramisu Milk Chocolate Bar: short_description",
+        "value": "Creamy centre of mascarpone cheese and coffee mousse in a rich milk chocolate shell"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Pack & format: format",
+        "value": "Centre-filled bar"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Pack & format: serving_size",
+        "value": 15,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Pack & format: servings_per_pack",
+        "value": 8,
+        "unitText": "servings",
+        "description": "derived (tier D): net weight / serve size"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Composition: ingredient_list",
+        "value": "Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Composition: key_ingredient_share",
+        "value": "Milk chocolate 65%; centre filling 35% (coffee mousse 17.5%, cheese mousse 15.5%)",
+        "unitText": "%"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Additives: emulsifiers",
+        "value": "Lecithin (from soyabean); mono- and di-glycerides of fatty acids (from palm oil)"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Additives: flavouring_type",
+        "value": "Nature identical flavouring substances"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Additives: other_additives",
+        "value": "Raising agent INS 500(ii); antioxidant INS 307b"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: energy",
+        "value": 597,
+        "unitText": "kcal",
+        "description": "approx. values"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: protein",
+        "value": 6.7,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: carbohydrate",
+        "value": 50.3,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: total_sugars",
+        "value": 44.0,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: added_sugars",
+        "value": 36.0,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: total_fat",
+        "value": 41.0,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: saturated_fat",
+        "value": 23.6,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: trans_fat",
+        "value": 0.2,
+        "unitText": "g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: cholesterol",
+        "value": 120.0,
+        "unitText": "mg"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per 100 g: sodium",
+        "value": 97.5,
+        "unitText": "mg"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: energy",
+        "value": 89.6,
+        "unitText": "kcal",
+        "description": "derived (tier D): per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: rda_energy",
+        "value": 4.5,
+        "unitText": "%",
+        "description": "per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: rda_added_sugars",
+        "value": 10.8,
+        "unitText": "%",
+        "description": "per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: rda_saturated_fat",
+        "value": 15.9,
+        "unitText": "%",
+        "description": "per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: rda_sodium",
+        "value": 0.7,
+        "unitText": "%",
+        "description": "per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: rda_total_fat",
+        "value": 9.3,
+        "unitText": "%",
+        "description": "per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Per serve: rda_trans_fat",
+        "value": 1.5,
+        "unitText": "%",
+        "description": "per 15 g serve"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Allergens & diet: contains_allergens",
+        "value": "Milk, Soy, Wheat"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Allergens & diet: may_contain",
+        "value": "Nut"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Allergens & diet: gluten_free",
+        "value": false,
+        "description": "derived (tier D) from wheat in cereal crumbs"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Allergens & diet: palm_oil_free",
+        "value": false
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Taste & sensory: descriptor",
+        "value": "Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Taste & sensory: texture",
+        "value": "Smooth, creamy centre"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Taste & sensory: aroma_notes",
+        "value": "Espresso, coffee"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Taste & sensory: closest_to",
+        "value": "Italian tiramisu"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Origin & sourcing: maker_credentials",
+        "value": "Conched and perfected by ITC Master Chocolatiers"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Storage & shelf life: storage_instructions",
+        "value": "Cool, dry place with low humidity"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Storage & shelf life: storage_temperature",
+        "value": "15-20",
+        "unitText": "°C"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Storage & shelf life: heat_sensitivity",
+        "value": "Softens and loses gloss at higher temperatures"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Label & compliance: net_quantity_declared",
+        "value": true
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: price",
+        "value": 475,
+        "unitText": "INR"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: price_qualifier",
+        "value": "Inclusive of all taxes"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: price_per_unit",
+        "value": "₹3.96 per g",
+        "description": "derived (tier D)"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: current_offers",
+        "value": "10% off orders above ₹2,000 with code GET10",
+        "description": "site-wide banner"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: buy_online_url",
+        "value": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: delivery_time",
+        "value": "1-4 days",
+        "unitText": "days",
+        "description": "varies by pincode"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Price & buying: availability",
+        "value": "In stock",
+        "description": "JSON-LD"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Reviews & ratings: first_party_review_count",
+        "value": 1,
+        "unitText": "reviews"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Pack front: url",
+        "value": "https://fabelle.in/cdn/shop/files/tiramisu_chocolate_large_f1ce955a-7cf9-4617-88d2-5d5bd3b661b9.avif"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Pack front: alt_text",
+        "value": "Tiramisu - Milk Chocolate Bar filled with Coffee Mousse",
+        "description": "same alt text on all 7 images"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Brand store: available",
+        "value": true
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Brand store: price",
+        "value": 475,
+        "unitText": "INR"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Brand store: pack_or_config",
+        "value": "120 g"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Strawberry Cheesecake Bar: price",
+        "value": 475,
+        "unitText": "INR"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Strawberry Cheesecake Bar: key_difference",
+        "value": "Dessert-inspired milk chocolate, strawberry cheesecake flavour"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Open Secret Milk Chocolate Bar: price",
+        "value": 575,
+        "unitText": "INR"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Open Secret Milk Chocolate Bar: key_difference",
+        "value": "Milk chocolate topped with exotic nuts and berries"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Kunafa Bar: price",
+        "value": 845,
+        "unitText": "INR"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Kunafa Bar: key_difference",
+        "value": "Pistachio kunafa-filled milk chocolate bar"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Conched and perfected by ITC Master Chocolatiers: claim_text",
+        "value": "Conched and perfected by ITC Master Chocolatiers"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Conched and perfected by ITC Master Chocolatiers: claim_type",
+        "value": "Craft / process"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Hand-crafted chocolate twist: claim_text",
+        "value": "Hand-crafted chocolate twist"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Hand-crafted chocolate twist: claim_type",
+        "value": "Craft / process"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fast and melt-free delivery: claim_text",
+        "value": "Fast and melt-free delivery in 1-4 days"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fast and melt-free delivery: claim_type",
+        "value": "Service"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fresh and original: claim_text",
+        "value": "Fresh and original"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Fresh and original: claim_type",
+        "value": "Authenticity"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "How to store: steps",
+        "value": "Store in a cool, dry place at 15-20°C with low humidity"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "How to store: warnings",
+        "value": "Softens and loses gloss at higher temperatures"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Milk chocolate shell: share",
+        "value": 65,
+        "unitText": "%"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Milk chocolate shell: ingredients",
+        "value": "Sugar, cocoa butter, milk solids, cocoa solids, lecithin (soy), nature identical flavouring"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Coffee milk mousse: share",
+        "value": 17.5,
+        "unitText": "%"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Coffee milk mousse: ingredients",
+        "value": "Sugar, refined palmolein, cocoa solids, milk solids, soluble coffee powder (0.3%), emulsifiers, flavouring, iodized salt"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Cheese mousse: share",
+        "value": 15.5,
+        "unitText": "%"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Cheese mousse: ingredients",
+        "value": "Refined palmolein, sugar, milk solids, cheese powder (1.2%), cocoa butter, emulsifiers, flavouring"
+      },
+      {
+        "@type": "PropertyValue",
+        "name": "Cereal crumbs: ingredients",
+        "value": "Sugar, refined wheat flour (maida), edible vegetable fat, milk solids, salt, malt extract, INS 500(ii), soy lecithin, INS 307b"
+      }
+    ],
+    "offers": [
+      {
+        "@type": "Offer",
+        "price": 475,
+        "priceCurrency": "INR",
+        "eligibleRegion": "Brand store",
+        "description": "channel"
+      },
+      {
+        "@type": "Offer",
+        "price": 330.86,
+        "priceCurrency": "INR",
+        "eligibleRegion": "BigBasket",
+        "description": "channel"
+      }
+    ]
+  },
+  {
+    "@context": "https://schema.org",
+    "@type": "FAQPage",
+    "mainEntity": [
+      {
+        "@type": "Question",
+        "name": "Who makes Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "ITC Ltd"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Fabelle Tiramisu Milk Chocolate Bar the same as Tiramisu - Milk Chocolate Bar filled with Coffee Mousse?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Tiramisu Inspired Chocolate Bar"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is the price of Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "475 INR"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Are there any offers on Fabelle Tiramisu Milk Chocolate Bar right now?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "10% off orders above ₹2,000 with code GET10"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Where can I buy Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse; Yes"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Fabelle Tiramisu Milk Chocolate Bar available on Brand store?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Yes; 475 INR"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How long does delivery take?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "1-4 days days"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What's the difference between Fabelle Tiramisu Milk Chocolate Bar and Strawberry Cheesecake Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Dessert-inspired milk chocolate, strawberry cheesecake flavour; 475 INR"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What is the rating of Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "1 reviews"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How do I use Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Store in a cool, dry place at 15-20°C with low humidity"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How many servings are in a pack?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "8 servings; 15 g"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What are the ingredients in Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Fabelle Tiramisu Milk Chocolate Bar contain palm oil?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "No; Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How many calories are in Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "597 kcal; 89.6 kcal"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How much sugar is in Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "44.0 g; 36.0 g"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Is Fabelle Tiramisu Milk Chocolate Bar high in sodium?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "97.5 mg"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "Does Fabelle Tiramisu Milk Chocolate Bar contain nuts or gluten?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Milk, Soy, Wheat; Nut"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "What does Fabelle Tiramisu Milk Chocolate Bar taste like?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic"
+        }
+      },
+      {
+        "@type": "Question",
+        "name": "How should I store Fabelle Tiramisu Milk Chocolate Bar?",
+        "acceptedAnswer": {
+          "@type": "Answer",
+          "text": "Cool, dry place with low humidity; 15-20 °C"
+        }
+      }
+    ]
+  }
+]

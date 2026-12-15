@@ -590,6 +590,15 @@ html { scroll-padding-bottom: var(--wizard-footer-space, 0px); }
 .plan-price { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
 .plan-price strong { font-family: var(--font-heading); font-size: 1.75rem; letter-spacing: -.035em; line-height: 1.1; color: var(--text); }
 .plan-price span { color: var(--muted); font-size: 12.5px; }
+.plan-limits { padding: 10px 12px; border-radius: 12px; background: var(--lv-100, var(--info-bg)); }
+.plan-limits dl { margin: 0; display: grid; grid-template-columns: 1fr 1fr; }
+.plan-limits dl > div { min-width: 0; }
+.plan-limits dl > div + div { padding-left: 12px; border-left: 1px solid var(--border); }
+.plan-limits dt { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.plan-limits dd { margin: 0; display: grid; }
+.plan-limits strong { font-size: 20px; line-height: 1.2; color: var(--text); font-variant-numeric: tabular-nums; }
+.plan-limits dd span { font-size: 12px; color: var(--text-2); }
+.plan-limits p { margin: 8px 0 0; font-size: 11.5px; color: var(--muted); }
 .plan-credits { display: grid; gap: 2px; padding: 10px 12px; border-radius: 12px; background: var(--lv-100, var(--info-bg)); }
 .plan-credits strong { font-size: 13.5px; color: var(--text); }
 .plan-credits span { font-size: 12px; color: var(--text-2); line-height: 1.4; }

@@ -1,0 +1,55 @@
+dimension,group,slots,on_page,elsewhere_only,missing,on_page_pct
+system,(product / variant level),31,15,0,16,48.4
+system,Allergens & diet,12,4,0,8,33.3
+system,Claims,16,8,0,8,50.0
+system,Colour & pack options,4,0,0,4,0.0
+system,Competitors,15,0,0,15,0.0
+system,Composition,25,13,0,12,52.0
+system,How-to guides,5,2,0,3,40.0
+system,Label & compliance,6,1,0,5,16.7
+system,Media,10,2,0,8,20.0
+system,Nutrition,18,17,0,1,94.4
+system,Origin & sourcing,2,1,0,1,50.0
+system,Ownership & services,8,0,0,8,0.0
+system,Pack & format,7,4,0,3,57.1
+system,Price & buying,12,7,0,5,58.3
+system,Reviews & ratings,5,2,0,3,40.0
+system,Storage & shelf life,5,3,0,2,60.0
+system,Sustainability,5,0,0,5,0.0
+system,Taste & sensory,11,4,0,7,36.4
+system,Usage & occasions,7,0,0,7,0.0
+system,Use cases,9,0,0,9,0.0
+system,Where to buy,35,3,5,27,8.6
+block,01 Identity,12,8,0,4,66.7
+block,02 Description,3,1,0,2,33.3
+block,03 Composition/Construction,48,34,0,14,70.8
+block,04 Origin,14,1,0,13,7.1
+block,05 Experience,11,4,0,7,36.4
+block,06 Formats & variants,20,5,1,14,25.0
+block,07 Usage,26,5,0,21,19.2
+block,08 Commercial,41,12,3,26,29.3
+block,09 Compliance,13,1,0,12,7.7
+block,10 Claims,16,8,0,8,50.0
+block,11 Comparison,19,3,0,16,15.8
+block,13 Media,11,2,0,9,18.2
+block,14 Reviews,5,2,0,3,40.0
+block,15 Governance,9,0,1,8,0.0
+facet,colour,4,0,0,4,0.0
+facet,comparison,46,13,1,32,28.3
+facet,how,31,8,1,22,25.8
+facet,location,15,2,2,11,13.3
+facet,material,12,8,0,4,66.7
+facet,model,24,9,1,14,37.5
+facet,ownership,4,0,0,4,0.0
+facet,performance,3,0,0,3,0.0
+facet,pricing,28,9,2,17,32.1
+facet,scenario,5,2,0,3,40.0
+facet,shape,2,1,0,1,50.0
+facet,size,12,3,0,9,25.0
+facet,trust,73,25,1,47,34.2
+facet,use_case,10,0,0,10,0.0
+facet,what,60,40,0,20,66.7
+facet,when,12,4,0,8,33.3
+facet,where,30,5,2,23,16.7
+facet,who,21,5,0,16,23.8
+facet,why,29,11,0,18,37.9

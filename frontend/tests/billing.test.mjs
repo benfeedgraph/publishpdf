@@ -132,8 +132,8 @@ const trialPlan = (extra = {}) => plan({ plan: "free", plan_info: PLANS[0], plan
 test("plan cards say what the pricing page says, and choosing one goes straight to Razorpay", () => {
   const html = renderPlans(trialPlan());
   const t = text(html);
-  for (const s of ["Share brochures, guides and reports as pages on your own site.", "Your own domain", "Markdown, JSON and CSV copies of every PDF",
-    "About 450 pages a month", "About 1,800 pages a month", "About 15 PDFs of 30 pages", "7 days free", "Onboarding and review support", "Most popular", "₹2,499", "₹7,999", "Choose Starter", "Choose Pro",
+  for (const s of ["Share brochures, guides and reports as pages on your own site.", "Your own domain", "Markdown, JSON and CSV copies of every project",
+    "Pages 450 a month", "Pages 1,800 a month", "Projects 15 a month", "Projects 60 a month", "Projects 3 a day", "Pages 10 per project", "7 days free", "Onboarding and review support", "Most popular", "₹2,499", "₹7,999", "Choose Starter", "Choose Pro",
     "Talk to us", "Your current plan", "Publish to a preview site"]) assert.ok(t.includes(s), `missing: ${s}`);
   assert.ok(!t.includes("server words") && !t.includes("server feature"), "the website's words, not the server's");
   assert.ok(!/credit/i.test(t), "plans are told in pages and days, never credits");

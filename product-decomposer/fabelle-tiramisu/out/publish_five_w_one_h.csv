@@ -1,0 +1,45 @@
+w,q,a,supporting
+identity,Who makes Fabelle Tiramisu Milk Chocolate Bar?,ITC Ltd,family#manufacturer
+identity,Is Fabelle Tiramisu Milk Chocolate Bar the same as Tiramisu - Milk Chocolate Bar filled with Coffee Mousse?,Tiramisu Inspired Chocolate Bar,tiramisu#aliases
+price,What is the price of Fabelle Tiramisu Milk Chocolate Bar?,475 INR,tiramisu.commercial#price|tiramisu.commercial#mrp
+price,Are there any offers on Fabelle Tiramisu Milk Chocolate Bar right now?,"10% off orders above ₹2,000 with code GET10",tiramisu.commercial#current_offers
+buy,Where can I buy Fabelle Tiramisu Milk Chocolate Bar?,https://fabelle.in/products/tiramisu-milk-chocolate-bar-filled-with-coffee-mousse; Yes,tiramisu.commercial#buy_online_url|tiramisu.channels.brand_store#available
+buy,Is Fabelle Tiramisu Milk Chocolate Bar available on Brand store?,Yes; 475 INR,tiramisu.channels.brand_store#available|tiramisu.channels.brand_store#price
+buy,How long does delivery take?,1-4 days days,tiramisu.commercial#delivery_time
+compare,Fabelle Tiramisu Milk Chocolate Bar vs Lindt Excellence: which is better?,,tiramisu.competitors.lindt_excellence#our_advantage|tiramisu.competitors.lindt_excellence#their_advantage
+compare,What's the difference between Fabelle Tiramisu Milk Chocolate Bar and Strawberry Cheesecake Bar?,"Dessert-inspired milk chocolate, strawberry cheesecake flavour; 475 INR",strawberry_cheesecake_bar#key_difference|strawberry_cheesecake_bar#price
+reviews,Fabelle Tiramisu Milk Chocolate Bar reviews: what do buyers say?,,tiramisu.reviews#common_praise|tiramisu.reviews#common_complaints
+reviews,What is the rating of Fabelle Tiramisu Milk Chocolate Bar?,1 reviews,tiramisu.reviews#first_party_rating|tiramisu.reviews#first_party_review_count
+guarantee,What is the warranty or guarantee on Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.services.warranty#term
+guarantee,Can I return Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.commercial#return_policy
+support,What is the customer care number?,,tiramisu.services.support#phone
+support,How do I complain about a faulty Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.services.support#complaint_process
+suitability,Who is Fabelle Tiramisu Milk Chocolate Bar best for?,,tiramisu.usecases.dessert_style_indulgence#for_whom|tiramisu.usecases.dessert_style_indulgence#verdict
+suitability,Who should not buy Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.usecases.dessert_style_indulgence#not_for
+sustainability,Is the packaging recyclable?,,tiramisu.sustain#packaging_recyclable
+sustainability,How sustainable is Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.sustain#sourcing_programme|tiramisu.sustain#recycled_content
+quality,Where is Fabelle Tiramisu Milk Chocolate Bar made?,,tiramisu#manufacturing_plant|tiramisu#country_of_origin
+how_to,How do I use Fabelle Tiramisu Milk Chocolate Bar?,"Store in a cool, dry place at 15-20°C with low humidity",tiramisu.howto.how_to_store#steps
+colour_design,What colours or packs does Fabelle Tiramisu Milk Chocolate Bar come in?,,tiramisu.options.120_g_bar#official_name
+spec,How much does a pack of Fabelle Tiramisu Milk Chocolate Bar weigh?,,tiramisu.pack#net_weight
+spec,How many servings are in a pack?,8 servings; 15 g,tiramisu.pack#servings_per_pack|tiramisu.pack#serving_size
+ingredients,What are the ingredients in Fabelle Tiramisu Milk Chocolate Bar?,"Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",tiramisu.composition#ingredient_list
+ingredients,Does Fabelle Tiramisu Milk Chocolate Bar contain palm oil?,"No; Milk chocolate (65%); centre filling (35%): coffee milk mousse (17.5%), cheese mousse (15.5%), cereal crumbs",tiramisu.diet#palm_oil_free|tiramisu.composition#ingredient_list
+ingredients,Does it have preservatives or artificial colours?,,tiramisu.composition.additives#preservatives|tiramisu.composition.additives#added_colours
+nutrition,How many calories are in Fabelle Tiramisu Milk Chocolate Bar?,597 kcal; 89.6 kcal,tiramisu.nutrition.per100#energy|tiramisu.nutrition.perserve#energy
+nutrition,How much sugar is in Fabelle Tiramisu Milk Chocolate Bar?,44.0 g; 36.0 g,tiramisu.nutrition.per100#total_sugars|tiramisu.nutrition.per100#added_sugars
+nutrition,Is Fabelle Tiramisu Milk Chocolate Bar high in sodium?,97.5 mg,tiramisu.nutrition.per100#sodium
+diet_allergen,Is Fabelle Tiramisu Milk Chocolate Bar vegetarian?,,tiramisu.diet#veg_mark
+diet_allergen,Does Fabelle Tiramisu Milk Chocolate Bar contain nuts or gluten?,"Milk, Soy, Wheat; Nut",tiramisu.diet#contains_allergens|tiramisu.diet#may_contain
+diet_allergen,Is it suitable for a Jain diet?,,tiramisu.diet#jain_suitable
+taste,What does Fabelle Tiramisu Milk Chocolate Bar taste like?,Creamy coffee and mascarpone mousse centre in a rich milk chocolate shell; layered and aromatic,tiramisu.sensory#descriptor
+taste,How spicy or sweet is Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.sensory#heat_spice|tiramisu.sensory#sweet
+usage_recipe,How do I use Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.usage#how_to_use|tiramisu.usage#quantity_per_use
+usage_recipe,What recipes can I make with Fabelle Tiramisu Milk Chocolate Bar?,,tiramisu.usage#recipes
+usage_recipe,What does Fabelle Tiramisu Milk Chocolate Bar pair well with?,,tiramisu.usage#pairings
+storage,How long does Fabelle Tiramisu Milk Chocolate Bar last?,,tiramisu.storage#shelf_life
+storage,How should I store Fabelle Tiramisu Milk Chocolate Bar?,"Cool, dry place with low humidity; 15-20 °C",tiramisu.storage#storage_instructions|tiramisu.storage#storage_temperature
+safety,What is the FSSAI licence number?,,tiramisu.compliance#fssai_licence
+safety,Who manufactures it and where?,,tiramisu.compliance#manufacturer_address
+gifting,Is Fabelle Tiramisu Milk Chocolate Bar a good gift?,,tiramisu.usage#gifting_suitable|tiramisu.usage#occasions
+gifting,What occasions is Fabelle Tiramisu Milk Chocolate Bar good for?,,tiramisu.usage#occasions

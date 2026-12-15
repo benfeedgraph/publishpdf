@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from "react";
 import { Link } from "react-router-dom";
 import { IconCheckCircle, IconShield } from "../components/Icons";
 import { PublicBar, PublicFoot } from "../components/PublicChrome";
 import "../landing.css";
 import { pagesFor } from "../allowance";
-import { type Billing, inrPrice, PAGE_COSTS, periodPrice, PUBLIC_PLANS, TOP_UPS, TRIAL, usdPrice, YEAR_BILLED_MONTHS } from "../pricing";
+import { PlanLimits } from "../components/PlanLimits";
+import { reducedMotion, Tween, useReveal } from "../motion";
+import { type Billing, inrPrice, PAGE_COSTS, periodPrice, planFor, PUBLIC_PLANS, TOP_UPS, TRIAL, usdPrice, YEAR_BILLED_MONTHS } from "../pricing";
 
 /* The public pricing page (/pricing), prerendered like the landing page. Prices come from
  * ../pricing.ts; the server charges what its settings say, which match them. */
@@ -21,8 +23,80 @@ const FAQS: [string, string][] = [
   ["Can I cancel?", "Yes. Nothing renews without your say. Cancel any time and the plan runs until the end of the month or year you paid for."],
 ];
 
+/** The billing switch: a pill that slides to the period chosen. Before the page runs in a browser
+ * (and with reduced motion) the chosen button is simply filled. */
+function BillingSwitch({ billing, onChange }: { billing: Billing; onChange: (b: Billing) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [thumb, setThumb] = useState<CSSProperties | null>(null);
+  useEffect(() => {
+    const place = () => {
+      const on = ref.current?.querySelector<HTMLElement>("button.on");
+      if (on) setThumb({ width: on.offsetWidth, transform: `translateX(${on.offsetLeft - 4}px)` });
+    };
+    place();
+    addEventListener("resize", place);
+    return () => removeEventListener("resize", place);
+  }, [billing]);
+  return (
+    <div ref={ref} className={`pr-billing${thumb ? " has-thumb" : ""}`} role="group" aria-label="Billing period">
+      {thumb && <span className="pr-thumb" style={thumb} aria-hidden />}
+      {(["monthly", "yearly"] as const).map((b) => (
+        <button key={b} type="button" aria-pressed={billing === b} className={billing === b ? "on" : undefined} onClick={() => onChange(b)}>
+          {b === "monthly" ? "Monthly" : "Yearly"}
+          {b === "yearly" && <span className="pr-save">2 months free</span>}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** "Which plan fits?": projects a month times pages each, and the plan whose pages cover them. */
+function PlanFinder({ projects, pages, onProjects, onPages }: {
+  projects: number; pages: number; onProjects: (n: number) => void; onPages: (n: number) => void;
+}) {
+  const need = projects * pages;
+  const fit = planFor(need);
+  const name = PUBLIC_PLANS.find((p) => p.key === fit.key)!.name;
+  const share = fit.limit ? Math.max(4, Math.round((need / fit.limit) * 100)) : 100;
+  return (
+    <section className="pr-finder" aria-labelledby="pr-finder-h">
+      <h2 id="pr-finder-h" className="pr-finder-h">Which plan fits?</h2>
+      <label className="pr-slider">
+        <span>Projects a month <output>{projects}</output></span>
+        <input type="range" min={1} max={100} step={1} value={projects} onChange={(e) => onProjects(Number(e.target.value))}
+          style={{ ["--p" as string]: `${((projects - 1) / 99) * 100}%` }} />
+      </label>
+      <label className="pr-slider">
+        <span>Pages per project <output>{pages}</output></span>
+        <input type="range" min={5} max={300} step={5} value={pages} onChange={(e) => onPages(Number(e.target.value))}
+          style={{ ["--p" as string]: `${((pages - 5) / 295) * 100}%` }} />
+      </label>
+      <div className="pr-fit" aria-live="polite">
+        <p><strong><Tween value={need} format={(n) => n.toLocaleString("en-US")} ms={400} /></strong> pages a month</p>
+        <p className="pr-fit-plan">
+          <span key={fit.key}>{name} fits</span>
+          {fit.limit ? <small>{Math.round((need / fit.limit) * 100)}% of its {fit.limit.toLocaleString("en-US")} pages</small> : <small>An allowance set for you</small>}
+        </p>
+        <span className="pr-meter" aria-hidden><i style={{ width: `${Math.min(100, share)}%` }} /></span>
+      </div>
+    </section>
+  );
+}
+
+/** Lights the card where the pointer is: a soft spotlight that follows it. */
+const follow = (e: PointerEvent<HTMLElement>) => {
+  if (reducedMotion()) return;
+  const r = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty("--mx", `${e.clientX - r.left}px`);
+  e.currentTarget.style.setProperty("--my", `${e.clientY - r.top}px`);
+};
+
 export default function Pricing() {
+  useReveal();
   const [billing, setBilling] = useState<Billing>("monthly");
+  const [projects, setProjects] = useState(10);
+  const [pages, setPages] = useState(30);
+  const fits = planFor(projects * pages).key;
   const per = billing === "yearly" ? "year" : "month";
   return (
     <div className="lp pr">
@@ -36,32 +110,28 @@ export default function Pricing() {
           </div>
         </section>
 
-        <div className="pr-billing" role="group" aria-label="Billing period">
-          {(["monthly", "yearly"] as const).map((b) => (
-            <button key={b} type="button" aria-pressed={billing === b} className={billing === b ? "on" : undefined} onClick={() => setBilling(b)}>
-              {b === "monthly" ? "Monthly" : "Yearly"}
-              {b === "yearly" && <span className="pr-save">2 months free</span>}
-            </button>
-          ))}
-        </div>
+        <PlanFinder projects={projects} pages={pages} onProjects={setProjects} onPages={setPages} />
+        <BillingSwitch billing={billing} onChange={setBilling} />
 
         <section className="pr-plans" aria-label="Plans">
-          {PUBLIC_PLANS.map((p) => (
-            <div key={p.key} className={`pr-plan${p.popular ? " popular" : ""}`}>
+          {PUBLIC_PLANS.map((p, i) => (
+            <div key={p.key} className={`pr-plan${p.popular ? " popular" : ""}${fits === p.key ? " fits" : ""}`}
+              style={{ ["--i" as string]: i }} onPointerMove={follow}>
               {p.popular && <span className="pr-badge">Most popular</span>}
+              {fits === p.key && <span className="pr-fits-tag">Fits you</span>}
               <h2>{p.name}</h2>
               <p className="pr-blurb">{p.blurb}</p>
               <div className="pr-price">
                 {p.usd === null ? <strong>Custom</strong> : p.usd === 0 ? <strong>Free</strong> : (
-                  <><strong>{usdPrice(periodPrice(p.usd, billing))}</strong><span>/ {per}</span></>
+                  <><strong><Tween value={periodPrice(p.usd, billing)} format={usdPrice} /></strong><span key={per} className="pr-per">/ {per}</span></>
                 )}
               </div>
               {p.usd && p.inr ? (<>
-                {billing === "yearly" && <p className="pr-deal">2 months free · save {usdPrice(p.usd * (12 - YEAR_BILLED_MONTHS))} a year</p>}
-                <p className="pr-usd">{inrPrice(periodPrice(p.inr, billing))} / {per} + GST in India</p>
+                {billing === "yearly" && <p className="pr-deal" key="deal">2 months free · save {usdPrice(p.usd * (12 - YEAR_BILLED_MONTHS))} a year</p>}
+                <p className="pr-usd"><Tween value={periodPrice(p.inr, billing)} format={inrPrice} /> / {per} + GST in India</p>
               </>) : <p className="pr-usd">{p.usd === 0 ? `For ${TRIAL.days} days, no card needed` : "Priced for your allowance"}</p>}
-              <p className="pr-credits"><strong>{p.allowance}</strong><span>{p.buys}</span></p>
-              <ul>{p.features.map((f) => <li key={f}><IconCheckCircle size={16} />{f}</li>)}</ul>
+              <PlanLimits plan={p} kind="pr" animate />
+              <ul>{p.features.map((f, k) => <li key={f} style={{ ["--k" as string]: k }}><IconCheckCircle size={16} />{f}</li>)}</ul>
               <Link className={`button ${p.popular || p.key === "free" ? "primary" : "secondary"} lg`} to="/login">{p.cta}</Link>
             </div>
           ))}
@@ -69,14 +139,14 @@ export default function Pricing() {
 
         <section className="lp-section pr-trial" aria-labelledby="pr-trial-h">
           <div className="lp-head"><p className="lp-kicker">The free trial</p><h2 id="pr-trial-h">See your own PDF as a page first<span className="dot">.</span></h2></div>
-          <ol className="pr-steps">
+          <ol className="pr-steps" data-reveal>
             <li><strong>{TRIAL.days} days, no card</strong><span>Sign up with your email and upload right away.</span></li>
-            <li><strong>{TRIAL.dailyPdfs} PDFs a day, {TRIAL.pages} pages each</strong><span>The first {TRIAL.pages} pages are converted and checked. Later pages are shown blurred.</span></li>
+            <li><strong>{TRIAL.dailyPdfs} projects a day, {TRIAL.pages} pages each</strong><span>The first {TRIAL.pages} pages are converted and checked. Later pages are shown blurred.</span></li>
             <li><strong>Upgrade when you're ready</strong><span>When the trial ends or you need more, choose a plan and every page is converted.</span></li>
           </ol>
         </section>
 
-        <section className="lp-section pr-two">
+        <section className="lp-section pr-two" data-reveal>
           <div>
             <p className="lp-kicker">Top-ups</p>
             <h2>Add pages any month<span className="dot">.</span></h2>
@@ -102,7 +172,7 @@ export default function Pricing() {
 
         <section className="lp-section" id="faq">
           <div className="lp-head"><p className="lp-kicker">FAQ</p><h2>Questions about plans<span className="dot">.</span></h2></div>
-          <div className="faq">
+          <div className="faq" data-reveal>
             {FAQS.map(([q, a], k) => (
               <details key={q} open={k === 0}><summary>{q}<span className="faq-x" aria-hidden /></summary><p>{a}</p></details>
             ))}

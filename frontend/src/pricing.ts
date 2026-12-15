@@ -4,6 +4,12 @@
  * Allowances are kept in AI credits but always worded as pages (./allowance.ts). */
 import { pagesFor } from "./allowance";
 
+/** One of a plan's two figures, under its heading (Projects, Pages): "15" "a month". */
+export interface Limit { value: string; unit: string }
+
+/** The pages a typical project has: the projects a plan's pages make. */
+export const PROJECT_PAGES = 30;
+
 export interface PublicPlan {
   key: "free" | "starter" | "pro" | "enterprise";
   name: string;
@@ -11,10 +17,11 @@ export interface PublicPlan {
   inr: number | null;
   /** The international price, whole US dollars a month. */
   usd: number | null;
-  /** The allowance, in pages (or the trial's days). */
-  allowance: string;
-  /** How much that is in PDFs, as a buyer counts them. */
-  buys: string;
+  /** The allowance as two figures, side by side: how many projects, and how many pages. */
+  projects: Limit;
+  pages: Limit;
+  /** One line under them: what the figures assume, or the trial's length. */
+  note: string;
   blurb: string;
   features: string[];
   cta: string;
@@ -24,51 +31,72 @@ export interface PublicPlan {
 export interface TrialTerms { days: number; dailyPdfs: number; pages: number; credits: number }
 export const TRIAL: TrialTerms = { days: 7, dailyPdfs: 3, pages: 10, credits: 150 };
 
-/** "225, 450 or 900": the top-ups, as pages. */
-const TOP_UP_PAGES = "225, 450 or 900";
+/** Each paid plan's monthly allowance, in credits (the server's PLANS; shown as pages). */
+const STARTER_CREDITS = 500, PRO_CREDITS = 2000;
+
+/** The plan whose monthly pages cover `pages` (the pricing page's plan finder), and how much of
+ * them that uses: Starter, then Pro, else Enterprise (an allowance set for you). */
+export function planFor(pages: number): { key: PublicPlan["key"]; limit: number | null } {
+  for (const [key, credits] of [["starter", STARTER_CREDITS], ["pro", PRO_CREDITS]] as const) {
+    if (pages <= pagesFor(credits)) return { key, limit: pagesFor(credits) };
+  }
+  return { key: "enterprise", limit: null };
+}
+
+/** A monthly plan's figures: its pages, and the projects of PROJECT_PAGES pages they make. */
+const monthly = (credits: number): Pick<PublicPlan, "projects" | "pages" | "note"> => {
+  const pages = pagesFor(credits);
+  return {
+    projects: { value: Math.round(pages / PROJECT_PAGES).toLocaleString("en-US"), unit: "a month" },
+    pages: { value: pages.toLocaleString("en-US"), unit: "a month" },
+    note: `About ${PROJECT_PAGES} pages per project`,
+  };
+};
 
 /** The plans as the pricing page words them. The dashboard's plan cards use the same words, with
  * the trial's terms as the server states them. */
 export const planCopy = (trial: TrialTerms = TRIAL): PublicPlan[] => [
   {
-    key: "free", name: "Free trial", inr: 0, usd: 0, allowance: `${trial.days} days free`,
-    buys: `Up to ${trial.dailyPdfs} PDFs a day, first ${trial.pages} pages each`,
+    key: "free", name: "Free trial", inr: 0, usd: 0,
+    projects: { value: String(trial.dailyPdfs), unit: "a day" },
+    pages: { value: String(trial.pages), unit: "per project" },
+    note: `${trial.days} days free`,
     blurb: `Try PublishPDF on your own PDFs for ${trial.days} days. No card needed.`,
     features: [
-      `${trial.days} days, ${trial.dailyPdfs} PDFs a day`,
-      `The first ${trial.pages} pages of each PDF converted; later pages shown blurred`,
+      `${trial.days} days, ${trial.dailyPdfs} projects a day`,
+      `The first ${trial.pages} pages of each project converted; later pages shown blurred`,
       "All nine figure checks",
       "Publish to a preview site",
     ],
     cta: "Start free trial",
   },
   {
-    key: "starter", name: "Starter", inr: 2499, usd: 29, allowance: `About ${pagesFor(500)} pages a month`,
-    buys: "About 15 PDFs of 30 pages each",
+    key: "starter", name: "Starter", inr: 2499, usd: 29, ...monthly(STARTER_CREDITS),
     blurb: "Share brochures, guides and reports as pages on your own site.",
     features: [
-      "Every page of every PDF converted",
+      "Every page of every project converted",
       "Your own domain",
       "Exact PDF look or web page",
-      `Add ${TOP_UP_PAGES} pages any time`,
+      "Buy extra pages whenever you need them",
     ],
     cta: "Choose Starter",
   },
   {
-    key: "pro", name: "Pro", inr: 7999, usd: 99, allowance: `About ${pagesFor(2000).toLocaleString("en-US")} pages a month`,
-    buys: "About 60 PDFs of 30 pages each",
+    key: "pro", name: "Pro", inr: 7999, usd: 99, ...monthly(PRO_CREDITS),
     blurb: "Long PDFs and regular publishing, such as catalogues and annual reports.",
     features: [
       "Everything in Starter",
-      "The full web page build on PDFs over 100 pages",
-      "Markdown, JSON and CSV copies of every PDF",
+      "The full web page build on projects over 100 pages",
+      "Markdown, JSON and CSV copies of every project",
       "The lowest price per page",
     ],
     cta: "Choose Pro", popular: true,
   },
   {
-    key: "enterprise", name: "Enterprise", inr: null, usd: null, allowance: "Pages set for you",
-    buys: "An allowance set for your teams, companies or brands",
+    key: "enterprise", name: "Enterprise", inr: null, usd: null,
+    projects: { value: "Custom", unit: "set for you" },
+    pages: { value: "Custom", unit: "a month" },
+    note: "For your teams, companies or brands",
     blurb: "Many teams, companies or brands, with an allowance set for you.",
     features: [
       "Everything in Pro",

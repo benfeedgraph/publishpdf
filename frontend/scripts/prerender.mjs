@@ -1,5 +1,6 @@
 // After `vite build`: write the public pages as prerendered HTML (dist/en-us/index.html, served for
-// "/en-us/"; dist/pricing.html, for "/pricing") and keep the plain app shell for every other route
+// "/en-us/"; dist/pricing.html, for "/pricing"; dist/legal/terms.html and the other policy pages,
+// for "/legal/terms" and so on, and dist/contact.html, for "/contact") and keep the plain app shell for every other route
 // (dist/app.html, noindex).
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -7,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
-const { render, PUBLIC_HOME } = await import(join(root, "dist-ssr", "entry-server.js"));
+const { render, PUBLIC_HOME, LEGAL_PAGES } = await import(join(root, "dist-ssr", "entry-server.js"));
 
 const shell = readFileSync(join(dist, "index.html"), "utf8");
 writeFileSync(join(dist, "app.html"), shell);
@@ -37,5 +38,22 @@ const pricing = shell
     `\n    <meta property="og:title" content="Pricing · PublishPDF" />\n    <meta property="og:description" content="${pricingDescription}" />`);
 if (!pricing.includes('class="lp pr"')) throw new Error("prerender produced no pricing markup");
 writeFileSync(join(dist, "pricing.html"), pricing);
+
+// The policy pages (src/legal.ts): terms, privacy, refunds, shipping and contact.
+const attr = (s) => s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+for (const p of LEGAL_PAGES) {
+  const title = attr(`${p.title} · PublishPDF`);
+  const html = shell
+    .replace('<div id="root"></div>', `<div id="root">${render(p.path)}</div>`)
+    .replace('<meta name="robots" content="noindex, nofollow" />', '<meta name="robots" content="index, follow" />')
+    .replace("<title>PublishPDF</title>",
+      `<title>${title}</title>\n    <meta name="description" content="${attr(p.description)}" />` +
+      `\n    <link rel="canonical" href="https://publishpdf.ai${p.path}" />` +
+      `\n    <meta property="og:title" content="${title}" />\n    <meta property="og:description" content="${attr(p.description)}" />`);
+  if (!html.includes('class="lp lg"')) throw new Error(`prerender produced no markup for ${p.path}`);
+  const file = join(dist, `${p.path}.html`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, html);
+}
 rmSync(join(root, "dist-ssr"), { recursive: true, force: true });
-console.log(`prerendered landing page: ${(landing.length / 1024).toFixed(1)} KB, pricing page: ${(pricing.length / 1024).toFixed(1)} KB`);
+console.log(`prerendered landing page: ${(landing.length / 1024).toFixed(1)} KB, pricing page: ${(pricing.length / 1024).toFixed(1)} KB, ${LEGAL_PAGES.length} policy pages`);

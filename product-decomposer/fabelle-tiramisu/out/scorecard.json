@@ -1,0 +1,329 @@
+{
+  "product": "Fabelle Tiramisu Milk Chocolate Bar",
+  "nodes": 61,
+  "nodes_by_type": {
+    "product_group": 1,
+    "variant": 4,
+    "system": 23,
+    "subcomponent": 5,
+    "component": 2,
+    "service": 3,
+    "media_asset": 5,
+    "offer": 7,
+    "competitor": 3,
+    "use_case": 3,
+    "claim": 4,
+    "option": 1
+  },
+  "max_depth": 3,
+  "median_depth": 3,
+  "attribute_slots": 248,
+  "filled": 91,
+  "blank": 157,
+  "fill_pct": 36.7,
+  "brand_owned_pct_of_slots": 34.7,
+  "brand_owned_pct_of_filled": 94.5,
+  "page_audit": {
+    "slots": 248,
+    "on_page": 86,
+    "elsewhere_only": 5,
+    "missing": 157,
+    "on_page_pct": 34.7
+  },
+  "conflicts": 4,
+  "conflicts_brand_internal": 2,
+  "gaps_listed": 162,
+  "edges": 63,
+  "questions": 44,
+  "questions_answerable_from_brand_pct": 43.2,
+  "intent_coverage": {
+    "identity": {
+      "questions": 2,
+      "slots": 2,
+      "filled": 2,
+      "brand_answerable": 2
+    },
+    "spec": {
+      "questions": 2,
+      "slots": 3,
+      "filled": 3,
+      "brand_answerable": 1
+    },
+    "ingredients": {
+      "questions": 3,
+      "slots": 4,
+      "filled": 2,
+      "brand_answerable": 2
+    },
+    "nutrition": {
+      "questions": 3,
+      "slots": 5,
+      "filled": 5,
+      "brand_answerable": 3
+    },
+    "diet_allergen": {
+      "questions": 3,
+      "slots": 4,
+      "filled": 2,
+      "brand_answerable": 1
+    },
+    "taste": {
+      "questions": 2,
+      "slots": 3,
+      "filled": 1,
+      "brand_answerable": 1
+    },
+    "usage_recipe": {
+      "questions": 3,
+      "slots": 4,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "storage": {
+      "questions": 2,
+      "slots": 3,
+      "filled": 2,
+      "brand_answerable": 1
+    },
+    "price": {
+      "questions": 2,
+      "slots": 3,
+      "filled": 2,
+      "brand_answerable": 2
+    },
+    "buy": {
+      "questions": 3,
+      "slots": 4,
+      "filled": 4,
+      "brand_answerable": 3
+    },
+    "compare": {
+      "questions": 2,
+      "slots": 4,
+      "filled": 2,
+      "brand_answerable": 1
+    },
+    "reviews": {
+      "questions": 2,
+      "slots": 4,
+      "filled": 2,
+      "brand_answerable": 1
+    },
+    "quality": {
+      "questions": 1,
+      "slots": 2,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "safety": {
+      "questions": 2,
+      "slots": 2,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "guarantee": {
+      "questions": 2,
+      "slots": 2,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "support": {
+      "questions": 2,
+      "slots": 2,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "suitability": {
+      "questions": 2,
+      "slots": 3,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "sustainability": {
+      "questions": 2,
+      "slots": 3,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "how_to": {
+      "questions": 1,
+      "slots": 1,
+      "filled": 1,
+      "brand_answerable": 1
+    },
+    "colour_design": {
+      "questions": 1,
+      "slots": 1,
+      "filled": 0,
+      "brand_answerable": 0
+    },
+    "gifting": {
+      "questions": 2,
+      "slots": 2,
+      "filled": 0,
+      "brand_answerable": 0
+    }
+  },
+  "intents_without_slots": [],
+  "block_coverage": {
+    "01 Identity": {
+      "slots": 12,
+      "filled": 8
+    },
+    "02 Description": {
+      "slots": 3,
+      "filled": 1
+    },
+    "03 Composition/Construction": {
+      "slots": 48,
+      "filled": 34
+    },
+    "04 Origin": {
+      "slots": 14,
+      "filled": 1
+    },
+    "05 Experience": {
+      "slots": 11,
+      "filled": 4
+    },
+    "06 Formats & variants": {
+      "slots": 20,
+      "filled": 6
+    },
+    "07 Usage": {
+      "slots": 26,
+      "filled": 5
+    },
+    "08 Commercial": {
+      "slots": 41,
+      "filled": 15
+    },
+    "09 Compliance": {
+      "slots": 13,
+      "filled": 1
+    },
+    "10 Claims": {
+      "slots": 16,
+      "filled": 8
+    },
+    "11 Comparison": {
+      "slots": 19,
+      "filled": 3
+    },
+    "12 Q&A": {
+      "slots": 0,
+      "filled": 0
+    },
+    "13 Media": {
+      "slots": 11,
+      "filled": 2
+    },
+    "14 Reviews": {
+      "slots": 5,
+      "filled": 2
+    },
+    "15 Governance": {
+      "slots": 9,
+      "filled": 1
+    }
+  },
+  "facet_coverage": {
+    "colour": {
+      "slots": 4,
+      "filled": 0,
+      "brand_owned_pct": 0.0
+    },
+    "comparison": {
+      "slots": 46,
+      "filled": 14,
+      "brand_owned_pct": 28.3
+    },
+    "how": {
+      "slots": 31,
+      "filled": 9,
+      "brand_owned_pct": 25.8
+    },
+    "location": {
+      "slots": 15,
+      "filled": 4,
+      "brand_owned_pct": 13.3
+    },
+    "material": {
+      "slots": 12,
+      "filled": 8,
+      "brand_owned_pct": 66.7
+    },
+    "model": {
+      "slots": 24,
+      "filled": 10,
+      "brand_owned_pct": 37.5
+    },
+    "ownership": {
+      "slots": 4,
+      "filled": 0,
+      "brand_owned_pct": 0.0
+    },
+    "performance": {
+      "slots": 3,
+      "filled": 0,
+      "brand_owned_pct": 0.0
+    },
+    "pricing": {
+      "slots": 28,
+      "filled": 11,
+      "brand_owned_pct": 32.1
+    },
+    "scenario": {
+      "slots": 5,
+      "filled": 2,
+      "brand_owned_pct": 40.0
+    },
+    "shape": {
+      "slots": 2,
+      "filled": 1,
+      "brand_owned_pct": 50.0
+    },
+    "size": {
+      "slots": 12,
+      "filled": 3,
+      "brand_owned_pct": 25.0
+    },
+    "trust": {
+      "slots": 73,
+      "filled": 26,
+      "brand_owned_pct": 34.2
+    },
+    "use_case": {
+      "slots": 10,
+      "filled": 0,
+      "brand_owned_pct": 0.0
+    },
+    "what": {
+      "slots": 60,
+      "filled": 40,
+      "brand_owned_pct": 66.7
+    },
+    "when": {
+      "slots": 12,
+      "filled": 4,
+      "brand_owned_pct": 33.3
+    },
+    "where": {
+      "slots": 30,
+      "filled": 7,
+      "brand_owned_pct": 16.7
+    },
+    "who": {
+      "slots": 21,
+      "filled": 5,
+      "brand_owned_pct": 23.8
+    },
+    "why": {
+      "slots": 29,
+      "filled": 11,
+      "brand_owned_pct": 37.9
+    }
+  },
+  "errors": [],
+  "warnings": []
+}

@@ -58,6 +58,21 @@
         "/private/tmp/claude-501/s/299353613534/scratchpad/emails"
       ],
       "port": 4400
+    },
+    {
+      "name": "web-alt",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5181",
+        "--strictPort"
+      ],
+      "port": 5181
     }
   ]
 }

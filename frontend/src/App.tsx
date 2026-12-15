@@ -20,6 +20,7 @@ import AdminTenants from "./pages/AdminTenants";
 import AuditLog from "./pages/AuditLog";
 import Home from "./pages/Home";
 import Landing from "./pages/Landing";
+import Legal from "./pages/Legal";
 import Plans from "./pages/Plans";
 import Pricing from "./pages/Pricing";
 import InviteAccept from "./pages/InviteAccept";
@@ -28,6 +29,7 @@ import Login from "./pages/Login";
 import Mfa from "./pages/Mfa";
 import Team from "./pages/Team";
 import Verify from "./pages/Verify";
+import { LEGAL_PAGES } from "./legal";
 import { PUBLIC_HOME, workspacePath } from "./paths";
 import { NotFound, OldAddress, WorkspaceGate } from "./workspace";
 
@@ -83,6 +85,7 @@ export default function App() {
       <Route path="/" element={<Navigate replace to={{ pathname: PUBLIC_HOME, search, hash }} />} />
       <Route path={PUBLIC_HOME} element={<Landing />} />
       <Route path="/pricing" element={<Pricing />} />
+      {LEGAL_PAGES.map((p) => <Route key={p.key} path={p.path} element={<Legal page={p.key} />} />)}
       <Route path="/login" element={<Login />} />
       <Route path="/auth/verify" element={<Verify />} />
       <Route path="/invite" element={<InviteAccept />} />

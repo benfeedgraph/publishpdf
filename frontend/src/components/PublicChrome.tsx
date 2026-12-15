@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMe } from "../App";
+import { BUSINESS, LEGAL_PAGES } from "../legal";
 import { dashboardPath } from "../enter";
 import { PUBLIC_HOME } from "../paths";
 import { IntelidexByline, Logo } from "./Brand";
@@ -57,9 +58,13 @@ export function PublicFoot() {
           <a href="https://feedgraph.ai" rel="noopener">FeedGraph <span aria-hidden>↗</span></a>
           <span className="lp-foot-sub">Commerce data and performance platform</span>
         </nav>
+        <nav className="lp-foot-col" aria-label="Legal">
+          <span className="lp-mono">Legal and support</span>
+          {LEGAL_PAGES.map((p) => <Link key={p.key} to={p.path}>{p.title}</Link>)}
+        </nav>
       </div>
       <div className="lp-foot-bar">
-        <span className="lp-mono">© {new Date().getFullYear()} Intelidex AI Private Limited</span>
+        <span className="lp-mono">© {new Date().getFullYear()} {BUSINESS.legalName}</span>
         <span className="lp-foot-note">The PDF stays the official document. Your page links back to it.</span>
         <IntelidexByline />
       </div>

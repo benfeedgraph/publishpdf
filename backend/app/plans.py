@@ -47,12 +47,12 @@ PLANS: list[dict[str, Any]] = [
      "features": ["Unlimited PDFs built without AI", "All nine figure checks", "About 45 pages a month with AI"]},
     {"key": "starter", "name": "Starter", "credits": 500,
      "blurb": "Share brochures, guides and reports as pages on your own site.",
-     "features": ["Every page of every PDF converted", "Your own domain", "Exact PDF look or web page",
-                  "Add 225, 450 or 900 pages any time"]},
+     "features": ["Every page of every project converted", "Your own domain", "Exact PDF look or web page",
+                  "Buy extra pages whenever you need them"]},
     {"key": "pro", "name": "Pro", "credits": 2000,
      "blurb": "Long PDFs and regular publishing, such as catalogues and annual reports.",
-     "features": ["Everything in Starter", "Full AI build on PDFs over 100 pages",
-                  "Markdown, JSON and CSV copies of every PDF", "The lowest price per page"]},
+     "features": ["Everything in Starter", "Full AI build on projects over 100 pages",
+                  "Markdown, JSON and CSV copies of every project", "The lowest price per page"]},
     {"key": "enterprise", "name": "Enterprise", "price_inr_month": None, "credits": None,
      "blurb": "Many teams, companies or brands, with an allowance set for you.",
      "features": ["Everything in Pro", "Custom monthly allowance", "A named PublishPDF contact",
@@ -64,8 +64,8 @@ BY_KEY = {p["key"]: p for p in PLANS}
 # these: it publishes to a preview site, with the first pages of each PDF converted.
 FEATURES: dict[str, dict[str, Any]] = {
     "custom_domain": {"plans": ("starter", "pro", "enterprise"), "name": "Your own domain"},
-    "data_exports": {"plans": ("pro", "enterprise"), "name": "Markdown, JSON and CSV copies of every PDF"},
-    "long_ai": {"plans": ("pro", "enterprise"), "name": "Full AI build on PDFs over 100 pages"},
+    "data_exports": {"plans": ("pro", "enterprise"), "name": "Markdown, JSON and CSV copies of every project"},
+    "long_ai": {"plans": ("pro", "enterprise"), "name": "Full AI build on projects over 100 pages"},
 }
 # "Full AI" (build mode "full") on a PDF longer than this needs Pro; AI layout is on every plan.
 LONG_REPORT_PAGES = 100

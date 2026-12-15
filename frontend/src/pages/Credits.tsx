@@ -9,6 +9,7 @@ import { type Order, payOrder } from "../checkout";
 import { ReportLink, useTenantId } from "../workspace";
 import { IconCheck } from "../components/Icons";
 import { pagesFor } from "../allowance";
+import { PlanLimits } from "../components/PlanLimits";
 import { planCopy } from "../pricing";
 
 interface Plan {
@@ -146,12 +147,13 @@ type Notice = { kind: "info" | "ok" | "bad"; body: ReactNode } | null;
 function cardCopy(p: Plan, trial: TrialState | null | undefined) {
   const site = planCopy(trial ? { days: trial.days, dailyPdfs: trial.daily_pdfs, pages: trial.pages, credits: trial.credits } : undefined)
     .find((c) => c.key === p.key && (p.key !== "free" || p.trial));
-  // Kept in AI credits, shown as pages (../allowance.ts); the trial is told by its days.
-  const credits = site?.allowance ?? (p.credits === null ? "Pages set for you"
-    : p.trial ? `About ${pagesFor(p.credits).toLocaleString()} pages for the trial` : `About ${pagesFor(p.credits).toLocaleString()} pages a month`);
+  // Kept in AI credits, shown as pages (../allowance.ts). A plan the website describes shows its
+  // projects and pages (PlanLimits); one it doesn't keeps a line of its own.
+  const credits = p.credits === null ? "Pages set for you"
+    : p.trial ? `About ${pagesFor(p.credits).toLocaleString()} pages for the trial` : `About ${pagesFor(p.credits).toLocaleString()} pages a month`;
   return {
     name: site?.name ?? p.name, blurb: site?.blurb ?? p.blurb, features: site?.features ?? p.features, credits,
-    buys: site?.buys ?? null, popular: !!site?.popular, cta: site?.cta ?? `Choose ${p.name}`,
+    limits: site ? { projects: site.projects, pages: site.pages, note: site.note } : null, popular: !!site?.popular, cta: site?.cta ?? `Choose ${p.name}`,
     /** The price shown: the server's, else (a paid plan whose price isn't set here) the website's. */
     price: p.price_inr_month ?? (p.payable ? site?.inr ?? null : null),
   };
@@ -248,12 +250,16 @@ export function ChangePlanCard({ tenantId, data, isAdmin }: { tenantId: string; 
                   : c.price !== null ? <><strong>{inr(c.price)}</strong><span>/ month + GST</span></>
                   : <strong>Custom</strong>}
               </div>
-              <div className="plan-credits">
-                <strong>{c.credits}</strong>
-                {c.buys && <span>{c.buys}</span>}
-                {!c.buys && p.builds !== null && !p.trial && <span>About {p.builds.toLocaleString()} PDFs of {data.reference_pages} pages</span>}
-                {p.price_inr_month && p.credits && !p.trial ? <span className="plan-unit">{inr(p.price_inr_month / pagesFor(p.credits), 2)} per page</span> : null}
-              </div>
+              {c.limits ? (
+                <PlanLimits plan={c.limits} kind="plan"
+                  extra={p.price_inr_month && p.credits && !p.trial ? `${inr(p.price_inr_month / pagesFor(p.credits), 2)} per page` : null} />
+              ) : (
+                <div className="plan-credits">
+                  <strong>{c.credits}</strong>
+                  {p.builds !== null && !p.trial && <span>About {p.builds.toLocaleString()} projects of {data.reference_pages} pages</span>}
+                  {p.price_inr_month && p.credits && !p.trial ? <span className="plan-unit">{inr(p.price_inr_month / pagesFor(p.credits), 2)} per page</span> : null}
+                </div>
+              )}
               <ul className="plan-features">{c.features.map((f) => <li key={f}><IconCheck size={15} />{f}</li>)}</ul>
               <div className="plan-cta">
                 {isAdmin && q && !isNext && <p className="plan-switch small">{switchLine(q, p, data)}</p>}

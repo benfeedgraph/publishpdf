@@ -1,0 +1,62 @@
+id,type,name,parent,level,attribute_count
+family,product_group,Fabelle Classic Bar,,0,8
+tiramisu,variant,Fabelle Tiramisu Milk Chocolate Bar,family,1,14
+tiramisu.pack,system,Pack & format,tiramisu,2,7
+tiramisu.composition,system,Composition,tiramisu,2,4
+tiramisu.composition.additives,subcomponent,Additives,tiramisu.composition,3,5
+tiramisu.nutrition,system,Nutrition,tiramisu,2,0
+tiramisu.nutrition.per100,component,Per 100 g,tiramisu.nutrition,3,11
+tiramisu.nutrition.perserve,component,Per serve,tiramisu.nutrition,3,7
+tiramisu.diet,system,Allergens & diet,tiramisu,2,12
+tiramisu.sensory,system,Taste & sensory,tiramisu,2,11
+tiramisu.origin,system,Origin & sourcing,tiramisu,2,2
+tiramisu.storage,system,Storage & shelf life,tiramisu,2,5
+tiramisu.usage,system,Usage & occasions,tiramisu,2,7
+tiramisu.compliance,system,Label & compliance,tiramisu,2,6
+tiramisu.commercial,system,Price & buying,tiramisu,2,12
+tiramisu.channels,system,Where to buy,tiramisu,2,0
+tiramisu.services,system,Ownership & services,tiramisu,2,0
+tiramisu.services.warranty,service,Warranty / guarantee,tiramisu.services,3,4
+tiramisu.services.support,service,Customer support,tiramisu.services,3,4
+tiramisu.reviews,system,Reviews & ratings,tiramisu,2,5
+tiramisu.media,system,Media,tiramisu,2,0
+tiramisu.media.pack_front,media_asset,Pack front,tiramisu.media,3,2
+tiramisu.media.pack_back,media_asset,Pack back (label legible),tiramisu.media,3,2
+tiramisu.media.nutrition_panel,media_asset,Nutrition panel,tiramisu.media,3,2
+tiramisu.media.out_of_pack,media_asset,Product out of pack,tiramisu.media,3,2
+tiramisu.media.video,media_asset,Video,tiramisu.media,3,2
+tiramisu.sustain,system,Sustainability,tiramisu,2,5
+tiramisu.options,system,Colour & pack options,tiramisu,2,0
+tiramisu.bundles,system,Bundles & add-ons,tiramisu,2,0
+tiramisu.accessories,system,Accessories,tiramisu,2,0
+tiramisu.features,system,Features,tiramisu,2,0
+tiramisu.usecases,system,Use cases,tiramisu,2,0
+tiramisu.claims,system,Claims,tiramisu,2,0
+tiramisu.howto,system,How-to guides,tiramisu,2,0
+tiramisu.competitors,system,Competitors,tiramisu,2,0
+tiramisu.channels.brand_store,offer,Brand store,tiramisu.channels,3,5
+tiramisu.channels.amazon,offer,Amazon,tiramisu.channels,3,5
+tiramisu.channels.flipkart,offer,Flipkart,tiramisu.channels,3,5
+tiramisu.channels.bigbasket,offer,BigBasket,tiramisu.channels,3,5
+tiramisu.channels.blinkit,offer,Blinkit,tiramisu.channels,3,5
+tiramisu.channels.zepto,offer,Zepto,tiramisu.channels,3,5
+tiramisu.channels.swiggy_instamart,offer,Swiggy Instamart,tiramisu.channels,3,5
+strawberry_cheesecake_bar,variant,Strawberry Cheesecake Bar,family,1,3
+open_secret_milk_chocolate_bar,variant,Open Secret Milk Chocolate Bar,family,1,3
+kunafa_bar,variant,Kunafa Bar,family,1,3
+tiramisu.competitors.lindt_excellence,competitor,Lindt Excellence,tiramisu.competitors,3,5
+tiramisu.competitors.cadbury_dairy_milk_silk,competitor,Cadbury Dairy Milk Silk,tiramisu.competitors,3,5
+tiramisu.competitors.amul_india_single_origin_milk_chocolate,competitor,Amul India Single Origin Milk Chocolate,tiramisu.competitors,3,5
+tiramisu.usecases.dessert_style_indulgence,use_case,Dessert-style indulgence,tiramisu.usecases,3,3
+tiramisu.usecases.gifting,use_case,Gifting,tiramisu.usecases,3,3
+tiramisu.usecases.pairing_with_coffee,use_case,Pairing with coffee,tiramisu.usecases,3,3
+tiramisu.claims.conched_and_perfected_by_itc_master_choc,claim,Conched and perfected by ITC Master Chocolatiers,tiramisu.claims,3,4
+tiramisu.claims.hand_crafted_chocolate_twist,claim,Hand-crafted chocolate twist,tiramisu.claims,3,4
+tiramisu.claims.fast_and_melt_free_delivery,claim,Fast and melt-free delivery,tiramisu.claims,3,4
+tiramisu.claims.fresh_and_original,claim,Fresh and original,tiramisu.claims,3,4
+tiramisu.howto.how_to_store,service,How to store,tiramisu.howto,3,5
+tiramisu.options.120_g_bar,option,120 g bar,tiramisu.options,3,4
+tiramisu.composition.milk_chocolate,subcomponent,Milk chocolate shell,tiramisu.composition,3,4
+tiramisu.composition.coffee_mousse,subcomponent,Coffee milk mousse,tiramisu.composition,3,4
+tiramisu.composition.cheese_mousse,subcomponent,Cheese mousse,tiramisu.composition,3,4
+tiramisu.composition.cereal_crumbs,subcomponent,Cereal crumbs,tiramisu.composition,3,4

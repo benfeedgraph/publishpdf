@@ -35,7 +35,7 @@ test("a yearly plan costs ten months", () => {
 test("it states the trial's terms and the top-ups", () => {
   const html = server.render("/pricing");
   const { days, dailyPdfs, pages } = pricing.TRIAL;
-  assert.ok(html.includes(`${days} days, ${dailyPdfs} PDFs a day`));
+  assert.ok(html.includes(`${days} days, ${dailyPdfs} projects a day`));
   assert.ok(html.includes(`first ${pages} pages`));
   for (const [credits, rupees] of pricing.TOP_UPS) assert.ok(html.includes(pricing.inrPrice(rupees)), String(credits));
   assert.ok(text(html).includes("About 225") && text(html).includes("About 900"), "top-ups as pages");
@@ -43,7 +43,7 @@ test("it states the trial's terms and the top-ups", () => {
 
 test("plans are told in pages and days, never credits", () => {
   const t = text(server.render("/pricing"));
-  for (const s of ["About 450 pages a month", "About 1,800 pages a month", "7 days free", "About 225", "What a 30-page PDF uses"])
+  for (const s of ["Projects 15 a month", "Pages 450 a month", "Projects 60 a month", "Pages 1,800 a month", "7 days free", "About 225", "What a 30-page PDF uses"])
     assert.ok(t.includes(s), s);
   assert.ok(!/credit/i.test(t), "no credits on the pricing page");
 });

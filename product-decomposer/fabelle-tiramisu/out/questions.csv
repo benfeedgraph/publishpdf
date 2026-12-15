@@ -1,0 +1,45 @@
+q,intent,facet,answered_by,answerable_from_brand
+Who makes Fabelle Tiramisu Milk Chocolate Bar?,identity,,family#manufacturer,True
+Is Fabelle Tiramisu Milk Chocolate Bar the same as Tiramisu - Milk Chocolate Bar filled with Coffee Mousse?,identity,,tiramisu#aliases,True
+What is the price of Fabelle Tiramisu Milk Chocolate Bar?,price,,tiramisu.commercial#price|tiramisu.commercial#mrp,True
+Are there any offers on Fabelle Tiramisu Milk Chocolate Bar right now?,price,,tiramisu.commercial#current_offers,True
+Where can I buy Fabelle Tiramisu Milk Chocolate Bar?,buy,,tiramisu.commercial#buy_online_url|tiramisu.channels.brand_store#available,True
+Is Fabelle Tiramisu Milk Chocolate Bar available on Brand store?,buy,,tiramisu.channels.brand_store#available|tiramisu.channels.brand_store#price,True
+How long does delivery take?,buy,,tiramisu.commercial#delivery_time,True
+Fabelle Tiramisu Milk Chocolate Bar vs Lindt Excellence: which is better?,compare,,tiramisu.competitors.lindt_excellence#our_advantage|tiramisu.competitors.lindt_excellence#their_advantage,False
+What's the difference between Fabelle Tiramisu Milk Chocolate Bar and Strawberry Cheesecake Bar?,compare,,strawberry_cheesecake_bar#key_difference|strawberry_cheesecake_bar#price,True
+Fabelle Tiramisu Milk Chocolate Bar reviews: what do buyers say?,reviews,,tiramisu.reviews#common_praise|tiramisu.reviews#common_complaints,False
+What is the rating of Fabelle Tiramisu Milk Chocolate Bar?,reviews,,tiramisu.reviews#first_party_rating|tiramisu.reviews#first_party_review_count,True
+What is the warranty or guarantee on Fabelle Tiramisu Milk Chocolate Bar?,guarantee,,tiramisu.services.warranty#term,False
+Can I return Fabelle Tiramisu Milk Chocolate Bar?,guarantee,,tiramisu.commercial#return_policy,False
+What is the customer care number?,support,,tiramisu.services.support#phone,False
+How do I complain about a faulty Fabelle Tiramisu Milk Chocolate Bar?,support,,tiramisu.services.support#complaint_process,False
+Who is Fabelle Tiramisu Milk Chocolate Bar best for?,suitability,,tiramisu.usecases.dessert_style_indulgence#for_whom|tiramisu.usecases.dessert_style_indulgence#verdict,False
+Who should not buy Fabelle Tiramisu Milk Chocolate Bar?,suitability,,tiramisu.usecases.dessert_style_indulgence#not_for,False
+Is the packaging recyclable?,sustainability,,tiramisu.sustain#packaging_recyclable,False
+How sustainable is Fabelle Tiramisu Milk Chocolate Bar?,sustainability,,tiramisu.sustain#sourcing_programme|tiramisu.sustain#recycled_content,False
+Where is Fabelle Tiramisu Milk Chocolate Bar made?,quality,,tiramisu#manufacturing_plant|tiramisu#country_of_origin,False
+How do I use Fabelle Tiramisu Milk Chocolate Bar?,how_to,,tiramisu.howto.how_to_store#steps,True
+What colours or packs does Fabelle Tiramisu Milk Chocolate Bar come in?,colour_design,,tiramisu.options.120_g_bar#official_name,False
+How much does a pack of Fabelle Tiramisu Milk Chocolate Bar weigh?,spec,,tiramisu.pack#net_weight,False
+How many servings are in a pack?,spec,,tiramisu.pack#servings_per_pack|tiramisu.pack#serving_size,True
+What are the ingredients in Fabelle Tiramisu Milk Chocolate Bar?,ingredients,,tiramisu.composition#ingredient_list,True
+Does Fabelle Tiramisu Milk Chocolate Bar contain palm oil?,ingredients,,tiramisu.diet#palm_oil_free|tiramisu.composition#ingredient_list,True
+Does it have preservatives or artificial colours?,ingredients,,tiramisu.composition.additives#preservatives|tiramisu.composition.additives#added_colours,False
+How many calories are in Fabelle Tiramisu Milk Chocolate Bar?,nutrition,,tiramisu.nutrition.per100#energy|tiramisu.nutrition.perserve#energy,True
+How much sugar is in Fabelle Tiramisu Milk Chocolate Bar?,nutrition,,tiramisu.nutrition.per100#total_sugars|tiramisu.nutrition.per100#added_sugars,True
+Is Fabelle Tiramisu Milk Chocolate Bar high in sodium?,nutrition,,tiramisu.nutrition.per100#sodium,True
+Is Fabelle Tiramisu Milk Chocolate Bar vegetarian?,diet_allergen,,tiramisu.diet#veg_mark,False
+Does Fabelle Tiramisu Milk Chocolate Bar contain nuts or gluten?,diet_allergen,,tiramisu.diet#contains_allergens|tiramisu.diet#may_contain,True
+Is it suitable for a Jain diet?,diet_allergen,,tiramisu.diet#jain_suitable,False
+What does Fabelle Tiramisu Milk Chocolate Bar taste like?,taste,,tiramisu.sensory#descriptor,True
+How spicy or sweet is Fabelle Tiramisu Milk Chocolate Bar?,taste,,tiramisu.sensory#heat_spice|tiramisu.sensory#sweet,False
+How do I use Fabelle Tiramisu Milk Chocolate Bar?,usage_recipe,,tiramisu.usage#how_to_use|tiramisu.usage#quantity_per_use,False
+What recipes can I make with Fabelle Tiramisu Milk Chocolate Bar?,usage_recipe,,tiramisu.usage#recipes,False
+What does Fabelle Tiramisu Milk Chocolate Bar pair well with?,usage_recipe,,tiramisu.usage#pairings,False
+How long does Fabelle Tiramisu Milk Chocolate Bar last?,storage,,tiramisu.storage#shelf_life,False
+How should I store Fabelle Tiramisu Milk Chocolate Bar?,storage,,tiramisu.storage#storage_instructions|tiramisu.storage#storage_temperature,True
+What is the FSSAI licence number?,safety,,tiramisu.compliance#fssai_licence,False
+Who manufactures it and where?,safety,,tiramisu.compliance#manufacturer_address,False
+Is Fabelle Tiramisu Milk Chocolate Bar a good gift?,gifting,,tiramisu.usage#gifting_suitable|tiramisu.usage#occasions,False
+What occasions is Fabelle Tiramisu Milk Chocolate Bar good for?,gifting,,tiramisu.usage#occasions,False
