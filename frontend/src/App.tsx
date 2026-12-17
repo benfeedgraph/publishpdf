@@ -64,7 +64,7 @@ function ShellSkeleton() {
 }
 
 /** A link to another page opens it at the top (or at its #section), not at the scroll position
- *  of the page you left. Back and forward keep the browser's own scroll restoring. */
+ *   of the page you left. Back and forward keep the browser's own scroll restoring. */
 function ScrollOnPageChange() {
   const { pathname, hash } = useLocation();
   const how = useNavigationType();
