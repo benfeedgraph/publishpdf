@@ -236,3 +236,56 @@ def reset_user_mfa(user_id: uuid.UUID, request: Request, state: AuthState = Depe
     except AuthError as e:
         raise HTTPException(404 if str(e) == "No such user." else 400, str(e)) from e
     return {"status": "mfa_reset", "email": email}
+
+
+# ------------------------------------------------------------------ TEMPORARY: test payments
+# Small live Razorpay charges (₹1, a fraction of a dollar) to check the account takes them. No
+# razorpay_orders row is written, so nothing is granted and the webhook ignores these orders.
+# Remove with frontend/src/pages/AdminPaymentTest.tsx once testing is done.
+
+
+class TestOrderIn(BaseModel):
+    currency: str = Field(pattern="^(INR|USD)$")
+    amount_minor: int = Field(ge=1, le=500)  # paise / cents; capped low on purpose
+
+
+@router.post("/payment-test/order")
+def payment_test_order(body: TestOrderIn, state: AuthState = Depends(platform_admin)) -> dict:
+    from app import payments
+
+    try:
+        key_id, _ = payments._keys()
+        order = payments._razorpay("post", "/orders", body={
+            "amount": body.amount_minor, "currency": body.currency, "receipt": f"test-{uuid.uuid4().hex[:20]}",
+            "notes": {**payments.PRODUCT_NOTE, "purpose": "platform admin payment test", "by": str(state.user.id)},
+        })
+    except payments.PaymentError as e:
+        # Razorpay's own reason, e.g. "The amount must be at least USD 1.00".
+        raise HTTPException(400, e.message) from None
+    return {"key_id": key_id, "order_id": order["id"], "amount": body.amount_minor, "currency": body.currency,
+            "prefill": {"email": state.user.email}}
+
+
+class TestVerifyIn(BaseModel):
+    razorpay_order_id: str = Field(pattern=r"^order_[A-Za-z0-9]{1,40}$")
+    razorpay_payment_id: str = Field(pattern=r"^pay_[A-Za-z0-9]{1,40}$")
+    razorpay_signature: str = Field(max_length=200)
+
+
+@router.post("/payment-test/verify")
+def payment_test_verify(body: TestVerifyIn, state: AuthState = Depends(platform_admin)) -> dict:
+    from app import payments
+
+    try:
+        _, secret = payments._keys()
+        if not payments.signature_ok(body.razorpay_order_id, body.razorpay_payment_id, body.razorpay_signature, secret):
+            raise HTTPException(400, "Signature check failed.")
+        p = payments._razorpay("get", f"/payments/{body.razorpay_payment_id}")
+        if p.get("status") == "authorized":
+            p = payments._razorpay("post", f"/payments/{body.razorpay_payment_id}/capture",
+                                   body={"amount": p["amount"], "currency": p["currency"]})
+    except payments.PaymentError as e:
+        raise HTTPException(400, e.message) from None
+    return {"payment_id": p.get("id"), "order_id": p.get("order_id"), "status": p.get("status"),
+            "amount": p.get("amount"), "currency": p.get("currency"), "method": p.get("method"),
+            "international": p.get("international")}

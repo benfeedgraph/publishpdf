@@ -7,6 +7,7 @@ import ErrorBoundary from "./components/ErrorBoundary";
 import Shell from "./components/Shell";
 import AdminIssues from "./pages/AdminIssues";
 import AdminJobs from "./pages/AdminJobs";
+import AdminPaymentTest from "./pages/AdminPaymentTest"; // TEMPORARY
 import AdminTenantDetail from "./pages/AdminTenantDetail";
 import Analytics from "./pages/Analytics";
 import Domain from "./pages/Domain";
@@ -130,6 +131,7 @@ function Authenticated() {
             <Route path="admin/tenants/:ref" element={<AdminTenantDetail />} />
             <Route path="admin/jobs" element={<AdminJobs />} />
             <Route path="admin/issues" element={<AdminIssues />} />
+            <Route path="admin/payment-test" element={<AdminPaymentTest />} />
           </>
         )}
         <Route path=":ws" element={<WorkspaceGate />}>
