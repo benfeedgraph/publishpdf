@@ -35,10 +35,13 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import logging
 import re
 from dataclasses import dataclass, field
 
 import pymupdf
+
+log = logging.getLogger(__name__)
 
 MARGIN = 2.0            # points around the block's own pieces, so no stroke is cut at the edge
 SHRINK = 0.6            # points a removed text line's box is drawn in, so a neighbour's glyphs stay
@@ -51,6 +54,7 @@ TINT = 0.04             # a fill whose channels differ more than this is a colou
 MAX_SCALE = 1.6         # a cut is never shown larger than this many CSS px per PDF point
 VECTOR_BUDGET = 400_000 # bytes of inline SVG a cut may weigh; heavier vector art is drawn as a picture
 PICTURE_ZOOM = 2.0      # pixels per point of a cut drawn as a picture (sharp at its largest size)
+JPEG_QUALITY = 90       # a CMYK photo re-encoded as RGB for the cut's SVG (_rgb_pictures)
 
 
 @dataclass
@@ -453,6 +457,31 @@ def _blank_image(doc: pymupdf.Document, xref: int) -> None:
     doc.update_stream(xref, b" ", compress=False)
 
 
+def _rgb_pictures(doc: pymupdf.Document) -> None:
+    """The one-page copy's CMYK JPEG pictures rewritten in place as RGB JPEGs, decoded as the PDF
+    prints them. Their file is copied into the cut's SVG as it is, and a browser reads a CMYK JPEG's
+    Adobe marker otherwise than a PDF reader: the photo shows near-black or as a negative (a
+    cover's photos clipped into a shape). Same size and mask, so the page draws them as before."""
+    for info in doc[0].get_images(full=True):
+        x = int(info[0])
+        try:
+            if "DCTDecode" not in str(info[8]) or doc.xref_get_key(x, "Subtype")[1] != "/Image":
+                continue
+            pix = pymupdf.Pixmap(doc, x)
+            if not pix.colorspace or pix.colorspace.n != 4:
+                continue
+            if pix.alpha:
+                pix = pymupdf.Pixmap(pix, 0)
+            rgb = pymupdf.Pixmap(pymupdf.csRGB, pix)
+            doc.update_stream(x, rgb.tobytes("jpeg", jpg_quality=JPEG_QUALITY), compress=False)
+            for k in ("DecodeParms", "Decode"):
+                doc.xref_set_key(x, k, "null")
+            doc.xref_set_key(x, "ColorSpace", "/DeviceRGB")
+            doc.xref_set_key(x, "Filter", "/DCTDecode")
+        except Exception:  # noqa: BLE001 - a picture left as it is: the cut is still made
+            log.debug("picture %s not made RGB", x, exc_info=True)
+
+
 def _shape_rects(shown: list[Piece], gone: list[Piece], clip, pictures: bool = False) -> list[tuple]:
     """[(box, guards)]: the boxes of the removed shapes in the cut (each a little wider than its
     piece), each with the boxes of the shown shapes lying partly among it (a path within one of
@@ -574,6 +603,7 @@ def cleaned_page(src: pymupdf.Document, pno: int, clip, shown: list[Piece], gone
         if bands:
             page.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_REMOVE_IF_COVERED,
                                   text=pymupdf.PDF_REDACT_TEXT_REMOVE)
+    _rgb_pictures(tmp)
     # the removed words (or, `words=False`, left for prune_svg to take out letter by letter)
     if words:
         _redact(page, [_middle(p) for p in near if p.kind == "text" and p.bbox[2] - p.bbox[0] > 2 * SHRINK

@@ -1112,6 +1112,46 @@ def composed_pictures(doc: dict, pp: dict, pdf_bytes: bytes | None, images: dict
     return out
 
 
+def page_looks(doc: dict, pp: dict) -> list[str]:
+    """Pages read from their picture (no text layer: a cover whose title is drawn as outlines) whose
+    look is the page's own pictures laid out with drawn shapes — photos clipped into a shape, the
+    title's lettering, rules — rather than one page-sized scan. The image block holding the page's
+    pictures is marked `page_look`: the ids of everything the page prints that no other block shows
+    (its pictures, its drawn shapes; never its header or footer, nor a ground under the whole page).
+    plan_units cuts that area from the page as printed (cutouts.cut(whole=True)), so the clipping and
+    the drawn lettering are kept, and _scan_plan makes the words read from the picture that cut's text
+    layer, as for a scanned slide. The picture files alone, set where they sit, lose the shape they
+    are clipped into and the drawn title. Returns the blocks' ids."""
+    out: list[str] = []
+    pages = {p.get("page"): p for p in doc.get("pages") or [] if p.get("read_from_picture") and p.get("page") in pp}
+    if not pages:
+        return out
+    blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
+    for n, pg in pages.items():
+        page = pp[n]
+        area = float(pg.get("width") or max(q.bbox[2] for q in page)) * float(pg.get("height") or max(q.bbox[3] for q in page))
+        pics = [b for b in blocks if _page_of(b) == n and b.get("type") == "image" and not b.get("read_from_picture")]
+        on_page = {q.id: q for q in page}
+        files = [on_page[i] for b in pics for i in b.get("ids") or [] if i in on_page and on_page[i].kind == "image"
+                 and _real(on_page[i])]
+        if len(pics) != 1 or not files:
+            continue
+        # (a page that is one picture — a scan — is shown as that picture already: _scan_plan)
+        if any(cutouts._area(p.bbox) >= SCAN_COVER * area for p in files):
+            continue
+        b = pics[0]
+        others = {i for o in blocks if o is not b for i in o.get("ids") or []}
+        skip = set(pg.get("header_footer_ids") or []) | others
+        look = [q.id for q in page if q.id not in skip and q.kind in ("image", "drawing")
+                and not q.data.get("hidden") and cutouts._area(q.bbox) < cutouts.GROUND_SHARE * area]
+        if not any(on_page[i].kind == "drawing" for i in look) and len(files) < 2:
+            continue                       # (one picture and nothing drawn: the picture file shows it)
+        b["page_look"] = look
+        b["printed_look"] = True
+        out.append(b["id"])
+    return out
+
+
 def unseen_pictures(doc: dict, pp: dict, pdf_bytes: bytes | None, units: dict | None = None) -> list[str]:
     """Pictures of image blocks the page clips away (picture_seen) are shown nowhere: a block of only
     such pictures is no block. Only a picture a clip of its page cuts across is tried; a block cut
@@ -1963,6 +2003,8 @@ def _scan_plan(s: dict, scanned: dict) -> None:
 
         def page_picture(it) -> bool:
             bs = members(it)
+            if len(bs) == 1 and bs[0].get("page_look"):
+                return True                # (its pictures and drawn shapes, cut as printed: page_looks)
             boxes = [f["bbox"] for b in bs for f in b.get("files") or [] if f.get("bbox")]
             return (area > 0 and all(b["type"] == "image" and not b.get("read_from_picture") for b in bs)
                     and boxes and cutouts._union_area(boxes, (0, 0, 1e9, 1e9)) >= SCAN_COVER * area)
@@ -3972,6 +4014,21 @@ def plan_units(doc: dict, pp: dict, images: dict | None = None) -> dict[str, dic
     blocks = [b for s in doc.get("sections") or [] for b in s.get("blocks") or [] if b.get("type") != "page_marker"]
     units: dict[str, dict] = {}
     used: set[str] = set()
+    # (a page read from its picture, its look its pictures and drawn shapes: cut whole, as printed —
+    # page_looks; before collages and panels, which would take its pictures apart)
+    for b in blocks:
+        n = _page_of(b)
+        if not b.get("page_look") or n not in pp:
+            continue
+        on_page = {p.id: p for p in pp[n]}
+        own = [on_page[i] for i in b["page_look"] if i in on_page]
+        page_rect = (0.0, 0.0, max(p.bbox[2] for p in pp[n]), max(p.bbox[3] for p in pp[n]))
+        for pg in doc.get("pages") or []:
+            if pg.get("page") == n and pg.get("width"):
+                page_rect = (0.0, 0.0, float(pg["width"]), float(pg["height"]))
+        content = {i: o["id"] for o in blocks if o is not b for i in o.get("ids") or [] if i in on_page}
+        units[b["id"]] = _unit(n, own, pp[n], cutouts.area_of(own, page_rect), content, hf.get(n, set()), used)
+        units[b["id"]].update(page_w=page_rect[2] - page_rect[0], whole=True)
     plan_collages(doc, pp, units, used)
     plan_panels(doc, pp, units, used)
     if split_tabs(doc, pp, units):
@@ -4833,6 +4890,7 @@ def render_report_v2(doc: dict, *, theme: dict, disclaimer: str | None = None, l
         doc = copy.deepcopy(doc)
         pp = cutouts.page_pieces(pieces)
         composed_pictures(doc, pp, pdf_bytes, images)
+        page_looks(doc, pp)
         units = plan_units(doc, pp, images)
         drop_grounds(doc, pp)
         unseen_pictures(doc, pp, pdf_bytes, units)

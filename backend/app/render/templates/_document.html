@@ -356,5 +356,7 @@
 {%- elif it.b and not it.b.in_hero %}
 {{ v2_block(it.b, figures, s, hbase) }}
 {%- endif %}
-{%- if it.scan %}<div class="sr-only v2-scan-text">{% for x in it.scan %}{{ v2_block(x, figures, s, hbase) }}{% endfor %}</div>{% endif %}
+{#- (a page's look cut as printed shows its words in the cut: read from its picture, they are the cut's text
+   layer; should the cut not be made, its pictures show as files and the words are shown too) -#}
+{%- if it.scan %}<div class="{% if it.b and it.b.page_look and not it.b.cutout %}v2-scan-shown{% else %}sr-only{% endif %} v2-scan-text">{% for x in it.scan %}{{ v2_block(x, figures, s, hbase) }}{% endfor %}</div>{% endif %}
 {%- endmacro -%}

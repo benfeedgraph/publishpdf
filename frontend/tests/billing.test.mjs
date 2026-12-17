@@ -173,3 +173,13 @@ test("time until a reset reads as days and hours", () => {
   assert.equal(timeUntil(new Date(now + 60_000).toISOString(), now), "less than an hour");
   assert.equal(timeUntil(new Date(now - 60_000).toISOString(), now), "less than an hour");
 });
+
+test("a card Razorpay refuses for its currency gets a plain reason, other failures keep Razorpay's", async () => {
+  const { failureReason, CURRENCY_REFUSED } = await vite.ssrLoadModule("/src/checkout.ts");
+  assert.equal(failureReason({ error: { code: "BAD_REQUEST_ERROR", description: "Currency is not supported" } }), CURRENCY_REFUSED);
+  assert.equal(failureReason({ error: { reason: "international_transaction_not_allowed" } }), CURRENCY_REFUSED);
+  assert.equal(failureReason({ error: { description: "Your payment was declined by the bank", reason: "payment_declined" } }),
+    "Your payment was declined by the bank");
+  assert.equal(failureReason(undefined), "");
+  assert.ok(CURRENCY_REFUSED.includes("rupees") && CURRENCY_REFUSED.includes("support@intelidex.ai"));
+});

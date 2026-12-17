@@ -44,6 +44,23 @@ export function checkoutOptions(order: Order): Record<string, unknown> {
   };
 }
 
+/** Razorpay refused the payment for its currency or because the card is international, not for
+ * funds or the bank. PublishPDF charges in rupees, so this is a card issued outside India that the
+ * shared Razorpay account (also FeedGraph's) did not accept for a rupee charge. */
+export function isCurrencyRefusal(r: RazorpayFailure | null | undefined): boolean {
+  const text = `${r?.error?.description ?? ""} ${r?.error?.reason ?? ""}`.toLowerCase();
+  return /currency|international_transaction|international card|international transaction/.test(text);
+}
+
+export const CURRENCY_REFUSED =
+  "PublishPDF charges in Indian rupees, and Razorpay didn't accept this card for a rupee payment. Pay with a card " +
+  "issued in India, UPI or net banking, or write to support@intelidex.ai to pay from outside India.";
+
+/** What to tell the client when Checkout reports a failed payment: Razorpay's reason, in plain words. */
+export function failureReason(r: RazorpayFailure | null | undefined): string {
+  return isCurrencyRefusal(r) ? CURRENCY_REFUSED : (r?.error?.description ?? "");
+}
+
 /** Open Checkout for a server order. The server is told what happened: the signed result
  * (verified there, counted once), a failure with Razorpay's reason, or a close without paying.
  * `closed` says whether a failure came first (its message is already shown). */
@@ -72,11 +89,10 @@ export async function payOrder<T>(base: string, order: Order, on: {
   });
   rzp.on("payment.failed", (r) => {
     failed = true;
-    const why = r.error?.description ?? "";
-    on.failed(why);
+    on.failed(failureReason(r));
     post(`${base}/billing/checkout/failed`, {
       razorpay_order_id: r.error?.metadata?.order_id ?? order.order_id,
-      razorpay_payment_id: r.error?.metadata?.payment_id, description: why || undefined,
+      razorpay_payment_id: r.error?.metadata?.payment_id, description: r.error?.description || undefined,
     }).catch(() => undefined);
   });
   rzp.open();
