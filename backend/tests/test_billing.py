@@ -210,6 +210,7 @@ def test_a_pack_order_is_priced_by_the_server_and_only_packs_on_sale_can_be_boug
     assert r.status_code == 200 and o["amount"] == 200_000 and o["kind"] == "credits" and o["credits"] == 500
     order_call = [c for c in rzp.calls if c["path"] == "/orders"][-1]
     assert order_call["body"]["amount"] == 200_000 and order_call["body"]["notes"]["credits"] == "500"
+    assert order_call["body"]["notes"]["product"] == "publishpdf"   # splits the shared Razorpay account by product
     row = _q("SELECT kind, plan, credits, amount_paise, status FROM payments WHERE razorpay_order_id = :o", o=o["order_id"])
     assert (row.kind, row.plan, row.credits, row.amount_paise, row.status) == ("credits", None, 500, 200_000, "created")
     r = client.post(f"/api/tenants/{t.id}/credits/checkout", json={"credits": 300})
@@ -454,7 +455,7 @@ def test_the_workspace_gets_one_razorpay_customer_and_checkout_may_save_methods(
     assert o1["customer_id"].startswith("cust_") and o1["customer_id"] == o2["customer_id"]
     assert o1["remember_customer"] is False          # nothing saved for next time: Razorpay's checkout each time
     made = [c for c in rzp.calls if c["path"] == "/customers"][0]["body"]
-    assert made["notes"] == {"workspace": str(t.id)} and made["name"] == "Demo Co Ltd (synthetic)"
+    assert made["notes"] == {"product": "publishpdf", "workspace": str(t.id)} and made["name"] == "Demo Co Ltd (synthetic)"
 
 
 def test_a_customer_razorpay_says_belongs_to_someone_else_is_never_used(client, rzp):

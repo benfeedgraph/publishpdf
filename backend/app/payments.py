@@ -54,6 +54,12 @@ from app.config import get_settings
 from app.tenancy import Context, system_context
 
 log = logging.getLogger(__name__)
+
+# One Razorpay account takes payments for both PublishPDF and FeedGraph (same live keys, one
+# settlement). Every order, customer and Checkout payment PublishPDF makes carries this note, so
+# Razorpay's reports can be split by product. FeedGraph sends product: feedgraph.
+PRODUCT_NOTE = {"product": "publishpdf"}
+
 USER_AGENT = "PublishPDF-backend/1.0"
 
 MERCHANT_NAME = "PublishPDF"
@@ -196,7 +202,7 @@ def ensure_customer(tid: uuid.UUID, *, name: str | None, email: str | None) -> s
                          {"t": tid}).first()
     if prof and prof.cid:
         return prof.cid
-    req: dict[str, Any] = {"fail_existing": "0", "notes": {"workspace": str(tid)}}
+    req: dict[str, Any] = {"fail_existing": "0", "notes": {**PRODUCT_NOTE, "workspace": str(tid)}}
     if cust_name := _customer_name((prof.name if prof else None) or name):
         req["name"] = cust_name
     if (prof and prof.email) or email:
@@ -239,7 +245,7 @@ def _open_order(ctx: Context, *, kind: str, plan_key: str | None, amount: int, c
         workspace = s.scalar(text("SELECT name FROM tenants WHERE id = :t"), {"t": tid})
     customer = ensure_customer(tid, name=workspace, email=email)
     receipt = f"ppdf-{uuid.uuid4().hex[:24]}"                    # Razorpay: at most 40 characters
-    req = {"amount": amount, "currency": "INR", "receipt": receipt, "notes": {"workspace": str(tid), **notes}}
+    req = {"amount": amount, "currency": "INR", "receipt": receipt, "notes": {**notes, **PRODUCT_NOTE, "workspace": str(tid)}}
     try:
         order = _razorpay("post", "/orders", body=req)
     except PaymentError as e:

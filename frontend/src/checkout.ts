@@ -38,6 +38,7 @@ export function checkoutOptions(order: Order): Record<string, unknown> {
   return {
     key: order.key_id, amount: order.amount, currency: order.currency, order_id: order.order_id,
     name: order.name, description: order.description, prefill: order.prefill,
+    notes: { product: "publishpdf" }, // matches the server's PRODUCT_NOTE (backend/app/payments.py)
     ...(order.customer_id ? { customer_id: order.customer_id, remember_customer: order.remember_customer ?? false } : {}),
     ...(accent ? { theme: { color: accent } } : {}),
   };
