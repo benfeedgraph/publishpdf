@@ -28,6 +28,7 @@ export default function AdminTenants() {
   const [slugTouched, setSlugTouched] = useState(false);
   const [adminEmail, setAdminEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
   const refresh = () => qc.invalidateQueries({ queryKey: ["admin-tenants"] });
 
   const create = useMutation({
@@ -56,9 +57,9 @@ export default function AdminTenants() {
 
   return (
     <>
-      <h1>Tenants</h1>
+      <h1>Workspaces</h1>
       <form className="card" onSubmit={submit}>
-        <h2>New tenant</h2>
+        <h2>New workspace</h2>
         <div className="grid3">
           <label className="field">
             <span className="label">Company name</span>
@@ -89,10 +90,17 @@ export default function AdminTenants() {
           </label>
         </div>
         {error && <p className="error">{error}</p>}
-        <Button className="primary" busy={create.isPending} busyLabel="Creating the tenant">Create tenant</Button>
+        <Button className="primary" busy={create.isPending} busyLabel="Creating the workspace">Create workspace</Button>
       </form>
 
-      {q.isPending && <SkeletonRows label="Loading tenants" />}
+      {q.isPending && <SkeletonRows label="Loading workspaces" />}
+      {q.data && (
+        <div className="filters" style={{ margin: "16px 0 8px" }}>
+          <input type="search" aria-label="Search workspaces" placeholder="Search name or slug" value={search}
+            style={{ minWidth: 260 }} onChange={(e) => setSearch(e.target.value)} />
+          <Link className="small" to="/admin/accounts">Find a person by email in Accounts</Link>
+        </div>
+      )}
       {q.data && (
         <table>
           <thead>
@@ -108,7 +116,7 @@ export default function AdminTenants() {
             </tr>
           </thead>
           <tbody>
-            {q.data.tenants.map((t) => (
+            {q.data.tenants.filter((t) => !search.trim() || `${t.name} ${t.slug}`.toLowerCase().includes(search.trim().toLowerCase())).map((t) => (
               <tr key={t.id}>
                 <td><Link to={`/admin/tenants/${t.slug}`}>{t.name}</Link></td>
                 <td className="mono">{t.slug}</td>

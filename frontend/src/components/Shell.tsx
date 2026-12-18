@@ -76,7 +76,9 @@ export default function Shell({ me, children }: { me: Me; children: ReactNode })
         {me.user.is_platform_admin && (
           <nav className="nav" aria-label="Platform admin">
             <div className="nav-label">Platform admin</div>
-            <NavLink to="/admin/tenants" title={collapsed ? "Tenants" : undefined}><IconBuilding /> <span className="nav-text">Tenants</span></NavLink>
+            <NavLink to="/admin/overview" title={collapsed ? "Overview" : undefined}><IconGauge /> <span className="nav-text">Overview</span></NavLink>
+            <NavLink to="/admin/accounts" title={collapsed ? "Accounts" : undefined}><IconUsers /> <span className="nav-text">Accounts</span></NavLink>
+            <NavLink to="/admin/tenants" title={collapsed ? "Workspaces" : undefined}><IconBuilding /> <span className="nav-text">Workspaces</span></NavLink>
             <NavLink to="/admin/jobs" title={collapsed ? "Job queue" : undefined}><IconList /> <span className="nav-text">Job queue</span></NavLink>
             <NavLink to="/admin/issues" title={collapsed ? "Validation quality" : undefined}><IconShield /> <span className="nav-text">Validation quality</span></NavLink>
           </nav>

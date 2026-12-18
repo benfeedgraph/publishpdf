@@ -120,6 +120,20 @@ def set_plan(tenant_id: uuid.UUID, body: PlanIn, ctx: Context = Depends(admin_co
         return {"id": str(t.id), **out}
 
 
+@router.get("/overview")
+def admin_overview(ctx: Context = Depends(admin_context)) -> dict:
+    """Headline numbers and the workspaces that need a look (app.admin_overview)."""
+    from app import admin_overview as ov
+    return ov.overview(ctx)
+
+
+@router.get("/accounts")
+def list_accounts(ctx: Context = Depends(admin_context)) -> dict:
+    """Every account with its workspaces, and each workspace's plan, trial and use."""
+    from app import admin_overview as ov
+    return ov.accounts(ctx)
+
+
 @router.get("/plans")
 def list_plans(ctx: Context = Depends(admin_context)) -> dict:
     from app import plans

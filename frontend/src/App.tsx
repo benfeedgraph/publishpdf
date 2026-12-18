@@ -5,8 +5,10 @@ import { api, ApiError, type Me } from "./api";
 import { cachedMe, forgetMe, rememberMe } from "./session";
 import ErrorBoundary from "./components/ErrorBoundary";
 import Shell from "./components/Shell";
+import AdminAccounts from "./pages/AdminAccounts";
 import AdminIssues from "./pages/AdminIssues";
 import AdminJobs from "./pages/AdminJobs";
+import AdminOverview from "./pages/AdminOverview";
 import AdminPaymentTest from "./pages/AdminPaymentTest"; // TEMPORARY
 import AdminTenantDetail from "./pages/AdminTenantDetail";
 import Analytics from "./pages/Analytics";
@@ -117,7 +119,7 @@ function Authenticated() {
             first ? (
               <Navigate to={workspacePath(first.slug)} replace />
             ) : data.user.is_platform_admin ? (
-              <Navigate to="/admin/tenants" replace />
+              <Navigate to="/admin/overview" replace />
             ) : (
               <Navigate to="/login" replace />
             )
@@ -127,6 +129,9 @@ function Authenticated() {
         <Route path="t/:tenantId/*" element={<OldAddress />} />
         {data.user.is_platform_admin && (
           <>
+            <Route path="admin" element={<Navigate to="/admin/overview" replace />} />
+            <Route path="admin/overview" element={<AdminOverview />} />
+            <Route path="admin/accounts" element={<AdminAccounts />} />
             <Route path="admin/tenants" element={<AdminTenants />} />
             <Route path="admin/tenants/:ref" element={<AdminTenantDetail />} />
             <Route path="admin/jobs" element={<AdminJobs />} />

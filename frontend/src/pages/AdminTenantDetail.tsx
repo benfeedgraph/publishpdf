@@ -39,7 +39,7 @@ function TenantDetail({ id }: { id: string }) {
   const d = q.data;
   return (
     <>
-      <p className="crumbs small"><Link to="/admin/tenants">Tenants</Link> ›</p>
+      <p className="crumbs small"><Link to="/admin/tenants">Workspaces</Link> ›</p>
       <div className="page-head">
         <div><h1>{d.tenant.name}</h1><p className="muted small"><code>{d.tenant.slug}</code> · {d.tenant.status}</p></div>
         <Link className="button secondary" to={workspacePath(d.tenant.slug)}>Open workspace</Link>
@@ -121,7 +121,10 @@ function PlanForm({ tenantId, plan, requested, limit }: { tenantId: string; plan
   const chosen = plans.data?.plans.find((p) => p.key === key);
   const save = useMutation({
     mutationFn: () => put(`/api/admin/tenants/${tenantId}/plan`, { plan: key, monthly_credits: chosen?.credits === null ? (custom.trim() === "" ? null : Number(custom)) : null }),
-    onSuccess: () => { setMsg("Plan saved."); qc.invalidateQueries({ queryKey: ["admin-tenant", tenantId] }); },
+    onSuccess: () => {
+      setMsg("Plan saved.");
+      for (const k of ["admin-tenant", "admin-tenants", "admin-accounts", "admin-overview"]) qc.invalidateQueries({ queryKey: [k] });
+    },
     onError: (e: Error) => setMsg(e.message),
   });
   if (!plans.data) return null;
